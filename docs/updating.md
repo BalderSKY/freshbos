@@ -4,6 +4,8 @@ Freshbos ships as numbered releases (`v0.1.0`, `v0.2.0`, ...) on [GitHub Release
 
 **How you'll know:** owners and admins see a banner in the app when a newer release is out. The Worker checks GitHub at most every 12 hours, sending only the app name. Set the `UPDATE_CHECK` variable to `off` to turn the check off. The running version is shown at the bottom of the sidebar and in `GET /api/health`.
 
+**After v0.1.0, signing in moves to Better Auth** (it adds two-factor authentication and sign-in for MCP apps). Passwords keep working, but everyone is signed out once and signs in again. Personal access tokens and client portal sign-ins are unaffected.
+
 **Database changes are automatic.** Migrations run inside the Durable Object the first time the new version starts. There is nothing to run by hand. To be safe, take a backup first (`pnpm run backup`, see [deploy-cloudflare.md](deploy-cloudflare.md#backups)).
 
 ## If you used the Deploy to Cloudflare button

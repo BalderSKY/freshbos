@@ -22,14 +22,15 @@ Claude Code can sign in the same way: `claude mcp add --transport http freshbos 
 
 ### How it works
 
-Freshbos is its own OAuth 2.1 authorization server, stored in the same Durable Object as everything else (no extra binding):
+Sign-in for MCP clients uses [Better Auth](https://www.better-auth.com)'s OAuth 2.1 provider (`@better-auth/mcp`), running inside the same Durable Object and SQLite database as the rest of Freshbos (no extra binding):
 
-- An unauthenticated request to `/api/mcp` gets `401` with `WWW-Authenticate: Bearer resource_metadata="https://<host>/.well-known/oauth-protected-resource"` ([RFC 9728](https://www.rfc-editor.org/rfc/rfc9728)).
-- `/.well-known/oauth-protected-resource` and `/.well-known/oauth-authorization-server` ([RFC 8414](https://www.rfc-editor.org/rfc/rfc8414)) describe the endpoints: `/oauth/authorize` (the consent screen), `/api/oauth/token`, `/api/oauth/register` and `/api/oauth/revoke`.
-- Clients identify themselves with a [Client ID Metadata Document](https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization#client-id-metadata-documents) (an `https://` client_id, fetched with a 5 second timeout, 16 KB limit, no redirects and only from public host names) or register with Dynamic Client Registration ([RFC 7591](https://www.rfc-editor.org/rfc/rfc7591), public clients only, rate limited).
-- Authorization code with PKCE (`S256` only). Redirect URIs must be registered exactly; loopback redirects (`http://localhost:<port>/…`, `http://127.0.0.1:<port>/…`) match on any port.
-- Access tokens (`fboa_...`) last an hour and only work on `/api/mcp`, for the host they were issued for. Refresh tokens (`fbor_...`) last 30 days and rotate on every use; using an old one again revokes the connection. Codes and tokens are stored as SHA-256 hashes.
-- Scopes: `mcp:read` and `mcp:write`. A connection approved as read-only gets `mcp:read` and can't use write tools.
+- An unauthenticated request to `/api/mcp` gets `401` with `WWW-Authenticate: Bearer resource_metadata="https://<host>/.well-known/oauth-protected-resource/api/mcp"` ([RFC 9728](https://www.rfc-editor.org/rfc/rfc9728)).
+- The issuer is `https://<host>/api/auth`. Its metadata is at `/.well-known/oauth-authorization-server/api/auth` ([RFC 8414](https://www.rfc-editor.org/rfc/rfc8414)), and the endpoints are `/api/auth/oauth2/authorize`, `/api/auth/oauth2/token`, `/api/auth/oauth2/register` and `/api/auth/oauth2/revoke`. The sign-in and consent page is `/oauth/consent`.
+- Clients identify themselves with a [Client ID Metadata Document](https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization#client-id-metadata-documents) (an `https://` client_id; fetched only from public host names, without redirects, in 5 seconds and 16 KB at most) or register with Dynamic Client Registration ([RFC 7591](https://www.rfc-editor.org/rfc/rfc7591), public clients, rate limited).
+- Authorization code with PKCE (`S256`). Redirect URIs must be registered exactly; loopback redirects (`http://localhost:<port>/…`, `http://127.0.0.1:<port>/…`) match on any port.
+- Access tokens are short-lived JWTs bound to `https://<host>/api/mcp`, and only work there. Refresh tokens rotate on every use (a retry within 30 seconds gets the same answer; a later replay is refused).
+- Scopes: `mcp:read` and `mcp:write`. A connection approved as read-only has no `mcp:write` and can't use write tools.
+- A token acts as the member who approved it, with their role and module permissions, exactly like a personal access token. Disconnecting the app, or suspending the member, stops its tokens at once.
 
 ## Personal access tokens
 

@@ -172,7 +172,8 @@ ADMIN_SEED_TOKEN=... pnpm run backup --url https://books.example.com [--dest ./b
 This writes `backups/freshbos-<time>/` with:
 
 - `database.sql`: every table's rows (GET/POST `/api/admin/export`). Sign-in
-  sessions and one-time links are left out. It contains password hashes, bank
+  sessions, one-time links and apps connected to the MCP server (with their
+  token signing keys) are left out; those apps connect again after a restore. It contains password hashes, bank
   credentials and Settings secrets (encrypted when `SETTINGS_ENCRYPTION_KEY` is
   set), so keep it private.
 - `manifest.json`: row counts per table.

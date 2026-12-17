@@ -216,6 +216,8 @@ describe("OAuth discovery", () => {
         resource: RESOURCE,
         authorization_servers: [`${ORIGIN}/api/auth`],
       });
+      // Claude asks for these scopes when the 401 names none.
+      expect(prm.json.scopes_supported).toEqual(["mcp:read", "mcp:write"]);
     }
     // RFC 8414 location for the issuer https://books.example.com/api/auth.
     const as = await wellKnown("/.well-known/oauth-authorization-server/api/auth");
