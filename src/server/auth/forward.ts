@@ -53,3 +53,20 @@ export async function forwardToAuth(request: Request): Promise<Response> {
     headers: out,
   });
 }
+
+/**
+ * OAuth discovery at the site root (`/.well-known/oauth-protected-resource[/api/mcp]`,
+ * `/.well-known/oauth-authorization-server[/api/auth]`, `/.well-known/openid-configuration`):
+ * answered by Better Auth in the Durable Object. Null for any other path.
+ */
+export function handleWellKnown(request: Request): Promise<Response> | null {
+  const { pathname } = new URL(request.url);
+  if (
+    !pathname.startsWith("/.well-known/oauth-") &&
+    !pathname.startsWith("/.well-known/openid-configuration")
+  )
+    return null;
+  if (request.method !== "GET" && request.method !== "HEAD" && request.method !== "OPTIONS")
+    return Promise.resolve(new Response(null, { status: 405, headers: { Allow: "GET, HEAD" } }));
+  return forwardToAuth(request);
+}
