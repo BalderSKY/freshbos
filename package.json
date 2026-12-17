@@ -37,6 +37,10 @@
     "prepare": "vp config && cf workers types"
   },
   "dependencies": {
+    "@better-auth/cimd": "1.7.30",
+    "@better-auth/core": "1.7.30",
+    "@better-auth/mcp": "1.7.30",
+    "@better-auth/oauth-provider": "1.7.30",
     "@tanstack/ai": "^1.15.0",
     "@tanstack/ai-gemini": "^1.7.0",
     "@tanstack/ai-openai": "^1.5.0",
@@ -45,6 +49,8 @@
     "@tanstack/react-query": "^5.101.0",
     "@tanstack/react-router": "^1.171.0",
     "@tanstack/react-start": "^1.170.1",
+    "better-auth": "1.7.30",
+    "better-call": "1.4.6",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "drizzle-orm": "^0.45.2",

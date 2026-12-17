@@ -509,6 +509,212 @@ export const MIGRATIONS: Migration[] = [
       `);
     },
   },
+  {
+    id: 17,
+    name: "better_auth",
+    // Better Auth (src/server/auth/better-auth.ts): users, sessions, credentials and verification
+    // values, the JWT signing keys, two-factor secrets, and the OAuth 2.1 provider behind the MCP
+    // endpoint (clients, resources, consents, access and refresh tokens). Number 16 is used by
+    // another change. Lists are JSON text and dates epoch milliseconds.
+    up(db) {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS auth_user (
+          id TEXT PRIMARY KEY,
+          name TEXT NOT NULL,
+          email TEXT NOT NULL UNIQUE,
+          email_verified INTEGER NOT NULL DEFAULT 0,
+          image TEXT,
+          two_factor_enabled INTEGER DEFAULT 0,
+          created_at INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS auth_session (
+          id TEXT PRIMARY KEY,
+          token TEXT NOT NULL UNIQUE,
+          user_id TEXT NOT NULL REFERENCES auth_user(id) ON DELETE CASCADE,
+          expires_at INTEGER NOT NULL,
+          ip_address TEXT,
+          user_agent TEXT,
+          created_at INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS auth_session_user_idx ON auth_session (user_id);
+        CREATE TABLE IF NOT EXISTS auth_account (
+          id TEXT PRIMARY KEY,
+          account_id TEXT NOT NULL,
+          provider_id TEXT NOT NULL,
+          user_id TEXT NOT NULL REFERENCES auth_user(id) ON DELETE CASCADE,
+          access_token TEXT,
+          refresh_token TEXT,
+          id_token TEXT,
+          access_token_expires_at INTEGER,
+          refresh_token_expires_at INTEGER,
+          scope TEXT,
+          password TEXT,
+          created_at INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS auth_account_user_idx ON auth_account (user_id);
+        CREATE TABLE IF NOT EXISTS auth_verification (
+          id TEXT PRIMARY KEY,
+          identifier TEXT NOT NULL,
+          value TEXT NOT NULL,
+          expires_at INTEGER NOT NULL,
+          created_at INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS auth_verification_identifier_idx ON auth_verification (identifier);
+        CREATE TABLE IF NOT EXISTS auth_jwks (
+          id TEXT PRIMARY KEY,
+          public_key TEXT NOT NULL,
+          private_key TEXT NOT NULL,
+          alg TEXT,
+          crv TEXT,
+          created_at INTEGER NOT NULL,
+          expires_at INTEGER
+        );
+        CREATE TABLE IF NOT EXISTS auth_two_factor (
+          id TEXT PRIMARY KEY,
+          secret TEXT NOT NULL,
+          backup_codes TEXT NOT NULL,
+          user_id TEXT NOT NULL REFERENCES auth_user(id) ON DELETE CASCADE,
+          verified INTEGER DEFAULT 1,
+          failed_verification_count INTEGER DEFAULT 0,
+          locked_until INTEGER
+        );
+        CREATE INDEX IF NOT EXISTS auth_two_factor_user_idx ON auth_two_factor (user_id);
+        CREATE INDEX IF NOT EXISTS auth_two_factor_secret_idx ON auth_two_factor (secret);
+        CREATE TABLE IF NOT EXISTS oauth_client (
+          id TEXT PRIMARY KEY,
+          client_id TEXT NOT NULL UNIQUE,
+          client_secret TEXT,
+          client_discovery_id TEXT,
+          disabled INTEGER DEFAULT 0,
+          skip_consent INTEGER,
+          enable_end_session INTEGER,
+          subject_type TEXT,
+          scopes TEXT,
+          client_credentials_scopes TEXT,
+          user_id TEXT REFERENCES auth_user(id),
+          created_at INTEGER,
+          updated_at INTEGER,
+          name TEXT,
+          uri TEXT,
+          icon TEXT,
+          contacts TEXT,
+          tos TEXT,
+          policy TEXT,
+          software_id TEXT,
+          software_version TEXT,
+          software_statement TEXT,
+          redirect_uris TEXT NOT NULL,
+          post_logout_redirect_uris TEXT,
+          backchannel_logout_uri TEXT,
+          backchannel_logout_session_required INTEGER,
+          token_endpoint_auth_method TEXT,
+          application_type TEXT,
+          jwks TEXT,
+          jwks_uri TEXT,
+          grant_types TEXT,
+          response_types TEXT,
+          require_pkce INTEGER,
+          dpop_bound_access_tokens INTEGER DEFAULT 0,
+          reference_id TEXT,
+          metadata TEXT
+        );
+        CREATE INDEX IF NOT EXISTS oauth_client_user_idx ON oauth_client (user_id);
+        CREATE TABLE IF NOT EXISTS oauth_resource (
+          id TEXT PRIMARY KEY,
+          identifier TEXT NOT NULL UNIQUE,
+          name TEXT NOT NULL,
+          access_token_ttl INTEGER,
+          refresh_token_ttl INTEGER,
+          signing_algorithm TEXT,
+          signing_key_id TEXT,
+          allowed_scopes TEXT,
+          custom_claims TEXT,
+          dpop_bound_access_tokens_required INTEGER DEFAULT 0,
+          disabled INTEGER DEFAULT 0,
+          created_at INTEGER,
+          updated_at INTEGER,
+          policy_version INTEGER DEFAULT 1,
+          metadata TEXT
+        );
+        CREATE TABLE IF NOT EXISTS oauth_client_resource (
+          id TEXT PRIMARY KEY,
+          client_id TEXT NOT NULL REFERENCES oauth_client(client_id) ON DELETE CASCADE,
+          resource_id TEXT NOT NULL REFERENCES oauth_resource(identifier) ON DELETE CASCADE,
+          metadata TEXT,
+          created_at INTEGER
+        );
+        CREATE INDEX IF NOT EXISTS oauth_client_resource_client_idx ON oauth_client_resource (client_id);
+        CREATE INDEX IF NOT EXISTS oauth_client_resource_resource_idx ON oauth_client_resource (resource_id);
+        CREATE TABLE IF NOT EXISTS oauth_refresh_token (
+          id TEXT PRIMARY KEY,
+          token TEXT NOT NULL UNIQUE,
+          client_id TEXT NOT NULL REFERENCES oauth_client(client_id),
+          session_id TEXT REFERENCES auth_session(id) ON DELETE SET NULL,
+          user_id TEXT NOT NULL REFERENCES auth_user(id),
+          reference_id TEXT,
+          authorization_code_id TEXT,
+          resources TEXT,
+          requested_user_info_claims TEXT,
+          expires_at INTEGER,
+          created_at INTEGER,
+          revoked INTEGER,
+          rotated_at INTEGER,
+          rotation_replay_response TEXT,
+          rotation_replay_expires_at INTEGER,
+          auth_time INTEGER,
+          confirmation TEXT,
+          scopes TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS oauth_refresh_token_client_idx ON oauth_refresh_token (client_id);
+        CREATE INDEX IF NOT EXISTS oauth_refresh_token_session_idx ON oauth_refresh_token (session_id);
+        CREATE INDEX IF NOT EXISTS oauth_refresh_token_user_idx ON oauth_refresh_token (user_id);
+        CREATE INDEX IF NOT EXISTS oauth_refresh_token_code_idx ON oauth_refresh_token (authorization_code_id);
+        CREATE TABLE IF NOT EXISTS oauth_access_token (
+          id TEXT PRIMARY KEY,
+          token TEXT UNIQUE,
+          client_id TEXT NOT NULL REFERENCES oauth_client(client_id),
+          session_id TEXT REFERENCES auth_session(id) ON DELETE SET NULL,
+          user_id TEXT REFERENCES auth_user(id),
+          reference_id TEXT,
+          authorization_code_id TEXT,
+          resources TEXT,
+          requested_user_info_claims TEXT,
+          refresh_id TEXT REFERENCES oauth_refresh_token(id),
+          expires_at INTEGER,
+          created_at INTEGER,
+          revoked INTEGER,
+          confirmation TEXT,
+          scopes TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS oauth_access_token_client_idx ON oauth_access_token (client_id);
+        CREATE INDEX IF NOT EXISTS oauth_access_token_session_idx ON oauth_access_token (session_id);
+        CREATE INDEX IF NOT EXISTS oauth_access_token_user_idx ON oauth_access_token (user_id);
+        CREATE INDEX IF NOT EXISTS oauth_access_token_code_idx ON oauth_access_token (authorization_code_id);
+        CREATE INDEX IF NOT EXISTS oauth_access_token_refresh_idx ON oauth_access_token (refresh_id);
+        CREATE TABLE IF NOT EXISTS oauth_consent (
+          id TEXT PRIMARY KEY,
+          client_id TEXT NOT NULL REFERENCES oauth_client(client_id),
+          user_id TEXT REFERENCES auth_user(id),
+          reference_id TEXT,
+          resources TEXT,
+          requested_user_info_claims TEXT,
+          scopes TEXT NOT NULL,
+          created_at INTEGER,
+          updated_at INTEGER
+        );
+        CREATE INDEX IF NOT EXISTS oauth_consent_client_idx ON oauth_consent (client_id);
+        CREATE INDEX IF NOT EXISTS oauth_consent_user_idx ON oauth_consent (user_id);
+        CREATE TABLE IF NOT EXISTS oauth_client_assertion (
+          id TEXT PRIMARY KEY,
+          expires_at INTEGER NOT NULL
+        );
+      `);
+    },
+  },
 ];
 
 const CATEGORIZER_ID = "expense-categorizer";
