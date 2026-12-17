@@ -51,6 +51,8 @@ export type AuthInfo = {
   readOnly?: boolean;
   /** ID of the personal access token, when authenticated via one. */
   apiTokenId?: string;
+  /** ID of the OAuth grant (connected app), when authenticated with an OAuth access token. */
+  oauthGrantId?: string;
 };
 
 export type AppDeps = {

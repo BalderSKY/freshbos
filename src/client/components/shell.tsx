@@ -224,6 +224,9 @@ function AuthGate({ pathname }: { pathname: string }) {
     return <LoginScreen onAuthenticated={session.refreshSession} />;
   }
 
+  // The OAuth consent screen (connecting an MCP app) stands alone, without the app's navigation.
+  if (pathname === "/oauth/authorize") return <Outlet />;
+
   return <AuthenticatedShell session={session} user={state.user} />;
 }
 

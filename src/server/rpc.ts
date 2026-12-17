@@ -170,6 +170,16 @@ function originPolicy() {
 }
 
 /**
+ * The OAuth endpoints MCP clients call directly (token, registration, revocation). They never read
+ * the session cookie, so they skip the CSRF check and allow any origin (browser-based MCP clients).
+ */
+const OPEN_OAUTH_PATHS = new Set(["/api/oauth/token", "/api/oauth/register", "/api/oauth/revoke"]);
+
+function isOpenOAuthPath(request: Request): boolean {
+  return OPEN_OAUTH_PATHS.has(new URL(request.url).pathname);
+}
+
+/**
  * CSRF: reject cookie-authenticated mutations from other origins. Same host (any scheme, for TLS
  * proxies), APP_URL, ALLOWED_ORIGINS and, outside production, localhost count as same-origin.
  * Webhooks and bearer-token requests are exempt. Without an Origin header, Fetch Metadata decides.
@@ -178,6 +188,7 @@ function csrfBlocked(request: Request, policy: ReturnType<typeof originPolicy>):
   const method = request.method;
   if (method === "GET" || method === "HEAD" || method === "OPTIONS") return false;
   if (new URL(request.url).pathname.startsWith("/api/webhooks/")) return false;
+  if (isOpenOAuthPath(request)) return false;
   if ((request.headers.get("authorization") ?? "").toLowerCase().startsWith("bearer "))
     return false;
   const origin = request.headers.get("origin");
@@ -209,7 +220,9 @@ function finalize(
   res.headers.set("Referrer-Policy", "same-origin");
   if (!res.headers.has("Cache-Control")) res.headers.set("Cache-Control", "no-store");
   const origin = request.headers.get("origin");
-  if (policy.corsEnabled && origin && policy.allowed.has(origin)) {
+  if (isOpenOAuthPath(request)) {
+    res.headers.set("Access-Control-Allow-Origin", "*");
+  } else if (policy.corsEnabled && origin && policy.allowed.has(origin)) {
     res.headers.set("Access-Control-Allow-Origin", origin);
     res.headers.set("Access-Control-Allow-Credentials", "true");
     res.headers.append("Vary", "Origin");
@@ -271,7 +284,11 @@ export function apiHandlers(handlers: Partial<Record<Method, Handler>>) {
     const policy = originPolicy();
     const origin = request.headers.get("origin");
     const headers = new Headers({ Allow: [...allowed, "OPTIONS"].join(", ") });
-    if (policy.corsEnabled && origin && policy.allowed.has(origin)) {
+    if (isOpenOAuthPath(request)) {
+      headers.set("Access-Control-Allow-Origin", "*");
+      headers.set("Access-Control-Allow-Methods", "POST");
+      headers.set("Access-Control-Allow-Headers", "Content-Type, Authorization");
+    } else if (policy.corsEnabled && origin && policy.allowed.has(origin)) {
       headers.set("Access-Control-Allow-Origin", origin);
       headers.set("Access-Control-Allow-Credentials", "true");
       headers.set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE");

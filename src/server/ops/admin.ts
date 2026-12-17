@@ -6,6 +6,7 @@
 import { z } from "zod";
 import { splitSqlStatements } from "../../db/d1-adapter";
 import type { SqliteDatabase } from "../../db/d1-adapter";
+import { OAUTH_TABLES } from "../oauth/store";
 import { CLIENT_PORTAL_TABLES } from "../services/client-portal-store";
 import { defineOp, OpError } from "./types";
 
@@ -111,12 +112,16 @@ export const seedSql = defineOp({
   },
 });
 
-/** Tables a backup leaves out: sign-in sessions and one-time tokens (including OAuth states) expire anyway and are not data. */
+/**
+ * Tables a backup leaves out: sign-in sessions and one-time tokens (including OAuth states) expire
+ * anyway and are not data. Connected MCP apps (OAuth clients, grants and tokens) sign in again.
+ */
 const EXPORT_EXCLUDED_TABLES = new Set([
   "auth_sessions",
   "auth_tokens",
   "freshbooks_oauth_states",
   ...CLIENT_PORTAL_TABLES,
+  ...OAUTH_TABLES,
 ]);
 
 export const ExportTableInput = z.object({

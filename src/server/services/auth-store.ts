@@ -15,6 +15,7 @@ import {
   verifyLegacySha256Password,
   verifyPasswordHash,
 } from "../security/passwords";
+import { ensureOAuthTables, purgeExpiredOAuthRows, revokeUserOAuthGrants } from "../oauth/store";
 import { ensureClientPortalTables, purgeExpiredClientPortalRows } from "./client-portal-store";
 
 export interface SqlStatementLike {
@@ -99,6 +100,7 @@ const AUTH_DDL = [
 export function ensureAuthTables(sqlite: SqlLike): void {
   for (const ddl of AUTH_DDL) sqlite.exec(ddl);
   ensureClientPortalTables(sqlite);
+  ensureOAuthTables(sqlite);
   migrateLegacyCredentials(sqlite);
 }
 
@@ -404,6 +406,7 @@ export function purgeExpiredAuthRows(sqlite: SqlLike): void {
     .run(cutoff, cutoff);
   sqlite.prepare("DELETE FROM auth_tokens WHERE expires_at < ? OR used_at IS NOT NULL").run(cutoff);
   purgeExpiredClientPortalRows(sqlite);
+  purgeExpiredOAuthRows(sqlite);
 }
 
 export const DEFAULT_EVENT_RETENTION_DAYS = 365;
@@ -520,6 +523,7 @@ export function deleteUserAuthData(sqlite: SqlLike, userSourceId: string): void 
   sqlite.prepare("DELETE FROM auth_credentials WHERE user_source_id = ?").run(userSourceId);
   sqlite.prepare("DELETE FROM auth_tokens WHERE user_source_id = ?").run(userSourceId);
   revokeUserApiTokens(sqlite, userSourceId);
+  revokeUserOAuthGrants(sqlite, userSourceId);
   revokeUserSessions(sqlite, userSourceId);
 }
 

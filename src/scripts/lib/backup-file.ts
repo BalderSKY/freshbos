@@ -59,6 +59,9 @@ export async function buildBackupSql(
   for (const t of [...tables].reverse()) lines.push(`DELETE FROM ${ident(t.name)};`);
   // Sessions and one-time links aren't backed up; a restore signs everyone out.
   lines.push(`DELETE FROM "auth_sessions";`, `DELETE FROM "auth_tokens";`);
+  // Connected MCP apps (OAuth) aren't backed up either; they connect again.
+  for (const table of ["oauth_codes", "oauth_tokens", "oauth_grants"])
+    lines.push(`DELETE FROM "${table}";`);
   const fileKeys: string[] = [];
   const databaseFileKeys = new Set<string>();
   let total = 0;

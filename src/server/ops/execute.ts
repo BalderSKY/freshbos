@@ -21,6 +21,8 @@ import {
   getSession,
 } from "../services/auth-store";
 import { rememberRequestOrigin } from "../services/document-assets";
+import { MCP_PATH, mcpResource, originOf } from "../oauth/metadata";
+import { OAUTH_ACCESS_TOKEN_PREFIX, getOAuthAccessToken } from "../oauth/store";
 import { ops } from "./index";
 import type { OpName } from "./index";
 import { OpError } from "./types";
@@ -114,9 +116,22 @@ export async function executeOp(
         cookie: meta.cookie ?? undefined,
       });
       const isApiToken = Boolean(token && token.startsWith(API_TOKEN_PREFIX));
+      const isOAuthToken = Boolean(token && token.startsWith(OAUTH_ACCESS_TOKEN_PREFIX));
       const apiToken = isApiToken ? getApiToken(services.sqlite, token) : null;
-      const found = !isApiToken && token ? getSession(services.sqlite, token) : null;
-      const userSourceId = apiToken?.userSourceId ?? found?.userSourceId ?? null;
+      // OAuth access tokens (connected apps) only work on the MCP endpoint they were issued for
+      // (RFC 8707 audience): anywhere else, or for another host name, they authenticate nobody.
+      const oauthToken =
+        isOAuthToken && viaBearer && pathname === MCP_PATH
+          ? getOAuthAccessToken(services.sqlite, token)
+          : null;
+      const oauth =
+        oauthToken && oauthToken.resource === mcpResource(originOf(meta.url, meta.forwardedProto))
+          ? oauthToken
+          : null;
+      const found =
+        !isApiToken && !isOAuthToken && token ? getSession(services.sqlite, token) : null;
+      const userSourceId =
+        apiToken?.userSourceId ?? oauth?.userSourceId ?? found?.userSourceId ?? null;
       const member = userSourceId ? getTeamMemberByUserId(services.db, userSourceId) : null;
       const active = member && !INACTIVE_STATUSES.has(member.status) ? member : null;
       session =
@@ -126,12 +141,13 @@ export async function executeOp(
               member: active,
               token,
               ...(apiToken ? { readOnly: apiToken.readOnly, apiTokenId: apiToken.id } : {}),
+              ...(oauth ? { readOnly: oauth.readOnly, oauthGrantId: oauth.grantId } : {}),
             }
           : null;
       if (found?.refreshed && session && !viaBearer) setSessionCookie(session.token);
 
       if (op.access === "session") {
-        if ((!found && !apiToken) || !member) return fail(401, "unauthorized");
+        if ((!found && !apiToken && !oauth) || !member) return fail(401, "unauthorized");
         if (!active)
           return fail(403, `This account is ${member.status.toLowerCase()}.`, {
             status: member.status,

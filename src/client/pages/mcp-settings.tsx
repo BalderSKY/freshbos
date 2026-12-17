@@ -1,8 +1,9 @@
 /**
  * Settings → API & MCP (`/settings/mcp`).
  *
- * Lets the signed-in user create and revoke Personal Access Tokens (`fbos_...`) and copy
- * ready-to-paste MCP client configurations for Claude Desktop, Cursor, Claude Code, etc.
+ * Lets the signed-in user create and revoke Personal Access Tokens (`fbos_...`), see and disconnect
+ * apps connected with OAuth sign-in (Claude on the web, desktop and mobile), and copy ready-to-paste
+ * MCP client configurations for Claude Code, Cursor, etc.
  * Every member may use it (the API lets every role manage their own tokens); members without
  * the Settings module reach it from the account menu.
  */
@@ -10,7 +11,7 @@ import { useState } from "react";
 import type { FormEvent } from "react";
 import { Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, Check, Copy, KeyRound, Plus, Trash2 } from "lucide-react";
+import { ArrowLeft, Check, Copy, KeyRound, Link2, Plus, Trash2 } from "lucide-react";
 import { APP_NAME } from "../../shared/app-info";
 import { apiGet, apiSend, errorMessage } from "../lib/api";
 import { Loading } from "../components/ui";
@@ -28,7 +29,19 @@ type ApiTokenRecord = {
   expiresAt: string | null;
 };
 
+type ConnectedApp = {
+  id: string;
+  clientId: string;
+  clientName: string;
+  redirectHost: string;
+  readOnly: boolean;
+  createdAt: string;
+  lastUsedAt: string | null;
+  expiresAt: string | null;
+};
+
 const TOKENS_KEY = ["auth-tokens"] as const;
+const APPS_KEY = ["connected-apps"] as const;
 
 function CopyBox({ value, multiline = false }: { value: string; multiline?: boolean }) {
   const [copied, setCopied] = useState(false);
@@ -124,6 +137,26 @@ export function McpSettingsPage() {
     queryFn: () => apiGet<{ data: ApiTokenRecord[] }>("/api/auth/tokens"),
   });
 
+  const appsQuery = useQuery({
+    queryKey: APPS_KEY,
+    queryFn: () => apiGet<{ data: ConnectedApp[] }>("/api/auth/connected-apps"),
+  });
+
+  const handleDisconnect = async (app: ConnectedApp) => {
+    if (!window.confirm(`Disconnect "${app.clientName}"? It loses access right away.`)) return;
+    setRevokingId(app.id);
+    setError(null);
+    try {
+      await apiSend(`/api/auth/connected-apps/${encodeURIComponent(app.id)}`, "DELETE");
+      await qc.invalidateQueries({ queryKey: APPS_KEY });
+      toast(`Disconnected "${app.clientName}"`, "success");
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setRevokingId(null);
+    }
+  };
+
   const mcpUrl = `${window.location.origin}/api/mcp`;
   const tokenPlaceholder = newToken?.token ?? "fbos_YOUR_TOKEN_HERE";
   const mcpConfigSnippet = JSON.stringify(
@@ -195,6 +228,7 @@ export function McpSettingsPage() {
   if (tokensQuery.isLoading) return <Loading />;
 
   const tokens = tokensQuery.data?.data ?? [];
+  const apps = appsQuery.data?.data ?? [];
 
   return (
     <div
@@ -219,8 +253,8 @@ export function McpSettingsPage() {
         <div style={{ minWidth: 0 }}>
           <h1 style={{ margin: 0, fontSize: 22 }}>API &amp; MCP Server</h1>
           <p className="muted" style={{ margin: "2px 0 0", fontSize: 13.5 }}>
-            Connect AI assistants (Claude Desktop, Cursor, Claude Code) to your {APP_NAME} books
-            over Streamable HTTP MCP.
+            Connect AI assistants (Claude, Claude Code, Cursor) to your {APP_NAME} books over
+            Streamable HTTP MCP.
           </p>
         </div>
       </div>
@@ -241,6 +275,67 @@ export function McpSettingsPage() {
           respect read-only mode.
         </p>
         <CopyBox value={mcpUrl} />
+      </section>
+
+      <section
+        className="card"
+        style={{ padding: 20, display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 12 }}
+      >
+        <h2 style={{ margin: 0, fontSize: 16 }}>Connected apps</h2>
+        <p className="muted" style={{ margin: 0, fontSize: 13.5 }}>
+          To add {APP_NAME} to Claude (web, desktop and mobile), go to{" "}
+          <strong>Customize → Connectors</strong> on claude.ai, choose{" "}
+          <strong>Add → Add custom connector</strong>, paste the endpoint above, then click{" "}
+          <strong>Connect</strong>. You sign in here and choose read-only or full access; there is
+          no token to copy. Apps you connect this way are listed below.
+        </p>
+        {apps.length === 0 ? (
+          <p className="muted" style={{ margin: 0, fontSize: 13.5 }}>
+            No connected apps.
+          </p>
+        ) : (
+          <div style={{ display: "grid", gap: 8 }}>
+            {apps.map((app) => (
+              <div
+                key={app.id}
+                style={{
+                  display: "flex",
+                  flexWrap: "wrap",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 12,
+                  padding: "10px 12px",
+                  border: "1px solid var(--border, #d8dee4)",
+                  borderRadius: 8,
+                }}
+              >
+                <div style={{ display: "grid", gap: 2, minWidth: 0 }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                    <Link2 size={14} />
+                    <strong>{app.clientName}</strong>
+                    <span className="muted" style={{ fontSize: 12 }}>
+                      {app.redirectHost}
+                    </span>
+                    <span className="badge">{app.readOnly ? "Read-only" : "Read & write"}</span>
+                  </div>
+                  <div className="muted" style={{ fontSize: 12 }}>
+                    Connected {formatDate(app.createdAt)} · Last used {formatDate(app.lastUsedAt)}
+                    {app.expiresAt ? ` · Expires ${formatDate(app.expiresAt)} unless used` : ""}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => handleDisconnect(app)}
+                  disabled={revokingId === app.id}
+                  style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
+                >
+                  <Trash2 size={13} /> {revokingId === app.id ? "Disconnecting..." : "Disconnect"}
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
       </section>
 
       <section
@@ -377,7 +472,8 @@ export function McpSettingsPage() {
       >
         <h2 style={{ margin: 0, fontSize: 16 }}>Client Configuration</h2>
         <p className="muted" style={{ margin: 0, fontSize: 13.5 }}>
-          Add this to your MCP client configuration (Claude Desktop, Cursor, Claude Code, etc.):
+          For clients without sign-in, add this to the MCP client configuration (Cursor, Claude
+          Code, etc.) with a personal access token:
         </p>
         <CopyBox value={mcpConfigSnippet} multiline />
       </section>

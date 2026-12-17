@@ -22,8 +22,14 @@ import { defineOp, OpError } from "./types";
 /** Durable Object SQLite allows at most 100 bound parameters per statement. */
 const MAX_COLUMNS = 100;
 const STATE_TABLE = `${RESTORE_TABLE_PREFIX}state`;
-/** A restore signs everyone out: these are cleared even though backups leave them out. */
-const ALWAYS_CLEARED = ["auth_sessions", "auth_tokens"];
+/** A restore signs everyone out (connected MCP apps too): these are cleared even though backups leave them out. */
+const ALWAYS_CLEARED = [
+  "auth_sessions",
+  "auth_tokens",
+  "oauth_codes",
+  "oauth_tokens",
+  "oauth_grants",
+];
 
 const ident = (name: string) => `"${name.replaceAll('"', '""')}"`;
 const stagingTable = (name: string) => `${RESTORE_TABLE_PREFIX}t_${name}`;

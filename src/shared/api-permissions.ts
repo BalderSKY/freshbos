@@ -159,6 +159,9 @@ export function checkApiEndpointPermission(
     pathname === "/api/auth/profile" ||
     pathname === "/api/auth/tokens" ||
     pathname.startsWith("/api/auth/tokens/") ||
+    pathname === "/api/auth/connected-apps" ||
+    pathname.startsWith("/api/auth/connected-apps/") ||
+    pathname === "/api/oauth/authorize" ||
     pathname === "/api/mcp" ||
     pathname === "/api/notifications" ||
     pathname === "/api/notifications/mark-read" ||
