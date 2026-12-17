@@ -105,10 +105,23 @@ export function createTestApp(
         body: body !== undefined ? JSON.stringify(body) : undefined,
       }),
     );
-    const setCookie = res.headers.get("set-cookie");
-    if (setCookie) {
-      const m = setCookie.match(/freshbos_session=([^;]*)/);
-      if (m) cookie = m[1] ? `freshbos_session=${m[1]}` : "";
+    // A small cookie jar: the session cookie, and Better Auth's other cookies (two-factor sign-in).
+    for (const header of res.headers.getSetCookie()) {
+      const [pair, ...attributes] = header.split(";");
+      const eq = pair.indexOf("=");
+      if (eq < 1) continue;
+      const name = pair.slice(0, eq).trim();
+      const value = pair.slice(eq + 1).trim();
+      const expired = attributes.some((a) => /^\s*max-age=0\s*$/i.test(a));
+      const jar = new Map(
+        cookie
+          .split(/;\s*/)
+          .filter(Boolean)
+          .map((c) => [c.slice(0, c.indexOf("=")), c.slice(c.indexOf("=") + 1)] as const),
+      );
+      if (!value || expired) jar.delete(name);
+      else jar.set(name, value);
+      cookie = [...jar].map(([k, v]) => `${k}=${v}`).join("; ");
     }
     const json = (await res.json().catch(() => ({}))) as any;
     return { status: res.status, json, headers: res.headers };

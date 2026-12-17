@@ -85,6 +85,19 @@ function LoginForm({
   const [password, setPassword] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [needsSecondFactor, setNeedsSecondFactor] = useState(false);
+
+  if (needsSecondFactor) {
+    return (
+      <TwoFactorForm
+        onAuthenticated={onAuthenticated}
+        onBack={() => {
+          setNeedsSecondFactor(false);
+          setPassword("");
+        }}
+      />
+    );
+  }
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -95,8 +108,15 @@ function LoginForm({
     }
     setSubmitting(true);
     try {
-      await apiSend("/api/auth/login", "POST", { identifier: identifier.trim(), password });
+      const res = await apiSend<{ twoFactorRequired?: boolean }>("/api/auth/login", "POST", {
+        identifier: identifier.trim(),
+        password,
+      });
       setPassword("");
+      if (res.twoFactorRequired) {
+        setNeedsSecondFactor(true);
+        return;
+      }
       await onAuthenticated();
     } catch (err) {
       setError(errorMessage(err, "Sign-in failed. Check your details and try again."));
@@ -143,6 +163,101 @@ function LoginForm({
       <p className="auth-hint">New team members join by invitation from an owner or admin.</p>
       <p className="auth-hint">
         A client? <a href="/portal">Sign in to your client account</a>.
+      </p>
+    </form>
+  );
+}
+
+/**
+ * Second sign-in step for members with two-factor authentication: a code from their authenticator
+ * app, or one of their backup codes (Better Auth's two-factor plugin).
+ */
+function TwoFactorForm({
+  onAuthenticated,
+  onBack,
+}: {
+  onAuthenticated: () => Promise<void>;
+  onBack: () => void;
+}) {
+  const [code, setCode] = useState("");
+  const [useBackupCode, setUseBackupCode] = useState(false);
+  const [trustDevice, setTrustDevice] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const handleSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    const value = code.replaceAll(/\s/g, "");
+    if (!value) {
+      setError(useBackupCode ? "Enter a backup code." : "Enter the 6-digit code.");
+      return;
+    }
+    setSubmitting(true);
+    try {
+      await apiSend(
+        useBackupCode
+          ? "/api/auth/two-factor/verify-backup-code"
+          : "/api/auth/two-factor/verify-totp",
+        "POST",
+        { code: value, trustDevice },
+      );
+      await onAuthenticated();
+    } catch (err) {
+      setError(errorMessage(err, "That code didn't work. Try again."));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <form onSubmit={handleSubmit} className="auth-form" noValidate>
+      <h1 className="auth-title">Two-factor authentication</h1>
+      <p className="muted">
+        {useBackupCode
+          ? "Enter one of the backup codes you saved when you turned on two-factor authentication. Each code works once."
+          : "Enter the 6-digit code from your authenticator app."}
+      </p>
+      <FormError message={error} />
+      <div className="field">
+        <label htmlFor="login-code">{useBackupCode ? "Backup code" : "Code"}</label>
+        <input
+          id="login-code"
+          className="input"
+          autoComplete="one-time-code"
+          inputMode={useBackupCode ? "text" : "numeric"}
+          autoFocus
+          value={code}
+          onChange={(e) => setCode(e.target.value)}
+        />
+      </div>
+      <label style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 13.5 }}>
+        <input
+          type="checkbox"
+          checked={trustDevice}
+          onChange={(e) => setTrustDevice(e.target.checked)}
+        />
+        Don't ask again on this device for 30 days
+      </label>
+      <button type="submit" className="btn primary auth-submit" disabled={submitting}>
+        {submitting ? "Checking…" : "Verify"}
+      </button>
+      <p className="auth-hint">
+        <button
+          type="button"
+          className="link-btn"
+          onClick={() => {
+            setUseBackupCode((v) => !v);
+            setCode("");
+            setError(null);
+          }}
+        >
+          {useBackupCode ? "Use your authenticator app instead" : "Use a backup code instead"}
+        </button>
+        {" · "}
+        <button type="button" className="link-btn" onClick={onBack}>
+          Back to sign in
+        </button>
       </p>
     </form>
   );

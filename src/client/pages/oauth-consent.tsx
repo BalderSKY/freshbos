@@ -1,65 +1,61 @@
 /**
- * OAuth consent screen (`/oauth/authorize`), the authorization endpoint MCP clients such as Claude
- * send the browser to. The signed-in member sees which app is asking, where it will receive access
- * (the redirect host), and can allow read-only access. The server re-checks everything on submit
- * (src/server/ops/oauth.ts) and answers with the URL to send the browser back to.
+ * OAuth sign-in and consent (`/oauth/consent`) for MCP clients such as Claude. Better Auth's
+ * authorization endpoint (/api/auth/oauth2/authorize) sends the browser here with a signed copy of
+ * the request. Signed-out visitors see the login screen first (AuthGate); then the member sees
+ * which app is asking and where it sends them back to, can allow read-only access, and approves or
+ * denies. Better Auth checks the signed request again and answers with the redirect.
  *
- * Signed-out visitors see the login screen first (AuthGate); this page renders on its own, without
- * the app's navigation.
+ * This page renders on its own, without the app's navigation.
  */
 import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { AlertTriangle, Link2 } from "lucide-react";
 import { APP_NAME } from "../../shared/app-info";
 import { apiGet, apiSend, errorMessage } from "../lib/api";
+import { useSession } from "../lib/session";
 import { AuthLayout, FormError } from "./login";
 
-const PARAM_KEYS = [
-  "response_type",
-  "client_id",
-  "redirect_uri",
-  "code_challenge",
-  "code_challenge_method",
-  "scope",
-  "state",
-  "resource",
-] as const;
+const READ = "mcp:read";
+const WRITE = "mcp:write";
 
-type CheckResult =
-  | {
-      ok: true;
-      client: {
-        name: string;
-        kind: "dcr" | "cimd";
-        clientIdHost: string | null;
-        clientUri: string | null;
-      };
-      redirectHost: string;
-      redirectIsLoopback: boolean;
-      redirectIsNative: boolean;
-      writeRequested: boolean;
-      member: { name: string; email: string; role: string };
-    }
-  | { ok: false; error: string; description: string; redirectTo: string | null };
+type PublicClient = { client_id: string; client_name?: string; client_uri?: string };
 
-function readParams(): Record<string, string> {
-  const search = new URLSearchParams(typeof window === "undefined" ? "" : window.location.search);
-  const out: Record<string, string> = {};
-  for (const key of PARAM_KEYS) {
-    const value = search.get(key);
-    if (value !== null) out[key] = value;
+function hostOf(uri: string): string {
+  try {
+    const url = new URL(uri);
+    return url.host || `${url.protocol}//`;
+  } catch {
+    return uri;
   }
-  return out;
+}
+
+function isLoopback(uri: string): boolean {
+  try {
+    const url = new URL(uri);
+    return url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+  } catch {
+    return false;
+  }
 }
 
 export function OAuthConsentPage() {
-  const params = useMemo(() => readParams(), []);
-  const query = new URLSearchParams(params).toString();
-  const check = useQuery({
-    queryKey: ["oauth-authorize", query],
-    queryFn: () => apiGet<CheckResult>(`/api/oauth/authorize?${query}`),
+  const search = typeof window === "undefined" ? "" : window.location.search;
+  const query = useMemo(() => new URLSearchParams(search), [search]);
+  const clientId = query.get("client_id") ?? "";
+  const redirectUri = query.get("redirect_uri") ?? "";
+  const requested = (query.get("scope") ?? "").split(/\s+/).filter(Boolean);
+  // A client that names no MCP scope gets both, as if it asked for what the server offers.
+  const writeRequested = requested.includes(WRITE) || !requested.includes(READ);
+  const { state: session } = useSession();
+
+  const client = useQuery({
+    queryKey: ["oauth-public-client", clientId],
+    queryFn: () =>
+      apiGet<PublicClient>(
+        `/api/auth/oauth2/public-client?client_id=${encodeURIComponent(clientId)}`,
+      ),
+    enabled: Boolean(clientId),
     retry: false,
-    staleTime: Infinity,
   });
   const [readOnly, setReadOnly] = useState(false);
   const [submitting, setSubmitting] = useState<"approve" | "deny" | null>(null);
@@ -69,29 +65,39 @@ export function OAuthConsentPage() {
     document.title = `Connect an app · ${APP_NAME}`;
   }, []);
 
-  // Request errors the client should hear about (bad PKCE, scope, ...) go straight back to it.
-  const data = check.data;
-  useEffect(() => {
-    if (data && !data.ok && data.redirectTo) window.location.assign(data.redirectTo);
-  }, [data]);
-
-  const decide = async (approve: boolean) => {
-    setSubmitting(approve ? "approve" : "deny");
+  const decide = async (accept: boolean) => {
+    setSubmitting(accept ? "approve" : "deny");
     setError(null);
+    const scopes = requested.filter((s) => !(readOnly && s === WRITE));
+    if (!requested.includes(READ) && !requested.includes(WRITE))
+      scopes.push(READ, ...(readOnly ? [] : [WRITE]));
     try {
-      const res = await apiSend<{ redirectTo: string }>("/api/oauth/authorize", "POST", {
-        ...params,
-        approve,
-        readOnly,
+      const res = await apiSend<{ url: string }>("/api/auth/oauth2/consent", "POST", {
+        accept,
+        ...(accept ? { scope: scopes.join(" ") } : {}),
+        oauth_query: search.replace(/^\?/, ""),
       });
-      window.location.assign(res.redirectTo);
+      window.location.assign(res.url);
     } catch (err) {
       setError(errorMessage(err));
       setSubmitting(null);
     }
   };
 
-  if (check.isLoading || (data && !data.ok && data.redirectTo)) {
+  if (!clientId || !redirectUri) {
+    return (
+      <AuthLayout>
+        <h1 className="auth-title">Can't connect this app</h1>
+        <FormError message="This page needs a sign-in request from an app." />
+        <p className="muted" style={{ fontSize: 13.5 }}>
+          Start connecting again from the app, for example with <strong>Connect</strong> on the
+          connector in Claude.
+        </p>
+      </AuthLayout>
+    );
+  }
+
+  if (client.isLoading) {
     return (
       <AuthLayout>
         <p className="muted" aria-busy="true">
@@ -101,37 +107,40 @@ export function OAuthConsentPage() {
     );
   }
 
-  if (check.error || !data || !data.ok) {
+  if (client.error || !client.data) {
     return (
       <AuthLayout>
         <h1 className="auth-title">Can't connect this app</h1>
-        <FormError
-          message={
-            check.error
-              ? errorMessage(check.error)
-              : (data && !data.ok && data.description) || "The request is invalid."
-          }
-        />
+        <FormError message={errorMessage(client.error, "This app isn't registered.")} />
         <p className="muted" style={{ fontSize: 13.5 }}>
-          Start the connection again from the app. If it keeps failing, the app may not support{" "}
-          {APP_NAME}'s sign-in; use a personal access token from Settings → API &amp; MCP Server
-          instead.
+          Start the connection again from the app. If it keeps failing, use a personal access token
+          from Settings → API &amp; MCP Server instead.
         </p>
       </AuthLayout>
     );
   }
 
-  const writeAllowed = data.writeRequested && !readOnly;
-  const verifiedBy = data.client.kind === "cimd" ? data.client.clientIdHost : null;
+  const name = client.data.client_name || hostOf(clientId) || "An app";
+  const publishedBy = clientId.startsWith("https://") ? hostOf(clientId) : null;
+  const native = !/^https?:/.test(redirectUri);
+  const loopback = isLoopback(redirectUri);
+  const writeAllowed = writeRequested && !readOnly;
+  const member = session?.user;
 
   return (
     <AuthLayout>
       <h1 className="auth-title" style={{ display: "flex", alignItems: "center", gap: 8 }}>
-        <Link2 size={20} aria-hidden="true" /> Connect {data.client.name}?
+        <Link2 size={20} aria-hidden="true" /> Connect {name}?
       </h1>
       <p style={{ margin: "0 0 12px", fontSize: 14 }}>
-        <strong>{data.client.name}</strong> wants to use your {APP_NAME} books as{" "}
-        <strong>{data.member.name || data.member.email}</strong> ({data.member.role}).
+        <strong>{name}</strong> wants to use your {APP_NAME} books
+        {member ? (
+          <>
+            {" "}
+            as <strong>{member.name || member.email}</strong>
+          </>
+        ) : null}
+        .
       </p>
       <dl style={{ display: "grid", gap: 6, margin: "0 0 14px", fontSize: 13.5 }}>
         <div>
@@ -139,7 +148,7 @@ export function OAuthConsentPage() {
             Sends you back to:{" "}
           </dt>
           <dd style={{ display: "inline", margin: 0 }}>
-            <strong>{data.redirectHost}</strong>
+            <strong>{hostOf(redirectUri)}</strong>
           </dd>
         </div>
         <div>
@@ -147,9 +156,9 @@ export function OAuthConsentPage() {
             App identity:{" "}
           </dt>
           <dd style={{ display: "inline", margin: 0 }}>
-            {verifiedBy ? (
+            {publishedBy ? (
               <>
-                published by <strong>{verifiedBy}</strong>
+                published by <strong>{publishedBy}</strong>
               </>
             ) : (
               "self-registered (the name isn't verified)"
@@ -158,7 +167,7 @@ export function OAuthConsentPage() {
         </div>
       </dl>
 
-      {data.redirectIsLoopback || data.redirectIsNative ? (
+      {loopback || native ? (
         <div
           className="notice warn"
           role="note"
@@ -166,7 +175,7 @@ export function OAuthConsentPage() {
         >
           <AlertTriangle size={16} aria-hidden="true" style={{ flexShrink: 0, marginTop: 2 }} />
           <span>
-            {data.redirectIsLoopback
+            {loopback
               ? "Access goes to a program on this computer. "
               : "Access goes to an app installed on this device. "}
             Only continue if you started connecting from that app just now.
@@ -181,7 +190,7 @@ export function OAuthConsentPage() {
         <li>Only what your role allows; you can disconnect it any time in Settings</li>
       </ul>
 
-      {data.writeRequested ? (
+      {writeRequested ? (
         <label
           style={{
             display: "flex",

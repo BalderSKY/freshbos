@@ -7,19 +7,34 @@ import type { SerializedRequest } from "./handler";
 
 const MAX_BODY = 64 * 1024;
 
-/** The Better Auth endpoints Freshbos exposes (sign-up and the rest stay closed). */
-const BETTER_AUTH_PATHS = [
-  /^\/api\/auth\/sign-in\/email$/,
-  /^\/api\/auth\/sign-out$/,
-  /^\/api\/auth\/get-session$/,
-  /^\/api\/auth\/two-factor\/[a-z-]+$/,
-  /^\/api\/auth\/oauth2\/[a-z-]+$/,
-  /^\/api\/auth\/\.well-known\/[a-z-]+$/,
-  /^\/api\/auth\/jwks$/,
-];
+/**
+ * The Better Auth endpoints Freshbos exposes. Password sign-in goes through /api/auth/login, which
+ * checks the member's status and runs Better Auth's sign-in in-process. Everything else stays
+ * closed: self sign-up, account
+ * management (Freshbos has its own), and the OAuth provider's client and consent administration
+ * (connected apps are managed through /api/auth/connected-apps).
+ */
+const BETTER_AUTH_PATHS = new Set([
+  "/api/auth/get-session",
+  "/api/auth/two-factor/enable",
+  "/api/auth/two-factor/disable",
+  "/api/auth/two-factor/verify-totp",
+  "/api/auth/two-factor/verify-backup-code",
+  "/api/auth/two-factor/generate-backup-codes",
+  "/api/auth/oauth2/authorize",
+  "/api/auth/oauth2/token",
+  "/api/auth/oauth2/register",
+  "/api/auth/oauth2/revoke",
+  "/api/auth/oauth2/consent",
+  "/api/auth/oauth2/continue",
+  "/api/auth/oauth2/public-client",
+  "/api/auth/jwks",
+  "/api/auth/.well-known/oauth-authorization-server",
+  "/api/auth/.well-known/openid-configuration",
+]);
 
 export function isBetterAuthPath(pathname: string): boolean {
-  return BETTER_AUTH_PATHS.some((pattern) => pattern.test(pathname));
+  return BETTER_AUTH_PATHS.has(pathname);
 }
 
 export async function forwardToAuth(request: Request): Promise<Response> {

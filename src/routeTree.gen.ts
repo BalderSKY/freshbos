@@ -63,7 +63,7 @@ import { Route as appExpensesDotnewRouteImport } from "./routes/app/expenses.new
 import { Route as appInvoicesDotinvoiceIdRouteImport } from "./routes/app/invoices.$invoiceId"
 import { Route as appInvoicesDotnewRouteImport } from "./routes/app/invoices.new"
 import { Route as appItemsDotnewRouteImport } from "./routes/app/items.new"
-import { Route as appOauthDotauthorizeRouteImport } from "./routes/app/oauth.authorize"
+import { Route as appOauthDotconsentRouteImport } from "./routes/app/oauth.consent"
 import { Route as appPaymentsDotcheckoutLinksRouteImport } from "./routes/app/payments.checkout-links"
 import { Route as appPaymentsDotonlineRouteImport } from "./routes/app/payments.online"
 import { Route as appProjectsDotprojectIdRouteImport } from "./routes/app/projects.$projectId"
@@ -472,9 +472,9 @@ const appItemsDotnewRoute = appItemsDotnewRouteImport.update({
   path: "/items/new",
   getParentRoute: () => rootRouteImport,
 } as any)
-const appOauthDotauthorizeRoute = appOauthDotauthorizeRouteImport.update({
-  id: "/oauth/authorize",
-  path: "/oauth/authorize",
+const appOauthDotconsentRoute = appOauthDotconsentRouteImport.update({
+  id: "/oauth/consent",
+  path: "/oauth/consent",
   getParentRoute: () => rootRouteImport,
 } as any)
 const appPaymentsDotcheckoutLinksRoute =
@@ -1284,7 +1284,7 @@ export interface FileRoutesByFullPath {
   "/invoices/$invoiceId": typeof appInvoicesDotinvoiceIdRoute
   "/invoices/new": typeof appInvoicesDotnewRoute
   "/items/new": typeof appItemsDotnewRoute
-  "/oauth/authorize": typeof appOauthDotauthorizeRoute
+  "/oauth/consent": typeof appOauthDotconsentRoute
   "/payments/checkout-links": typeof appPaymentsDotcheckoutLinksRoute
   "/payments/online": typeof appPaymentsDotonlineRoute
   "/projects/$projectId": typeof appProjectsDotprojectIdRoute
@@ -1477,7 +1477,7 @@ export interface FileRoutesByTo {
   "/invoices/$invoiceId": typeof appInvoicesDotinvoiceIdRoute
   "/invoices/new": typeof appInvoicesDotnewRoute
   "/items/new": typeof appItemsDotnewRoute
-  "/oauth/authorize": typeof appOauthDotauthorizeRoute
+  "/oauth/consent": typeof appOauthDotconsentRoute
   "/payments/checkout-links": typeof appPaymentsDotcheckoutLinksRoute
   "/payments/online": typeof appPaymentsDotonlineRoute
   "/projects/$projectId": typeof appProjectsDotprojectIdRoute
@@ -1671,7 +1671,7 @@ export interface FileRoutesById {
   "/invoices/$invoiceId": typeof appInvoicesDotinvoiceIdRoute
   "/invoices/new": typeof appInvoicesDotnewRoute
   "/items/new": typeof appItemsDotnewRoute
-  "/oauth/authorize": typeof appOauthDotauthorizeRoute
+  "/oauth/consent": typeof appOauthDotconsentRoute
   "/payments/checkout-links": typeof appPaymentsDotcheckoutLinksRoute
   "/payments/online": typeof appPaymentsDotonlineRoute
   "/projects/$projectId": typeof appProjectsDotprojectIdRoute
@@ -1866,7 +1866,7 @@ export interface FileRouteTypes {
     | "/invoices/$invoiceId"
     | "/invoices/new"
     | "/items/new"
-    | "/oauth/authorize"
+    | "/oauth/consent"
     | "/payments/checkout-links"
     | "/payments/online"
     | "/projects/$projectId"
@@ -2059,7 +2059,7 @@ export interface FileRouteTypes {
     | "/invoices/$invoiceId"
     | "/invoices/new"
     | "/items/new"
-    | "/oauth/authorize"
+    | "/oauth/consent"
     | "/payments/checkout-links"
     | "/payments/online"
     | "/projects/$projectId"
@@ -2252,7 +2252,7 @@ export interface FileRouteTypes {
     | "/invoices/$invoiceId"
     | "/invoices/new"
     | "/items/new"
-    | "/oauth/authorize"
+    | "/oauth/consent"
     | "/payments/checkout-links"
     | "/payments/online"
     | "/projects/$projectId"
@@ -2446,7 +2446,7 @@ export interface RootRouteChildren {
   appInvoicesDotinvoiceIdRoute: typeof appInvoicesDotinvoiceIdRoute
   appInvoicesDotnewRoute: typeof appInvoicesDotnewRoute
   appItemsDotnewRoute: typeof appItemsDotnewRoute
-  appOauthDotauthorizeRoute: typeof appOauthDotauthorizeRoute
+  appOauthDotconsentRoute: typeof appOauthDotconsentRoute
   appPaymentsDotcheckoutLinksRoute: typeof appPaymentsDotcheckoutLinksRoute
   appPaymentsDotonlineRoute: typeof appPaymentsDotonlineRoute
   appProjectsDotprojectIdRoute: typeof appProjectsDotprojectIdRoute
@@ -2911,11 +2911,11 @@ declare module "@tanstack/react-router" {
       preLoaderRoute: typeof appItemsDotnewRouteImport
       parentRoute: typeof rootRouteImport
     }
-    "/oauth/authorize": {
-      id: "/oauth/authorize"
-      path: "/oauth/authorize"
-      fullPath: "/oauth/authorize"
-      preLoaderRoute: typeof appOauthDotauthorizeRouteImport
+    "/oauth/consent": {
+      id: "/oauth/consent"
+      path: "/oauth/consent"
+      fullPath: "/oauth/consent"
+      preLoaderRoute: typeof appOauthDotconsentRouteImport
       parentRoute: typeof rootRouteImport
     }
     "/payments/checkout-links": {
@@ -4294,7 +4294,7 @@ const rootRouteChildren: RootRouteChildren = {
   appInvoicesDotinvoiceIdRoute: appInvoicesDotinvoiceIdRoute,
   appInvoicesDotnewRoute: appInvoicesDotnewRoute,
   appItemsDotnewRoute: appItemsDotnewRoute,
-  appOauthDotauthorizeRoute: appOauthDotauthorizeRoute,
+  appOauthDotconsentRoute: appOauthDotconsentRoute,
   appPaymentsDotcheckoutLinksRoute: appPaymentsDotcheckoutLinksRoute,
   appPaymentsDotonlineRoute: appPaymentsDotonlineRoute,
   appProjectsDotprojectIdRoute: appProjectsDotprojectIdRoute,
