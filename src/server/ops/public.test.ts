@@ -1,7 +1,7 @@
 import { createHmac } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
-import { createDatabase, WORKER_SCHEMA_DDL } from "../../db/client";
+import { createDatabase, migrateDatabase, WORKER_SCHEMA_DDL } from "../../db/client";
 import { checkoutLinks, estimates, files, invoices } from "../../db/schema";
 import { createServices } from "../app-context";
 import type { RuntimeEnv } from "../app-context";
@@ -29,6 +29,7 @@ let ipCounter = 0;
 async function setup(envOverrides: Partial<RuntimeEnv> = {}) {
   const database = createDatabase(":memory:");
   database.sqlite.exec(WORKER_SCHEMA_DDL);
+  migrateDatabase(database.sqlite);
   ensureAuthTables(database.sqlite);
   closers.push(() => database.sqlite.close());
   const services = createServices({

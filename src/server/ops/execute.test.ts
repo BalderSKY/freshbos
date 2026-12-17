@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vite-plus/test";
-import { createDatabase, WORKER_SCHEMA_DDL } from "../../db/client";
+import { createDatabase, migrateDatabase, WORKER_SCHEMA_DDL } from "../../db/client";
 import { createServices } from "../app-context";
 import { ensureAuthTables } from "../services/auth-store";
 import { createMemoryStorage, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
@@ -14,6 +14,7 @@ afterEach(() => {
 function setup(adminToken: string | null = null) {
   const database = createDatabase(":memory:");
   database.sqlite.exec(WORKER_SCHEMA_DDL);
+  migrateDatabase(database.sqlite);
   ensureAuthTables(database.sqlite);
   closers.push(() => database.sqlite.close());
   const services = createServices({

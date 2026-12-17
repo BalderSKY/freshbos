@@ -8,14 +8,31 @@
  * the target is touched) and sends them to /api/admin/restore, which binds them as parameters.
  */
 
+/**
+ * Not backed up, cleared by a restore (in this order, for foreign keys): Better Auth sessions and
+ * verification values, and connected MCP apps.
+ */
+export const RESTORE_CLEARED_TABLES = [
+  "oauth_access_token",
+  "oauth_refresh_token",
+  "oauth_consent",
+  "oauth_client_resource",
+  "oauth_client",
+  "auth_session",
+  "auth_verification",
+];
+
 export type Cell = string | number | null | { $hex: string };
 export type Row = Record<string, Cell>;
 
 export type BackupTable = { name: string; columns: string[]; rows: Row[] };
 export type ParsedBackup = { tables: BackupTable[]; rowCount: number };
 
-/** Restore order: source_exports before source_records (the only foreign key). */
-const FIRST_TABLES = ["source_exports"];
+/**
+ * Restore order for the tables other tables reference: source_exports before source_records, and
+ * Better Auth's auth_user before auth_account and auth_two_factor.
+ */
+const FIRST_TABLES = ["source_exports", "auth_user"];
 
 export function sortTablesForRestore<T extends { name: string }>(tables: T[]): T[] {
   return [...tables].sort((a, b) => {
@@ -60,8 +77,7 @@ export async function buildBackupSql(
   // Sessions and one-time links aren't backed up; a restore signs everyone out.
   lines.push(`DELETE FROM "auth_sessions";`, `DELETE FROM "auth_tokens";`);
   // Connected MCP apps (OAuth) aren't backed up either; they connect again.
-  for (const table of ["oauth_codes", "oauth_tokens", "oauth_grants"])
-    lines.push(`DELETE FROM "${table}";`);
+  for (const table of RESTORE_CLEARED_TABLES) lines.push(`DELETE FROM "${table}";`);
   const fileKeys: string[] = [];
   const databaseFileKeys = new Set<string>();
   let total = 0;

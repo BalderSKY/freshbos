@@ -71,7 +71,7 @@ describe("Better Auth in the Durable Object", () => {
         .filter(([k]) => k === "set-cookie")
         .map(([, v]) => v.split(";")[0])
         .join("; ");
-      expect(cookie).toContain("session_token");
+      expect(cookie).toContain("freshbos_session=");
 
       const session = await handleAuthRequest(
         t.services,

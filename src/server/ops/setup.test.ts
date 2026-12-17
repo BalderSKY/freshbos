@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vite-plus/test";
-import { createDatabase, WORKER_SCHEMA_DDL } from "../../db/client";
+import { createDatabase, migrateDatabase, WORKER_SCHEMA_DDL } from "../../db/client";
 import { createServices } from "../app-context";
 import { readSettings } from "../settings-store";
 import { ensureAuthTables } from "../services/auth-store";
@@ -15,6 +15,7 @@ describe("first-run setup", () => {
   it("uses the owner's email when the business email is blank", async () => {
     const database = createDatabase(":memory:");
     database.sqlite.exec(WORKER_SCHEMA_DDL);
+    migrateDatabase(database.sqlite);
     ensureAuthTables(database.sqlite);
     closers.push(() => database.sqlite.close());
     const services = createServices({

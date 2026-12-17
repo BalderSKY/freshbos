@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vite-plus/test";
-import { createDatabase, WORKER_SCHEMA_DDL } from "../../db/client";
+import { createDatabase, migrateDatabase, WORKER_SCHEMA_DDL } from "../../db/client";
 import { eq } from "drizzle-orm";
 import { memberships, users } from "../../db/schema";
 import {
@@ -45,6 +45,7 @@ function setup() {
   const database = createDatabase(":memory:");
   sqlite = database.sqlite;
   sqlite.exec(WORKER_SCHEMA_DDL);
+  migrateDatabase(sqlite);
   ensureAuthTables(sqlite);
   return database;
 }
@@ -75,7 +76,8 @@ describe("passwords", () => {
 
 describe("auth-store", () => {
   it("creates, looks up and revokes server-side sessions", () => {
-    const { sqlite: s } = setup();
+    const { db, sqlite: s } = setup();
+    db.insert(users).values({ sourceId: "user-1", email: "c@example.com", rawJson: {} }).run();
     const { token } = createSession(s, "user-1");
     expect(token.length).toBeGreaterThan(30);
     expect(getSession(s, token)?.userSourceId).toBe("user-1");
@@ -117,11 +119,11 @@ describe("auth-store", () => {
     }
     expect(verifyPassword(s, "u-default", "password123")).toBe(false);
     expect(verifyPassword(s, "u-custom", "my-own-pass-99")).toBe(true);
-    // Upgraded to scrypt on first successful login
+    // Copied into Better Auth's credential, and upgraded to scrypt on first successful login
     const stored = s
-      .prepare("SELECT password_hash FROM auth_credentials WHERE user_source_id = ?")
-      .get("u-custom") as { password_hash: string };
-    expect(stored.password_hash.startsWith("scrypt$")).toBe(true);
+      .prepare("SELECT password FROM auth_account WHERE user_id = ? AND provider_id = 'credential'")
+      .get("u-custom") as { password: string };
+    expect(stored.password.startsWith("scrypt$")).toBe(true);
   });
 });
 

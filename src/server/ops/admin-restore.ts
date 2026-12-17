@@ -16,6 +16,7 @@
  */
 import { z } from "zod";
 import type { SqliteDatabase } from "../../db/d1-adapter";
+import { RESTORE_CLEARED_TABLES } from "../../scripts/lib/backup-file";
 import { appTables, RESTORE_TABLE_PREFIX } from "./admin";
 import { defineOp, OpError } from "./types";
 
@@ -23,13 +24,7 @@ import { defineOp, OpError } from "./types";
 const MAX_COLUMNS = 100;
 const STATE_TABLE = `${RESTORE_TABLE_PREFIX}state`;
 /** A restore signs everyone out (connected MCP apps too): these are cleared even though backups leave them out. */
-const ALWAYS_CLEARED = [
-  "auth_sessions",
-  "auth_tokens",
-  "oauth_codes",
-  "oauth_tokens",
-  "oauth_grants",
-];
+const ALWAYS_CLEARED = [...RESTORE_CLEARED_TABLES, "auth_sessions", "auth_tokens"];
 
 const ident = (name: string) => `"${name.replaceAll('"', '""')}"`;
 const stagingTable = (name: string) => `${RESTORE_TABLE_PREFIX}t_${name}`;
@@ -204,9 +199,10 @@ export const restore = defineOp({
         `The backup didn't finish uploading (nothing was changed): ${missing.slice(0, 10).join(", ")}`,
       );
     const existing = new Set(appTables(sqlite));
+    // Cleared first: they reference tables in the plan (Better Auth users, connected apps).
     const clear = [
-      ...[...plan].reverse().map((t) => t.name),
       ...ALWAYS_CLEARED.filter((n) => existing.has(n) && !plan.some((t) => t.name === n)),
+      ...[...plan].reverse().map((t) => t.name),
     ];
     let rows = 0;
     try {

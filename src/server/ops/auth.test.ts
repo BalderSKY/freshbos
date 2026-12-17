@@ -77,9 +77,12 @@ describe("auth endpoints", () => {
       password: TEST_OWNER.password,
     });
     expect(byUsername.status).toBe(200);
-    expect(byUsername.headers.get("set-cookie")).toMatch(
-      /^freshbos_session=[^;]+; Path=\/; HttpOnly; SameSite=Lax; Max-Age=\d+; Secure$/,
-    );
+    // Better Auth's session cookie: the token and its signature.
+    const setCookie = byUsername.headers.get("set-cookie") ?? "";
+    expect(setCookie).toMatch(/^freshbos_session=[A-Za-z0-9]+\.[A-Za-z0-9%]+;/);
+    for (const attribute of ["Path=/", "HttpOnly", "SameSite=Lax", "Secure"])
+      expect(setCookie).toContain(`; ${attribute}`);
+    expect(setCookie).toMatch(/; Max-Age=\d+/);
     expect(byUsername.json).toMatchObject({
       ok: true,
       authenticated: true,

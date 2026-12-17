@@ -104,10 +104,6 @@ import { Route as ApiFilesSourceIdRouteImport } from "./routes/api/files/$source
 import { Route as ApiFilesUploadRouteImport } from "./routes/api/files/upload"
 import { Route as ApiImportFreshbooksRouteImport } from "./routes/api/import/freshbooks"
 import { Route as ApiNotificationsMarkReadRouteImport } from "./routes/api/notifications/mark-read"
-import { Route as ApiOauthAuthorizeRouteImport } from "./routes/api/oauth/authorize"
-import { Route as ApiOauthRegisterRouteImport } from "./routes/api/oauth/register"
-import { Route as ApiOauthRevokeRouteImport } from "./routes/api/oauth/revoke"
-import { Route as ApiOauthTokenRouteImport } from "./routes/api/oauth/token"
 import { Route as ApiPortalCheckoutRouteImport } from "./routes/api/portal/checkout"
 import { Route as ApiPortalCommentsRouteImport } from "./routes/api/portal/comments"
 import { Route as ApiPortalDocumentsRouteImport } from "./routes/api/portal/documents"
@@ -685,26 +681,6 @@ const ApiNotificationsMarkReadRoute =
     path: "/mark-read",
     getParentRoute: () => ApiNotificationsRoute,
   } as any)
-const ApiOauthAuthorizeRoute = ApiOauthAuthorizeRouteImport.update({
-  id: "/api/oauth/authorize",
-  path: "/api/oauth/authorize",
-  getParentRoute: () => rootRouteImport,
-} as any)
-const ApiOauthRegisterRoute = ApiOauthRegisterRouteImport.update({
-  id: "/api/oauth/register",
-  path: "/api/oauth/register",
-  getParentRoute: () => rootRouteImport,
-} as any)
-const ApiOauthRevokeRoute = ApiOauthRevokeRouteImport.update({
-  id: "/api/oauth/revoke",
-  path: "/api/oauth/revoke",
-  getParentRoute: () => rootRouteImport,
-} as any)
-const ApiOauthTokenRoute = ApiOauthTokenRouteImport.update({
-  id: "/api/oauth/token",
-  path: "/api/oauth/token",
-  getParentRoute: () => rootRouteImport,
-} as any)
 const ApiPortalCheckoutRoute = ApiPortalCheckoutRouteImport.update({
   id: "/api/portal/checkout",
   path: "/api/portal/checkout",
@@ -1349,10 +1325,6 @@ export interface FileRoutesByFullPath {
   "/api/files/upload": typeof ApiFilesUploadRoute
   "/api/import/freshbooks": typeof ApiImportFreshbooksRouteWithChildren
   "/api/notifications/mark-read": typeof ApiNotificationsMarkReadRoute
-  "/api/oauth/authorize": typeof ApiOauthAuthorizeRoute
-  "/api/oauth/register": typeof ApiOauthRegisterRoute
-  "/api/oauth/revoke": typeof ApiOauthRevokeRoute
-  "/api/oauth/token": typeof ApiOauthTokenRoute
   "/api/portal/checkout": typeof ApiPortalCheckoutRoute
   "/api/portal/comments": typeof ApiPortalCommentsRoute
   "/api/portal/documents": typeof ApiPortalDocumentsRoute
@@ -1546,10 +1518,6 @@ export interface FileRoutesByTo {
   "/api/files/upload": typeof ApiFilesUploadRoute
   "/api/import/freshbooks": typeof ApiImportFreshbooksRouteWithChildren
   "/api/notifications/mark-read": typeof ApiNotificationsMarkReadRoute
-  "/api/oauth/authorize": typeof ApiOauthAuthorizeRoute
-  "/api/oauth/register": typeof ApiOauthRegisterRoute
-  "/api/oauth/revoke": typeof ApiOauthRevokeRoute
-  "/api/oauth/token": typeof ApiOauthTokenRoute
   "/api/portal/checkout": typeof ApiPortalCheckoutRoute
   "/api/portal/comments": typeof ApiPortalCommentsRoute
   "/api/portal/documents": typeof ApiPortalDocumentsRoute
@@ -1744,10 +1712,6 @@ export interface FileRoutesById {
   "/api/files/upload": typeof ApiFilesUploadRoute
   "/api/import/freshbooks": typeof ApiImportFreshbooksRouteWithChildren
   "/api/notifications/mark-read": typeof ApiNotificationsMarkReadRoute
-  "/api/oauth/authorize": typeof ApiOauthAuthorizeRoute
-  "/api/oauth/register": typeof ApiOauthRegisterRoute
-  "/api/oauth/revoke": typeof ApiOauthRevokeRoute
-  "/api/oauth/token": typeof ApiOauthTokenRoute
   "/api/portal/checkout": typeof ApiPortalCheckoutRoute
   "/api/portal/comments": typeof ApiPortalCommentsRoute
   "/api/portal/documents": typeof ApiPortalDocumentsRoute
@@ -1943,10 +1907,6 @@ export interface FileRouteTypes {
     | "/api/files/upload"
     | "/api/import/freshbooks"
     | "/api/notifications/mark-read"
-    | "/api/oauth/authorize"
-    | "/api/oauth/register"
-    | "/api/oauth/revoke"
-    | "/api/oauth/token"
     | "/api/portal/checkout"
     | "/api/portal/comments"
     | "/api/portal/documents"
@@ -2140,10 +2100,6 @@ export interface FileRouteTypes {
     | "/api/files/upload"
     | "/api/import/freshbooks"
     | "/api/notifications/mark-read"
-    | "/api/oauth/authorize"
-    | "/api/oauth/register"
-    | "/api/oauth/revoke"
-    | "/api/oauth/token"
     | "/api/portal/checkout"
     | "/api/portal/comments"
     | "/api/portal/documents"
@@ -2337,10 +2293,6 @@ export interface FileRouteTypes {
     | "/api/files/upload"
     | "/api/import/freshbooks"
     | "/api/notifications/mark-read"
-    | "/api/oauth/authorize"
-    | "/api/oauth/register"
-    | "/api/oauth/revoke"
-    | "/api/oauth/token"
     | "/api/portal/checkout"
     | "/api/portal/comments"
     | "/api/portal/documents"
@@ -2526,10 +2478,6 @@ export interface RootRouteChildren {
   ApiBankingParsePreviewRoute: typeof ApiBankingParsePreviewRoute
   ApiBankingReconciliationsRoute: typeof ApiBankingReconciliationsRouteWithChildren
   ApiImportFreshbooksRoute: typeof ApiImportFreshbooksRouteWithChildren
-  ApiOauthAuthorizeRoute: typeof ApiOauthAuthorizeRoute
-  ApiOauthRegisterRoute: typeof ApiOauthRegisterRoute
-  ApiOauthRevokeRoute: typeof ApiOauthRevokeRoute
-  ApiOauthTokenRoute: typeof ApiOauthTokenRoute
   ApiPortalCheckoutRoute: typeof ApiPortalCheckoutRoute
   ApiPortalCommentsRoute: typeof ApiPortalCommentsRoute
   ApiPortalDocumentsRoute: typeof ApiPortalDocumentsRoute
@@ -3249,34 +3197,6 @@ declare module "@tanstack/react-router" {
       fullPath: "/api/notifications/mark-read"
       preLoaderRoute: typeof ApiNotificationsMarkReadRouteImport
       parentRoute: typeof ApiNotificationsRoute
-    }
-    "/api/oauth/authorize": {
-      id: "/api/oauth/authorize"
-      path: "/api/oauth/authorize"
-      fullPath: "/api/oauth/authorize"
-      preLoaderRoute: typeof ApiOauthAuthorizeRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    "/api/oauth/register": {
-      id: "/api/oauth/register"
-      path: "/api/oauth/register"
-      fullPath: "/api/oauth/register"
-      preLoaderRoute: typeof ApiOauthRegisterRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    "/api/oauth/revoke": {
-      id: "/api/oauth/revoke"
-      path: "/api/oauth/revoke"
-      fullPath: "/api/oauth/revoke"
-      preLoaderRoute: typeof ApiOauthRevokeRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    "/api/oauth/token": {
-      id: "/api/oauth/token"
-      path: "/api/oauth/token"
-      fullPath: "/api/oauth/token"
-      preLoaderRoute: typeof ApiOauthTokenRouteImport
-      parentRoute: typeof rootRouteImport
     }
     "/api/portal/checkout": {
       id: "/api/portal/checkout"
@@ -4406,10 +4326,6 @@ const rootRouteChildren: RootRouteChildren = {
   ApiBankingParsePreviewRoute: ApiBankingParsePreviewRoute,
   ApiBankingReconciliationsRoute: ApiBankingReconciliationsRouteWithChildren,
   ApiImportFreshbooksRoute: ApiImportFreshbooksRouteWithChildren,
-  ApiOauthAuthorizeRoute: ApiOauthAuthorizeRoute,
-  ApiOauthRegisterRoute: ApiOauthRegisterRoute,
-  ApiOauthRevokeRoute: ApiOauthRevokeRoute,
-  ApiOauthTokenRoute: ApiOauthTokenRoute,
   ApiPortalCheckoutRoute: ApiPortalCheckoutRoute,
   ApiPortalCommentsRoute: ApiPortalCommentsRoute,
   ApiPortalDocumentsRoute: ApiPortalDocumentsRoute,

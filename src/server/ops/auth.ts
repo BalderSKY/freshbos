@@ -5,12 +5,16 @@
 import { z } from "zod";
 import { APP_NAME } from "../../shared/app-info";
 import { runAfterResponse } from "../app-context";
+import { authFor, authSecret } from "../auth/handler";
+import { originOf } from "../auth/mcp-http";
+import { readSessionToken } from "../auth/session-cookie";
 import { validatePasswordPolicy } from "../security/passwords";
 import {
   activateInvitedMember,
   findLoginMember,
   getTeamMemberByUserId,
   parseSessionTokenFromHeaders,
+  touchLastLogin,
   updateTeamMemberRecord,
 } from "../services/auth-service";
 import type { TeamMemberRecord } from "../services/auth-service";
@@ -18,7 +22,9 @@ import {
   consumeUserToken,
   createApiToken,
   createUserToken,
+  ensureAuthUser,
   hasCredential,
+  hasTwoFactor,
   listApiTokens,
   peekUserToken,
   rateLimit,
@@ -83,11 +89,16 @@ export const LoginInput = z.object({
     .transform((v) => (typeof v === "string" ? v : "")),
 });
 
-/** POST /api/auth/login { identifier, password } */
+/**
+ * POST /api/auth/login { identifier, password }: signs in through Better Auth's email/password
+ * sign-in (src/server/auth/better-auth.ts), which checks the password and, for members with
+ * two-factor authentication, answers `twoFactorRequired` instead of starting a session. The second
+ * step is Better Auth's /api/auth/two-factor/verify-totp (or verify-backup-code).
+ */
 export const login = defineOp({
   access: "public",
   input: LoginInput,
-  run: (ctx, input) => {
+  run: async (ctx, input) => {
     const { db, sqlite } = ctx;
     const identifier = firstIdentifier(input.identifier, input.email, input.username);
     const password = input.password;
@@ -102,28 +113,75 @@ export const login = defineOp({
     }
 
     const member = findLoginMember(db, identifier);
-    // Always run the slow hash, so a missing account takes as long as a wrong password.
-    const valid = verifyPassword(sqlite, member?.userSourceId ?? "__none__", password);
-    if (!member || !valid) throw new OpError(401, GENERIC_LOGIN_ERROR);
-    if (INACTIVE_STATUSES.has(member.status))
+    const email = member ? ensureAuthUser(sqlite, member.userSourceId) : null;
+    if (!member || !email || !hasCredential(sqlite, member.userSourceId)) {
+      // Always run the slow hash, so a missing account takes as long as a wrong password.
+      verifyPassword(sqlite, "__none__", password);
+      throw new OpError(401, GENERIC_LOGIN_ERROR);
+    }
+    if (INACTIVE_STATUSES.has(member.status)) {
+      if (!verifyPassword(sqlite, member.userSourceId, password))
+        throw new OpError(401, GENERIC_LOGIN_ERROR);
       throw new OpError(403, "This account is disabled. Ask an owner to reactivate it.");
+    }
+
+    const result = await betterAuthSignIn(ctx, email, password);
+    if (!result.ok) throw new OpError(401, GENERIC_LOGIN_ERROR);
     resetRateLimit(`login-id:${identifier}`);
     if (member.status === "Invited") activateInvitedMember(db, member.userSourceId);
-    const payload = signedInPayload(ctx, member);
+    if (result.twoFactorRequired) {
+      return {
+        ok: true as const,
+        authenticated: false,
+        twoFactorRequired: true,
+      };
+    }
+    touchLastLogin(db, member.userSourceId);
     ctx.services.recordEvent("auth.login", "auth-api", { userSourceId: member.userSourceId });
-    return payload;
+    const fresh = getTeamMemberByUserId(db, member.userSourceId)!;
+    return {
+      ...buildSessionPayload(ctx.services, fresh),
+      ok: true as const,
+      user: toSessionUser(ctx.services, fresh),
+    };
   },
 });
+
+/** Runs Better Auth's email/password sign-in in-process and passes its cookies on. */
+async function betterAuthSignIn(
+  ctx: OpContext,
+  email: string,
+  password: string,
+): Promise<{ ok: boolean; twoFactorRequired?: boolean }> {
+  const origin = originOf(ctx.request.url, ctx.request.forwardedProto);
+  const response = await authFor(ctx.services, origin).handler(
+    new Request(`${origin}/api/auth/sign-in/email`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        origin,
+        "user-agent": ctx.request.userAgent ?? "",
+        "cf-connecting-ip": ctx.request.clientIp,
+      },
+      body: JSON.stringify({ email, password, rememberMe: true }),
+    }),
+  );
+  if (!response.ok) return { ok: false };
+  for (const cookie of response.headers.getSetCookie()) ctx.appendHeader("Set-Cookie", cookie);
+  const body = (await response.json().catch(() => ({}))) as { twoFactorRedirect?: boolean };
+  return { ok: true, twoFactorRequired: Boolean(body.twoFactorRedirect) };
+}
 
 /** POST /api/auth/logout: revokes the session server-side and clears the cookie. */
 export const logout = defineOp({
   access: "public",
   run: (ctx) => {
     // Revoke whatever token was sent, even when its member has since been disabled.
-    const token = parseSessionTokenFromHeaders({
+    const raw = parseSessionTokenFromHeaders({
       authorization: ctx.request.authorization ?? undefined,
       cookie: ctx.request.cookie ?? undefined,
     });
+    const token = raw ? readSessionToken(raw, authSecret(ctx.services)) : null;
     if (token) revokeSession(ctx.sqlite, token);
     ctx.clearSessionCookie();
     return { ok: true as const, authenticated: false };
@@ -253,7 +311,11 @@ export const resetPassword = defineOp({
     setPassword(sqlite, member.userSourceId, policy.password);
     revokeUserSessions(sqlite, member.userSourceId);
     if (consumed.purpose === "invite") activateInvitedMember(db, member.userSourceId);
-    const payload = signedInPayload(ctx, member);
+    // With two-factor authentication on, a reset link alone doesn't sign in: the member signs in
+    // with the new password and their second factor.
+    const payload = hasTwoFactor(sqlite, member.userSourceId)
+      ? { ...buildSessionPayload(ctx.services, null), ok: true as const }
+      : signedInPayload(ctx, member);
     ctx.services.recordEvent(
       consumed.purpose === "invite" ? "auth.invite_accepted" : "auth.password_reset",
       "auth-api",

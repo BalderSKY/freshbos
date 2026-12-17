@@ -21,8 +21,10 @@ import {
   getSession,
 } from "../services/auth-store";
 import { rememberRequestOrigin } from "../services/document-assets";
-import { MCP_PATH, mcpResource, originOf } from "../oauth/metadata";
-import { OAUTH_ACCESS_TOKEN_PREFIX, getOAuthAccessToken } from "../oauth/store";
+import { authSecret } from "../auth/handler";
+import { looksLikeJwt, verifyMcpAccessToken } from "../auth/mcp-token";
+import { readSessionToken, signSessionToken } from "../auth/session-cookie";
+import { MCP_PATH, originOf } from "../auth/mcp-http";
 import { ops } from "./index";
 import type { OpName } from "./index";
 import { OpError } from "./types";
@@ -96,10 +98,14 @@ export async function executeOp(
     const pathname = new URL(meta.url).pathname;
     const cookieFor = (value: string, maxAgeSeconds: number) =>
       `${SESSION_COOKIE_NAME}=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAgeSeconds}${isHttps(meta, services.env.appUrl) ? "; Secure" : ""}`;
+    // Better Auth's session cookie: the token signed with its secret.
     const setSessionCookie = (token: string) =>
       headers.push([
         "Set-Cookie",
-        cookieFor(encodeURIComponent(token), Math.floor(SESSION_TTL_MS / 1000)),
+        cookieFor(
+          encodeURIComponent(signSessionToken(token, authSecret(services))),
+          Math.floor(SESSION_TTL_MS / 1000),
+        ),
       ]);
     const viaBearer = (meta.authorization ?? "").toLowerCase().startsWith("bearer ");
 
@@ -110,23 +116,23 @@ export async function executeOp(
       if (!safeEqual(meta.authorization ?? "", `Bearer ${deps.adminToken}`))
         return fail(401, "Unauthorized");
     } else {
-      // Session or personal access token (`fbos_...`) of an active member. Sliding expiry re-sends the cookie.
-      const token = parseSessionTokenFromHeaders({
+      // A Better Auth session (cookie or bearer), a personal access token (`fbos_...`), or on
+      // /api/mcp an OAuth access token of a connected app, of an active member. Sliding expiry
+      // re-sends the cookie.
+      const raw = parseSessionTokenFromHeaders({
         authorization: meta.authorization ?? undefined,
         cookie: meta.cookie ?? undefined,
       });
-      const isApiToken = Boolean(token && token.startsWith(API_TOKEN_PREFIX));
-      const isOAuthToken = Boolean(token && token.startsWith(OAUTH_ACCESS_TOKEN_PREFIX));
+      const isApiToken = Boolean(raw && raw.startsWith(API_TOKEN_PREFIX));
+      const isOAuthToken = Boolean(raw && viaBearer && looksLikeJwt(raw));
+      const token =
+        raw && !isApiToken && !isOAuthToken ? readSessionToken(raw, authSecret(services)) : raw;
       const apiToken = isApiToken ? getApiToken(services.sqlite, token) : null;
-      // OAuth access tokens (connected apps) only work on the MCP endpoint they were issued for
-      // (RFC 8707 audience): anywhere else, or for another host name, they authenticate nobody.
-      const oauthToken =
-        isOAuthToken && viaBearer && pathname === MCP_PATH
-          ? getOAuthAccessToken(services.sqlite, token)
-          : null;
+      // OAuth access tokens only work on the MCP endpoint of the host they were issued for
+      // (RFC 8707 audience): anywhere else they authenticate nobody.
       const oauth =
-        oauthToken && oauthToken.resource === mcpResource(originOf(meta.url, meta.forwardedProto))
-          ? oauthToken
+        isOAuthToken && raw && pathname === MCP_PATH
+          ? await verifyMcpAccessToken(services, originOf(meta.url, meta.forwardedProto), raw)
           : null;
       const found =
         !isApiToken && !isOAuthToken && token ? getSession(services.sqlite, token) : null;
@@ -141,7 +147,7 @@ export async function executeOp(
               member: active,
               token,
               ...(apiToken ? { readOnly: apiToken.readOnly, apiTokenId: apiToken.id } : {}),
-              ...(oauth ? { readOnly: oauth.readOnly, oauthGrantId: oauth.grantId } : {}),
+              ...(oauth ? { readOnly: oauth.readOnly, oauthGrantId: oauth.clientId } : {}),
             }
           : null;
       if (found?.refreshed && session && !viaBearer) setSessionCookie(session.token);

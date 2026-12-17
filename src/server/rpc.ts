@@ -173,7 +173,11 @@ function originPolicy() {
  * The OAuth endpoints MCP clients call directly (token, registration, revocation). They never read
  * the session cookie, so they skip the CSRF check and allow any origin (browser-based MCP clients).
  */
-const OPEN_OAUTH_PATHS = new Set(["/api/oauth/token", "/api/oauth/register", "/api/oauth/revoke"]);
+const OPEN_OAUTH_PATHS = new Set([
+  "/api/auth/oauth2/token",
+  "/api/auth/oauth2/register",
+  "/api/auth/oauth2/revoke",
+]);
 
 function isOpenOAuthPath(request: Request): boolean {
   return OPEN_OAUTH_PATHS.has(new URL(request.url).pathname);

@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { MCP_PROTOCOL_VERSION } from "../../server/mcp/server";
-import { mcpChallenge, originOf } from "../../server/oauth/metadata";
+import { mcpChallenge, originOf } from "../../server/auth/mcp-http";
 import { ApiError, apiHandlers, callOp, jsonResponse, readJson } from "../../server/rpc";
 
 /**

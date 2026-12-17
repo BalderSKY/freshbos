@@ -7,7 +7,7 @@
 import type { AppServices } from "../app-context";
 import { randomToken } from "../security/passwords";
 import { getMeta, setMeta } from "../services/auth-store";
-import { originOf } from "../oauth/metadata";
+import { originOf } from "../auth/mcp-http";
 import { createFreshbosAuth } from "./better-auth";
 
 export type SerializedRequest = {
@@ -48,6 +48,7 @@ export function authFor(services: AppServices, origin: string): FreshbosAuth {
   if (!auth) {
     auth = createFreshbosAuth({
       db: services.db,
+      sqlite: services.sqlite,
       origin,
       secret: authSecret(services),
       fetch: services.fetch,
