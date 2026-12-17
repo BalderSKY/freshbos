@@ -14,12 +14,29 @@ import type { DatabaseClient } from "../../db/d1-adapter";
 import * as schema from "../../db/schema";
 import { hashPassword, verifyPasswordHash } from "../security/passwords";
 
+/** Better Auth model name → our Drizzle table (src/db/schema.ts, migration 17). */
+export const betterAuthSchema = {
+  user: schema.baUser,
+  session: schema.baSession,
+  account: schema.baAccount,
+  verification: schema.baVerification,
+  jwks: schema.baJwks,
+  twoFactor: schema.baTwoFactor,
+  oauthClient: schema.baOauthClient,
+  oauthResource: schema.baOauthResource,
+  oauthClientResource: schema.baOauthClientResource,
+  oauthRefreshToken: schema.baOauthRefreshToken,
+  oauthAccessToken: schema.baOauthAccessToken,
+  oauthConsent: schema.baOauthConsent,
+  oauthClientAssertion: schema.baOauthClientAssertion,
+};
+
 export type AuthDeps = {
   db: DatabaseClient;
   /** Public origin, e.g. https://books.example.com. */
   origin: string;
   secret: string;
-  fetch?: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
+  fetch?: (input: string, init?: RequestInit) => Promise<Response>;
 };
 
 export function createFreshbosAuth(deps: AuthDeps) {
@@ -29,11 +46,13 @@ export function createFreshbosAuth(deps: AuthDeps) {
     baseURL: deps.origin,
     basePath: "/api/auth",
     secret: deps.secret,
-    database: drizzleAdapter(deps.db, { provider: "sqlite", schema }),
+    database: drizzleAdapter(deps.db, { provider: "sqlite", schema: betterAuthSchema }),
     telemetry: { enabled: false },
     disabledPaths: ["/token"],
     emailAndPassword: {
       enabled: true,
+      // Team members are created by first-run setup and invites, never by self sign-up.
+      disableSignUp: true,
       password: {
         hash: async (password) => hashPassword(password),
         verify: async ({ hash, password }) => verifyPasswordHash(password, hash),
@@ -51,7 +70,10 @@ export function createFreshbosAuth(deps: AuthDeps) {
       }),
       cimd({
         fetchClientMetadataResource: (input, init) =>
-          fetcher(input as string, { ...init, redirect: "manual" }),
+          fetcher(input instanceof Request ? input.url : String(input), {
+            ...init,
+            redirect: "manual",
+          }),
         metadataProfile: "mcp-2026-07-28",
       }),
       twoFactor({ issuer: "Freshbos" }),

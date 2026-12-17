@@ -79,6 +79,7 @@ import { Route as ApiAdminRestoreRouteImport } from "./routes/api/admin/restore"
 import { Route as ApiAdminSeedSqlRouteImport } from "./routes/api/admin/seed-sql"
 import { Route as ApiAdminSetPasswordRouteImport } from "./routes/api/admin/set-password"
 import { Route as ApiAdminStatusRouteImport } from "./routes/api/admin/status"
+import { Route as ApiAuthSplatRouteImport } from "./routes/api/auth/$"
 import { Route as ApiAuthChangePasswordRouteImport } from "./routes/api/auth/change-password"
 import { Route as ApiAuthConnectedAppsRouteImport } from "./routes/api/auth/connected-apps"
 import { Route as ApiAuthForgotPasswordRouteImport } from "./routes/api/auth/forgot-password"
@@ -554,6 +555,11 @@ const ApiAdminSetPasswordRoute = ApiAdminSetPasswordRouteImport.update({
 const ApiAdminStatusRoute = ApiAdminStatusRouteImport.update({
   id: "/api/admin/status",
   path: "/api/admin/status",
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiAuthSplatRoute = ApiAuthSplatRouteImport.update({
+  id: "/api/auth/$",
+  path: "/api/auth/$",
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiAuthChangePasswordRoute = ApiAuthChangePasswordRouteImport.update({
@@ -1318,6 +1324,7 @@ export interface FileRoutesByFullPath {
   "/api/admin/seed-sql": typeof ApiAdminSeedSqlRoute
   "/api/admin/set-password": typeof ApiAdminSetPasswordRoute
   "/api/admin/status": typeof ApiAdminStatusRoute
+  "/api/auth/$": typeof ApiAuthSplatRoute
   "/api/auth/change-password": typeof ApiAuthChangePasswordRoute
   "/api/auth/connected-apps": typeof ApiAuthConnectedAppsRouteWithChildren
   "/api/auth/forgot-password": typeof ApiAuthForgotPasswordRoute
@@ -1514,6 +1521,7 @@ export interface FileRoutesByTo {
   "/api/admin/seed-sql": typeof ApiAdminSeedSqlRoute
   "/api/admin/set-password": typeof ApiAdminSetPasswordRoute
   "/api/admin/status": typeof ApiAdminStatusRoute
+  "/api/auth/$": typeof ApiAuthSplatRoute
   "/api/auth/change-password": typeof ApiAuthChangePasswordRoute
   "/api/auth/connected-apps": typeof ApiAuthConnectedAppsRouteWithChildren
   "/api/auth/forgot-password": typeof ApiAuthForgotPasswordRoute
@@ -1711,6 +1719,7 @@ export interface FileRoutesById {
   "/api/admin/seed-sql": typeof ApiAdminSeedSqlRoute
   "/api/admin/set-password": typeof ApiAdminSetPasswordRoute
   "/api/admin/status": typeof ApiAdminStatusRoute
+  "/api/auth/$": typeof ApiAuthSplatRoute
   "/api/auth/change-password": typeof ApiAuthChangePasswordRoute
   "/api/auth/connected-apps": typeof ApiAuthConnectedAppsRouteWithChildren
   "/api/auth/forgot-password": typeof ApiAuthForgotPasswordRoute
@@ -1909,6 +1918,7 @@ export interface FileRouteTypes {
     | "/api/admin/seed-sql"
     | "/api/admin/set-password"
     | "/api/admin/status"
+    | "/api/auth/$"
     | "/api/auth/change-password"
     | "/api/auth/connected-apps"
     | "/api/auth/forgot-password"
@@ -2105,6 +2115,7 @@ export interface FileRouteTypes {
     | "/api/admin/seed-sql"
     | "/api/admin/set-password"
     | "/api/admin/status"
+    | "/api/auth/$"
     | "/api/auth/change-password"
     | "/api/auth/connected-apps"
     | "/api/auth/forgot-password"
@@ -2301,6 +2312,7 @@ export interface FileRouteTypes {
     | "/api/admin/seed-sql"
     | "/api/admin/set-password"
     | "/api/admin/status"
+    | "/api/auth/$"
     | "/api/auth/change-password"
     | "/api/auth/connected-apps"
     | "/api/auth/forgot-password"
@@ -2498,6 +2510,7 @@ export interface RootRouteChildren {
   ApiAdminSeedSqlRoute: typeof ApiAdminSeedSqlRoute
   ApiAdminSetPasswordRoute: typeof ApiAdminSetPasswordRoute
   ApiAdminStatusRoute: typeof ApiAdminStatusRoute
+  ApiAuthSplatRoute: typeof ApiAuthSplatRoute
   ApiAuthChangePasswordRoute: typeof ApiAuthChangePasswordRoute
   ApiAuthConnectedAppsRoute: typeof ApiAuthConnectedAppsRouteWithChildren
   ApiAuthForgotPasswordRoute: typeof ApiAuthForgotPasswordRoute
@@ -3060,6 +3073,13 @@ declare module "@tanstack/react-router" {
       path: "/api/admin/status"
       fullPath: "/api/admin/status"
       preLoaderRoute: typeof ApiAdminStatusRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    "/api/auth/$": {
+      id: "/api/auth/$"
+      path: "/api/auth/$"
+      fullPath: "/api/auth/$"
+      preLoaderRoute: typeof ApiAuthSplatRouteImport
       parentRoute: typeof rootRouteImport
     }
     "/api/auth/change-password": {
@@ -4370,6 +4390,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiAdminSeedSqlRoute: ApiAdminSeedSqlRoute,
   ApiAdminSetPasswordRoute: ApiAdminSetPasswordRoute,
   ApiAdminStatusRoute: ApiAdminStatusRoute,
+  ApiAuthSplatRoute: ApiAuthSplatRoute,
   ApiAuthChangePasswordRoute: ApiAuthChangePasswordRoute,
   ApiAuthConnectedAppsRoute: ApiAuthConnectedAppsRouteWithChildren,
   ApiAuthForgotPasswordRoute: ApiAuthForgotPasswordRoute,

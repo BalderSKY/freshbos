@@ -6,7 +6,7 @@
 import handler from "@tanstack/react-start/server-entry";
 
 import { withDocumentHeaders } from "./server/document-headers";
-import { handleWellKnown } from "./server/oauth/metadata";
+import { forwardToAuth } from "./server/auth/forward";
 import { handleReceiptEmail } from "./server/receipts/email-handler";
 import type { IncomingEmail } from "./server/receipts/email-handler";
 import { databaseStub } from "./server/rpc";
@@ -16,8 +16,12 @@ export { FreshbosDatabaseDO } from "./server/runtime/database-do";
 export default {
   async fetch(request: Request, ...rest: unknown[]): Promise<Response> {
     // OAuth discovery for the MCP endpoint lives at the site root, outside the /api routes.
-    const wellKnown = handleWellKnown(request);
-    if (wellKnown) return wellKnown;
+    const { pathname } = new URL(request.url);
+    if (
+      pathname.startsWith("/.well-known/oauth-") ||
+      pathname.startsWith("/.well-known/openid-configuration")
+    )
+      return forwardToAuth(request);
     const response = await (
       handler.fetch as (req: Request, ...args: unknown[]) => Promise<Response>
     )(request, ...rest);

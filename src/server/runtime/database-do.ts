@@ -34,6 +34,8 @@ import { createServices, prepareDatabase } from "../app-context";
 import type { AppServices } from "../app-context";
 import { freshbooksHosts } from "../freshbooks/client";
 import { pendingAlarmAt, runImportStep } from "../freshbooks/import-job";
+import { handleAuthRequest } from "../auth/handler";
+import type { SerializedRequest, SerializedResponse } from "../auth/handler";
 import { executeOp } from "../ops/execute";
 import { getStripeCheckoutConfig } from "../ops/public-shared";
 import { prepareSetupCode } from "../ops/setup";
@@ -261,6 +263,11 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
    * Workers RPC from the Worker's `email()` handler (src/server/receipts/email-handler.ts): a receipt
    * emailed in by a team member becomes a draft expense or an upload.
    */
+  /** Better Auth (/api/auth/*, OAuth discovery): runs against this object's database. */
+  async auth(request: SerializedRequest): Promise<SerializedResponse> {
+    return handleAuthRequest(this.services, request);
+  }
+
   async receiveReceiptEmail(email: InboundReceiptEmail): Promise<IngestResult> {
     const result = await ingestReceiptEmail(this.services, email);
     // New expenses may be uncategorized: wake the background categorizer if it is on.

@@ -15,6 +15,8 @@ import { join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { vi } from "vite-plus/test";
 import type { AppServices } from "./app-context";
+import { handleAuthRequest } from "./auth/handler";
+import type { SerializedRequest } from "./auth/handler";
 import { executeOp } from "./ops/execute";
 import type { RequestMeta } from "./ops/types";
 
@@ -47,6 +49,8 @@ const databaseNamespace = {
           rpcCopy(meta),
         ),
       ),
+    auth: async (request: SerializedRequest) =>
+      rpcCopy(await handleAuthRequest(current!.services, rpcCopy(request))),
   }),
 };
 
