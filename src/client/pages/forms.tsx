@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { LinkedAgreements } from "../components/linked-agreements";
 import type { ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -52,7 +52,7 @@ import {
 } from "../../shared/invoice-terms";
 import { PaymentTermsField } from "../components/payment-terms-field";
 import { DecimalInput } from "../components/decimal-input";
-import { DatePicker, MoneyInput, Select, Toggle } from "../components/inputs";
+import { DatePicker, FreeTextCombobox, MoneyInput, Select, Toggle } from "../components/inputs";
 import type { Option } from "../components/inputs";
 import { Loading } from "../components/ui";
 import { useToast } from "../components/toast";
@@ -2856,7 +2856,10 @@ function ExpenseForm({
   // recent expenses, not every expense of large books (#492).
   const expenseRows = useExpenses({ limit: 1000 });
   const merchants = useMemo(() => expenseMerchants(expenseRows.data ?? []), [expenseRows.data]);
-  const merchantListId = useId();
+  const merchantOptions: Option[] = useMemo(
+    () => merchants.map((m) => ({ value: m, label: m })),
+    [merchants],
+  );
 
   // Only the chosen client's projects, as in FreshBooks.
   const projectOptions: Option[] = useMemo(
@@ -2961,19 +2964,12 @@ function ExpenseForm({
         <div style={{ display: "grid", gap: 20 }}>
           <div className="form-grid">
             <Field label="Merchant / Vendor" required error={fieldError("vendor")}>
-              <input
-                className="input"
+              <FreeTextCombobox
                 value={f.vendor}
-                list={merchantListId}
-                autoComplete="off"
+                options={merchantOptions}
                 placeholder="e.g. Office supply store"
-                onChange={(e) => set("vendor", e.target.value)}
+                onChange={(v) => set("vendor", v)}
               />
-              <datalist id={merchantListId}>
-                {merchants.map((m) => (
-                  <option key={m} value={m} />
-                ))}
-              </datalist>
             </Field>
             <Field label="Category">
               <div style={{ display: "grid", gap: 2 }}>

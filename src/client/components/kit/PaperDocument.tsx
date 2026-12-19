@@ -74,6 +74,8 @@ import { splitInvoicePayments } from "../../../shared/overpayment";
 import "../../pages/documents/documents.css";
 import { RichTextEditor, RichTextView } from "./RichText";
 import { DatePicker } from "../date-input";
+import { FreeTextCombobox } from "../inputs";
+import type { Option } from "../inputs";
 import { UnsavedChangesGuard } from "../unsaved-changes";
 import { CreateTaxModal, EditClientModal } from "./paper-editor-modals";
 import type { EditedClient, NewTax } from "./paper-editor-modals";
@@ -1282,6 +1284,18 @@ export function PaperDocumentEditor({
   const [dueDate, setDueDate] = useState(initialData?.dueDate ?? defaultDueIso);
   const [poNumber, setPoNumber] = useState(initialData?.poNumber ?? "");
   const [currencyCode, setCurrencyCode] = useState(initialData?.currencyCode || defaultCurrency());
+  const catalogOptions: Option[] = useMemo(
+    () =>
+      catalogItems.map((ci) => ({
+        id: ci.id,
+        value: ci.name,
+        label: ci.name,
+        sublabel: ci.description
+          ? `${ci.description} — ${unitPrice(ci.rate, ci.currencyCode || currencyCode)}`
+          : unitPrice(ci.rate, ci.currencyCode || currencyCode),
+      })),
+    [catalogItems, currencyCode],
+  );
   const language = initialData?.language;
 
   const [selectedClient, setSelectedClient] = useState<PaperClientInfo | undefined>(
@@ -1666,6 +1680,25 @@ export function PaperDocumentEditor({
 
   function updateLine(idx: number, patch: Partial<PaperLineItem>) {
     setLines((prev) => prev.map((item, i) => (i === idx ? { ...item, ...patch } : item)));
+  }
+
+  function applyCatalogChoice(idx: number, line: PaperLineItem, val: string, optId?: string) {
+    const matched =
+      (optId ? catalogItems.find((c) => c.id === optId) : undefined) ??
+      catalogItems.find((c) => c.name.toLowerCase() === val.toLowerCase());
+    updateLine(
+      idx,
+      matched
+        ? {
+            name: matched.name,
+            description: matched.description ?? line.description,
+            rate: matched.rate,
+            taxName1: matched.taxName1,
+            taxPercent1: matched.taxPercent1,
+            itemSourceId: matched.itemSourceId,
+          }
+        : { name: val, itemSourceId: undefined },
+    );
   }
 
   function addLine() {
@@ -2338,15 +2371,6 @@ export function PaperDocumentEditor({
             <span id="ui-paper-line-handle-hint" hidden>
               Press the Up or Down arrow to move the line.
             </span>
-            <datalist id="ui-catalog-items-list">
-              {catalogItems.map((ci) => (
-                <option key={ci.id} value={ci.name}>
-                  {ci.description
-                    ? `${ci.description} — ${unitPrice(ci.rate, ci.currencyCode || currencyCode)}`
-                    : unitPrice(ci.rate, ci.currencyCode || currencyCode)}
-                </option>
-              ))}
-            </datalist>
 
             <div style={{ minWidth: 0, width: "100%", maxWidth: "100%", boxSizing: "border-box" }}>
               <div
@@ -2459,39 +2483,24 @@ export function PaperDocumentEditor({
                         boxSizing: "border-box",
                       }}
                     >
-                      <input
-                        type="text"
-                        list="ui-catalog-items-list"
-                        className="input"
-                        aria-label="Item name"
+                      <FreeTextCombobox
+                        ariaLabel="Item name"
                         placeholder="Item name"
-                        style={{
-                          fontWeight: 600,
-                          marginBottom: 6,
-                          minWidth: 0,
-                          width: "100%",
-                          maxWidth: "100%",
-                          boxSizing: "border-box",
-                        }}
+                        style={{ marginBottom: 6 }}
+                        inputStyle={{ fontWeight: 600 }}
                         value={line.name}
-                        onChange={(e) => {
-                          const val = e.target.value;
-                          const matched = catalogItems.find(
-                            (c) => c.name.toLowerCase() === val.toLowerCase(),
-                          );
-                          if (matched) {
-                            updateLine(idx, {
-                              name: matched.name,
-                              description: matched.description ?? line.description,
-                              rate: matched.rate,
-                              taxName1: matched.taxName1,
-                              taxPercent1: matched.taxPercent1,
-                              itemSourceId: matched.itemSourceId,
-                            });
-                          } else {
-                            updateLine(idx, { name: val, itemSourceId: undefined });
-                          }
-                        }}
+                        options={catalogOptions}
+                        selectedId={
+                          line.itemSourceId
+                            ? `item-${line.itemSourceId}`
+                            : catalogItems.find(
+                                (c) =>
+                                  !c.itemSourceId &&
+                                  c.name.toLowerCase() === line.name.trim().toLowerCase(),
+                              )?.id
+                        }
+                        onPick={(opt) => applyCatalogChoice(idx, line, opt.value, opt.id)}
+                        onChange={(val) => applyCatalogChoice(idx, line, val)}
                       />
                       <input
                         type="text"
