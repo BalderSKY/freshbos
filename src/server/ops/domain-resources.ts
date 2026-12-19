@@ -83,6 +83,7 @@ import {
   scopeOf,
   scopeWriteBody,
   assertTimeEntryMember,
+  visibleSentEmail,
 } from "./record-scope";
 import {
   checkProjectManager,
@@ -181,6 +182,13 @@ export const ListResourcesInput = z.object({
   offset: pageNumber,
 });
 
+/** Rows as this member may read them: sent emails without links to documents they can't see. */
+function shownRows<T>(ctx: OpContext, resource: string, data: T): T {
+  if (resource !== "sentEmails") return data;
+  if (Array.isArray(data)) return data.map((r) => visibleSentEmail(ctx, r)) as T;
+  return visibleSentEmail(ctx, data);
+}
+
 export const list = defineOp({
   access: "session",
   input: ListResourcesInput,
@@ -198,10 +206,11 @@ export const list = defineOp({
         { ...filters, limit, offset },
         seesEveryRecord(ctx, name) ? undefined : listPageScope(ctx, name),
       );
-      if (page) return { data: page };
+      if (page) return { data: shownRows(ctx, name, page) };
     }
     // Otherwise scope before paging, so a page holds only rows the member may see.
-    const all = () => filterVisible(ctx, name, listResources(ctx.db, name, q, filters));
+    const all = () =>
+      shownRows(ctx, name, filterVisible(ctx, name, listResources(ctx.db, name, q, filters)));
     if (limit === undefined && !offset) return { data: all() };
     const rows = pagedList(ctx, JSON.stringify([name, q ?? "", filters]), all);
     if (!Array.isArray(rows)) return { data: rows };
@@ -271,12 +280,14 @@ export const get = defineOp({
     const data = getResource(db, name, sourceId);
     if (!data) throw new OpError(404, "Not found");
     assertVisible(ctx, name, data);
+    const shown = shownRows(ctx, name, data);
+    const raw =
+      (shown as Record<string, unknown>).rawJson ??
+      getRawSourceRecord(db, name, sourceId)?.rawJson ??
+      null;
     return {
-      data,
-      raw:
-        (data as Record<string, unknown>).rawJson ??
-        getRawSourceRecord(db, name, sourceId)?.rawJson ??
-        null,
+      data: shown,
+      raw: shownRows(ctx, name, { rawJson: raw }).rawJson,
       // Sent back as `expectedVersion` by edit forms (src/shared/record-version.ts).
       version: recordVersion(data),
     };

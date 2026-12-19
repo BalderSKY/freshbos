@@ -28,7 +28,9 @@ import {
   assertVisible,
   canSeeSentEmail,
   clientFilterOf,
+  filterVisible,
   scopeOf,
+  visibleSentEmail,
 } from "./record-scope";
 import { isUnscoped } from "../services/record-scope";
 import {
@@ -65,13 +67,11 @@ export const listEmails = defineOp({
     const rows = listSentEmails(ctx.db, filters).filter((row) => canSeeSentEmail(ctx, row));
     // Client Access: emails to clients the member can't see are left out.
     const allow = clientFilterOf(ctx);
-    return {
-      data: allow
-        ? rows.filter((r) =>
-            allow((r as { clientSourceId?: string | null }).clientSourceId ?? null),
-          )
-        : rows,
-    };
+    const shown = allow
+      ? rows.filter((r) => allow((r as { clientSourceId?: string | null }).clientSourceId ?? null))
+      : rows;
+    // Members who see only the clients they work with see only those clients' emails.
+    return { data: filterVisible(ctx, "sentEmails", shown).map((r) => visibleSentEmail(ctx, r)) };
   },
 });
 

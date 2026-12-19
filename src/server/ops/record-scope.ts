@@ -23,7 +23,11 @@ import {
   SCOPED_RESOURCES,
 } from "../services/record-scope";
 import type { ClientParentTable, RecordScope } from "../services/record-scope";
-import { isAccountEmailType } from "../../shared/account-emails";
+import {
+  isAccountEmailType,
+  redactDocumentLinks,
+  sentEmailModuleAllows,
+} from "../../shared/account-emails";
 import { listTeamMembers } from "../services/auth-service";
 import { sessionOf } from "./domain-shared";
 import { OpError } from "./types";
@@ -168,10 +172,31 @@ export function clientFilterOf(
  */
 export function canSeeSentEmail(ctx: OpContext, row: unknown): boolean {
   if (!ctx.session || ctx.session.member.role === "owner") return true;
-  if (!isRecord(row)) return true;
+  if (!isRecord(row)) return false;
   const type = String(row.entityType ?? row.entity_type ?? "") || null;
-  if (type === "agreement") return ctx.session.member.permissions.modules.estimates === true;
-  return !isAccountEmailType(type);
+  if (isAccountEmailType(type)) return false;
+  // Every other email needs the module of the document it belongs to (sentEmailModuleAllows):
+  // invoice emails need Invoices, whichever page lists them (Clients → Sent Emails included).
+  return sentEmailModuleAllows(type, ctx.session.member.permissions.modules);
+}
+
+/**
+ * A sent email as this member may read it: links in its body that open a document they can't see
+ * without signing in are removed (redactDocumentLinks). Owners see it as stored.
+ */
+export function visibleSentEmail<T>(ctx: OpContext, row: T): T {
+  if (!ctx.session || ctx.session.member.role === "owner" || !isRecord(row)) return row;
+  const modules = ctx.session.member.permissions.modules;
+  const out: Record<string, unknown> = { ...row };
+  for (const k of ["body", "bodyHtml", "body_html", "message", "previewUrl", "preview_url"])
+    if (typeof out[k] === "string") out[k] = redactDocumentLinks(out[k] as string, modules);
+  if (isRecord(out.rawJson)) {
+    const raw: Record<string, unknown> = { ...out.rawJson };
+    for (const k of ["body", "message", "body_html", "bodyHtml"])
+      if (typeof raw[k] === "string") raw[k] = redactDocumentLinks(raw[k] as string, modules);
+    out.rawJson = raw;
+  }
+  return out as T;
 }
 
 /** Drops the rows of `resource` the member may not see. */

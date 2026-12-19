@@ -270,7 +270,9 @@ export function canSeeRow(
       const id = field(row, "sourceId", "source_id");
       return id !== null && clientRelated(id);
     }
-    case "clientContacts": {
+    case "clientContacts":
+    case "sentEmails": {
+      // Sent emails too: a member who sees only the clients they work with sees only theirs.
       if (scope.clients === "all") return true;
       const id = field(row, "clientSourceId", "client_source_id");
       return id !== null && clientRelated(id);
