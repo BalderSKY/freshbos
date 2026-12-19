@@ -1,6 +1,6 @@
 /** #692: timestamps follow the business's date format; amounts with a code use the short symbol. */
 import { afterEach, describe, expect, it } from "vite-plus/test";
-import { formatDateTime, moneyWithCode, setFormatDefaults } from "./format";
+import { formatDateText, formatDateTime, moneyWithCode, setFormatDefaults } from "./format";
 
 afterEach(() => setFormatDefaults({ locale: "en-US", currency: "USD", dateFormat: "" }));
 
@@ -20,5 +20,16 @@ describe("moneyWithCode (#692)", () => {
     expect(moneyWithCode(15152, "USD", "en-GB")).toBe("$15,152.00 USD");
     expect(moneyWithCode(15152, "USD", "en-US")).toBe("$15,152.00 USD");
     expect(moneyWithCode(40, "EUR", "en-US")).toBe("€40.00 EUR");
+  });
+});
+
+describe("formatDateText (#761)", () => {
+  it("writes a General Ledger row's date in the chosen date format and leaves other text alone", () => {
+    setFormatDefaults({ locale: "en-US", dateFormat: "dd/mm/yyyy" });
+    expect(formatDateText("2026-12-19")).toBe("19/12/2026");
+    setFormatDefaults({ locale: "en-US", dateFormat: "" });
+    expect(formatDateText("2026-12-19")).toBe("12/19/2026");
+    expect(formatDateText("Total Cash — Cash")).toBe("Total Cash — Cash");
+    expect(formatDateText("2026-12-19 note")).toBe("2026-12-19 note");
   });
 });

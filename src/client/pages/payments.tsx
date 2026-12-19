@@ -61,7 +61,7 @@ import type {
 import type { PaymentListRow } from "../../shared/payment-list";
 import { paymentGatewayInfo, paymentNote } from "../../shared/payment-list";
 import { Dropdown, EmptyState, Loading, PageHeader, StatusBadge } from "../components/ui";
-import { DatePicker } from "../components/inputs";
+import { DatePicker, FileButton } from "../components/inputs";
 import { creditLabel } from "../lib/credits";
 import { useClientsByIds, usePickedClient } from "../lib/client-picker";
 import { ClientPicker, OwedInvoicePicker } from "../components/client-picker";
@@ -123,19 +123,7 @@ import {
   otherIncomeTableVisibility,
   otherIncomeVisibility,
 } from "./other-income-form";
-
-const PAYMENT_METHOD_OPTIONS = [
-  "Check",
-  "Bank Transfer",
-  "Credit Card",
-  "VISA",
-  "MASTERCARD",
-  "AMEX",
-  "PayPal",
-  "Cash",
-  "ACH",
-  "Credit",
-];
+import { paymentMethodFilterOptions, paymentMethodOptions } from "./forms";
 
 type PaymentRowExtended = PaymentRow & {
   gateway?: string | null;
@@ -184,6 +172,7 @@ type PaymentsPageData = {
   rows: Array<PaymentRowExtended & { clientName?: string; invoiceNumber?: string | null }>;
   total: number;
   currencies: string[];
+  methods?: string[];
 };
 
 const PAYMENT_SORT_KEYS = new Set(["client_invoice", "date", "type_gateway", "amount"]);
@@ -837,7 +826,10 @@ export function PaymentsPage() {
       key: "method",
       label: "Payment Method",
       type: "select",
-      options: PAYMENT_METHOD_OPTIONS,
+      options: paymentMethodFilterOptions(
+        paymentsQuery.data?.methods,
+        paymentsTable?.filters?.method,
+      ),
       match: (row: PaymentRowExtended, val: string) =>
         (row.type ?? "").toLowerCase() === val.toLowerCase(),
     },
@@ -1305,13 +1297,9 @@ export function PaymentsPage() {
                       disabled={Boolean(editingGateway)}
                       onChange={(e) => setPayMethod(e.target.value)}
                     >
-                      {/* A stored method that isn't in the list (Credit Card, an imported one) shows as itself. */}
-                      {(PAYMENT_METHOD_OPTIONS.includes(payMethod)
-                        ? PAYMENT_METHOD_OPTIONS
-                        : [payMethod, ...PAYMENT_METHOD_OPTIONS]
-                      ).map((m) => (
-                        <option key={m} value={m}>
-                          {m}
+                      {paymentMethodOptions(editingLoaded?.fields.type ?? payMethod).map((m) => (
+                        <option key={m.value} value={m.value}>
+                          {m.label}
                         </option>
                       ))}
                     </select>
@@ -1330,6 +1318,7 @@ export function PaymentsPage() {
                     <label>Amount ({payCurrency})</label>
                     <div style={{ display: "flex", gap: 4 }}>
                       <DecimalInput
+                        currency={payCurrency}
                         className="input"
                         aria-label={`Amount (${payCurrency})`}
                         style={{ textAlign: "right", flex: 1 }}
@@ -2296,6 +2285,7 @@ function NewCreditNoteModal({
                 onChange={(e) => updateLine(l.id, { name: e.target.value })}
               />
               <DecimalInput
+                currency={currencyCode}
                 className="input"
                 allowNegative
                 maxDecimals={UNIT_COST_DECIMALS}
@@ -2563,6 +2553,7 @@ function ApplyCreditToInvoiceModal({
           </Field>
           <DecimalField
             label={`Amount to Apply (${currency})`}
+            currency={currency}
             value={amount}
             onChange={setAmount}
           />
@@ -2698,7 +2689,11 @@ function ImportPaymentsCsvModal({
         Each payment is matched to an existing invoice by its number; dates use{" "}
         <code>YYYY-MM-DD</code>.
       </p>
-      <input type="file" accept=".csv,text/csv" onChange={(e) => handleFile(e.target.files?.[0])} />
+      <FileButton
+        accept=".csv,text/csv"
+        text="Choose CSV file"
+        onFile={(f) => void handleFile(f)}
+      />
       {errors.length > 0 && (
         <ul
           style={{
@@ -3749,6 +3744,7 @@ function CheckoutLinkModal({
         />
         <Field label="Amount" required>
           <DecimalInput
+            currency={currencyCode}
             className="input"
             value={amount}
             onValueChange={(_, text) => setAmount(text)}

@@ -55,6 +55,7 @@ const ALLOWED: Record<string, string> = {
   // Scratch state of synchronous work, reset at its start (nothing else runs in the middle).
   "repositories/request-cache.ts:scope": "one synchronous report run, checked against its db",
   "repositories/reports.ts:reportScale": "set and put back around one synchronous report",
+  "repositories/resources.ts:storedAmounts": "set and put back around one synchronous write",
   "services/pdf-service.ts:R": "the render in progress: fresh at the start of every render",
   "services/pdf-service.ts:NEXT_CJK_FONTS": "set and cleared around one synchronous render",
   "services/pdf-font.ts:documentCjkFonts": "set and cleared around one synchronous render",

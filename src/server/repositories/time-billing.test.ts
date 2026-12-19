@@ -47,11 +47,11 @@ const action = async (
 ) => any(await executeResourceAction(db, resource, id, name, body));
 
 describe("generate_invoice", () => {
-  it("bills each entry at its project rate, as hours to 4 decimals", async () => {
+  it("bills each entry at its project rate, as hours to 6 decimals", async () => {
     const db = setup();
     const c = create(db, "clients", { organization: "Acme Inc." });
     const p = create(db, "projects", { title: "Website", clientSourceId: c.sourceId, rate: 120 });
-    // 90 minutes = 1.5 h × 120 = 180.00; 20 minutes = 0.3333 h × 120 = 39.996 -> 40.00.
+    // 90 minutes = 1.5 h × 120 = 180.00; 20 minutes = 0.333333 h × 120 = 39.99996 -> 40.00.
     const a = entry(db, {
       projectSourceId: p.sourceId,
       clientSourceId: c.sourceId,
@@ -76,7 +76,7 @@ describe("generate_invoice", () => {
     expect(inv.dueDate).not.toBe(inv.createDate);
     expect(inv.lines.map((l: any) => [l.name, l.quantity, l.unitCostAmount, l.amount])).toEqual([
       ["Website", "1.5", "120.00", "180.00"],
-      ["Website", "0.3333", "120.00", "40.00"],
+      ["Website", "0.333333", "120.00", "40.00"],
     ]);
     expect(inv.lines[0].description).toBe("Kickoff");
     expect(inv.amount).toBe("220.00");

@@ -6,9 +6,17 @@
  */
 export const UNCATEGORIZED_LABEL = "Uncategorized Expenses";
 
-/** True for a category named Uncategorized, Uncategorised or Uncategorized Expense(s). */
+/** A category name with its runs of whitespace (non-breaking spaces too) collapsed to one space. */
+function normalizedName(name: string | null | undefined): string {
+  return (name ?? "").replaceAll(/\s+/g, " ").trim();
+}
+
+/**
+ * True for a category named Uncategorized, Uncategorised or Uncategorized Expense(s), ignoring case
+ * and extra or non-breaking spaces (#763).
+ */
 export function isUncategorizedName(name: string | null | undefined): boolean {
-  return /^uncategori[sz]ed(?: expenses?)?$/i.test((name ?? "").trim());
+  return /^uncategori[sz]ed(?: expenses?)?$/i.test(normalizedName(name));
 }
 
 /**
@@ -23,7 +31,7 @@ export function canonicalUncategorized<
     (c) => (c.visibilityState ?? 0) !== 1 && isUncategorizedName(c.category),
   );
   const rank = (c: T) =>
-    ((c.category ?? "").trim().toLowerCase() === UNCATEGORIZED_LABEL.toLowerCase() ? 0 : 2) +
+    (normalizedName(c.category).toLowerCase() === UNCATEGORIZED_LABEL.toLowerCase() ? 0 : 2) +
     ((c.visibilityState ?? 0) === 0 ? 0 : 1);
   let best: T | null = null;
   for (const c of candidates) if (!best || rank(c) < rank(best)) best = c;
@@ -46,7 +54,7 @@ export function foldUncategorized<T>(
   const selectedFolded = Boolean(selected) && folded.some((item) => idOf(item) === selected);
   const canonical =
     folded.find(
-      (item) => (nameOf(item) ?? "").trim().toLowerCase() === UNCATEGORIZED_LABEL.toLowerCase(),
+      (item) => normalizedName(nameOf(item)).toLowerCase() === UNCATEGORIZED_LABEL.toLowerCase(),
     ) ?? folded[0];
   return {
     items: items.filter((item) => !isUncategorizedName(nameOf(item))),

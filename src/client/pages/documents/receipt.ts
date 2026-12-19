@@ -1,11 +1,12 @@
 // Expense receipt helpers: receipts live in file storage and are referenced by file id.
+import { tabUrl } from "../../lib/tab-business";
 
 /** Largest receipt the client will upload (the server should enforce the same limit). */
 export const MAX_RECEIPT_BYTES = 25 * 1024 * 1024;
 
 /** Same-origin content URL for a stored file. */
 export function fileContentUrl(fileSourceId: string): string {
-  return `/api/files/${encodeURIComponent(fileSourceId)}/content`;
+  return tabUrl(`/api/files/${encodeURIComponent(fileSourceId)}/content`);
 }
 
 /**

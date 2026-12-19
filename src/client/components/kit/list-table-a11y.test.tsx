@@ -89,6 +89,13 @@ describe("row action pill on narrow touch screens (#542)", () => {
     expect(css).toContain("@media (hover: none)");
     expect(css).toMatch(/@media \(max-width: 640px\) \{\s*\.list-narrow-summary/);
   });
+
+  it("lets the hidden row pill take the first click, not the badge under it (#717, #763)", () => {
+    const css = readFileSync(new URL("../../styles.css", import.meta.url), "utf-8");
+    const pill = css.match(/\n\.ui-row-hover-pill \{[^}]*\}/)?.[0] ?? "";
+    expect(pill).toContain("opacity: 0");
+    expect(pill).not.toContain("pointer-events: none");
+  });
 });
 
 describe("deleteConfirmMessage", () => {

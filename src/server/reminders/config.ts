@@ -14,6 +14,7 @@ import { and, eq, sql } from "drizzle-orm";
 import type { DatabaseClient } from "../../db/client";
 import { clients, invoices } from "../../db/schema";
 import {
+  lateFeeProblem,
   normalizeLateFee,
   normalizeReminders,
   normalizeRemindersSettings,
@@ -37,9 +38,18 @@ export function remindersFromBody(
 }
 
 /** Body keys an invoice or client write may use to set the late fee. */
-export function lateFeeFromBody(body: Record<string, unknown>): LateFee | null | undefined {
+export function lateFeeFromBody(
+  body: Record<string, unknown>,
+  /**
+   * The currency the fee is charged in: a flat fee with more decimals than it keeps is a 400 (#804).
+   * `false` for a fee that is already stored (not checked again).
+   */
+  currency?: string | null | false,
+): LateFee | null | undefined {
   const v = body.lateFee ?? body.late_fee;
   if (v === undefined) return undefined;
+  const problem = currency === false ? null : lateFeeProblem(v, currency);
+  if (problem) throw Object.assign(new Error(problem), { status: 400 });
   return normalizeLateFee(v);
 }
 

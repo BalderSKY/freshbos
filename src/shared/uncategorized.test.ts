@@ -8,6 +8,13 @@ describe("one Uncategorized Expenses (#430)", () => {
     expect(isUncategorizedName("Office Supplies")).toBe(false);
   });
 
+  it("ignores doubled and non-breaking spaces in the name (#763)", () => {
+    expect(isUncategorizedName("UNCATEGORIZED  expenses")).toBe(true);
+    expect(isUncategorizedName("Uncategorized\u00a0Expenses")).toBe(true);
+    expect(isUncategorizedName("Uncategorized\tExpense")).toBe(true);
+    expect(isUncategorizedName("Uncategorizedexpenses")).toBe(false);
+  });
+
   it("picks the category named Uncategorized Expenses, never a deleted one", () => {
     const cats = [
       { sourceId: "a", category: "Uncategorized", visibilityState: 0 },

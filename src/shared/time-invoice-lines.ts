@@ -8,7 +8,7 @@
  * A grouped or simple line is one line even when its time was logged at different rates (a
  * service-rate project with Design at 120 and Development at 140). Its amount is the sum of what each
  * rate's hours are worth, its quantity the total hours, and its unit cost the blended rate (amount /
- * hours, to 4 decimals) that gives exactly that amount. In the rare case no 4-decimal rate does (more
+ * hours, with the fewest decimals up to 4) that gives exactly that amount. In the rare case no 4-decimal rate does (more
  * than about 100 hours at mixed rates), the line is quantity 1 at the amount, so the total is never
  * off by a cent. The description lists each rate's hours.
  *
@@ -17,6 +17,7 @@
 
 import { formatUnitCost, lineAmountMinor, moneyDecimals, UNIT_COST_DECIMALS } from "./money";
 import type { TimeInvoiceFormat } from "./time-entry-times";
+import { addHours } from "./time-rates";
 
 export type TimeInvoiceEntry = {
   sourceId: string;
@@ -28,7 +29,7 @@ export type TimeInvoiceEntry = {
   serviceName: string;
   rate: number;
   rateSource: string;
-  /** Billed hours, 4 decimals (src/shared/time-rates.ts entryHours). */
+  /** Billed hours, 6 decimals (src/shared/time-rates.ts entryHours). */
   hours: number;
   /** YYYY-MM-DD */
   date: string;
@@ -51,8 +52,6 @@ export type TimeInvoiceLine = {
 
 const FALLBACK_NAME = "Time Tracking Services";
 
-const round4 = (n: number) => Math.round(n * 10000) / 10000;
-
 function fmtHours(hours: number): string {
   return String(Math.round(hours * 100) / 100);
 }
@@ -63,18 +62,26 @@ function fmtRate(rate: number): string {
 }
 
 /**
- * The 4-decimal unit cost whose line amount (hours x unit cost, rounded to `decimals`: the cent, the
- * fils for KWD, the whole yen) is exactly `amountMinor` (in those units), or null when there is none.
+ * The unit cost whose line amount (hours x unit cost, rounded to `decimals`: the cent, the fils for
+ * KWD, the whole yen) is exactly `amountMinor` (in those units), with as few decimals as will do:
+ * the currency's own first, then up to 4. So a yen line reads ¥70.7, not ¥70.6667, when 70.7 gives
+ * the same amount (#763). Null when no 4-decimal rate does.
  */
 export function blendedUnitCost(hours: number, amountMinor: number, decimals = 2): number | null {
   if (!(hours > 0)) return null;
-  const step = 10 ** -UNIT_COST_DECIMALS;
-  const start = Math.round(amountMinor / 10 ** decimals / hours / step);
-  for (let k = 0; k <= 20; k++) {
-    for (const c of k === 0 ? [start] : [start - k, start + k]) {
-      if (c < 0) continue;
-      const u = Number((c * step).toFixed(UNIT_COST_DECIMALS));
-      if (lineAmountMinor(hours, u, decimals) === amountMinor) return u;
+  for (
+    let places = Math.min(decimals, UNIT_COST_DECIMALS);
+    places <= UNIT_COST_DECIMALS;
+    places++
+  ) {
+    const step = 10 ** -places;
+    const start = Math.round(amountMinor / 10 ** decimals / hours / step);
+    for (let k = 0; k <= 20; k++) {
+      for (const c of k === 0 ? [start] : [start - k, start + k]) {
+        if (c < 0) continue;
+        const u = Number((c * step).toFixed(places));
+        if (lineAmountMinor(hours, u, decimals) === amountMinor) return u;
+      }
     }
   }
   return null;
@@ -129,14 +136,14 @@ export function timeInvoiceLines(
   }
 
   return Array.from(groups.values(), (g) => {
-    // Hours per rate (4 decimals per entry, as the detailed lines), in first-seen order.
+    // Hours per rate (6 decimals per entry, as the detailed lines), in first-seen order.
     const byRate = new Map<number, { hours: number; source: string }>();
     let hours = 0;
     for (const te of g.entries) {
       const r = byRate.get(te.rate) ?? { hours: 0, source: te.rateSource };
-      r.hours = round4(r.hours + te.hours);
+      r.hours = addHours(r.hours, te.hours);
       byRate.set(te.rate, r);
-      hours = round4(hours + te.hours);
+      hours = addHours(hours, te.hours);
     }
     const amountMinor = Array.from(byRate).reduce(
       (sum, [rate, r]) => sum + lineAmountMinor(r.hours, rate, d),

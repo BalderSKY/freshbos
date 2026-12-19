@@ -13,6 +13,7 @@ import {
 } from "../../shared/late-payments";
 import type { LateFee, LateReminder } from "../../shared/late-payments";
 import { storedMoney } from "../../shared/money";
+import { defaultCurrency } from "../lib/format";
 
 // Wraps in narrow places (the invoice editor's settings panel): the select drops to its own line.
 const rowStyle = {
@@ -205,9 +206,13 @@ export function LateFeeEditor({
           <div style={{ display: "grid", gridTemplateColumns: "96px minmax(0, 1fr)", gap: 8 }}>
             <DecimalInput
               className="input"
-              maxDecimals={fee.type === "flat" ? 2 : 4}
+              // A flat fee takes its currency's decimals (3 for KWD, none for JPY), like the server (#804).
+              maxDecimals={fee.type === "flat" ? undefined : 4}
               maxIntegerDigits={fee.type === "flat" ? 9 : 3}
               aria-label={fee.type === "flat" ? `Late fee (${currencyCode ?? ""})` : "Late fee %"}
+              currency={
+                fee.type === "flat" ? currencyCode || defaultCurrency() || undefined : undefined
+              }
               style={smallInput}
               value={fee.value === "0" ? "" : fee.value}
               placeholder={fee.type === "flat" ? "0.00" : "0"}

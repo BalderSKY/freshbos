@@ -23,6 +23,7 @@ export const Route = createFileRoute("/api/businesses")({
         const initialized = await callOp(there, "business.initialize", {
           business,
           owner: created.data.owner,
+          emails: created.data.emails,
         });
         if (!initialized.ok) return opResponse(initialized);
         return jsonResponse({ ok: true, businessId: created.data.businessId }, { status: 201 });

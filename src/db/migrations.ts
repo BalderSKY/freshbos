@@ -1874,6 +1874,55 @@ export const MIGRATIONS: Migration[] = [
       ).run(now, now);
     },
   },
+  {
+    id: 54,
+    name: "bank_transaction_match_records",
+    // The records of a bank transaction matched to several (also in ./schema.ts). Safe to re-run.
+    up(db) {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS bank_transaction_match_records (
+          match_type TEXT NOT NULL,
+          match_source_id TEXT NOT NULL,
+          bank_transaction_source_id TEXT NOT NULL
+            REFERENCES bank_transaction_matches(bank_transaction_source_id) ON DELETE CASCADE,
+          PRIMARY KEY (match_type, match_source_id)
+        );
+        CREATE INDEX IF NOT EXISTS bank_transaction_match_records_transaction_idx
+          ON bank_transaction_match_records (bank_transaction_source_id);
+      `);
+    },
+  },
+  {
+    id: 55,
+    name: "project_member_rate_currency",
+    // A project's team member billable rate keeps its currency (#756), so a USD rate is never billed
+    // as yen after the project's client changes. Existing rows came from profile rates or Team Rates
+    // in the base currency, so null (= base currency) is right for them (also in ./schema.ts).
+    up(db) {
+      const columns = new Set(
+        (
+          db.prepare(`PRAGMA table_info("project_member_rates")`).all() as Array<{ name: string }>
+        ).map((row) => row.name),
+      );
+      if (!columns.has("currency_code"))
+        db.exec(`ALTER TABLE project_member_rates ADD COLUMN currency_code TEXT`);
+    },
+  },
+  {
+    id: 56,
+    name: "bank_connection_ledger_account",
+    // The ledger account each bank account and credit card posts to (null: the Cash account, as
+    // before, so no books change on upgrade), also in ./schema.ts. Safe to re-run.
+    up(db) {
+      const columns = new Set(
+        (db.prepare(`PRAGMA table_info("bank_connections")`).all() as Array<{ name: string }>).map(
+          (row) => row.name,
+        ),
+      );
+      if (!columns.has("account_source_id"))
+        db.exec(`ALTER TABLE bank_connections ADD COLUMN account_source_id TEXT`);
+    },
+  },
 ];
 
 /** Migration 51's indexes (also in ./schema.ts). */

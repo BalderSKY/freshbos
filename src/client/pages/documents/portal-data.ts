@@ -75,6 +75,32 @@ export function pageBusiness(): string | null {
   }
 }
 
+/**
+ * The business of the page being shown (#751). A public document link (`/view/invoice/<token>`,
+ * `/view/estimate/<token>`, `/sign/<token>`) names it in its token, `<businessId>.<random>`, and a
+ * token without that prefix is business #1's (whatever an earlier page of the tab was for). Other
+ * client pages use pageBusiness.
+ */
+export function shownBusiness(pathname = window.location.pathname): string | null {
+  const tokenPage = /^\/(?:view\/(?:invoice|estimate)|sign)\/([^/?#]+)/.exec(pathname);
+  if (!tokenPage) return pageBusiness();
+  let token = tokenPage[1]!;
+  try {
+    token = decodeURIComponent(token);
+  } catch {
+    return null;
+  }
+  const prefix = token.slice(0, Math.max(0, token.indexOf(".")));
+  return /^biz_[a-f0-9]{10}$/.test(prefix) ? prefix : null;
+}
+
+/** The client portal of the page's business: `/portal`, or `/portal?business=<id>` (#751). */
+export function clientPortalHref(): string {
+  if (typeof window === "undefined") return "/portal";
+  const business = shownBusiness();
+  return business ? `/portal?business=${encodeURIComponent(business)}` : "/portal";
+}
+
 /** `url` with `?business=` for a page of a business other than #1 (see pageBusiness). */
 export function withPageBusiness(url: string): string {
   const business = pageBusiness();

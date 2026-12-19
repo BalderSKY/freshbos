@@ -11,6 +11,7 @@ import type { GenericRow } from "../lib/api";
 import { fetchClientsNamed } from "../lib/client-picker";
 import { ClientPicker } from "../components/client-picker";
 import { DecimalInput } from "../components/decimal-input";
+import { FileButton } from "../components/inputs";
 import { useToast } from "../components/toast";
 import { useToday } from "../lib/business";
 import { changedFields } from "../lib/changed-fields";
@@ -33,19 +34,9 @@ import { Modal } from "../components/form-bits";
 import { parseCsv, readFileText } from "../lib/csv";
 import type { OtherIncomeTax } from "./other-income";
 import { DatePicker } from "../components/date-input";
+import { paymentMethodOptions } from "./forms";
 
 type TaxSlot = { name: string; percent: string | null; amount: string };
-
-const PAYMENT_METHODS = [
-  "Check",
-  "Bank Transfer",
-  "Credit Card",
-  "Debit",
-  "PayPal",
-  "Cash",
-  "ACH",
-  "Credit",
-];
 
 function rawOf(row: GenericRow | null): Record<string, unknown> {
   const raw = row?.rawJson as unknown;
@@ -95,15 +86,14 @@ export function OtherIncomeForm({
   const initialCategory = String(
     rowRecord.categoryName ?? raw.category_name ?? raw.categoryName ?? "",
   );
+  const initialMethod = String(row?.type ?? raw.payment_type ?? "Bank Transfer");
   const initialTaxes = otherIncomeTaxesOf(rowRecord.taxesJson ?? raw.taxes);
   const [source, setSource] = useState(() =>
     String(rowRecord.sourceName ?? row?.title ?? raw.source ?? ""),
   );
   const [category, setCategory] = useState(() => initialCategory || DEFAULT_OTHER_INCOME_CATEGORY);
   const [date, setDate] = useState(() => String(row?.issueDate ?? raw.date ?? today));
-  const [method, setMethod] = useState(() =>
-    String(row?.type ?? raw.payment_type ?? "Bank Transfer"),
-  );
+  const [method, setMethod] = useState(initialMethod);
   const [amount, setAmount] = useState(() => (row ? String(row.amount ?? "") : ""));
   const [currency, setCurrency] = useState(() => row?.currencyCode || baseCurrency);
   const [note, setNote] = useState(() => String(rowRecord.note ?? raw.note ?? ""));
@@ -330,12 +320,9 @@ export function OtherIncomeForm({
             value={method}
             onChange={(e) => setMethod(e.target.value)}
           >
-            {(PAYMENT_METHODS.includes(method)
-              ? PAYMENT_METHODS
-              : [method, ...PAYMENT_METHODS]
-            ).map((m) => (
-              <option key={m} value={m}>
-                {m}
+            {paymentMethodOptions(initialMethod).map((m) => (
+              <option key={m.value} value={m.value}>
+                {m.label}
               </option>
             ))}
           </select>
@@ -366,6 +353,7 @@ export function OtherIncomeForm({
             <DecimalInput
               className="input"
               aria-label={`Amount (${currency})`}
+              currency={currency}
               style={{ textAlign: "right", flex: 1, minWidth: 0 }}
               placeholder="0.00"
               value={amount}
@@ -429,6 +417,7 @@ export function OtherIncomeForm({
                 <label htmlFor={`oi-tax-amount-${n}`}>{label} Amount</label>
                 <DecimalInput
                   id={`oi-tax-amount-${n}`}
+                  currency={currency}
                   className="input"
                   style={{ textAlign: "right" }}
                   disabled={!slot.name}
@@ -596,11 +585,10 @@ export function ImportOtherIncomeCsvModal({ onClose }: { onClose: () => void }) 
         source and amount are required; dates use <code>YYYY-MM-DD</code>, the amount includes any
         tax, and a client is matched by name. Export Other Income gives a file in this layout.
       </p>
-      <input
-        type="file"
+      <FileButton
         accept=".csv,text/csv"
-        aria-label="CSV file"
-        onChange={(e) => void handleFile(e.target.files?.[0])}
+        text="Choose CSV file"
+        onFile={(f) => void handleFile(f)}
       />
       {errors.length > 0 && (
         <ul

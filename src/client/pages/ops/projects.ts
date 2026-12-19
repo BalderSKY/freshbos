@@ -182,7 +182,7 @@ export function entryDate(e: GenericRow): string {
 /** A project's billable expenses as invoice lines (shared with the server). */
 export { billableExpenseLines } from "../../../shared/project-expenses";
 
-/** Exact hours for an invoice line (4 decimals = sub-second precision), so the amount matches the logged time. */
+/** Exact hours for an invoice line (6 decimals, as a line quantity), so the amount matches the logged time. */
 export const lineHours = entryHours;
 
 /** Result of the generate_invoice action (src/server/repositories/resources.ts generateInvoiceFromTime). */

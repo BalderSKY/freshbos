@@ -24,7 +24,7 @@ import { loadReportBusinessInfo, businessToday } from "../repositories/business-
 import { isDateLocked } from "../repositories/lock-date";
 import { addLockedSkip } from "./locked-skips";
 import type { LockedSkip } from "./locked-skips";
-import { createTypedResource, getResource } from "../repositories/resources";
+import { createTypedResource, getResource, withStoredAmounts } from "../repositories/resources";
 import { retainerPeriodsWithUsage } from "../repositories/retainer-usage";
 import {
   addDays,
@@ -194,17 +194,19 @@ async function issuePeriod(
   };
   if (!claimPeriod(deps, r, periodStart, periodEnd)) return { ...base, skipped: "already-issued" };
   const issueDate = opts.invoiceDate ?? periodStart;
-  const invoice = createTypedResource(deps.db, "invoices", {
-    clientSourceId: r.clientSourceId,
-    currencyCode: r.currencyCode ?? undefined,
-    createDate: issueDate,
-    dueDate: addDays(issueDate, DUE_DAYS),
-    status: "draft",
-    description: r.description || r.title || "Retainer",
-    notes: r.notes ?? undefined,
-    terms: r.terms ?? undefined,
-    lines: [feeLine(r, periodStart, periodEnd)],
-  }) as Record<string, unknown> | undefined;
+  const invoice = withStoredAmounts(() =>
+    createTypedResource(deps.db, "invoices", {
+      clientSourceId: r.clientSourceId,
+      currencyCode: r.currencyCode ?? undefined,
+      createDate: issueDate,
+      dueDate: addDays(issueDate, DUE_DAYS),
+      status: "draft",
+      description: r.description || r.title || "Retainer",
+      notes: r.notes ?? undefined,
+      terms: r.terms ?? undefined,
+      lines: [feeLine(r, periodStart, periodEnd)],
+    }),
+  ) as Record<string, unknown> | undefined;
   const invoiceSourceId = invoice ? String(invoice.sourceId) : null;
   deps.db
     .update(retainerPeriods)
@@ -467,22 +469,24 @@ export function invoiceRetainerExcess(
   if (!(rate > 0))
     return { ok: false, error: "Set an excess hourly rate on the retainer to bill excess hours." };
   const included = period.usage.includedHours ?? 0;
-  const inv = createTypedResource(db, "invoices", {
-    clientSourceId: r.clientSourceId,
-    currencyCode: period.currencyCode ?? r.currencyCode ?? undefined,
-    createDate: today,
-    dueDate: addDays(today, DUE_DAYS),
-    status: "draft",
-    description: `${r.title || "Retainer"}: excess hours`,
-    lines: [
-      {
-        name: `${r.title || "Retainer"}: excess hours`,
-        description: `${period.periodStart} to ${period.lastDay} · ${period.usage.usedHours} hrs logged, ${included} hrs included`,
-        qty: period.usage.excessHours,
-        unitCost: rate,
-      },
-    ],
-  }) as Record<string, unknown>;
+  const inv = withStoredAmounts(() =>
+    createTypedResource(db, "invoices", {
+      clientSourceId: r.clientSourceId,
+      currencyCode: period.currencyCode ?? r.currencyCode ?? undefined,
+      createDate: today,
+      dueDate: addDays(today, DUE_DAYS),
+      status: "draft",
+      description: `${r.title || "Retainer"}: excess hours`,
+      lines: [
+        {
+          name: `${r.title || "Retainer"}: excess hours`,
+          description: `${period.periodStart} to ${period.lastDay} · ${period.usage.usedHours} hrs logged, ${included} hrs included`,
+          qty: period.usage.excessHours,
+          unitCost: rate,
+        },
+      ],
+    }),
+  ) as Record<string, unknown>;
   const invoiceSourceId = String(inv.sourceId);
   db.update(retainerPeriods)
     .set({ excessInvoiceSourceId: invoiceSourceId })

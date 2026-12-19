@@ -15,6 +15,10 @@
  *   (public/pdf-fonts, built by scripts/build-pdf-cjk-fonts.py) read through the ASSETS binding, only
  *   when a document has CJK text (see loadCjkFonts). Their glyphs go into the same embedded subset
  *   font as Noto Sans'. Regular weight only: bold CJK text is drawn in the regular weight.
+ * - Noto Emoji (SIL Open Font License 1.1), the emoji fallback: monochrome outlines of the
+ *   single-code-point emoji, scaled to Noto Sans' 1000 units per em. A static asset like the CJK
+ *   fonts (public/pdf-fonts/noto-emoji.ttf.gz, built by scripts/build-pdf-emoji-font.py, about
+ *   470 KB gzipped), read only when a document has emoji (see loadEmojiFont).
  *
  * The fonts ship in the Worker as base64 and are only decoded the first time a document needs them.
  * Each PDF embeds a subset: just the glyphs it uses, so a one-page invoice carries a few KB of font
@@ -416,6 +420,7 @@ export function embeddedFontCanDraw(text: string): boolean {
  * binding (configurePdfFontAssets, from the Durable Object), decoded and parsed once per isolate.
  */
 export type CjkFontKey = "jp" | "sc" | "kr";
+type FallbackFontKey = CjkFontKey | "emoji";
 /** In the order they are tried: Japanese (kana and the JIS kanji), simplified Chinese, Korean. */
 const CJK_KEYS: readonly CjkFontKey[] = ["jp", "sc", "kr"];
 export const CJK_FONT_PATHS: Record<CjkFontKey, string> = {
@@ -428,13 +433,27 @@ const CJK_NAMES: Record<CjkFontKey, string> = {
   sc: "NotoSansSC-Regular",
   kr: "NotoSansKR-Regular",
 };
+/**
+ * Emoji fallback: Noto Emoji (monochrome outlines, SIL Open Font License 1.1), a static asset like
+ * the CJK fonts (built by scripts/build-pdf-emoji-font.py), read only when a document has emoji.
+ * Single code points only: the renderer draws a sequence's (ZWJ, skin tone) base emoji.
+ */
+export const EMOJI_FONT_PATH = "/pdf-fonts/noto-emoji.ttf.gz";
+const FALLBACK_PATHS: Record<FallbackFontKey, string> = {
+  ...CJK_FONT_PATHS,
+  emoji: EMOJI_FONT_PATH,
+};
+const FALLBACK_NAMES: Record<FallbackFontKey, string> = {
+  ...CJK_NAMES,
+  emoji: "NotoEmoji-Regular",
+};
 
 /** Reads a font file (its bytes, possibly gzipped), or null when it isn't there. */
 export type PdfFontSource = (path: string) => Promise<Uint8Array | null>;
 let fontSource: PdfFontSource | null = null;
-const cjkFonts = new Map<CjkFontKey, TrueTypeFont>();
+const cjkFonts = new Map<FallbackFontKey, TrueTypeFont>();
 /** When a font last failed to load, so a missing asset isn't fetched for every PDF. */
-const cjkFailedAt = new Map<CjkFontKey, number>();
+const cjkFailedAt = new Map<FallbackFontKey, number>();
 const RETRY_FAILED_MS = 5 * 60 * 1000;
 /** The CJK fonts of the document being rendered, after Noto Sans. */
 let documentCjkFonts: TrueTypeFont[] = [];
@@ -495,22 +514,24 @@ async function decompressIfGzipped(bytes: Uint8Array): Promise<Uint8Array> {
   return new Uint8Array(await new Response(stream).arrayBuffer());
 }
 
-async function loadCjkFont(key: CjkFontKey, now: number): Promise<TrueTypeFont | null> {
+async function loadCjkFont(key: FallbackFontKey, now: number): Promise<TrueTypeFont | null> {
   const cached = cjkFonts.get(key);
   if (cached) return cached;
   if (!fontSource) return null;
   const failed = cjkFailedAt.get(key);
   if (failed !== undefined && now - failed < RETRY_FAILED_MS) return null;
   try {
-    const bytes = await fontSource(CJK_FONT_PATHS[key]);
+    const bytes = await fontSource(FALLBACK_PATHS[key]);
     if (!bytes) throw new Error("not found");
-    const font = parseTrueType(await decompressIfGzipped(bytes), CJK_NAMES[key]);
+    const font = parseTrueType(await decompressIfGzipped(bytes), FALLBACK_NAMES[key]);
     cjkFonts.set(key, font);
     return font;
   } catch (err) {
     cjkFailedAt.set(key, now);
     console.warn(
-      `[Freshbos] The PDF font ${CJK_FONT_PATHS[key]} couldn't be loaded, so CJK text prints as "?"`,
+      key === "emoji"
+        ? `[Freshbos] The PDF font ${EMOJI_FONT_PATH} couldn't be loaded, so emoji are left out`
+        : `[Freshbos] The PDF font ${CJK_FONT_PATHS[key]} couldn't be loaded, so CJK text prints as "?"`,
       err instanceof Error ? err.message : err,
     );
     return null;
@@ -537,6 +558,17 @@ export async function loadCjkFonts(
     missing = missing.filter((cp) => !font.cmap.has(cp));
   }
   return out;
+}
+
+/** The emoji fallback font when one of `chars` needs it and it can be loaded, else null. */
+export async function loadEmojiFont(
+  chars: Iterable<string>,
+  now = Date.now(),
+): Promise<TrueTypeFont | null> {
+  const wanted = [...new Set(chars)].map((ch) => ch.codePointAt(0) ?? 0);
+  if (wanted.length === 0) return null;
+  const font = await loadCjkFont("emoji", now);
+  return font && wanted.some((cp) => font.cmap.has(cp)) ? font : null;
 }
 
 /** Sets the CJK fonts of the document being rendered (empty for none). */

@@ -17,6 +17,7 @@ import { SESSION_COOKIE_NAME, SESSION_TTL_MS, durableRateLimit } from "../servic
 import { rememberRequestOrigin } from "../services/document-assets";
 import type { Principal } from "../directory/service";
 import { isMcpPath } from "../auth/mcp-http";
+import { NOT_MEMBER_HEADER } from "../business-id";
 import { ops } from "./index";
 import type { OpName } from "./index";
 import { OpError } from "./types";
@@ -38,6 +39,8 @@ export type ExecuteDeps = {
   services: AppServices;
   /** ADMIN_SEED_TOKEN, if configured. */
   adminToken: string | null;
+  /** BACKUP_TOKEN, if configured: only accepted by admin ops marked `backupToken: true`. */
+  backupToken?: string | null;
   databaseSize?: () => number;
 };
 
@@ -140,9 +143,13 @@ export async function executeOp(
       let session: AuthInfo | null = null;
       let principal: Principal | null = null;
       if (op.access === "admin") {
-        if (!deps.adminToken) return fail(404, "Not found");
-        if (!safeEqual(meta.authorization ?? "", `Bearer ${deps.adminToken}`))
-          return fail(401, "Unauthorized");
+        // Each token is compared in constant time, and neither is ever logged.
+        const presented = meta.authorization ?? "";
+        const backupToken = op.backupToken ? (deps.backupToken ?? null) : null;
+        if (!deps.adminToken && !backupToken) return fail(404, "Not found");
+        const asAdmin = deps.adminToken ? safeEqual(presented, `Bearer ${deps.adminToken}`) : false;
+        const asBackup = backupToken ? safeEqual(presented, `Bearer ${backupToken}`) : false;
+        if (!asAdmin && !asBackup) return fail(401, "Unauthorized");
       } else {
         // A Better Auth session (cookie or bearer), a personal access token (`fbos_...`), or on
         // /api/mcp an OAuth access token of a connected app: the directory says who it is, if they
@@ -185,6 +192,9 @@ export async function executeOp(
                   : {}),
               }
             : null;
+        // Signed in, but not to this business (#748): the Worker may answer from one they're in.
+        if (authenticated?.notMember || (principal && !member))
+          headers.push([NOT_MEMBER_HEADER, "1"]);
         if (authenticated?.refreshedCookie && session && !viaBearer)
           setSessionCookie(authenticated.refreshedCookie);
 

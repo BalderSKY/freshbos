@@ -52,6 +52,7 @@ import {
   stripeChargeStepMinor,
   stripeChargeStepText,
   MAX_TIP,
+  stripeMinimumChargeMinor,
 } from "../../shared/gateway-amounts";
 import type { ChargeGateway } from "../../shared/gateway-amounts";
 import { paypalSupportsCurrency } from "../../shared/currencies";
@@ -478,6 +479,9 @@ export const invoiceViewed = defineOp({
     publicRateLimit(ctx, "viewed", 30);
     const inv = findInvoiceByToken(ctx, token);
     if (!inv) throw new OpError(404, "Invoice not found");
+    // Only the client's view counts: a signed-in team member opening the link isn't one, and a paid
+    // invoice stays paid, not "viewed" (#762).
+    if (ctx.session || isInvoicePaid(inv)) return { ok: true as const };
     if (isInvoiceSent(inv)) {
       const rawObj = isRecord(inv.rawJson) ? inv.rawJson : {};
       ctx.db
@@ -503,6 +507,17 @@ export const invoiceViewed = defineOp({
     return { ok: true as const };
   },
 });
+
+/** Whether the invoice is paid in full: opening it then is no news, and it never goes back to "viewed". */
+function isInvoicePaid(inv: {
+  status: string | null;
+  v3Status: string | null;
+  paymentStatus: string | null;
+}): boolean {
+  return [inv.status, inv.v3Status, inv.paymentStatus].some(
+    (s) => String(s ?? "").toLowerCase() === "paid",
+  );
+}
 
 /** The deposit a document requests (the editor's fields, else a FreshBooks import's), for the share page. */
 function publicDeposit(
@@ -553,6 +568,8 @@ export function invoicePaymentChoices(ctx: OpContext, inv: InvoiceRow): PaymentC
   const currency = (inv.currencyCode || getBusinessProfile(ctx.db).currency).toUpperCase();
   return chargeableChoices(
     chargeStepOfChoices(ctx, currency),
+    // Stripe's smallest charge in the currency when Stripe takes it (¥50, not ¥0.50; #764).
+    stripeTakesPayments(ctx) ? stripeMinimumChargeMinor(currency) : 0,
     paymentChoices({
       outstandingMinor: invoiceOutstandingMinor(inv),
       paidMinor: currencyMinor(inv.paidAmount ?? 0, inv.currencyCode),
@@ -591,6 +608,14 @@ function chargeStepOfChoices(ctx: OpContext, currency: string): number {
   return paypalOffered ? Math.max(stripe, paypalChargeStepMinor(currency)) : stripe;
 }
 
+/** Whether Stripe takes this business's card payments (its settings; env keys when there are any). */
+function stripeTakesPayments(
+  ctx: Pick<OpContext, "db"> & Partial<Pick<OpContext, "env">>,
+): boolean {
+  if (ctx.env) return Boolean(getStripeCheckoutConfig(ctx as OpContext));
+  return settingsOf(ctx).payments?.stripe === true;
+}
+
 /**
  * The deposit, installments and minimum a client is offered, rounded UP to amounts a card can be
  * charged exactly (#523): a KWD 12.345 deposit is offered as 12.350, which Stripe charges and the
@@ -598,7 +623,19 @@ function chargeStepOfChoices(ctx: OpContext, currency: string): number {
  * agree. The same for PayPal's whole HUF and TWD (#535). Never more than the balance. Amounts are
  * unchanged in currencies both charge exactly.
  */
-function chargeableChoices(step: number, choices: PaymentChoices): PaymentChoices {
+function chargeableChoices(
+  step: number,
+  minimumChargeMinor: number,
+  given: PaymentChoices,
+): PaymentChoices {
+  // A partial amount below what the card gateway charges at all is never offered.
+  const choices: PaymentChoices = {
+    ...given,
+    minimumMinor: Math.min(
+      Math.max(given.minimumMinor, minimumChargeMinor),
+      given.outstandingMinor,
+    ),
+  };
   if (step === 1) return choices;
   const up = (minor: number) => Math.min(Math.ceil(minor / step) * step, choices.outstandingMinor);
   return {
@@ -726,8 +763,9 @@ export function resolveInvoicePayAmount(
     const error =
       requested === null
         ? "Enter the amount to pay."
-        : // Whole units in JPY or UGX: 100,000.50 UGX is refused, not charged as 100,001. KWD keeps 3.
-          (moneyDecimals(currency) !== 2 ? moneyAmountProblem(input.amount, currency) : null) ||
+        : // Whole units in JPY or UGX: 100,000.50 UGX is refused, not charged as 100,001. KWD keeps 3,
+          // and 10.005 USD is refused, not charged as 10.01 (#717).
+          moneyAmountProblem(input.amount, currency) ||
           chosenAmountError(choices, Number(requested));
     if (error) throw new OpError(400, error, { code: "invalid_amount" });
     amountMinor = Number(requested);
@@ -751,6 +789,9 @@ export function resolveInvoicePayAmount(
       });
     // A tip in JPY or UGX is whole units too, so the charge is one Stripe can take exactly.
     const tipCurrency = inv.currencyCode || getBusinessProfile(ctx.db).currency;
+    // More decimals than the currency keeps are refused, not rounded (#717).
+    const tipProblem = moneyAmountProblem(input.tipAmount, tipCurrency);
+    if (tipProblem) throw new OpError(400, tipProblem, { code: "invalid_tip" });
     tipMinor = roundMinorToCurrency(currencyMinor(input.tipAmount, tipCurrency), tipCurrency);
   }
   return cardPayAmount(ctx, inv, choices, amountMinor, tipMinor, gateway);
@@ -1198,6 +1239,8 @@ export const estimateViewed = defineOp({
     publicRateLimit(ctx, "viewed", 30);
     const est = findEstimateByToken(ctx, token);
     if (!est) throw new OpError(404, "Estimate not found");
+    // A signed-in team member opening the client's link isn't the client viewing it (#762).
+    if (ctx.session) return { ok: true as const };
     // An accepted or converted (invoiced) estimate keeps its status: opening it isn't a new view.
     if (!est.accepted && !est.invoiced && isEstimateSent(est)) {
       const rawObj = isRecord(est.rawJson) ? est.rawJson : {};

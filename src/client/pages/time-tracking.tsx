@@ -1890,7 +1890,7 @@ export function TimeTrackingPage() {
             </p>
           )}
           {dayEntries.length > 0 && (
-            <table className="tbl">
+            <table className="tbl tt-day-entries">
               <tbody>
                 {dayEntries.map((e) => {
                   const dur = entryDurationSec(e);

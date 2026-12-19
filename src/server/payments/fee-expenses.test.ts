@@ -181,10 +181,32 @@ describe("processing fees as expenses", () => {
 
   it("records the others when one fee can't be recorded", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
-    order("stripe-1", "2026-04-01", "0.001");
+    order("stripe-1", "2026-04-31", "3.20"); // a date that doesn't exist
     order("stripe-2", "2026-04-02", "2.10");
     await switchOn("2026-04-01");
     expect(fees()).toEqual([["Stripe", "2026-04-02", "2.10"]]);
+  });
+
+  it("marks a fee that rounds to zero once, so it doesn't hold back the rest", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    for (let i = 0; i < FEE_EXPENSE_BATCH; i++) order(`stripe-z${i}`, "2026-04-01", "0.001");
+    order("stripe-1", "2026-04-02", "2.10");
+    const alarms: number[] = [];
+    t.services.scheduleAlarm = async (at: number) => void alarms.push(at);
+    await switchOn("2026-04-01");
+    expect(fees()).toEqual([]);
+    // A full batch of them: the alarm goes on to the next.
+    expect(alarms.length).toBeGreaterThan(0);
+    expect(runFeeExpensesStep(t.db)).toBeNull();
+    expect(fees()).toEqual([["Stripe", "2026-04-02", "2.10"]]);
+    expect(recordFeeExpenses(t.db)).toBe(0);
+    const skipped = t.db
+      .select()
+      .from(onlinePaymentOrders)
+      .all()
+      .filter((o) => (o.rawJson as Record<string, unknown>).fee_expense_skipped);
+    expect(skipped).toHaveLength(FEE_EXPENSE_BATCH);
+    expect(error).not.toHaveBeenCalled();
   });
 
   it("splits the fee of one charge for two invoices, in the payment's currency", async () => {

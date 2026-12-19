@@ -138,8 +138,9 @@ describe("entry value", () => {
     // [seconds, rate, hours, value]
     [3600, 130, 1, 130],
     [5400, 120, 1.5, 180],
-    [1200, 120, 0.3333, 40], // 0.3333 × 120 = 39.996
-    [28, 120, 0.0078, 0.94], // a 28-second entry is not rounded up to 0.01 h
+    [1200, 120, 0.333333, 40], // 0.333333 × 120 = 39.99996
+    [28, 120, 0.007778, 0.93], // a 28-second entry is not rounded up to 0.01 h
+    [60, 50, 0.016667, 0.83], // a minute at 50/h is 50/60 = 0.83, not 0.0167 × 50 = 0.84 (#763)
     [1800, 99.99, 0.5, 50], // 49.995 rounds half up
     [3600, 0, 1, 0],
   ])("%is at %d/h", (seconds, rate, hours, value) => {

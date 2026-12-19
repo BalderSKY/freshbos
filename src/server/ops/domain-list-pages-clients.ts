@@ -26,7 +26,7 @@ import {
 import type { ClientListRow, SentEmailListRow } from "../../shared/client-list";
 import { businessToday, loadReportBusinessInfo } from "../repositories/business-info";
 import { seesClientBalances, withoutClientBalances } from "./client-balance-visibility";
-import { filterVisible } from "./record-scope";
+import { filterVisible, visibleSentEmail } from "./record-scope";
 import { defineOp } from "./types";
 import type { OpContext } from "./types";
 
@@ -290,7 +290,9 @@ function sentEmailsPage(
   );
   return {
     data: {
-      rows: page.map(({ rowId, ...e }) => ({ ...e, body: bodies.get(rowId) ?? "" })),
+      rows: page.map(({ rowId, ...e }) =>
+        visibleSentEmail(ctx, { ...e, body: bodies.get(rowId) ?? "" }),
+      ),
       total: matching.length,
     },
   };

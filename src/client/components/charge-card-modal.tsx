@@ -13,7 +13,12 @@ import { CreditCard } from "lucide-react";
 import { apiGet, apiSend, errorMessage } from "../lib/api";
 import { useCanRequest } from "../lib/can";
 import { money } from "../lib/format";
-import { cardAmountProblem, stripeCardCharge, toStripeAmount } from "../../shared/gateway-amounts";
+import {
+  cardAmountProblem,
+  stripeCardCharge,
+  stripeMinimumChargeMinor,
+  toStripeAmount,
+} from "../../shared/gateway-amounts";
 import { Field, Modal } from "./form-bits";
 import { MoneyInput } from "./inputs";
 import { useToast } from "./toast";
@@ -129,6 +134,30 @@ export function typedChargeFailure(
   return outstanding != null && Number.isFinite(due) && due <= 0
     ? PAID_ANOTHER_WAY
     : ANOTHER_PAYMENT_STARTED;
+}
+
+/**
+ * What's wrong with an amount typed into Charge Card, or null: nothing or less than zero, decimals
+ * the currency doesn't have, more than is due, or below Stripe's smallest charge (#764, #766).
+ * Blank charges the whole balance.
+ */
+export function chargeAmountError(
+  amount: string,
+  outstanding: string,
+  currency: string,
+): string | null {
+  const typed = amount.trim();
+  if (!typed) return null;
+  const problem = moneyAmountProblem(typed, currency);
+  if (problem) return `${problem}.`;
+  const minor = currencyMinor(typed, currency);
+  if (!(minor > 0)) return "Enter an amount greater than zero.";
+  const dueMinor = currencyMinor(outstanding, currency);
+  if (minor > dueMinor) return `Enter an amount up to ${money(Number(outstanding), currency)}.`;
+  const minimum = stripeMinimumChargeMinor(currency);
+  if (minor < minimum)
+    return `Stripe can't charge less than ${money(Number(formatCurrencyMinor(minimum, currency)), currency)}. Record the payment instead.`;
+  return null;
 }
 
 /** What Check with Stripe found for a pending saved-method charge (#659). */
@@ -283,6 +312,8 @@ export function ChargeCardModal({
           ),
         )
       : 0;
+  // What's wrong with the amount typed, shown as it's typed and keeping Charge off (#766, #764).
+  const amountError = info ? chargeAmountError(amount, info.outstanding, currency) : null;
   /** An amount Stripe can't charge exactly (a partial KWD 10.005, a ¥8,765.50 balance), or null. */
   const stepProblem = () => {
     if (!info) return null;
@@ -571,12 +602,14 @@ export function ChargeCardModal({
             disabled={
               busy ||
               Boolean(amountRefused) ||
+              Boolean(amountError) ||
               !info?.available ||
               (choice === "saved" ? !saved || saved.expired || !!info.pendingCharge : !ready)
             }
           >
             <CreditCard size={14} aria-hidden />{" "}
-            {busy ? "Charging…" : `Charge ${money(charged, currency)}`}
+            {/* A refused amount isn't rounded into the label (5.555 isn't "Charge $5.56"). */}
+            {busy ? "Charging…" : amountError ? "Charge" : `Charge ${money(charged, currency)}`}
           </button>
         </>
       }
@@ -621,6 +654,11 @@ export function ChargeCardModal({
               keepRefusedPaste
               onRefusedChange={setAmountRefused}
             />
+            {amount.trim() && amountError ? (
+              <div role="status" style={{ color: "#b42318", marginTop: 6 }}>
+                {amountError}
+              </div>
+            ) : null}
           </Field>
           {saved ? (
             <div

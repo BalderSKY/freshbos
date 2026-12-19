@@ -20,6 +20,12 @@ Noto Sans JP, Noto Sans SC, Noto Sans KR (Regular)
   down to Japanese (Windows-932), the GB 2312 hanzi the Japanese font lacks, and
   the KS X 1001 Hangul syllables. Built by scripts/build-pdf-cjk-fonts.py.
 
+Noto Emoji (Regular)
+  Copyright 2013 Google LLC (https://github.com/googlefonts/noto-emoji).
+  License: public/pdf-fonts/OFL.txt
+  Shipped as a static asset in public/pdf-fonts (not in the Worker bundle), cut
+  down to single-code-point emoji. Built by scripts/build-pdf-emoji-font.py.
+
 Freshbos PDF Sans, Freshbos PDF Serif, Freshbos PDF Mono (Regular and Bold)
   Modified Versions of Liberation Sans, Liberation Serif and Liberation Mono 2.1.5
   (https://github.com/liberationfonts/liberation-fonts).

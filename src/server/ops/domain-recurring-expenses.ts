@@ -17,6 +17,8 @@ import { ExpenseWriteSchema } from "./domain-expenses";
 import { ownExpensesSql } from "./record-scope";
 import { defineOp, OpError } from "./types";
 import type { OpContext } from "./types";
+import { moneyAmountProblem } from "../../shared/money";
+import { getBusinessProfile } from "../settings-store";
 
 /** The expense each run creates: the expense form's fields, minus what belongs to one expense. */
 export const RecurringExpenseTemplateSchema = ExpenseWriteSchema.omit({
@@ -84,6 +86,12 @@ function checkTemplate(ctx: OpContext, template: Template): void {
   if (template.amount === undefined || template.amount === "" || !Number.isFinite(amount))
     throw new OpError(400, "Enter the expense amount");
   if (amount <= 0) throw new OpError(400, "The amount must be greater than zero");
+  // More decimals than the currency keeps are refused, not rounded on each run (#717).
+  const problem = moneyAmountProblem(
+    template.amount,
+    template.currencyCode || getBusinessProfile(ctx.db).currency,
+  );
+  if (problem) throw new OpError(400, problem);
   if (hasDuplicateTax(template))
     throw new OpError(400, "The same tax can't be charged twice. Pick a different second tax.");
   // No category is allowed, as in FreshBooks: the expenses go under Uncategorized Expenses (#315).

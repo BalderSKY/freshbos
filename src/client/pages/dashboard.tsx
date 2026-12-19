@@ -2072,8 +2072,9 @@ function SpendingCard({
                     Top Expense Categories ({currency})
                   </span>
                   <div style={{ fontSize: 11.5, color: "var(--text-faint)", marginTop: 2 }}>
-                    {/* As Profit and Loss counts them; the Expense Report shows amounts with tax (#660). */}
-                    Excluding sales tax you claim back, as in Profit and Loss
+                    {/* FreshBooks' Spending is "all logged expenses": bills aren't in it, though
+                        Profit and Loss counts them; the Expense Report shows amounts with tax (#660). */}
+                    Logged expenses, excluding sales tax you claim back. Bills aren&apos;t included.
                   </div>
                 </div>
                 <strong style={{ fontSize: 16, color: "var(--ui-navy)" }}>

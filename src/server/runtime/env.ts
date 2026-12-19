@@ -22,6 +22,7 @@ export type FreshbosVars = {
   /** Stripe publishable key (pk_live_… / pk_test_…) for Charge card. Not secret. Overrides Settings → Payments. */
   STRIPE_PUBLISHABLE_KEY?: string;
   ADMIN_SEED_TOKEN?: string;
+  BACKUP_TOKEN?: string;
   SETTINGS_ENCRYPTION_KEY?: string;
   /** Optional secret the first-run setup wizard asks for. Without it, production setup needs the code printed to the log. */
   SETUP_TOKEN?: string;
@@ -113,6 +114,10 @@ const VarsSchema = z
       (v) => v === undefined || v.length >= 16,
       "ADMIN_SEED_TOKEN must be at least 16 characters (e.g. `openssl rand -hex 32`)",
     ),
+    BACKUP_TOKEN: optionalString.refine(
+      (v) => v === undefined || v.length >= 16,
+      "BACKUP_TOKEN must be at least 16 characters (e.g. `openssl rand -hex 32`)",
+    ),
     SETTINGS_ENCRYPTION_KEY: optionalString.refine(
       (v) => v === undefined || v.length >= 32,
       "SETTINGS_ENCRYPTION_KEY must be at least 32 characters (e.g. `openssl rand -base64 32`)",
@@ -184,6 +189,8 @@ export type RuntimeConfig = {
   /** Runtime settings the ops read (ctx.env). */
   runtimeEnv: RuntimeEnv;
   adminSeedToken: string | null;
+  /** BACKUP_TOKEN: only /api/admin/export accepts it. */
+  backupToken: string | null;
   settingsEncryptionKey: string | null;
   /** String vars/secrets for optional integrations (email). Never sent to the browser. */
   vars: Record<string, string>;
@@ -229,6 +236,7 @@ export function loadRuntimeConfig(env: WorkerEnv): RuntimeConfig {
       setupToken: v.SETUP_TOKEN ?? null,
     },
     adminSeedToken: v.ADMIN_SEED_TOKEN ?? null,
+    backupToken: v.BACKUP_TOKEN ?? null,
     settingsEncryptionKey: v.SETTINGS_ENCRYPTION_KEY ?? null,
     vars,
   };

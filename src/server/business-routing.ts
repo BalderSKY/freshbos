@@ -33,6 +33,32 @@ function directory(): DirectoryClient {
   return directoryClient((method, args) => stub.invoke(method, args));
 }
 
+/**
+ * A business the signed-in person (browser session) belongs to, other than `exclude`: the one they
+ * used last. Null when nobody is signed in or they belong to none.
+ */
+export async function personsBusiness(
+  request: Request,
+  exclude: string | null,
+): Promise<BusinessTarget | null> {
+  const dir = directory();
+  const who = await dir.whoIs({
+    url: request.url,
+    forwardedProto: request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim() ?? null,
+    authorization: request.headers.get("authorization"),
+    cookie: request.headers.get("cookie"),
+  });
+  if (!who) return null;
+  const list = (await dir.listBusinessesOf(who.userId))
+    .filter((b) => b.status === "active" && b.businessId !== exclude)
+    .sort((a, b) => String(b.lastUsedAt ?? "").localeCompare(String(a.lastUsedAt ?? "")));
+  for (const b of list) {
+    const target = await targetOf(b.businessId);
+    if (target) return target;
+  }
+  return null;
+}
+
 /** Durable Object names by business id, kept briefly (the same for every request of the install). */
 const doNames = new Map<string, { doName: string | null; at: number }>();
 const DO_NAME_TTL_MS = 60_000;
@@ -76,4 +102,13 @@ export async function requestBucketKey(request: Request, key: string): Promise<s
   const target = await businessTarget(request);
   if (!target) throw new Error("Unknown business");
   return businessBucketKey(target.businessId, key);
+}
+
+/**
+ * Whether `/api/mcp/<businessId>` is an MCP endpoint (#755): a business other than #1 that exists.
+ * Business #1's endpoint is `/api/mcp` only.
+ */
+export async function isBusinessMcpEndpoint(businessId: string): Promise<boolean> {
+  const target = await targetOf(businessId);
+  return Boolean(target && target.doName !== PRIMARY_DO_NAME);
 }

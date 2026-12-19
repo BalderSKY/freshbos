@@ -901,6 +901,7 @@ function InvoiceTable({
     if (inv.payment.allowPartial) {
       return (
         <DecimalInput
+          currency={inv.currencyCode}
           className="input"
           aria-label={`${t("amountToPay")} (${inv.invoiceNumber})`}
           maxDecimals={moneyDecimals(inv.currencyCode)}
@@ -1228,7 +1229,11 @@ function SavedCardSection({
         : brand && brand !== "card"
           ? brand.charAt(0).toUpperCase() + brand.slice(1)
           : "";
-    name = last4 ? t("cardEnding", { brand: brandName || "Card", last4 }) : brandName;
+    name = !last4
+      ? brandName
+      : card.data.kind === "bank"
+        ? t("bankAccountEnding", { last4 })
+        : t("cardEnding", { brand: brandName || "Card", last4 });
     if (expMonth && expYear) {
       const date = new Date(Date.UTC(expYear, expMonth - 1, 1));
       expires = t("cardExpires", {

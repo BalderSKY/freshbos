@@ -1,4 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { tabUrl } from "../lib/tab-business";
 import { LinkedAgreements } from "../components/linked-agreements";
 import { paymentHistoryEntries } from "../lib/payment-history";
 import type { PaymentForHistory } from "../lib/payment-history";
@@ -56,7 +57,7 @@ import type { ClientRow, GenericRow, InvoiceRow, PaymentRow, Raw } from "../lib/
 import { fetchClientNames, useClientsByIds, useClientsNamed } from "../lib/client-picker";
 import { ClientPicker } from "../components/client-picker";
 import { Dropdown, Loading, StatusBadge } from "../components/ui";
-import { DatePicker } from "../components/inputs";
+import { DatePicker, FileButton } from "../components/inputs";
 import {
   DocumentStatusBanner,
   ListTable as DataTable,
@@ -90,6 +91,9 @@ import {
   roundMoney,
   settleDecimals,
   storedMoney,
+  currencyMinor,
+  formatCurrencyMinor,
+  roundMinorToCurrency,
 } from "../../shared/money";
 import {
   AssignProjectModal,
@@ -109,7 +113,7 @@ import {
   RefundPaymentModal,
   useCanRefundPayments,
 } from "../components/refund-payment-modal";
-import { AutoPayBar } from "./saved-card";
+import { AutoPayBar, PayPalHoldBar } from "./saved-card";
 import {
   ChargeCardMenuItem,
   ChargeCardModal,
@@ -1689,8 +1693,23 @@ function ImportInvoicesCsvModal({
       const rawAmount = get("amount")
         .replaceAll(/[^\d.,-]/g, "")
         .replaceAll(/,(?=\d{3}(\D|$))/g, "");
-      const amount = Number(rawAmount.replace(",", "."));
+      const parsedAmount = Number(rawAmount.replace(",", "."));
       const currency = (get("currency") || defaultCurrency()).toUpperCase();
+      // Rounded to what the currency keeps (whole yen, KWD fils), as the expense import does: the
+      // server refuses a rate with more decimals than a typed one may have (#717).
+      let amount = parsedAmount;
+      if (Number.isFinite(parsedAmount) && /^[A-Z]{3}$/.test(currency)) {
+        try {
+          amount = Number(
+            formatCurrencyMinor(
+              roundMinorToCurrency(currencyMinor(parsedAmount, currency), currency),
+              currency,
+            ),
+          );
+        } catch {
+          amount = parsedAmount;
+        }
+      }
       const dueDate = get("dueDate");
       const matches = clientName
         ? clients.filter(
@@ -1832,13 +1851,14 @@ function ImportInvoicesCsvModal({
                 Each row becomes a draft invoice for an existing client.
               </p>
               <div className="field" style={{ marginBottom: 12 }}>
-                <label>Upload CSV File</label>
-                <input
-                  type="file"
+                <label htmlFor="invoice-import-file" id="invoice-import-file-label">
+                  Upload CSV File
+                </label>
+                <FileButton
+                  id="invoice-import-file"
+                  labelledBy="invoice-import-file-label"
                   accept=".csv,text/csv"
-                  className="input"
-                  onChange={(e) => {
-                    const file = e.target.files?.[0];
+                  onFile={(file) => {
                     if (!file) return;
                     readFileText(file)
                       .then((text) => {
@@ -2272,7 +2292,7 @@ export function InvoiceDetailPage() {
 
   const downloadPdf = () => {
     const a = document.createElement("a");
-    a.href = `/api/invoices/${encodeURIComponent(inv.sourceId)}/pdf?download=1`;
+    a.href = tabUrl(`/api/invoices/${encodeURIComponent(inv.sourceId)}/pdf?download=1`);
     a.download = `Invoice-${inv.invoiceNumber ?? inv.sourceId}.pdf`;
     document.body.appendChild(a);
     a.click();
@@ -2662,6 +2682,7 @@ export function InvoiceDetailPage() {
       </div>
 
       <AutoPayBar invoiceSourceId={inv.sourceId} />
+      <PayPalHoldBar invoiceSourceId={inv.sourceId} />
 
       {/* Client Outstanding Invoices Info Alert Banner */}
       {clientOutstandingInvoices.length > 0 && (
@@ -3290,6 +3311,7 @@ function ApplyCreditModal({
                     Amount to apply ({invoice.currencyCode})
                   </label>
                   <DecimalInput
+                    currency={creditCurrency}
                     id="apply-credit-amount"
                     className="input"
                     maxDecimals={settleDecimals(creditCurrency, [
@@ -3500,7 +3522,9 @@ export function RecurringTemplatesPage() {
       qc.invalidateQueries({ queryKey: ["resources", "recurringProfiles"] });
       toast(
         status === "Paused"
-          ? "Recurring template paused."
+          ? // A failed AutoPay charge on an invoice it already issued is still retried: that invoice
+            // is owed (#766). Said here, so pausing isn't taken to stop it.
+            "Recurring template paused. No new invoices are made; an automatic payment retry already scheduled for an invoice it issued still runs, as that invoice is owed."
           : `Recurring template resumed.${nextInvoiceNote(res.data)}`,
         "success",
       );
@@ -4521,6 +4545,7 @@ function NewRetainerModal({
               <div className="field">
                 <label>Excess Hourly Rate</label>
                 <DecimalInput
+                  currency={currencyCode}
                   aria-label="Excess Hourly Rate"
                   className="input"
                   value={excessRate}
@@ -4530,6 +4555,7 @@ function NewRetainerModal({
               <div className="field">
                 <label>Retainer Fee Amount</label>
                 <DecimalInput
+                  currency={currencyCode}
                   aria-label="Retainer Fee Amount"
                   className="input"
                   value={amount}

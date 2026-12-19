@@ -88,6 +88,76 @@ test("invoice with lines, discount and a compound tax totals to the cent", async
   await expect(view).toContainText(new RegExp(`${pst} \\(10%\\)\\s*\\$23\\.72`));
 });
 
+/** #663 a money field shows the formatted amount when it's left, and a plain number to edit. */
+test("rate shows $10.00 when left, a plain number when edited, and takes a typed $", async ({
+  page,
+}) => {
+  const client = await createClient(page);
+  await page.goto("/invoices/new");
+  await pickClient(page, client.organization);
+  const rate = page.getByRole("textbox", { name: "Rate" }).first();
+  const qty = page.getByRole("textbox", { name: "Qty" }).first();
+
+  await rate.fill("10");
+  await qty.focus();
+  await expect(rate).toHaveValue("$10.00");
+  // Back in the field: the plain number, ready to edit.
+  await rate.focus();
+  await expect(rate).toHaveValue("10.00");
+
+  // A typed "$" is dropped, never refused.
+  await rate.press("ControlOrMeta+a");
+  await rate.pressSequentially("$25");
+  await expect(rate).toHaveValue("25");
+  await expect(rate).not.toHaveAttribute("aria-invalid", "true");
+  await qty.focus();
+  await expect(rate).toHaveValue("$25.00");
+
+  // Typing over the formatted amount, symbol and all.
+  await rate.fill("$12.50");
+  await qty.focus();
+  await expect(rate).toHaveValue("$12.50");
+
+  // Extra decimals that were typed are kept.
+  await rate.fill("10.1234");
+  await qty.focus();
+  await expect(rate).toHaveValue("$10.1234");
+  // Quantity stays a plain number.
+  await qty.fill("2");
+  await rate.focus();
+  await expect(qty).toHaveValue("2");
+  await expect(page.getByRole("main")).toContainText("$20.25");
+});
+
+/** #717 Save and Send stop while a rate is refused: the field gets focus, and nothing is saved. */
+test("Save stops on a refused rate and focuses it", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  const client = await createClient(page);
+  await page.goto("/invoices/new");
+  await pickClient(page, client.organization);
+  await page
+    .getByRole("combobox", { name: "Item name (e.g. Consulting services)" })
+    .first()
+    .fill(uniq("Audit work"));
+  const rate = page.getByRole("textbox", { name: "Rate" }).first();
+  await page.evaluate(() => navigator.clipboard.writeText("10.12345"));
+  await rate.focus();
+  await rate.press("ControlOrMeta+v");
+  await expect(rate).toHaveValue("10.12345");
+  await expect(rate).toHaveAttribute("aria-invalid", "true");
+  await page.getByRole("textbox", { name: "Qty" }).first().focus();
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(rate).toBeFocused();
+  await expect(page).toHaveURL(/\/invoices\/new$/);
+  await expect(page.getByText(/Up to 4 decimals/).first()).toBeVisible();
+  // Corrected, it saves.
+  await rate.press("End");
+  await rate.press("Backspace");
+  await expect(rate).not.toHaveAttribute("aria-invalid", "true");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page).toHaveURL(/\/invoices\/\d+$/);
+});
+
 /** #518 lines reorder by keyboard (and drag), #517 typed lines are added to Items. */
 test("reorder lines with the keyboard; typed lines become items", async ({ page }) => {
   const client = await createClient(page);

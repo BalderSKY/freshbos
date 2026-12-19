@@ -257,6 +257,58 @@ export function repairConvertedStripeFees(db: DatabaseClient): number {
   return changed;
 }
 
+/**
+ * Fees of one charge shared by several invoices that were split into fractions of a whole-unit
+ * currency (¥679.13 + ¥29.87) by versions before the split was made in the currency's steps (#765):
+ * split again in whole units, the remainder on the largest, and each fee expense made from the old
+ * figure (still unchanged by the owner) is corrected too. Returns how many orders changed.
+ */
+export function repairFractionalFeeSplits(
+  db: DatabaseClient,
+  updateExpenseAmount: (expenseSourceId: string, amount: string, was: string) => void,
+): number {
+  const rows = db
+    .select()
+    .from(onlinePaymentOrders)
+    .where(
+      and(
+        eq(onlinePaymentOrders.gateway, "Stripe"),
+        sql`${onlinePaymentOrders.feeAmount} IS NOT NULL`,
+      ),
+    )
+    .all()
+    .filter((r) => {
+      const step = minorStep(r.currencyCode);
+      return step > 1 && currencyMinor(r.feeAmount!, r.currencyCode) % step !== 0;
+    });
+  let changed = 0;
+  for (const pi of new Set(rows.map((r) => r.chargeId).filter(Boolean) as string[])) {
+    const mine = ordersOf(db, pi);
+    const currency = (mine[0]?.currencyCode ?? "").toUpperCase();
+    if (!currency || mine.some((o) => o.feeAmount === null || o.feeAmount === undefined)) continue;
+    const step = minorStep(currency);
+    const amounts = mine.map((o) => currencyMinor(o.amount, currency));
+    const total = roundMinorToCurrency(
+      mine.reduce((sum, o) => sum + currencyMinor(o.feeAmount!, currency), 0),
+      currency,
+    );
+    const shares = allocate(total / step, amounts).map((v) => v * step);
+    mine.forEach((o, i) => {
+      const was = o.feeAmount!;
+      const fee = formatCurrencyMinor(shares[i], currency);
+      if (currencyMinor(was, currency) === shares[i]) return;
+      db.update(onlinePaymentOrders)
+        .set({ feeAmount: fee, netAmount: formatCurrencyMinor(amounts[i] - shares[i], currency) })
+        .where(eq(onlinePaymentOrders.id, o.id))
+        .run();
+      const expense = rawOf(o).fee_expense_source_id;
+      if (typeof expense === "string" && expense) updateExpenseAmount(expense, fee, was);
+      changed += 1;
+    });
+  }
+  return changed;
+}
+
 /** Looks again later (or gives up after the last retry) at a PaymentIntent with no fee yet. */
 function postpone(db: DatabaseClient, paymentIntentId: string, now: number, reason: string) {
   for (const o of ordersOf(db, paymentIntentId)) {

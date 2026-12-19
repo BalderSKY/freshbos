@@ -626,6 +626,9 @@ export const paymentsPage = defineOp({
         currencies: Array.from(
           new Set([base, ...every.map((r) => (r.currencyCode || base).toUpperCase())]),
         ).sort(),
+        methods: Array.from(new Set(every.map((r) => (r.type ?? "").trim()).filter(Boolean))).sort(
+          (a, b) => a.localeCompare(b, undefined, { sensitivity: "base" }),
+        ),
         hasHidden: every.some((r) => Number(r.visibilityState ?? 0) !== 0),
       },
     };

@@ -1118,7 +1118,10 @@ export function EstimateDetailPage() {
         </h1>
 
         {isDeleted ? (
-          <div className="actions" style={{ display: "flex", alignItems: "center", gap: 10 }}>
+          <div
+            className="actions"
+            style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}
+          >
             <Dropdown label="More Actions">
               <button onClick={duplicate}>
                 <Copy size={15} /> Duplicate
@@ -1142,7 +1145,10 @@ export function EstimateDetailPage() {
             </button>
           </div>
         ) : (
-          <div className="actions" style={{ display: "flex", alignItems: "center", gap: 10 }}>
+          <div
+            className="actions"
+            style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}
+          >
             <Dropdown label="More Actions">
               {!isConverted && (
                 <button onClick={convertToInvoice}>
@@ -1241,7 +1247,7 @@ export function EstimateDetailPage() {
               </button>
             )}
 
-            {statusLabel !== "Accepted" && statusLabel !== "Invoiced" && (
+            {canMarkEstimateAccepted(est) && !isConverted && (
               <button
                 type="button"
                 className="btn"
@@ -1333,6 +1339,36 @@ export function EstimateDetailPage() {
               {acceptance.at ? ` on ${formatDate(acceptance.at)}` : ""}
             </span>
           </div>
+        ) : isConverted ? (
+          // Converted: acceptance no longer applies; the status follows the invoice (#759).
+          <div
+            data-testid="estimate-converted-note"
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 12,
+              flexWrap: "wrap",
+            }}
+          >
+            <div style={{ fontSize: 13.5, color: "#213343" }}>
+              {`This ${isProposal ? "proposal" : w("estimate")} was converted to an invoice. Its status now follows the invoice.`}
+            </div>
+            {convertedInvoiceId ? (
+              <button
+                type="button"
+                className="btn"
+                onClick={() =>
+                  navigate({
+                    to: "/invoices/$invoiceId",
+                    params: (p) => ({ ...p, invoiceId: convertedInvoiceId }),
+                  })
+                }
+              >
+                <FilePlus size={15} /> View Invoice
+              </button>
+            ) : null}
+          </div>
         ) : (
           <div
             style={{
@@ -1351,6 +1387,8 @@ export function EstimateDetailPage() {
             <button
               type="button"
               className="btn"
+              // Wraps on a 320px phone instead of widening the page (#760).
+              style={{ whiteSpace: "normal", maxWidth: "100%" }}
               onClick={async () => {
                 if (
                   !window.confirm(

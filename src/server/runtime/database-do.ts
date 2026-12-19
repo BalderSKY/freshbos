@@ -653,6 +653,7 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
       {
         services: this.services,
         adminToken: this.config.adminSeedToken,
+        backupToken: this.config.backupToken,
         databaseSize: () => this.ctx.storage.sql.databaseSize,
       },
       op,

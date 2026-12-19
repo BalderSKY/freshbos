@@ -153,7 +153,7 @@ it("a mixed-date import keeps locked rows unmatched, says so, and converts the o
   expect(r.json.createdExpensesCount).toBe(1);
   expect(r.json.lockedPeriodCount).toBe(2);
   expect(r.json.warning).toMatch(/2 rows inside the lock date were imported without creating/);
-  expect(r.json.warning).toMatch(/because your books are locked through \d{4}-\d{2}-\d{2}\./);
+  expect(r.json.warning).toMatch(/because your books are locked through \S+\./);
   const rows = bankRows().sort((a, b) => String(a.date).localeCompare(String(b.date)));
   expect(rows.map((t) => [t.date, t.status, Boolean(t.matchedExpenseSourceId)])).toEqual([
     ["2026-11-29", "unmatched", false],

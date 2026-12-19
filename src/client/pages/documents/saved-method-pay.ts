@@ -13,12 +13,11 @@ export type SavedMethod = { kind: "card" | "bank"; brand: string; last4: string 
 
 /** "Visa ending 4242", "Bank account ending 6789", in the document's language. */
 export function savedMethodName(t: Translate, m: SavedMethod): string {
+  // Its own string: "ending" agrees with "bank account", not with "card" (#661).
+  if (m.kind === "bank")
+    return m.last4 ? t("bankAccountEnding", { last4: m.last4 }) : t("bankAccount");
   const brandName =
-    m.kind === "bank"
-      ? t("bankAccount")
-      : m.brand && m.brand !== "card"
-        ? m.brand.charAt(0).toUpperCase() + m.brand.slice(1)
-        : "";
+    m.brand && m.brand !== "card" ? m.brand.charAt(0).toUpperCase() + m.brand.slice(1) : "";
   return m.last4 ? t("cardEnding", { brand: brandName || "Card", last4: m.last4 }) : brandName;
 }
 

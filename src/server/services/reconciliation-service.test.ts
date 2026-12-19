@@ -154,7 +154,8 @@ describe("reconciliationMath", () => {
 
   it("parses balances exactly, per currency", () => {
     expect(parseBalanceMinor("1,234.56", 2, "x")).toBe(123_456);
-    expect(parseBalanceMinor("1.005", 2, "x")).toBe(101);
+    // More decimals than the currency keeps are refused, not rounded (#717).
+    expectError(() => parseBalanceMinor("1.005", 2, "endingBalance"), 400, /2 decimal places/);
     expect(parseBalanceMinor(-20, 2, "x")).toBe(-2_000);
     expect(parseBalanceMinor("1500", 0, "x")).toBe(1_500);
     expectError(() => parseBalanceMinor("abc", 2, "endingBalance"), 400, /endingBalance/);

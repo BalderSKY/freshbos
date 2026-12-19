@@ -80,7 +80,7 @@ test("bill with lines and tax, then paid", async ({ page }) => {
   await expect(row).toContainText("$108.00");
   await row.click();
   await expect(page.getByRole("main")).toContainText(/Still owed\s*\$108\.00/);
-  await expect(page.getByRole("textbox", { name: "Payment Amount" })).toHaveValue("108.00");
+  await expect(page.getByRole("textbox", { name: "Payment Amount" })).toHaveValue("$108.00");
   await page.getByLabel("Payment Method").selectOption("Check");
   await page.getByRole("button", { name: "Record Payment" }).click();
   await expect(page.getByText("Recorded $108.00 payment on bill")).toBeVisible();
@@ -93,4 +93,59 @@ test("bill with lines and tax, then paid", async ({ page }) => {
   const bill = bills.find((b: any) => b.vendorSourceId === vendorRow.sourceId);
   expect(bill).toMatchObject({ amount: "108.00", paidAmount: "108.00", status: "paid" });
   expect(bill.rawJson.tax_amount.amount).toBe("8.00");
+});
+
+/** #717 a pasted amount with too many decimals stays in the field, refused, and the total still shows. */
+test("a pasted 77.777 stays visible and refused, and the expense total doesn't go blank", async ({
+  page,
+  context,
+}) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.goto("/expenses/new");
+  const amount = page.getByRole("textbox", { name: /Total \(tax included\)|Subtotal \/ Amount/ });
+  await amount.fill("50");
+  await page.evaluate(() => navigator.clipboard.writeText("77.777"));
+  await amount.press("ControlOrMeta+a");
+  await amount.press("ControlOrMeta+v");
+  await expect(amount).toHaveValue("77.777");
+  await expect(amount).toHaveAttribute("aria-invalid", "true");
+  await expect(amount).toHaveAccessibleDescription(/Up to 2 decimals/);
+  const main = page.getByRole("main");
+  await expect(main).toContainText(/Expense Total[^$]*\$77\.78/);
+  // Leaving and coming back keeps it refused until it is corrected.
+  await page.getByLabel("Description / Notes").focus();
+  await expect(amount).toHaveValue("77.777");
+  await expect(amount).toHaveAttribute("aria-invalid", "true");
+  await amount.focus();
+  await expect(amount).toHaveAttribute("aria-invalid", "true");
+  await amount.press("End");
+  await amount.press("Backspace");
+  await expect(amount).toHaveValue("77.77");
+  await expect(amount).not.toHaveAttribute("aria-invalid", "true");
+  await page.getByLabel("Description / Notes").focus();
+  await expect(amount).toHaveValue("77.77");
+  await expect(main).toContainText(/Expense Total[^$]*\$77\.77/);
+});
+
+/** #717 Save stops while an amount is refused: the field gets focus, and nothing is saved. */
+test("Save Expense stops on a refused amount and focuses it", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  const vendor = uniq("Paper Supply Co");
+  await page.goto("/expenses/new");
+  await page.getByRole("combobox", { name: "Merchant / Vendor *" }).fill(vendor);
+  const amount = page.getByRole("textbox", { name: /Total \(tax included\)|Subtotal \/ Amount/ });
+  await page.evaluate(() => navigator.clipboard.writeText("12.345"));
+  await amount.focus();
+  await amount.press("ControlOrMeta+v");
+  await expect(amount).toHaveValue("12.345");
+  await page.getByRole("button", { name: "Save Expense" }).click();
+  await expect(amount).toBeFocused();
+  await expect(page).toHaveURL(/\/expenses\/new$/);
+  const { data } = await api(page, "GET", "/api/resources/expenses");
+  expect(data.some((e: any) => JSON.stringify(e).includes(vendor))).toBe(false);
+  // Corrected, it saves.
+  await amount.press("End");
+  await amount.press("Backspace");
+  await page.getByRole("button", { name: "Save Expense" }).click();
+  await expect(page).not.toHaveURL(/\/expenses\/new$/);
 });

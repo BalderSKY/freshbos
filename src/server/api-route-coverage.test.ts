@@ -27,7 +27,7 @@ const API_DIR = fileURLToPath(new URL("../routes/api", import.meta.url));
 
 /** Routes that never read a staff session, and why. */
 const PUBLIC_ROUTES: Record<string, string> = {
-  "admin/export": "ADMIN_SEED_TOKEN bearer only",
+  "admin/export": "ADMIN_SEED_TOKEN or BACKUP_TOKEN bearer only",
   "admin/restore": "ADMIN_SEED_TOKEN bearer only",
   "admin/seed-r2/$": "ADMIN_SEED_TOKEN bearer only",
   "admin/seed-sql": "ADMIN_SEED_TOKEN bearer only",
@@ -40,6 +40,7 @@ const PUBLIC_ROUTES: Record<string, string> = {
   "auth/magic-link": "signed-out sign-in link",
   "auth/reset-password": "reset token is the credential",
   "auth/verify-token": "sign-in link token is the credential",
+  "auth/verify-email": "the emailed confirmation link's token is the credential",
   health: "liveness probe",
   "portal/agreements": "client portal session (its own auth)",
   "portal/agreements/$sourceId": "client portal session (its own auth)",

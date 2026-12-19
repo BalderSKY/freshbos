@@ -50,6 +50,45 @@ export function toStripeAmountExact(amount: MoneyInput, currency: string): numbe
   return parseMinor(amount, stripeUnit(currency).exponent);
 }
 
+/**
+ * The smallest amount Stripe charges in each currency, in major units
+ * (https://docs.stripe.com/currencies#minimum-and-maximum-charge-amounts). Others need about USD 0.50
+ * after conversion; and every charge must also be worth about 0.50 in the account's own currency,
+ * which only Stripe knows (its amount_too_small refusal, mapped to a clear message, #764).
+ */
+const STRIPE_MINIMUM_CHARGE: Record<string, string> = {
+  USD: "0.50",
+  AED: "2.00",
+  AUD: "0.50",
+  BGN: "1.00",
+  BRL: "0.50",
+  CAD: "0.50",
+  CHF: "0.50",
+  CZK: "15.00",
+  DKK: "2.50",
+  EUR: "0.50",
+  GBP: "0.30",
+  HKD: "4.00",
+  HUF: "175.00",
+  INR: "0.50",
+  JPY: "50",
+  MXN: "10.00",
+  MYR: "2.00",
+  NOK: "3.00",
+  NZD: "0.50",
+  PLN: "2.00",
+  RON: "2.00",
+  SEK: "3.00",
+  SGD: "0.50",
+  THB: "10.00",
+};
+
+/** Stripe's smallest charge in a currency, in minor units at its scale (moneyScale): JPY 50 → 5000. */
+export function stripeMinimumChargeMinor(currency?: string | null): number {
+  const min = STRIPE_MINIMUM_CHARGE[(currency ?? "").toUpperCase()] ?? "0.50";
+  return parseMinor(min, moneyScale(currency));
+}
+
 /** The payment gateways that charge an invoice online. */
 export type ChargeGateway = "stripe" | "paypal";
 

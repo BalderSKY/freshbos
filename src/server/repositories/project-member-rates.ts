@@ -17,12 +17,55 @@
  */
 import { and, eq, inArray, isNotNull } from "drizzle-orm";
 import type { DatabaseClient } from "../../db/client";
-import { projectMemberRates, projects, timeEntries } from "../../db/schema";
+import { clients, projectMemberRates, projects, timeEntries } from "../../db/schema";
+import { loadReportBusinessInfo } from "./business-info";
 import { checkedHourlyRate } from "../../shared/money";
 import { listTeamMembers } from "../services/auth-service";
 import type { TeamMemberRecord } from "../services/auth-service";
 
-export type MemberRates = { billableRate: number | null; costRate: number | null };
+export type MemberRates = {
+  billableRate: number | null;
+  costRate: number | null;
+  /**
+   * The billable rate's currency (#756): the project's when set in Team Rates, null for a rate
+   * copied from the profile (the business's base currency). Cost rates are in the base currency.
+   */
+  currencyCode: string | null;
+};
+
+/**
+ * The currency time bills in: its own client's, else its project's client's, else the base currency
+ * (the same rule as Time Entry Details and the unbilled-time summaries).
+ */
+export function entryCurrencyResolver(
+  db: DatabaseClient,
+): (te: { clientSourceId?: string | null; projectSourceId?: string | null }) => string {
+  const base = loadReportBusinessInfo(db).baseCurrency.toUpperCase();
+  const projectClient = new Map(
+    db
+      .select({ sourceId: projects.sourceId, clientSourceId: projects.clientSourceId })
+      .from(projects)
+      .all()
+      .map((p) => [p.sourceId, p.clientSourceId]),
+  );
+  const clientCurrency = new Map(
+    db
+      .select({ sourceId: clients.sourceId, currencyCode: clients.currencyCode })
+      .from(clients)
+      .all()
+      .map((c) => [c.sourceId, (c.currencyCode || "").toUpperCase()]),
+  );
+  return (te) => {
+    const client =
+      te.clientSourceId || (te.projectSourceId ? projectClient.get(te.projectSourceId) : null);
+    return (client && clientCurrency.get(client)) || base;
+  };
+}
+
+/** The currency a project bills in: its client's, else the base currency. */
+export function projectCurrencyOf(db: DatabaseClient, projectSourceId: string): string {
+  return entryCurrencyResolver(db)({ projectSourceId });
+}
 
 const key = (projectSourceId: string, userSourceId: string) =>
   `${projectSourceId}\u0000${userSourceId}`;
@@ -56,6 +99,7 @@ export function loadProjectMemberRates(db: DatabaseClient): Map<string, MemberRa
       out.set(key(r.projectSourceId, r.userSourceId), {
         billableRate: storedRate(r.billableRate),
         costRate: storedRate(r.costRate),
+        currencyCode: r.currencyCode ? r.currencyCode.toUpperCase() : null,
       });
     }
   } catch {
@@ -67,10 +111,15 @@ export function loadProjectMemberRates(db: DatabaseClient): Map<string, MemberRa
 export type MemberRateBook = {
   /** The member's user id for any id time is logged under (user id or membership id). */
   userOf: (identity: string | null | undefined) => string | null;
-  /** The billable rate for a member's time on a project: the project's, else the profile rate. */
+  /**
+   * The billable rate for a member's time on a project: the project's, else the profile rate. With
+   * `currency` (what the time bills in), a rate kept in another currency is no rate (0): a USD rate
+   * is never billed as yen (#756). Team Rates shows it, to be entered in the project's currency.
+   */
   billableRate: (
     projectSourceId: string | null | undefined,
     identity: string | null | undefined,
+    currency?: string | null,
   ) => number;
   /** The cost rate for a member's time on a project: the project's, else the profile cost rate. */
   costRate: (
@@ -95,6 +144,12 @@ export function memberRateBook(db: DatabaseClient): MemberRateBook {
     if (m.sourceId && !byId.has(m.sourceId)) byId.set(m.sourceId, m);
   }
   const rates = loadProjectMemberRates(db);
+  let base = "";
+  try {
+    base = loadReportBusinessInfo(db).baseCurrency.toUpperCase();
+  } catch {
+    // No business yet.
+  }
   const lookup = (pid: string | null | undefined, identity: string | null | undefined) => {
     const m = identity ? byId.get(identity) : undefined;
     const row = pid && m ? rates.get(key(pid, m.userSourceId)) : undefined;
@@ -102,9 +157,16 @@ export function memberRateBook(db: DatabaseClient): MemberRateBook {
   };
   return {
     userOf: (identity) => (identity ? (byId.get(identity)?.userSourceId ?? null) : null),
-    billableRate: (pid, identity) => {
+    billableRate: (pid, identity, currency) => {
       const { m, row } = lookup(pid, identity);
-      return row?.billableRate ?? (m && m.billableRate > 0 ? m.billableRate : 0);
+      const want = currency ? currency.toUpperCase() : null;
+      if (row && row.billableRate !== null) {
+        if (want && (row.currencyCode ?? base) !== want) return 0;
+        return row.billableRate;
+      }
+      if (!m || !(m.billableRate > 0)) return 0;
+      // The profile rate is in the business's base currency.
+      return want && base && want !== base ? 0 : m.billableRate;
     },
     costRate: (pid, identity) => {
       const { m, row } = lookup(pid, identity);
@@ -242,6 +304,13 @@ export type ProjectTeamRate = {
   /** This project's own rates (null: the profile rate applies). */
   billableRate: number | null;
   costRate: number | null;
+  /** The currency of the billable rate that applies (the project's own, else the profile's). */
+  billableCurrency: string;
+  /**
+   * The billable rate that applies is in another currency than the project bills in (#756): it
+   * isn't used, and has to be entered in the project's currency.
+   */
+  billableCurrencyMismatch: boolean;
 };
 
 /**
@@ -261,6 +330,8 @@ export function projectTeamRates(db: DatabaseClient, projectSourceId: string): P
     .where(eq(projectMemberRates.projectSourceId, projectSourceId))
     .all();
   const rowByUser = new Map(rows.map((r) => [r.userSourceId, r]));
+  const base = loadReportBusinessInfo(db).baseCurrency.toUpperCase();
+  const currency = projectCurrencyOf(db, projectSourceId);
   const loggers = new Set(
     db
       .selectDistinct({ id: timeEntries.identitySourceId })
@@ -283,6 +354,9 @@ export function projectTeamRates(db: DatabaseClient, projectSourceId: string): P
       rowByUser.has(m.userSourceId);
     if (!on) continue;
     const row = rowByUser.get(m.userSourceId);
+    const own = row ? storedRate(row.billableRate) : null;
+    const billableCurrency = own !== null ? (row?.currencyCode || base).toUpperCase() : base;
+    const applied = own !== null ? own : m.billableRate;
     out.push({
       userSourceId: m.userSourceId,
       name: m.fullName || m.email || "Team member",
@@ -292,6 +366,8 @@ export function projectTeamRates(db: DatabaseClient, projectSourceId: string): P
       profileCostRate: m.costRate,
       billableRate: row ? storedRate(row.billableRate) : null,
       costRate: row ? storedRate(row.costRate) : null,
+      billableCurrency,
+      billableCurrencyMismatch: applied > 0 && billableCurrency !== currency,
     });
   }
   return out.sort((a, b) => a.name.localeCompare(b.name));
@@ -322,6 +398,8 @@ export function setProjectMemberRates(
       { billable: m.billableRate, cost: m.costRate },
     ]),
   );
+  // A billable rate typed here is in the project's currency (#756).
+  const currency = projectCurrencyOf(db, projectSourceId);
   const checked = entries.map((e) => {
     const existing = existingOf(e.userSourceId);
     const known = (saved: number | null | undefined, fromProfile: number | undefined) =>
@@ -347,7 +425,12 @@ export function setProjectMemberRates(
   for (const { e, existing, billableRate, costRate } of checked) {
     if (existing) {
       db.update(projectMemberRates)
-        .set({ billableRate, costRate, updatedAt: nowIso() })
+        .set({
+          billableRate,
+          costRate,
+          ...(e.billableRate !== undefined ? { currencyCode: currency } : {}),
+          updatedAt: nowIso(),
+        })
         .where(eq(projectMemberRates.id, existing.id))
         .run();
     } else {
@@ -357,6 +440,7 @@ export function setProjectMemberRates(
           userSourceId: e.userSourceId,
           billableRate,
           costRate,
+          currencyCode: e.billableRate !== undefined ? currency : null,
           updatedAt: nowIso(),
         })
         .run();

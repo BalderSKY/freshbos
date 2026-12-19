@@ -1,3 +1,4 @@
+import { eq } from "drizzle-orm";
 import type { DatabaseClient } from "../../db/client";
 import { businesses, businessSettings } from "../../db/schema";
 import { EMPTY_BUSINESS_PROFILE, todayISO } from "../../shared/business";
@@ -70,4 +71,21 @@ export function businessToday(info: Pick<ReportBusinessInfo, "timezone">): strin
 /** The business-wide default for whether sales tax paid on expenses is recoverable (default true). */
 export function loadBusinessTaxRecoverable(db: DatabaseClient): boolean {
   return loadReportBusinessInfo(db).expenseTaxRecoverable;
+}
+
+/**
+ * Settings → Time Tracking → Default hourly rate (#795): stored where it has always been read from
+ * (business settings, `defaultHourlyRate`, also set by a FreshBooks import). null clears it.
+ */
+export function writeDefaultHourlyRate(db: DatabaseClient, rate: number | null): void {
+  const settings = db.select().from(businessSettings).limit(1).all()[0];
+  if (!settings) return;
+  const raw = { ...((settings.rawJson ?? {}) as Record<string, unknown>) };
+  delete raw.default_hourly_rate;
+  if (rate !== null && rate > 0) raw.defaultHourlyRate = rate;
+  else delete raw.defaultHourlyRate;
+  db.update(businessSettings)
+    .set({ rawJson: raw })
+    .where(eq(businessSettings.id, settings.id))
+    .run();
 }

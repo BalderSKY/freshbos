@@ -5,16 +5,19 @@
  * Retry payment.
  *
  * The alarm looks at each one again after a while:
- * - No PaymentIntent known (the answer was lost): Stripe is searched for the charge by its metadata
- *   (the request id, or AutoPay's invoice and attempt). Found, it is handled as its webhook would
- *   be: succeeded is recorded, a failure reopens the invoice, processing keeps waiting with its id.
- *   An attempt that never took money (requires_*) is canceled first, so it can't later. Not found
- *   after an hour (Stripe's search lags by about a minute), Stripe never got the request: the
- *   pending state is cleared and the owner is told.
+ * - No PaymentIntent known (the answer was lost): the customer's PaymentIntents around when it
+ *   started are listed (List PaymentIntents: no Search lag, and every account has it), and the
+ *   charge is found by its metadata (the request id, or AutoPay's invoice and attempt). Found, it is
+ *   handled as its webhook would be: succeeded is recorded, a failure reopens the invoice,
+ *   processing keeps waiting with its id. An attempt that never took money (requires_*) is canceled
+ *   first, so it can't later.
+ * - Not found: never cleared while Stripe may still be making it, that is when Stripe said so (409
+ *   idempotency_key_in_use) or in its first ten minutes; after that the alarm clears it after an
+ *   hour, telling the owner.
  * - A PaymentIntent known: it is read back, and settled the same way when its webhook was missed.
  *
  * Owners and admins can also do it now from Charge Card ("Check with Stripe"), after checking the
- * payment in Stripe: the same look, without waiting.
+ * payment in Stripe: the same look; one not found after the first ten minutes is cleared.
  */
 import { eq, sql } from "drizzle-orm";
 import { invoices } from "../../db/schema";
@@ -24,21 +27,28 @@ import { paymentIntentEvent } from "../ops/stripe";
 import {
   cancelStripePaymentIntent,
   getStripePaymentIntentFull,
-  searchStripePaymentIntents,
+  listStripePaymentIntents,
 } from "../stripe";
 import type { StripeConfig } from "../stripe";
-import { PORTAL_SAVED_KIND } from "./portal-saved-multi";
 import {
   autoBillStateOf,
   cardChargeStateOf,
+  getSavedCard,
   setAutoBillState,
   setCardChargeState,
 } from "./saved-cards";
 
 /** First look at a charge left pending, if its webhook hasn't settled it by then. */
 export const SAVED_CHARGE_FIRST_CHECK_MS = 15 * 60 * 1000;
-/** Not found in Stripe this long after it started: Stripe never got it (its search lags ~1 minute). */
+/** Not found in Stripe this long after it started, the alarm takes it that Stripe never got it. */
 export const SAVED_CHARGE_GIVE_UP_MS = 60 * 60 * 1000;
+/**
+ * Before this, a charge not found is never cleared, not even by Check with Stripe: Stripe may still
+ * be making it (#659; Stripe answers 409 idempotency_key_in_use meanwhile).
+ */
+export const SAVED_CHARGE_CHECK_WINDOW_MS = 10 * 60 * 1000;
+/** The window a lost charge is looked for in, around when it started. */
+const LOOK_BEFORE_MS = 15 * 60 * 1000;
 /** A charge still processing (a bank debit) is looked at again this often. */
 const RECHECK_MS = 6 * 60 * 60 * 1000;
 const BATCH = 10;
@@ -50,6 +60,10 @@ type Pending = {
   startedAt: number;
   checkAt: number;
   paymentIntentId: string | null;
+  /** The Stripe customer charged, to list their PaymentIntents. */
+  customerId: string | null;
+  /** Stripe said it was still making the charge: never cleared for not being found. */
+  stripeHasIt: boolean;
 };
 
 function pendingOf(inv: { rawJson: unknown }): Pending | null {
@@ -62,6 +76,8 @@ function pendingOf(inv: { rawJson: unknown }): Pending | null {
       startedAt,
       checkAt: raw.checkAt ?? startedAt + SAVED_CHARGE_FIRST_CHECK_MS,
       paymentIntentId: card.paymentIntentId,
+      customerId: card.customerId ?? null,
+      stripeHasIt: card.stripeHasIt === true,
     };
   }
   const auto = autoBillStateOf(inv);
@@ -73,6 +89,8 @@ function pendingOf(inv: { rawJson: unknown }): Pending | null {
       startedAt,
       checkAt: raw.checkAt ?? startedAt + SAVED_CHARGE_FIRST_CHECK_MS,
       paymentIntentId: auto.paymentIntentId ?? null,
+      customerId: auto.customerId ?? null,
+      stripeHasIt: auto.stripeHasIt === true,
     };
   }
   return null;
@@ -156,25 +174,36 @@ export async function reconcileSavedCharge(
   if (pending.paymentIntentId) {
     intent = await getStripePaymentIntentFull(stripe, pending.paymentIntentId);
   } else {
-    const found = await searchStripePaymentIntents(stripe, searchQuery(inv, pending));
+    // The customer's PaymentIntents around when it started (List: no Search lag, any country).
+    const customerId =
+      pending.customerId ?? getSavedCard(db, inv.clientSourceId)?.customerId ?? null;
+    const found = customerId
+      ? await listStripePaymentIntents(stripe, {
+          customerId,
+          createdFrom: pending.startedAt - LOOK_BEFORE_MS,
+          createdTo: Math.max(now, pending.startedAt) + 60_000,
+        })
+      : [];
     // The most advanced attempt: one that took money wins over one that didn't.
     const rank = (s: string) =>
       s === "succeeded" ? 3 : s === "processing" || s === "requires_capture" ? 2 : 1;
     intent =
       found
-        .filter((pi) => isRecord(pi.metadata) && pi.metadata.invoice_source_id === inv.sourceId)
-        .sort((a, b) => rank(String(b.status)) - rank(String(a.status)))[0] ??
-      // Several invoices in one portal charge: invoice_source_id isn't in its metadata.
-      found.find(
-        (pi) => isRecord(pi.metadata) && pi.metadata.freshbos_kind === PORTAL_SAVED_KIND,
-      ) ??
-      null;
+        .filter((pi) => isThisCharge(inv, pending, pi))
+        .sort((a, b) => rank(String(b.status)) - rank(String(a.status)))[0] ?? null;
     if (intent?.id)
       intent = (await getStripePaymentIntentFull(stripe, String(intent.id))) ?? intent;
   }
 
   if (!intent) {
-    if (!opts.force && now - pending.startedAt < SAVED_CHARGE_GIVE_UP_MS) {
+    // Not found is only "never made" once Stripe can't still be making it (#659): never when
+    // Stripe said it was (409), never in its first minutes, and for the alarm only after an hour.
+    const age = now - pending.startedAt;
+    if (
+      pending.stripeHasIt ||
+      age < SAVED_CHARGE_CHECK_WINDOW_MS ||
+      (!opts.force && age < SAVED_CHARGE_GIVE_UP_MS)
+    ) {
       later(db, invoiceSourceId, now + SAVED_CHARGE_FIRST_CHECK_MS);
       return "waiting";
     }
@@ -232,14 +261,23 @@ export async function reconcileSavedCharge(
   return "cleared";
 }
 
-function searchQuery(inv: { sourceId: string; rawJson: unknown }, pending: Pending): string {
-  const esc = (v: string) => v.replaceAll("'", String.raw`\'`);
+/** Whether a PaymentIntent is the pending charge: its request id, or AutoPay's invoice and attempt. */
+function isThisCharge(
+  inv: { sourceId: string; rawJson: unknown },
+  pending: Pending,
+  pi: Record<string, any>,
+): boolean {
+  const meta = isRecord(pi.metadata) ? pi.metadata : {};
   if (pending.kind === "card_charge") {
     const state = cardChargeStateOf(inv)!;
-    return `metadata['request_id']:'${esc(state.requestId)}'`;
+    return meta.request_id === state.requestId;
   }
   const attempt = Math.max(1, autoBillStateOf(inv)?.attempt ?? 1);
-  return `metadata['invoice_source_id']:'${esc(inv.sourceId)}' AND metadata['autobill_attempt']:'${attempt}'`;
+  return (
+    meta.freshbos_kind === "autobill" &&
+    meta.invoice_source_id === inv.sourceId &&
+    String(meta.autobill_attempt ?? "1") === String(attempt)
+  );
 }
 
 /** Looked at again at `at`. */

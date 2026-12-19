@@ -211,7 +211,12 @@ export const dashboardWidgets = defineOp({
         today,
         currencies,
         years: Array.from(years).sort((a, b) => b.localeCompare(a)),
-        empty: activeClients.length === 0 && invoiceRows.length === 0 && expenseRows.length === 0,
+        // A bill counts as recording an expense too (the getting-started card's last step, #660).
+        empty:
+          activeClients.length === 0 &&
+          invoiceRows.length === 0 &&
+          expenseRows.length === 0 &&
+          !hasBills(ctx),
         outstanding: {
           currency: outstandingCurrency,
           total: owed.total,
@@ -235,6 +240,15 @@ export const dashboardWidgets = defineOp({
     };
   },
 });
+
+/** Whether any bill that isn't deleted is on file. */
+function hasBills(ctx: OpContext): boolean {
+  return Boolean(
+    ctx.sqlite
+      .prepare("SELECT 1 AS x FROM bills WHERE coalesce(visibility_state, 0) <> 1 LIMIT 1")
+      .get(),
+  );
+}
 
 type OwedRow = ReceivableInvoiceFields & {
   sourceId: string;

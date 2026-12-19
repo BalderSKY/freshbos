@@ -143,12 +143,17 @@ export function TextField({
   type = "text",
   placeholder,
   error,
+  disabled,
+  hint,
 }: {
   label: string;
   value: string;
   onChange: (v: string) => void;
   required?: boolean;
   full?: boolean;
+  disabled?: boolean;
+  /** Short help shown under the control (see Field). */
+  hint?: ReactNode;
   /**
    * Not "number": a number goes in a DecimalField (no "e" notation, no scroll-wheel changes). Not
    * "date": a date goes in a DatePicker (#504).
@@ -159,12 +164,13 @@ export function TextField({
   error?: string | null;
 }) {
   return (
-    <Field label={label} required={required} full={full} error={error}>
+    <Field label={label} required={required} full={full} error={error} hint={hint}>
       <input
         className="input"
         type={type}
         value={value}
         placeholder={placeholder}
+        disabled={disabled}
         onChange={(e) => onChange(e.target.value)}
       />
     </Field>
@@ -184,9 +190,12 @@ export function DecimalField({
   full,
   placeholder,
   error,
+  currency,
   ...rules
 }: DecimalRules & {
   label: string;
+  /** The currency of a money field: shown formatted when it isn't focused (#663). */
+  currency?: string | null;
   value: string;
   onChange: (v: string) => void;
   required?: boolean;
@@ -200,6 +209,7 @@ export function DecimalField({
       <DecimalInput
         className="input"
         {...rules}
+        currency={currency}
         value={value}
         placeholder={placeholder}
         onValueChange={(_, text) => onChange(text)}

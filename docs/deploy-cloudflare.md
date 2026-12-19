@@ -237,6 +237,20 @@ or one of your backup codes, which is then used up):
   to that moment and restarts it; **Undo the last restore** goes back to just
   before the restore. Not available in local development. See
   [updating.md](updating.md#restore-points).
+- **Restore to a moment.** Pick any date and time in the last 30 days (for
+  example, just before records were deleted or imported by mistake) and the
+  database goes back to about that moment, using Cloudflare's
+  `getBookmarkForTime`. Same password check, warning and **Undo the last
+  restore** as a restore point. Limits:
+  - Only the business you're in is restored. Sign-ins, passwords and
+    two-factor settings live in a separate login directory and stay as they
+    are; so do files in R2.
+  - Cloudflare finds the nearest point it has, so the result is _about_ the
+    moment you picked. Times within a few minutes of the 30-day edge are
+    refused, since the history may expire before the restore runs.
+  - If Freshbos was updated since that moment, the update's database changes
+    run again on the restored data when it restarts.
+  - Not available in local development.
 - **Download backup.** The same `database.sql` as `pnpm run backup` below,
   streamed to your computer. It holds password hashes, bank credentials and
   Settings secrets: keep it private. Each table's rows are counted as it is
@@ -250,13 +264,22 @@ Every download and restore is written to the activity log. **Files in R2
 `download-files.sh` script `pnpm run backup` writes (below), or turn on
 versioning for the bucket.
 
-**From the command line:** take your own backups with the admin endpoints. They need the
-`ADMIN_SEED_TOKEN` secret on the Worker (`pnpm exec cf workers secrets update
-ADMIN_SEED_TOKEN --type secret_text`) and the same value in your shell:
+**From the command line:** take your own backups with the export endpoint. It
+takes either of two secrets on the Worker, with the same value in your shell:
+
+- `BACKUP_TOKEN` (16+ characters) works for `/api/admin/export` and nothing
+  else: it can read the database but not restore over it, seed it or set
+  passwords. Use it for anything that runs on a schedule.
+- `ADMIN_SEED_TOKEN` works for every `/api/admin/*` endpoint, including
+  `pnpm run restore`.
 
 ```sh
-ADMIN_SEED_TOKEN=... pnpm run backup --url https://books.example.com [--dest ./backups]
+pnpm exec cf workers secrets update BACKUP_TOKEN --type secret_text   # e.g. openssl rand -hex 32
+BACKUP_TOKEN=... pnpm run backup --url https://books.example.com [--dest ./backups]
 ```
+
+When both are in your shell, `pnpm run backup` sends `BACKUP_TOKEN`. Add
+`--business biz_...` to back up a business other than the first.
 
 This writes `backups/freshbos-<time>/` with:
 
@@ -295,6 +318,73 @@ Then upload any R2 files with `pnpm exec cf r2 objects put <key> --bucket-name <
 read encrypted secrets.
 
 R2 objects are durable but not versioned unless you turn that on.
+
+### Scheduled backups
+
+Run `pnpm run backup` on a schedule with `BACKUP_TOKEN`, so the job can't
+change your books if the token leaks. Keep the backups somewhere other than
+your Cloudflare account, and keep them private: `database.sql` holds password
+hashes, bank credentials and Settings secrets.
+
+**Cron on your own computer.** Put the token in a file only you can read
+(`chmod 600 ~/.freshbos-backup-token`), then add a line with `crontab -e`
+(this one runs every night at 02:30):
+
+```sh
+30 2 * * * cd ~/freshbos && BACKUP_TOKEN="$(cat ~/.freshbos-backup-token)" pnpm run backup --url https://books.example.com --dest ~/freshbos-backups >> ~/freshbos-backups/backup.log 2>&1
+```
+
+The copy of the repository needs `pnpm install` once. Delete old backup folders
+yourself, or add `find ~/freshbos-backups -maxdepth 1 -name 'freshbos-*' -mtime +30 -exec rm -rf {} +`.
+
+**A GitHub Action.** In a **private** copy of the repository, add the
+repository secrets `BACKUP_TOKEN` and `BACKUP_PASSPHRASE` (Settings → Secrets and
+variables → Actions), and a variable `FRESHBOS_URL` with your app's address.
+This workflow encrypts the backup with the passphrase before keeping it as a
+workflow artifact for 30 days:
+
+```yaml
+# .github/workflows/backup.yml
+name: Backup
+on:
+  schedule:
+    - cron: "30 2 * * *"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # Node and the dependencies, the same way Freshbos's own CI sets them up.
+      - uses: voidzero-dev/setup-vp@v1.23.1
+        with:
+          node-version: 24
+          cache: true
+      - run: vp run backup --url "$FRESHBOS_URL" --dest backups
+        env:
+          BACKUP_TOKEN: ${{ secrets.BACKUP_TOKEN }}
+          FRESHBOS_URL: ${{ vars.FRESHBOS_URL }}
+      - run: |
+          tar -czf backup.tar.gz -C backups .
+          gpg --batch --pinentry-mode loopback --passphrase "$BACKUP_PASSPHRASE" \
+            --symmetric --cipher-algo AES256 -o backup.tar.gz.gpg backup.tar.gz
+          rm -rf backups backup.tar.gz
+        env:
+          BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: freshbos-backup
+          path: backup.tar.gz.gpg
+          retention-days: 30
+```
+
+Decrypt a download with `gpg -d backup.tar.gz.gpg | tar -xz`. Artifacts expire;
+for longer history, copy the encrypted file to storage you control instead.
+Neither example copies the files in R2: run the `download-files.sh` each backup
+writes (it needs a Cloudflare login, not the backup token), or turn on
+versioning for the bucket.
 
 ## Local development
 

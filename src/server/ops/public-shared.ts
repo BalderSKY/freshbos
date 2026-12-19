@@ -20,7 +20,13 @@ import {
   invoices,
   taxes,
 } from "../../db/schema";
-import { currencyMinor, formatCurrencyMinor, formatMinor, parseMinor } from "../../shared/money";
+import {
+  currencyMinor,
+  formatCurrencyMinor,
+  formatMinor,
+  moneyAmountProblem,
+  parseMinor,
+} from "../../shared/money";
 import type { AppServices } from "../app-context";
 import { isRecord, stringOrNull } from "../app-helpers";
 import { isSavedChargePending, paypalCaptureUnknown } from "../payments/saved-cards";
@@ -548,6 +554,14 @@ export function checkoutLinkPricing(
   if (!Number.isFinite(requested) || requested <= 0 || requested > MAX_AMOUNT)
     throw new OpError(400, "Enter an amount greater than 0");
   const currency = (link.currencyCode || getBusinessProfile(services.db).currency).toUpperCase();
+  // An amount the payer typed with more decimals than the currency keeps is refused, not rounded (#717).
+  if (
+    !(Number.isFinite(fixed) && fixed > 0) &&
+    (typeof body.amount === "string" || typeof body.amount === "number")
+  ) {
+    const problem = moneyAmountProblem(body.amount, currency);
+    if (problem) throw new OpError(400, problem);
+  }
   let tip: number = 0;
   if (
     settings["payment-options"]?.allowTips &&
@@ -557,6 +571,10 @@ export function checkoutLinkPricing(
   ) {
     tip = Number(body.tipAmount);
     if (!Number.isFinite(tip) || tip < 0) throw new OpError(400, "Invalid tip amount");
+    if (typeof body.tipAmount === "string" || typeof body.tipAmount === "number") {
+      const problem = moneyAmountProblem(body.tipAmount, currency);
+      if (problem) throw new OpError(400, problem, { code: "invalid_tip" });
+    }
     if (tip > MAX_AMOUNT)
       throw new OpError(400, `Enter a tip up to ${MAX_AMOUNT.toLocaleString("en-US")}.`, {
         code: "tip_too_large",
@@ -598,10 +616,17 @@ export function checkoutFailure(
   err: unknown,
   where: Record<string, unknown> = {},
 ): OpError {
-  ctx.services.recordEvent("stripe.checkout_failed", "public-portal", {
-    ...where,
-    message: (err instanceof Error ? err.message : String(err)).slice(0, 500),
-  });
+  const message = (err instanceof Error ? err.message : String(err)).slice(0, 500);
+  ctx.services.recordEvent("stripe.checkout_failed", "public-portal", { ...where, message });
+  console.warn("[Freshbos] Stripe Checkout couldn't be started:", message);
+  // Below Stripe's smallest charge (in the currency, or once converted to the account's): a larger
+  // amount works, trying again later never will (#764).
+  if (isRecord(err) && (err as { code?: unknown }).code === "amount_too_small")
+    return new OpError(
+      400,
+      "This amount is below the smallest amount that can be paid online by card. Please pay a larger amount.",
+      { code: "amount_too_small" },
+    );
   return new OpError(502, "Online payment couldn't be started. Please try again later.", {
     code: "payment_unavailable",
   });

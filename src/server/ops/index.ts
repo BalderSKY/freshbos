@@ -51,6 +51,7 @@ export const ops = {
   "backups.downloadPage": backups.downloadPage,
   "backups.restore": backups.restore,
   "backups.restorePoint": backups.restorePoint,
+  "backups.restoreMoment": backups.restoreMoment,
   "mcp.handle": mcp.handle,
   ...publicOps,
   ...clientPortalOps,

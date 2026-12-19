@@ -533,8 +533,14 @@ describe("auto-bill on recurring invoices", () => {
     expect(s.events("invoice.autobill_retrying")).toHaveLength(1);
     expect(s.events("invoice.autobill_failed")).toHaveLength(0);
 
+    // The retry day is in the business's date format (#761).
+    await s.t.request("PUT", "/api/settings/business", { dateFormat: "dd/mm/yyyy" });
     const notes = await s.t.request("GET", "/api/notifications");
     expect(JSON.stringify(notes.json)).toContain("Automatic payment failed, retrying");
+    const [y, m, d] = String(s.events("invoice.autobill_retrying")[0].retryAt)
+      .slice(0, 10)
+      .split("-");
+    expect(JSON.stringify(notes.json)).toContain(`tried again on ${d}/${m}/${y}.`);
   });
 
   it("tells the owner in plain words when the client's bank wants them to confirm the payment", async () => {
@@ -579,7 +585,10 @@ describe("auto-bill on recurring invoices", () => {
     expect((await s.t.request("GET", `/api/public/invoices/${token}`)).json.data).toMatchObject({
       checkoutEnabled: false,
     });
-    expect(s.events("invoice.autobill_failed")[0].message).toContain("Check the payment in Stripe");
+    expect(s.events("invoice.autobill_failed")[0].message).toContain(
+      "Freshbos is confirming it with Stripe",
+    );
+    expect(s.events("invoice.autobill_failed")[0].unknown).toBe(true);
   });
 
   it("acknowledges an auto-bill event for an invoice that no longer exists", async () => {

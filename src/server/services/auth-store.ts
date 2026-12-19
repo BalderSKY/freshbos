@@ -283,7 +283,12 @@ export function ensureAuthUser(sqlite: SqlLike, userSourceId: string): string | 
 }
 
 /** A member's name and sign-in email, as their business knows them (users table). */
-export type IdentityProfile = { name: string; email: string };
+export type IdentityProfile = {
+  name: string;
+  email: string;
+  /** Their role's name in the business (for the business switcher, #753). */
+  roleLabel?: string | null;
+};
 
 /**
  * Creates or updates the Better Auth user `userSourceId` with `profile` and returns the email Better

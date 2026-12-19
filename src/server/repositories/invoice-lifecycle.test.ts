@@ -434,15 +434,18 @@ describe("invoice status", () => {
 
     deleteTypedResource(db, "payments", p.sourceId);
     deleteTypedResource(db, "invoices", inv.sourceId);
-    expect([invoice(db, inv.sourceId).visibilityState, invoice(db, inv.sourceId).status]).toEqual([
-      1,
-      "deleted",
-    ]);
+    // Its display status says deleted too, not "sent" (#763).
+    expect([
+      invoice(db, inv.sourceId).visibilityState,
+      invoice(db, inv.sourceId).status,
+      invoice(db, inv.sourceId).displayStatus,
+    ]).toEqual([1, "deleted", "deleted"]);
 
     await executeResourceAction(db, "invoices", inv.sourceId, "undelete");
     const back = invoice(db, inv.sourceId);
     expect(back.visibilityState).toBe(0);
     expect(back.status).toBe("sent");
+    expect(back.displayStatus).toBe("sent");
   });
 
   it("lists deleted invoices and estimates on their own, and restore brings them back as they were", async () => {

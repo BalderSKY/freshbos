@@ -308,6 +308,7 @@ async function payMany(
             method,
             amount: formatCurrencyMinor(a.amountMinor, currency),
             paymentIntentId: null,
+            customerId: card.customerId,
           },
         })),
       );
@@ -353,6 +354,10 @@ async function payMany(
       if (result.outcome === "failed" && result.code === "network_error") {
         // Unknown: the invoices stay pending (no pay link, no second charge) until Stripe's webhook,
         // or the alarm asks Stripe about it (../payments/saved-charge-reconcile.ts).
+        if (result.stripeHasIt)
+          allocations.forEach((a) =>
+            updateOwnCardCharge(ctx.db, a.inv.sourceId, requestId, { stripeHasIt: true }),
+          );
         await ctx.services.scheduleAlarm?.(Date.now() + SAVED_CHARGE_FIRST_CHECK_MS);
         throw new OpError(502, "Online payment couldn't be confirmed. Please check back later.", {
           code: "payment_in_progress",

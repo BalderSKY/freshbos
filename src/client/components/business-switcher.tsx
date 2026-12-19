@@ -1,7 +1,7 @@
 /**
  * The business switcher at the top of the sidebar (FreshBooks: the business menu, #290): the
  * current business and your role, your other businesses with your role in each, invitations to
- * accept or decline, Create a business (owners), Business settings and My Account.
+ * accept or decline, Create a business (owners of any business), Business settings and My Account.
  */
 import { Link } from "@tanstack/react-router";
 import { Check, ChevronDown, Plus, Settings as SettingsIcon, UserRound } from "lucide-react";
@@ -10,6 +10,14 @@ import { useBusinessProfile } from "../lib/business";
 import { useBusinessActions, useMyBusinesses } from "../lib/businesses";
 import type { MyBusiness } from "../lib/businesses";
 import { errorMessage } from "../lib/api";
+import { Field } from "./form-bits";
+import { Select } from "./inputs";
+import {
+  browserTimeZone,
+  countryOptions,
+  currencyOptions,
+  timeZoneOptions,
+} from "../pages/settings/options";
 
 export function BusinessSwitcher({
   businessName,
@@ -164,27 +172,36 @@ function BusinessLabel({ business }: { business: MyBusiness }) {
   );
 }
 
-/** Create a business: its name; country, currency and time zone start as this business's. */
+/**
+ * Create a business (FreshBooks: Create a New Business): its name, country, base currency and time
+ * zone, which start as this business's (#752). Its email setup is copied from this business.
+ */
 export function CreateBusinessDialog({ onClose }: { onClose: () => void }) {
   const profile = useBusinessProfile();
   const actions = useBusinessActions();
   const [name, setName] = useState("");
+  // null: not changed here, so it follows this business's profile once that has loaded.
+  const [country, setCountry] = useState<string | null>(null);
+  const [currency, setCurrency] = useState<string | null>(null);
+  const [timezone, setTimezone] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const values = {
+    country: country ?? (profile.country || "US"),
+    currency: currency ?? (profile.currency || "USD"),
+    // The empty profile says "UTC" while it loads: the browser's zone is a better start.
+    timezone:
+      timezone ??
+      (!profile.isLoading && profile.timezone && profile.timezone !== "UTC"
+        ? profile.timezone
+        : browserTimeZone()),
+  };
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
     setError(null);
     try {
-      await actions.create({
-        name: name.trim(),
-        country: profile.country || "US",
-        currency: profile.currency || "USD",
-        timezone:
-          profile.timezone ||
-          Intl.DateTimeFormat().resolvedOptions().timeZone ||
-          "America/New_York",
-      });
+      await actions.create({ name: name.trim(), ...values });
     } catch (err) {
       setError(errorMessage(err));
       setSaving(false);
@@ -216,9 +233,35 @@ export function CreateBusinessDialog({ onClose }: { onClose: () => void }) {
               autoFocus
             />
           </label>
+          <Field label="Country">
+            <Select
+              value={values.country}
+              options={countryOptions(values.country)}
+              onChange={setCountry}
+              placeholder="Select a country…"
+              searchable
+            />
+          </Field>
+          <Field label="Base Currency">
+            <Select
+              value={values.currency}
+              options={currencyOptions(values.currency)}
+              onChange={setCurrency}
+              placeholder="Select a currency…"
+              searchable
+            />
+          </Field>
+          <Field label="Time Zone">
+            <Select
+              value={values.timezone}
+              options={timeZoneOptions(values.timezone)}
+              onChange={setTimezone}
+              searchable
+            />
+          </Field>
           <p className="muted" style={{ margin: 0, fontSize: 13 }}>
-            You'll be its owner. It starts with this business's country, currency and time zone;
-            change them in its Business Settings.
+            You'll be its owner. It sends email the way this business does; change that in its
+            Settings → Email.
           </p>
           {error ? (
             <div className="notice warn" role="alert">

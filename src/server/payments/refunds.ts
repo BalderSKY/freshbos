@@ -319,6 +319,11 @@ export function applyStripeRefunds(
     authoritative: boolean;
     source: "freshbos" | "stripe" | "paypal";
     actor: string;
+    /**
+     * A refund made in Stripe's dashboard of one charge that paid several invoices: Freshbos put it
+     * on this payment, and names every invoice of the charge so the owner can move it (#766).
+     */
+    sharedChargeInvoices?: string[];
   },
 ): { newlyRefunded: PaymentRefund[]; state: RefundState } {
   return inTransaction(db, () => {
@@ -499,6 +504,9 @@ export function applyStripeRefunds(
         currencyCode: currency,
         full: orderStatus === "refunded",
         source: r.source,
+        ...(input.sharedChargeInvoices?.length
+          ? { sharedChargeInvoices: input.sharedChargeInvoices }
+          : {}),
       });
     }
     // The audit trail: the payment's lower amount and the invoice's balance, through the gateway.
@@ -646,6 +654,17 @@ export function applySharedChargeRefunds(
     }
     const newlyRefunded: PaymentRefund[] = [];
     const states = new Map<string, RefundState>();
+    const chargeNumbers = () =>
+      slots.map((s) => {
+        const inv = s.payment.invoiceSourceId
+          ? db
+              .select({ invoiceNumber: invoices.invoiceNumber })
+              .from(invoices)
+              .where(eq(invoices.sourceId, s.payment.invoiceSourceId))
+              .get()
+          : undefined;
+        return String(inv?.invoiceNumber ?? s.payment.invoiceSourceId ?? "");
+      });
     for (const s of slots) {
       const incoming = touched.get(s.payment.sourceId);
       if (!incoming) {
@@ -666,6 +685,9 @@ export function applySharedChargeRefunds(
             .run();
         }
       }
+      // Made in Stripe's dashboard (no Freshbos payment named): placed invoice by invoice, so the
+      // owner and the client are told every invoice the charge paid (#766).
+      const fromDashboard = incoming.some((r) => !r.paymentSourceId);
       const applied = applyStripeRefunds(db, recordEvent, {
         payment: s.payment,
         order: s.order,
@@ -673,6 +695,7 @@ export function applySharedChargeRefunds(
         authoritative: input.authoritative,
         source: input.source,
         actor: input.actor,
+        ...(fromDashboard && slots.length > 1 ? { sharedChargeInvoices: chargeNumbers() } : {}),
       });
       newlyRefunded.push(...applied.newlyRefunded);
       states.set(s.payment.sourceId, applied.state);

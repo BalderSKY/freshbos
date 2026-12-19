@@ -8,6 +8,7 @@ import {
   typedChargeFailure,
   typedChargeOutcome,
   pendingCheckMessage,
+  chargeAmountError,
 } from "./charge-card-modal";
 
 describe("Charge Card", () => {
@@ -102,5 +103,18 @@ describe("Check with Stripe (#659)", () => {
     expect(pendingCheckMessage("recorded")).toMatch(/recorded/);
     expect(pendingCheckMessage("cleared")).toMatch(/Nothing was charged/);
     expect(pendingCheckMessage("waiting")).toMatch(/Try again/);
+  });
+});
+
+describe("Charge Card's amount (#764, #766)", () => {
+  it("refuses zero, negatives, too much, three decimals and less than Stripe charges", () => {
+    expect(chargeAmountError("", "33.33", "USD")).toBeNull();
+    expect(chargeAmountError("0", "33.33", "USD")).toBe("Enter an amount greater than zero.");
+    expect(chargeAmountError("-1", "33.33", "USD")).not.toBeNull();
+    expect(chargeAmountError("40", "33.33", "USD")).toMatch(/up to/);
+    expect(chargeAmountError("5.555", "33.33", "USD")).not.toBeNull();
+    expect(chargeAmountError("0.49", "33.33", "USD")).toMatch(/less than/);
+    expect(chargeAmountError("0.50", "33.33", "USD")).toBeNull();
+    expect(chargeAmountError("49", "10000", "JPY")).toMatch(/less than/);
   });
 });

@@ -89,6 +89,8 @@ const isRec = (v: unknown): v is Record<string, unknown> =>
 export function templateSettingsFrom(
   tpl: TemplateRowLike | null | undefined,
   today: string,
+  /** A new template's due offset: the client's payment terms or the business's (#735). */
+  defaultDueDays = 30,
 ): TemplateSettingsValues {
   const raw = isRec(tpl?.rawJson) ? tpl.rawJson : {};
   const due = Number(raw.due_offset_days ?? raw.dueOffsetDays);
@@ -106,7 +108,8 @@ export function templateSettingsFrom(
     sendEmail: tpl ? Boolean(tpl.sendEmail) : true,
     includePdf: tpl ? tpl.includePdf !== false : true,
     autoBill: Boolean(tpl?.autoBill),
-    dueOffsetDays: Number.isFinite(due) && due >= 0 ? String(Math.round(due)) : "30",
+    dueOffsetDays:
+      Number.isFinite(due) && due >= 0 ? String(Math.round(due)) : String(defaultDueDays),
     status: tpl?.status || "Active",
     unbilled: {
       time: Boolean(unbilled.time),

@@ -9,9 +9,11 @@ import { z } from "zod";
 import { projects } from "../../db/schema";
 import {
   ProjectRateError,
+  projectCurrencyOf,
   projectTeamRates,
   setProjectMemberRates,
 } from "../repositories/project-member-rates";
+import { loadReportBusinessInfo } from "../repositories/business-info";
 import { defineOp, OpError } from "./types";
 import type { OpContext } from "./types";
 
@@ -52,7 +54,13 @@ export const teamRates = defineOp({
   run: (ctx, { sourceId }) => {
     requireRateEditor(ctx);
     requireProject(ctx, sourceId);
-    return { ok: true as const, data: projectTeamRates(ctx.db, sourceId) };
+    return {
+      ok: true as const,
+      data: projectTeamRates(ctx.db, sourceId),
+      // Billable rates are in the project's currency, cost rates in the base currency (#756).
+      currency: projectCurrencyOf(ctx.db, sourceId),
+      baseCurrency: loadReportBusinessInfo(ctx.db).baseCurrency.toUpperCase(),
+    };
   },
 });
 

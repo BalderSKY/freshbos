@@ -18,7 +18,7 @@
 import { eq, ne, or, isNull } from "drizzle-orm";
 import type { DatabaseClient } from "../../db/client";
 import { estimateLines, invoiceLines, items, services, taxes } from "../../db/schema";
-import { createTypedResource } from "./resources";
+import { createTypedResource, withStoredAmounts } from "./resources";
 
 /** Name matching ignores case and runs of spaces. */
 export function itemNameKey(name: string | null | undefined): string {
@@ -102,14 +102,16 @@ export function addTypedLinesToItems(
     const rate = Number(line.unitCostAmount) || 0;
     if (key === "item" && rate === 0 && !line.description?.trim()) continue;
     known.add(key);
-    const item = createTypedResource(db, "items", {
-      name: (line.name ?? "").trim(),
-      description: line.description ?? "",
-      unitCostAmount: line.unitCostAmount ?? "0",
-      ...(line.currencyCode ? { currencyCode: line.currencyCode } : {}),
-      tax1SourceId: taxId(line.taxName1),
-      tax2SourceId: taxId(line.taxName2),
-    }) as { sourceId?: unknown } | undefined;
+    const item = withStoredAmounts(() =>
+      createTypedResource(db, "items", {
+        name: (line.name ?? "").trim(),
+        description: line.description ?? "",
+        unitCostAmount: line.unitCostAmount ?? "0",
+        ...(line.currencyCode ? { currencyCode: line.currencyCode } : {}),
+        tax1SourceId: taxId(line.taxName1),
+        tax2SourceId: taxId(line.taxName2),
+      }),
+    ) as { sourceId?: unknown } | undefined;
     if (item?.sourceId) created.push(String(item.sourceId));
   }
   return created;

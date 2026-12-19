@@ -112,10 +112,12 @@ import { Route as ApiAuthPushRouteImport } from "./routes/api/auth/push"
 import { Route as ApiAuthResetPasswordRouteImport } from "./routes/api/auth/reset-password"
 import { Route as ApiAuthSessionRouteImport } from "./routes/api/auth/session"
 import { Route as ApiAuthTokensRouteImport } from "./routes/api/auth/tokens"
+import { Route as ApiAuthVerifyEmailRouteImport } from "./routes/api/auth/verify-email"
 import { Route as ApiAuthVerifyTokenRouteImport } from "./routes/api/auth/verify-token"
 import { Route as ApiBackupsAuthorizeRouteImport } from "./routes/api/backups/authorize"
 import { Route as ApiBackupsDownloadRouteImport } from "./routes/api/backups/download"
 import { Route as ApiBackupsRestoreRouteImport } from "./routes/api/backups/restore"
+import { Route as ApiBackupsRestoreMomentRouteImport } from "./routes/api/backups/restore-moment"
 import { Route as ApiBankingImportStatementRouteImport } from "./routes/api/banking/import-statement"
 import { Route as ApiBankingParsePreviewRouteImport } from "./routes/api/banking/parse-preview"
 import { Route as ApiBankingReconciliationsRouteImport } from "./routes/api/banking/reconciliations"
@@ -134,6 +136,7 @@ import { Route as ApiDashboardWidgetsRouteImport } from "./routes/api/dashboard/
 import { Route as ApiEmailsSendRouteImport } from "./routes/api/emails/send"
 import { Route as ApiEmailsTemplatesRouteImport } from "./routes/api/emails/templates"
 import { Route as ApiEstimatesListRouteImport } from "./routes/api/estimates/list"
+import { Route as ApiEstimatesNextNumberRouteImport } from "./routes/api/estimates/next-number"
 import { Route as ApiEstimatesRecentRouteImport } from "./routes/api/estimates/recent"
 import { Route as ApiExpensesSourceIdRouteImport } from "./routes/api/expenses/$sourceId"
 import { Route as ApiExpensesBulkUpdateRouteImport } from "./routes/api/expenses/bulk-update"
@@ -151,6 +154,7 @@ import { Route as ApiImportFreshbooksRouteImport } from "./routes/api/import/fre
 import { Route as ApiIntegrationsWebhooksRouteImport } from "./routes/api/integrations/webhooks"
 import { Route as ApiInvoicesBulkRouteImport } from "./routes/api/invoices/bulk"
 import { Route as ApiInvoicesListRouteImport } from "./routes/api/invoices/list"
+import { Route as ApiInvoicesNextNumberRouteImport } from "./routes/api/invoices/next-number"
 import { Route as ApiInvoicesPrintRouteImport } from "./routes/api/invoices/print"
 import { Route as ApiMcpBusinessIdRouteImport } from "./routes/api/mcp/$businessId"
 import { Route as ApiNotificationsMarkReadRouteImport } from "./routes/api/notifications/mark-read"
@@ -214,6 +218,7 @@ import { Route as ApiAuthConnectedAppsGrantIdRouteImport } from "./routes/api/au
 import { Route as ApiAuthPushSubscriptionIdRouteImport } from "./routes/api/auth/push/$subscriptionId"
 import { Route as ApiAuthPushTestRouteImport } from "./routes/api/auth/push/test"
 import { Route as ApiAuthTokensTokenIdRouteImport } from "./routes/api/auth/tokens/$tokenId"
+import { Route as ApiAuthVerifyEmailSendRouteImport } from "./routes/api/auth/verify-email/send"
 import { Route as ApiBackupsRestorePointsRestoreRouteImport } from "./routes/api/backups/restore-points/restore"
 import { Route as ApiBankingConnectionsSourceIdRouteImport } from "./routes/api/banking/connections/$sourceId"
 import { Route as ApiBankingPlaidExchangeRouteImport } from "./routes/api/banking/plaid/exchange"
@@ -288,6 +293,7 @@ import { Route as ApiWebhooksPlaidBusinessIdRouteImport } from "./routes/api/web
 import { Route as ApiWebhooksStripeBusinessIdRouteImport } from "./routes/api/webhooks/stripe/$businessId"
 import { Route as ApiBankingConnectionsSourceIdAccountsRouteImport } from "./routes/api/banking/connections/$sourceId/accounts"
 import { Route as ApiBankingConnectionsSourceIdDisconnectRouteImport } from "./routes/api/banking/connections/$sourceId/disconnect"
+import { Route as ApiBankingConnectionsSourceIdLedgerAccountRouteImport } from "./routes/api/banking/connections/$sourceId/ledger-account"
 import { Route as ApiBankingConnectionsSourceIdNewAccountsRouteImport } from "./routes/api/banking/connections/$sourceId/new-accounts"
 import { Route as ApiBankingConnectionsSourceIdSyncRouteImport } from "./routes/api/banking/connections/$sourceId/sync"
 import { Route as ApiBankingReconciliationsSourceIdClearRouteImport } from "./routes/api/banking/reconciliations/$sourceId/clear"
@@ -297,6 +303,7 @@ import { Route as ApiBankingTransactionsTransactionIdAiCategoryRouteImport } fro
 import { Route as ApiBankingTransactionsTransactionIdCreateExpenseRouteImport } from "./routes/api/banking/transactions/$transactionId/create-expense"
 import { Route as ApiBankingTransactionsTransactionIdCreateIncomeRouteImport } from "./routes/api/banking/transactions/$transactionId/create-income"
 import { Route as ApiBankingTransactionsTransactionIdMatchRouteImport } from "./routes/api/banking/transactions/$transactionId/match"
+import { Route as ApiBankingTransactionsTransactionIdMatchSeveralRouteImport } from "./routes/api/banking/transactions/$transactionId/match-several"
 import { Route as ApiBankingTransactionsTransactionIdTransferRouteImport } from "./routes/api/banking/transactions/$transactionId/transfer"
 import { Route as ApiBankingTransactionsTransactionIdUnmatchRouteImport } from "./routes/api/banking/transactions/$transactionId/unmatch"
 import { Route as ApiBillsSourceIdFilesFileSourceIdRouteImport } from "./routes/api/bills/$sourceId/files/$fileSourceId"
@@ -309,6 +316,7 @@ import { Route as ApiIntegrationsWebhooksIdRollSecretRouteImport } from "./route
 import { Route as ApiIntegrationsWebhooksIdTestRouteImport } from "./routes/api/integrations/webhooks/$id/test"
 import { Route as ApiInvoicesSourceIdAttachmentsFileSourceIdRouteImport } from "./routes/api/invoices/$sourceId/attachments/$fileSourceId"
 import { Route as ApiInvoicesSourceIdChargeConfirmRouteImport } from "./routes/api/invoices/$sourceId/charge/confirm"
+import { Route as ApiInvoicesSourceIdChargePaypalHoldRouteImport } from "./routes/api/invoices/$sourceId/charge/paypal-hold"
 import { Route as ApiInvoicesSourceIdChargePendingRouteImport } from "./routes/api/invoices/$sourceId/charge/pending"
 import { Route as ApiPortalAgreementsSourceIdDeclineRouteImport } from "./routes/api/portal/agreements/$sourceId/decline"
 import { Route as ApiPortalAgreementsSourceIdPdfRouteImport } from "./routes/api/portal/agreements/$sourceId/pdf"
@@ -863,6 +871,11 @@ const ApiAuthTokensRoute = ApiAuthTokensRouteImport.update({
   path: "/api/auth/tokens",
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiAuthVerifyEmailRoute = ApiAuthVerifyEmailRouteImport.update({
+  id: "/api/auth/verify-email",
+  path: "/api/auth/verify-email",
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiAuthVerifyTokenRoute = ApiAuthVerifyTokenRouteImport.update({
   id: "/api/auth/verify-token",
   path: "/api/auth/verify-token",
@@ -881,6 +894,11 @@ const ApiBackupsDownloadRoute = ApiBackupsDownloadRouteImport.update({
 const ApiBackupsRestoreRoute = ApiBackupsRestoreRouteImport.update({
   id: "/restore",
   path: "/restore",
+  getParentRoute: () => ApiBackupsRoute,
+} as any)
+const ApiBackupsRestoreMomentRoute = ApiBackupsRestoreMomentRouteImport.update({
+  id: "/restore-moment",
+  path: "/restore-moment",
   getParentRoute: () => ApiBackupsRoute,
 } as any)
 const ApiBankingImportStatementRoute =
@@ -978,6 +996,11 @@ const ApiEstimatesListRoute = ApiEstimatesListRouteImport.update({
   path: "/api/estimates/list",
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiEstimatesNextNumberRoute = ApiEstimatesNextNumberRouteImport.update({
+  id: "/api/estimates/next-number",
+  path: "/api/estimates/next-number",
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiEstimatesRecentRoute = ApiEstimatesRecentRouteImport.update({
   id: "/api/estimates/recent",
   path: "/api/estimates/recent",
@@ -1063,6 +1086,11 @@ const ApiInvoicesBulkRoute = ApiInvoicesBulkRouteImport.update({
 const ApiInvoicesListRoute = ApiInvoicesListRouteImport.update({
   id: "/api/invoices/list",
   path: "/api/invoices/list",
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiInvoicesNextNumberRoute = ApiInvoicesNextNumberRouteImport.update({
+  id: "/api/invoices/next-number",
+  path: "/api/invoices/next-number",
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiInvoicesPrintRoute = ApiInvoicesPrintRouteImport.update({
@@ -1406,6 +1434,11 @@ const ApiAuthTokensTokenIdRoute = ApiAuthTokensTokenIdRouteImport.update({
   id: "/$tokenId",
   path: "/$tokenId",
   getParentRoute: () => ApiAuthTokensRoute,
+} as any)
+const ApiAuthVerifyEmailSendRoute = ApiAuthVerifyEmailSendRouteImport.update({
+  id: "/send",
+  path: "/send",
+  getParentRoute: () => ApiAuthVerifyEmailRoute,
 } as any)
 const ApiBackupsRestorePointsRestoreRoute =
   ApiBackupsRestorePointsRestoreRouteImport.update({
@@ -1837,6 +1870,12 @@ const ApiBankingConnectionsSourceIdDisconnectRoute =
     path: "/disconnect",
     getParentRoute: () => ApiBankingConnectionsSourceIdRoute,
   } as any)
+const ApiBankingConnectionsSourceIdLedgerAccountRoute =
+  ApiBankingConnectionsSourceIdLedgerAccountRouteImport.update({
+    id: "/ledger-account",
+    path: "/ledger-account",
+    getParentRoute: () => ApiBankingConnectionsSourceIdRoute,
+  } as any)
 const ApiBankingConnectionsSourceIdNewAccountsRoute =
   ApiBankingConnectionsSourceIdNewAccountsRouteImport.update({
     id: "/new-accounts",
@@ -1889,6 +1928,12 @@ const ApiBankingTransactionsTransactionIdMatchRoute =
   ApiBankingTransactionsTransactionIdMatchRouteImport.update({
     id: "/api/banking/transactions/$transactionId/match",
     path: "/api/banking/transactions/$transactionId/match",
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const ApiBankingTransactionsTransactionIdMatchSeveralRoute =
+  ApiBankingTransactionsTransactionIdMatchSeveralRouteImport.update({
+    id: "/api/banking/transactions/$transactionId/match-several",
+    path: "/api/banking/transactions/$transactionId/match-several",
     getParentRoute: () => rootRouteImport,
   } as any)
 const ApiBankingTransactionsTransactionIdTransferRoute =
@@ -1961,6 +2006,12 @@ const ApiInvoicesSourceIdChargeConfirmRoute =
   ApiInvoicesSourceIdChargeConfirmRouteImport.update({
     id: "/confirm",
     path: "/confirm",
+    getParentRoute: () => ApiInvoicesSourceIdChargeRoute,
+  } as any)
+const ApiInvoicesSourceIdChargePaypalHoldRoute =
+  ApiInvoicesSourceIdChargePaypalHoldRouteImport.update({
+    id: "/paypal-hold",
+    path: "/paypal-hold",
     getParentRoute: () => ApiInvoicesSourceIdChargeRoute,
   } as any)
 const ApiInvoicesSourceIdChargePendingRoute =
@@ -2266,10 +2317,12 @@ export interface FileRoutesByFullPath {
   "/api/auth/reset-password": typeof ApiAuthResetPasswordRoute
   "/api/auth/session": typeof ApiAuthSessionRoute
   "/api/auth/tokens": typeof ApiAuthTokensRouteWithChildren
+  "/api/auth/verify-email": typeof ApiAuthVerifyEmailRouteWithChildren
   "/api/auth/verify-token": typeof ApiAuthVerifyTokenRoute
   "/api/backups/authorize": typeof ApiBackupsAuthorizeRoute
   "/api/backups/download": typeof ApiBackupsDownloadRoute
   "/api/backups/restore": typeof ApiBackupsRestoreRoute
+  "/api/backups/restore-moment": typeof ApiBackupsRestoreMomentRoute
   "/api/banking/import-statement": typeof ApiBankingImportStatementRoute
   "/api/banking/parse-preview": typeof ApiBankingParsePreviewRoute
   "/api/banking/reconciliations": typeof ApiBankingReconciliationsRouteWithChildren
@@ -2288,6 +2341,7 @@ export interface FileRoutesByFullPath {
   "/api/emails/send": typeof ApiEmailsSendRoute
   "/api/emails/templates": typeof ApiEmailsTemplatesRoute
   "/api/estimates/list": typeof ApiEstimatesListRoute
+  "/api/estimates/next-number": typeof ApiEstimatesNextNumberRoute
   "/api/estimates/recent": typeof ApiEstimatesRecentRoute
   "/api/expenses/$sourceId": typeof ApiExpensesSourceIdRoute
   "/api/expenses/bulk-update": typeof ApiExpensesBulkUpdateRoute
@@ -2305,6 +2359,7 @@ export interface FileRoutesByFullPath {
   "/api/integrations/webhooks": typeof ApiIntegrationsWebhooksRouteWithChildren
   "/api/invoices/bulk": typeof ApiInvoicesBulkRoute
   "/api/invoices/list": typeof ApiInvoicesListRoute
+  "/api/invoices/next-number": typeof ApiInvoicesNextNumberRoute
   "/api/invoices/print": typeof ApiInvoicesPrintRoute
   "/api/mcp/$businessId": typeof ApiMcpBusinessIdRoute
   "/api/notifications/mark-read": typeof ApiNotificationsMarkReadRoute
@@ -2368,6 +2423,7 @@ export interface FileRoutesByFullPath {
   "/api/auth/push/$subscriptionId": typeof ApiAuthPushSubscriptionIdRoute
   "/api/auth/push/test": typeof ApiAuthPushTestRoute
   "/api/auth/tokens/$tokenId": typeof ApiAuthTokensTokenIdRoute
+  "/api/auth/verify-email/send": typeof ApiAuthVerifyEmailSendRoute
   "/api/backups/restore-points/restore": typeof ApiBackupsRestorePointsRestoreRoute
   "/api/banking/connections/$sourceId": typeof ApiBankingConnectionsSourceIdRouteWithChildren
   "/api/banking/plaid/exchange": typeof ApiBankingPlaidExchangeRoute
@@ -2442,6 +2498,7 @@ export interface FileRoutesByFullPath {
   "/api/webhooks/stripe/$businessId": typeof ApiWebhooksStripeBusinessIdRoute
   "/api/banking/connections/$sourceId/accounts": typeof ApiBankingConnectionsSourceIdAccountsRoute
   "/api/banking/connections/$sourceId/disconnect": typeof ApiBankingConnectionsSourceIdDisconnectRoute
+  "/api/banking/connections/$sourceId/ledger-account": typeof ApiBankingConnectionsSourceIdLedgerAccountRoute
   "/api/banking/connections/$sourceId/new-accounts": typeof ApiBankingConnectionsSourceIdNewAccountsRoute
   "/api/banking/connections/$sourceId/sync": typeof ApiBankingConnectionsSourceIdSyncRoute
   "/api/banking/reconciliations/$sourceId/clear": typeof ApiBankingReconciliationsSourceIdClearRoute
@@ -2451,6 +2508,7 @@ export interface FileRoutesByFullPath {
   "/api/banking/transactions/$transactionId/create-expense": typeof ApiBankingTransactionsTransactionIdCreateExpenseRoute
   "/api/banking/transactions/$transactionId/create-income": typeof ApiBankingTransactionsTransactionIdCreateIncomeRoute
   "/api/banking/transactions/$transactionId/match": typeof ApiBankingTransactionsTransactionIdMatchRoute
+  "/api/banking/transactions/$transactionId/match-several": typeof ApiBankingTransactionsTransactionIdMatchSeveralRoute
   "/api/banking/transactions/$transactionId/transfer": typeof ApiBankingTransactionsTransactionIdTransferRoute
   "/api/banking/transactions/$transactionId/unmatch": typeof ApiBankingTransactionsTransactionIdUnmatchRoute
   "/api/bills/$sourceId/files/$fileSourceId": typeof ApiBillsSourceIdFilesFileSourceIdRoute
@@ -2463,6 +2521,7 @@ export interface FileRoutesByFullPath {
   "/api/integrations/webhooks/$id/test": typeof ApiIntegrationsWebhooksIdTestRoute
   "/api/invoices/$sourceId/attachments/$fileSourceId": typeof ApiInvoicesSourceIdAttachmentsFileSourceIdRoute
   "/api/invoices/$sourceId/charge/confirm": typeof ApiInvoicesSourceIdChargeConfirmRoute
+  "/api/invoices/$sourceId/charge/paypal-hold": typeof ApiInvoicesSourceIdChargePaypalHoldRoute
   "/api/invoices/$sourceId/charge/pending": typeof ApiInvoicesSourceIdChargePendingRoute
   "/api/portal/agreements/$sourceId/decline": typeof ApiPortalAgreementsSourceIdDeclineRoute
   "/api/portal/agreements/$sourceId/pdf": typeof ApiPortalAgreementsSourceIdPdfRoute
@@ -2601,10 +2660,12 @@ export interface FileRoutesByTo {
   "/api/auth/reset-password": typeof ApiAuthResetPasswordRoute
   "/api/auth/session": typeof ApiAuthSessionRoute
   "/api/auth/tokens": typeof ApiAuthTokensRouteWithChildren
+  "/api/auth/verify-email": typeof ApiAuthVerifyEmailRouteWithChildren
   "/api/auth/verify-token": typeof ApiAuthVerifyTokenRoute
   "/api/backups/authorize": typeof ApiBackupsAuthorizeRoute
   "/api/backups/download": typeof ApiBackupsDownloadRoute
   "/api/backups/restore": typeof ApiBackupsRestoreRoute
+  "/api/backups/restore-moment": typeof ApiBackupsRestoreMomentRoute
   "/api/banking/import-statement": typeof ApiBankingImportStatementRoute
   "/api/banking/parse-preview": typeof ApiBankingParsePreviewRoute
   "/api/banking/reconciliations": typeof ApiBankingReconciliationsRouteWithChildren
@@ -2623,6 +2684,7 @@ export interface FileRoutesByTo {
   "/api/emails/send": typeof ApiEmailsSendRoute
   "/api/emails/templates": typeof ApiEmailsTemplatesRoute
   "/api/estimates/list": typeof ApiEstimatesListRoute
+  "/api/estimates/next-number": typeof ApiEstimatesNextNumberRoute
   "/api/estimates/recent": typeof ApiEstimatesRecentRoute
   "/api/expenses/$sourceId": typeof ApiExpensesSourceIdRoute
   "/api/expenses/bulk-update": typeof ApiExpensesBulkUpdateRoute
@@ -2640,6 +2702,7 @@ export interface FileRoutesByTo {
   "/api/integrations/webhooks": typeof ApiIntegrationsWebhooksRouteWithChildren
   "/api/invoices/bulk": typeof ApiInvoicesBulkRoute
   "/api/invoices/list": typeof ApiInvoicesListRoute
+  "/api/invoices/next-number": typeof ApiInvoicesNextNumberRoute
   "/api/invoices/print": typeof ApiInvoicesPrintRoute
   "/api/mcp/$businessId": typeof ApiMcpBusinessIdRoute
   "/api/notifications/mark-read": typeof ApiNotificationsMarkReadRoute
@@ -2703,6 +2766,7 @@ export interface FileRoutesByTo {
   "/api/auth/push/$subscriptionId": typeof ApiAuthPushSubscriptionIdRoute
   "/api/auth/push/test": typeof ApiAuthPushTestRoute
   "/api/auth/tokens/$tokenId": typeof ApiAuthTokensTokenIdRoute
+  "/api/auth/verify-email/send": typeof ApiAuthVerifyEmailSendRoute
   "/api/backups/restore-points/restore": typeof ApiBackupsRestorePointsRestoreRoute
   "/api/banking/connections/$sourceId": typeof ApiBankingConnectionsSourceIdRouteWithChildren
   "/api/banking/plaid/exchange": typeof ApiBankingPlaidExchangeRoute
@@ -2777,6 +2841,7 @@ export interface FileRoutesByTo {
   "/api/webhooks/stripe/$businessId": typeof ApiWebhooksStripeBusinessIdRoute
   "/api/banking/connections/$sourceId/accounts": typeof ApiBankingConnectionsSourceIdAccountsRoute
   "/api/banking/connections/$sourceId/disconnect": typeof ApiBankingConnectionsSourceIdDisconnectRoute
+  "/api/banking/connections/$sourceId/ledger-account": typeof ApiBankingConnectionsSourceIdLedgerAccountRoute
   "/api/banking/connections/$sourceId/new-accounts": typeof ApiBankingConnectionsSourceIdNewAccountsRoute
   "/api/banking/connections/$sourceId/sync": typeof ApiBankingConnectionsSourceIdSyncRoute
   "/api/banking/reconciliations/$sourceId/clear": typeof ApiBankingReconciliationsSourceIdClearRoute
@@ -2786,6 +2851,7 @@ export interface FileRoutesByTo {
   "/api/banking/transactions/$transactionId/create-expense": typeof ApiBankingTransactionsTransactionIdCreateExpenseRoute
   "/api/banking/transactions/$transactionId/create-income": typeof ApiBankingTransactionsTransactionIdCreateIncomeRoute
   "/api/banking/transactions/$transactionId/match": typeof ApiBankingTransactionsTransactionIdMatchRoute
+  "/api/banking/transactions/$transactionId/match-several": typeof ApiBankingTransactionsTransactionIdMatchSeveralRoute
   "/api/banking/transactions/$transactionId/transfer": typeof ApiBankingTransactionsTransactionIdTransferRoute
   "/api/banking/transactions/$transactionId/unmatch": typeof ApiBankingTransactionsTransactionIdUnmatchRoute
   "/api/bills/$sourceId/files/$fileSourceId": typeof ApiBillsSourceIdFilesFileSourceIdRoute
@@ -2798,6 +2864,7 @@ export interface FileRoutesByTo {
   "/api/integrations/webhooks/$id/test": typeof ApiIntegrationsWebhooksIdTestRoute
   "/api/invoices/$sourceId/attachments/$fileSourceId": typeof ApiInvoicesSourceIdAttachmentsFileSourceIdRoute
   "/api/invoices/$sourceId/charge/confirm": typeof ApiInvoicesSourceIdChargeConfirmRoute
+  "/api/invoices/$sourceId/charge/paypal-hold": typeof ApiInvoicesSourceIdChargePaypalHoldRoute
   "/api/invoices/$sourceId/charge/pending": typeof ApiInvoicesSourceIdChargePendingRoute
   "/api/portal/agreements/$sourceId/decline": typeof ApiPortalAgreementsSourceIdDeclineRoute
   "/api/portal/agreements/$sourceId/pdf": typeof ApiPortalAgreementsSourceIdPdfRoute
@@ -2937,10 +3004,12 @@ export interface FileRoutesById {
   "/api/auth/reset-password": typeof ApiAuthResetPasswordRoute
   "/api/auth/session": typeof ApiAuthSessionRoute
   "/api/auth/tokens": typeof ApiAuthTokensRouteWithChildren
+  "/api/auth/verify-email": typeof ApiAuthVerifyEmailRouteWithChildren
   "/api/auth/verify-token": typeof ApiAuthVerifyTokenRoute
   "/api/backups/authorize": typeof ApiBackupsAuthorizeRoute
   "/api/backups/download": typeof ApiBackupsDownloadRoute
   "/api/backups/restore": typeof ApiBackupsRestoreRoute
+  "/api/backups/restore-moment": typeof ApiBackupsRestoreMomentRoute
   "/api/banking/import-statement": typeof ApiBankingImportStatementRoute
   "/api/banking/parse-preview": typeof ApiBankingParsePreviewRoute
   "/api/banking/reconciliations": typeof ApiBankingReconciliationsRouteWithChildren
@@ -2959,6 +3028,7 @@ export interface FileRoutesById {
   "/api/emails/send": typeof ApiEmailsSendRoute
   "/api/emails/templates": typeof ApiEmailsTemplatesRoute
   "/api/estimates/list": typeof ApiEstimatesListRoute
+  "/api/estimates/next-number": typeof ApiEstimatesNextNumberRoute
   "/api/estimates/recent": typeof ApiEstimatesRecentRoute
   "/api/expenses/$sourceId": typeof ApiExpensesSourceIdRoute
   "/api/expenses/bulk-update": typeof ApiExpensesBulkUpdateRoute
@@ -2976,6 +3046,7 @@ export interface FileRoutesById {
   "/api/integrations/webhooks": typeof ApiIntegrationsWebhooksRouteWithChildren
   "/api/invoices/bulk": typeof ApiInvoicesBulkRoute
   "/api/invoices/list": typeof ApiInvoicesListRoute
+  "/api/invoices/next-number": typeof ApiInvoicesNextNumberRoute
   "/api/invoices/print": typeof ApiInvoicesPrintRoute
   "/api/mcp/$businessId": typeof ApiMcpBusinessIdRoute
   "/api/notifications/mark-read": typeof ApiNotificationsMarkReadRoute
@@ -3039,6 +3110,7 @@ export interface FileRoutesById {
   "/api/auth/push/$subscriptionId": typeof ApiAuthPushSubscriptionIdRoute
   "/api/auth/push/test": typeof ApiAuthPushTestRoute
   "/api/auth/tokens/$tokenId": typeof ApiAuthTokensTokenIdRoute
+  "/api/auth/verify-email/send": typeof ApiAuthVerifyEmailSendRoute
   "/api/backups/restore-points/restore": typeof ApiBackupsRestorePointsRestoreRoute
   "/api/banking/connections/$sourceId": typeof ApiBankingConnectionsSourceIdRouteWithChildren
   "/api/banking/plaid/exchange": typeof ApiBankingPlaidExchangeRoute
@@ -3113,6 +3185,7 @@ export interface FileRoutesById {
   "/api/webhooks/stripe/$businessId": typeof ApiWebhooksStripeBusinessIdRoute
   "/api/banking/connections/$sourceId/accounts": typeof ApiBankingConnectionsSourceIdAccountsRoute
   "/api/banking/connections/$sourceId/disconnect": typeof ApiBankingConnectionsSourceIdDisconnectRoute
+  "/api/banking/connections/$sourceId/ledger-account": typeof ApiBankingConnectionsSourceIdLedgerAccountRoute
   "/api/banking/connections/$sourceId/new-accounts": typeof ApiBankingConnectionsSourceIdNewAccountsRoute
   "/api/banking/connections/$sourceId/sync": typeof ApiBankingConnectionsSourceIdSyncRoute
   "/api/banking/reconciliations/$sourceId/clear": typeof ApiBankingReconciliationsSourceIdClearRoute
@@ -3122,6 +3195,7 @@ export interface FileRoutesById {
   "/api/banking/transactions/$transactionId/create-expense": typeof ApiBankingTransactionsTransactionIdCreateExpenseRoute
   "/api/banking/transactions/$transactionId/create-income": typeof ApiBankingTransactionsTransactionIdCreateIncomeRoute
   "/api/banking/transactions/$transactionId/match": typeof ApiBankingTransactionsTransactionIdMatchRoute
+  "/api/banking/transactions/$transactionId/match-several": typeof ApiBankingTransactionsTransactionIdMatchSeveralRoute
   "/api/banking/transactions/$transactionId/transfer": typeof ApiBankingTransactionsTransactionIdTransferRoute
   "/api/banking/transactions/$transactionId/unmatch": typeof ApiBankingTransactionsTransactionIdUnmatchRoute
   "/api/bills/$sourceId/files/$fileSourceId": typeof ApiBillsSourceIdFilesFileSourceIdRoute
@@ -3134,6 +3208,7 @@ export interface FileRoutesById {
   "/api/integrations/webhooks/$id/test": typeof ApiIntegrationsWebhooksIdTestRoute
   "/api/invoices/$sourceId/attachments/$fileSourceId": typeof ApiInvoicesSourceIdAttachmentsFileSourceIdRoute
   "/api/invoices/$sourceId/charge/confirm": typeof ApiInvoicesSourceIdChargeConfirmRoute
+  "/api/invoices/$sourceId/charge/paypal-hold": typeof ApiInvoicesSourceIdChargePaypalHoldRoute
   "/api/invoices/$sourceId/charge/pending": typeof ApiInvoicesSourceIdChargePendingRoute
   "/api/portal/agreements/$sourceId/decline": typeof ApiPortalAgreementsSourceIdDeclineRoute
   "/api/portal/agreements/$sourceId/pdf": typeof ApiPortalAgreementsSourceIdPdfRoute
@@ -3274,10 +3349,12 @@ export interface FileRouteTypes {
     | "/api/auth/reset-password"
     | "/api/auth/session"
     | "/api/auth/tokens"
+    | "/api/auth/verify-email"
     | "/api/auth/verify-token"
     | "/api/backups/authorize"
     | "/api/backups/download"
     | "/api/backups/restore"
+    | "/api/backups/restore-moment"
     | "/api/banking/import-statement"
     | "/api/banking/parse-preview"
     | "/api/banking/reconciliations"
@@ -3296,6 +3373,7 @@ export interface FileRouteTypes {
     | "/api/emails/send"
     | "/api/emails/templates"
     | "/api/estimates/list"
+    | "/api/estimates/next-number"
     | "/api/estimates/recent"
     | "/api/expenses/$sourceId"
     | "/api/expenses/bulk-update"
@@ -3313,6 +3391,7 @@ export interface FileRouteTypes {
     | "/api/integrations/webhooks"
     | "/api/invoices/bulk"
     | "/api/invoices/list"
+    | "/api/invoices/next-number"
     | "/api/invoices/print"
     | "/api/mcp/$businessId"
     | "/api/notifications/mark-read"
@@ -3376,6 +3455,7 @@ export interface FileRouteTypes {
     | "/api/auth/push/$subscriptionId"
     | "/api/auth/push/test"
     | "/api/auth/tokens/$tokenId"
+    | "/api/auth/verify-email/send"
     | "/api/backups/restore-points/restore"
     | "/api/banking/connections/$sourceId"
     | "/api/banking/plaid/exchange"
@@ -3450,6 +3530,7 @@ export interface FileRouteTypes {
     | "/api/webhooks/stripe/$businessId"
     | "/api/banking/connections/$sourceId/accounts"
     | "/api/banking/connections/$sourceId/disconnect"
+    | "/api/banking/connections/$sourceId/ledger-account"
     | "/api/banking/connections/$sourceId/new-accounts"
     | "/api/banking/connections/$sourceId/sync"
     | "/api/banking/reconciliations/$sourceId/clear"
@@ -3459,6 +3540,7 @@ export interface FileRouteTypes {
     | "/api/banking/transactions/$transactionId/create-expense"
     | "/api/banking/transactions/$transactionId/create-income"
     | "/api/banking/transactions/$transactionId/match"
+    | "/api/banking/transactions/$transactionId/match-several"
     | "/api/banking/transactions/$transactionId/transfer"
     | "/api/banking/transactions/$transactionId/unmatch"
     | "/api/bills/$sourceId/files/$fileSourceId"
@@ -3471,6 +3553,7 @@ export interface FileRouteTypes {
     | "/api/integrations/webhooks/$id/test"
     | "/api/invoices/$sourceId/attachments/$fileSourceId"
     | "/api/invoices/$sourceId/charge/confirm"
+    | "/api/invoices/$sourceId/charge/paypal-hold"
     | "/api/invoices/$sourceId/charge/pending"
     | "/api/portal/agreements/$sourceId/decline"
     | "/api/portal/agreements/$sourceId/pdf"
@@ -3609,10 +3692,12 @@ export interface FileRouteTypes {
     | "/api/auth/reset-password"
     | "/api/auth/session"
     | "/api/auth/tokens"
+    | "/api/auth/verify-email"
     | "/api/auth/verify-token"
     | "/api/backups/authorize"
     | "/api/backups/download"
     | "/api/backups/restore"
+    | "/api/backups/restore-moment"
     | "/api/banking/import-statement"
     | "/api/banking/parse-preview"
     | "/api/banking/reconciliations"
@@ -3631,6 +3716,7 @@ export interface FileRouteTypes {
     | "/api/emails/send"
     | "/api/emails/templates"
     | "/api/estimates/list"
+    | "/api/estimates/next-number"
     | "/api/estimates/recent"
     | "/api/expenses/$sourceId"
     | "/api/expenses/bulk-update"
@@ -3648,6 +3734,7 @@ export interface FileRouteTypes {
     | "/api/integrations/webhooks"
     | "/api/invoices/bulk"
     | "/api/invoices/list"
+    | "/api/invoices/next-number"
     | "/api/invoices/print"
     | "/api/mcp/$businessId"
     | "/api/notifications/mark-read"
@@ -3711,6 +3798,7 @@ export interface FileRouteTypes {
     | "/api/auth/push/$subscriptionId"
     | "/api/auth/push/test"
     | "/api/auth/tokens/$tokenId"
+    | "/api/auth/verify-email/send"
     | "/api/backups/restore-points/restore"
     | "/api/banking/connections/$sourceId"
     | "/api/banking/plaid/exchange"
@@ -3785,6 +3873,7 @@ export interface FileRouteTypes {
     | "/api/webhooks/stripe/$businessId"
     | "/api/banking/connections/$sourceId/accounts"
     | "/api/banking/connections/$sourceId/disconnect"
+    | "/api/banking/connections/$sourceId/ledger-account"
     | "/api/banking/connections/$sourceId/new-accounts"
     | "/api/banking/connections/$sourceId/sync"
     | "/api/banking/reconciliations/$sourceId/clear"
@@ -3794,6 +3883,7 @@ export interface FileRouteTypes {
     | "/api/banking/transactions/$transactionId/create-expense"
     | "/api/banking/transactions/$transactionId/create-income"
     | "/api/banking/transactions/$transactionId/match"
+    | "/api/banking/transactions/$transactionId/match-several"
     | "/api/banking/transactions/$transactionId/transfer"
     | "/api/banking/transactions/$transactionId/unmatch"
     | "/api/bills/$sourceId/files/$fileSourceId"
@@ -3806,6 +3896,7 @@ export interface FileRouteTypes {
     | "/api/integrations/webhooks/$id/test"
     | "/api/invoices/$sourceId/attachments/$fileSourceId"
     | "/api/invoices/$sourceId/charge/confirm"
+    | "/api/invoices/$sourceId/charge/paypal-hold"
     | "/api/invoices/$sourceId/charge/pending"
     | "/api/portal/agreements/$sourceId/decline"
     | "/api/portal/agreements/$sourceId/pdf"
@@ -3944,10 +4035,12 @@ export interface FileRouteTypes {
     | "/api/auth/reset-password"
     | "/api/auth/session"
     | "/api/auth/tokens"
+    | "/api/auth/verify-email"
     | "/api/auth/verify-token"
     | "/api/backups/authorize"
     | "/api/backups/download"
     | "/api/backups/restore"
+    | "/api/backups/restore-moment"
     | "/api/banking/import-statement"
     | "/api/banking/parse-preview"
     | "/api/banking/reconciliations"
@@ -3966,6 +4059,7 @@ export interface FileRouteTypes {
     | "/api/emails/send"
     | "/api/emails/templates"
     | "/api/estimates/list"
+    | "/api/estimates/next-number"
     | "/api/estimates/recent"
     | "/api/expenses/$sourceId"
     | "/api/expenses/bulk-update"
@@ -3983,6 +4077,7 @@ export interface FileRouteTypes {
     | "/api/integrations/webhooks"
     | "/api/invoices/bulk"
     | "/api/invoices/list"
+    | "/api/invoices/next-number"
     | "/api/invoices/print"
     | "/api/mcp/$businessId"
     | "/api/notifications/mark-read"
@@ -4046,6 +4141,7 @@ export interface FileRouteTypes {
     | "/api/auth/push/$subscriptionId"
     | "/api/auth/push/test"
     | "/api/auth/tokens/$tokenId"
+    | "/api/auth/verify-email/send"
     | "/api/backups/restore-points/restore"
     | "/api/banking/connections/$sourceId"
     | "/api/banking/plaid/exchange"
@@ -4120,6 +4216,7 @@ export interface FileRouteTypes {
     | "/api/webhooks/stripe/$businessId"
     | "/api/banking/connections/$sourceId/accounts"
     | "/api/banking/connections/$sourceId/disconnect"
+    | "/api/banking/connections/$sourceId/ledger-account"
     | "/api/banking/connections/$sourceId/new-accounts"
     | "/api/banking/connections/$sourceId/sync"
     | "/api/banking/reconciliations/$sourceId/clear"
@@ -4129,6 +4226,7 @@ export interface FileRouteTypes {
     | "/api/banking/transactions/$transactionId/create-expense"
     | "/api/banking/transactions/$transactionId/create-income"
     | "/api/banking/transactions/$transactionId/match"
+    | "/api/banking/transactions/$transactionId/match-several"
     | "/api/banking/transactions/$transactionId/transfer"
     | "/api/banking/transactions/$transactionId/unmatch"
     | "/api/bills/$sourceId/files/$fileSourceId"
@@ -4141,6 +4239,7 @@ export interface FileRouteTypes {
     | "/api/integrations/webhooks/$id/test"
     | "/api/invoices/$sourceId/attachments/$fileSourceId"
     | "/api/invoices/$sourceId/charge/confirm"
+    | "/api/invoices/$sourceId/charge/paypal-hold"
     | "/api/invoices/$sourceId/charge/pending"
     | "/api/portal/agreements/$sourceId/decline"
     | "/api/portal/agreements/$sourceId/pdf"
@@ -4277,6 +4376,7 @@ export interface RootRouteChildren {
   ApiAuthResetPasswordRoute: typeof ApiAuthResetPasswordRoute
   ApiAuthSessionRoute: typeof ApiAuthSessionRoute
   ApiAuthTokensRoute: typeof ApiAuthTokensRouteWithChildren
+  ApiAuthVerifyEmailRoute: typeof ApiAuthVerifyEmailRouteWithChildren
   ApiAuthVerifyTokenRoute: typeof ApiAuthVerifyTokenRoute
   ApiBankingImportStatementRoute: typeof ApiBankingImportStatementRoute
   ApiBankingParsePreviewRoute: typeof ApiBankingParsePreviewRoute
@@ -4290,11 +4390,13 @@ export interface RootRouteChildren {
   ApiClientsPickRoute: typeof ApiClientsPickRoute
   ApiCreditNotesListRoute: typeof ApiCreditNotesListRoute
   ApiEstimatesListRoute: typeof ApiEstimatesListRoute
+  ApiEstimatesNextNumberRoute: typeof ApiEstimatesNextNumberRoute
   ApiEstimatesRecentRoute: typeof ApiEstimatesRecentRoute
   ApiImportFreshbooksRoute: typeof ApiImportFreshbooksRouteWithChildren
   ApiIntegrationsWebhooksRoute: typeof ApiIntegrationsWebhooksRouteWithChildren
   ApiInvoicesBulkRoute: typeof ApiInvoicesBulkRoute
   ApiInvoicesListRoute: typeof ApiInvoicesListRoute
+  ApiInvoicesNextNumberRoute: typeof ApiInvoicesNextNumberRoute
   ApiInvoicesPrintRoute: typeof ApiInvoicesPrintRoute
   ApiOnlinePaymentsListRoute: typeof ApiOnlinePaymentsListRoute
   ApiOtherIncomeListRoute: typeof ApiOtherIncomeListRoute
@@ -4376,6 +4478,7 @@ export interface RootRouteChildren {
   ApiBankingTransactionsTransactionIdCreateExpenseRoute: typeof ApiBankingTransactionsTransactionIdCreateExpenseRoute
   ApiBankingTransactionsTransactionIdCreateIncomeRoute: typeof ApiBankingTransactionsTransactionIdCreateIncomeRoute
   ApiBankingTransactionsTransactionIdMatchRoute: typeof ApiBankingTransactionsTransactionIdMatchRoute
+  ApiBankingTransactionsTransactionIdMatchSeveralRoute: typeof ApiBankingTransactionsTransactionIdMatchSeveralRoute
   ApiBankingTransactionsTransactionIdTransferRoute: typeof ApiBankingTransactionsTransactionIdTransferRoute
   ApiBankingTransactionsTransactionIdUnmatchRoute: typeof ApiBankingTransactionsTransactionIdUnmatchRoute
   ApiIntegrationsWebhookDeliveriesDeliveryIdRedeliverRoute: typeof ApiIntegrationsWebhookDeliveriesDeliveryIdRedeliverRoute
@@ -5106,6 +5209,13 @@ declare module "@tanstack/react-router" {
       preLoaderRoute: typeof ApiAuthTokensRouteImport
       parentRoute: typeof rootRouteImport
     }
+    "/api/auth/verify-email": {
+      id: "/api/auth/verify-email"
+      path: "/api/auth/verify-email"
+      fullPath: "/api/auth/verify-email"
+      preLoaderRoute: typeof ApiAuthVerifyEmailRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     "/api/auth/verify-token": {
       id: "/api/auth/verify-token"
       path: "/api/auth/verify-token"
@@ -5132,6 +5242,13 @@ declare module "@tanstack/react-router" {
       path: "/restore"
       fullPath: "/api/backups/restore"
       preLoaderRoute: typeof ApiBackupsRestoreRouteImport
+      parentRoute: typeof ApiBackupsRoute
+    }
+    "/api/backups/restore-moment": {
+      id: "/api/backups/restore-moment"
+      path: "/restore-moment"
+      fullPath: "/api/backups/restore-moment"
+      preLoaderRoute: typeof ApiBackupsRestoreMomentRouteImport
       parentRoute: typeof ApiBackupsRoute
     }
     "/api/banking/import-statement": {
@@ -5260,6 +5377,13 @@ declare module "@tanstack/react-router" {
       preLoaderRoute: typeof ApiEstimatesListRouteImport
       parentRoute: typeof rootRouteImport
     }
+    "/api/estimates/next-number": {
+      id: "/api/estimates/next-number"
+      path: "/api/estimates/next-number"
+      fullPath: "/api/estimates/next-number"
+      preLoaderRoute: typeof ApiEstimatesNextNumberRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     "/api/estimates/recent": {
       id: "/api/estimates/recent"
       path: "/api/estimates/recent"
@@ -5377,6 +5501,13 @@ declare module "@tanstack/react-router" {
       path: "/api/invoices/list"
       fullPath: "/api/invoices/list"
       preLoaderRoute: typeof ApiInvoicesListRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    "/api/invoices/next-number": {
+      id: "/api/invoices/next-number"
+      path: "/api/invoices/next-number"
+      fullPath: "/api/invoices/next-number"
+      preLoaderRoute: typeof ApiInvoicesNextNumberRouteImport
       parentRoute: typeof rootRouteImport
     }
     "/api/invoices/print": {
@@ -5819,6 +5950,13 @@ declare module "@tanstack/react-router" {
       fullPath: "/api/auth/tokens/$tokenId"
       preLoaderRoute: typeof ApiAuthTokensTokenIdRouteImport
       parentRoute: typeof ApiAuthTokensRoute
+    }
+    "/api/auth/verify-email/send": {
+      id: "/api/auth/verify-email/send"
+      path: "/send"
+      fullPath: "/api/auth/verify-email/send"
+      preLoaderRoute: typeof ApiAuthVerifyEmailSendRouteImport
+      parentRoute: typeof ApiAuthVerifyEmailRoute
     }
     "/api/backups/restore-points/restore": {
       id: "/api/backups/restore-points/restore"
@@ -6338,6 +6476,13 @@ declare module "@tanstack/react-router" {
       preLoaderRoute: typeof ApiBankingConnectionsSourceIdDisconnectRouteImport
       parentRoute: typeof ApiBankingConnectionsSourceIdRoute
     }
+    "/api/banking/connections/$sourceId/ledger-account": {
+      id: "/api/banking/connections/$sourceId/ledger-account"
+      path: "/ledger-account"
+      fullPath: "/api/banking/connections/$sourceId/ledger-account"
+      preLoaderRoute: typeof ApiBankingConnectionsSourceIdLedgerAccountRouteImport
+      parentRoute: typeof ApiBankingConnectionsSourceIdRoute
+    }
     "/api/banking/connections/$sourceId/new-accounts": {
       id: "/api/banking/connections/$sourceId/new-accounts"
       path: "/new-accounts"
@@ -6399,6 +6544,13 @@ declare module "@tanstack/react-router" {
       path: "/api/banking/transactions/$transactionId/match"
       fullPath: "/api/banking/transactions/$transactionId/match"
       preLoaderRoute: typeof ApiBankingTransactionsTransactionIdMatchRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    "/api/banking/transactions/$transactionId/match-several": {
+      id: "/api/banking/transactions/$transactionId/match-several"
+      path: "/api/banking/transactions/$transactionId/match-several"
+      fullPath: "/api/banking/transactions/$transactionId/match-several"
+      preLoaderRoute: typeof ApiBankingTransactionsTransactionIdMatchSeveralRouteImport
       parentRoute: typeof rootRouteImport
     }
     "/api/banking/transactions/$transactionId/transfer": {
@@ -6483,6 +6635,13 @@ declare module "@tanstack/react-router" {
       path: "/confirm"
       fullPath: "/api/invoices/$sourceId/charge/confirm"
       preLoaderRoute: typeof ApiInvoicesSourceIdChargeConfirmRouteImport
+      parentRoute: typeof ApiInvoicesSourceIdChargeRoute
+    }
+    "/api/invoices/$sourceId/charge/paypal-hold": {
+      id: "/api/invoices/$sourceId/charge/paypal-hold"
+      path: "/paypal-hold"
+      fullPath: "/api/invoices/$sourceId/charge/paypal-hold"
+      preLoaderRoute: typeof ApiInvoicesSourceIdChargePaypalHoldRouteImport
       parentRoute: typeof ApiInvoicesSourceIdChargeRoute
     }
     "/api/invoices/$sourceId/charge/pending": {
@@ -6777,6 +6936,7 @@ interface ApiBackupsRouteChildren {
   ApiBackupsAuthorizeRoute: typeof ApiBackupsAuthorizeRoute
   ApiBackupsDownloadRoute: typeof ApiBackupsDownloadRoute
   ApiBackupsRestoreRoute: typeof ApiBackupsRestoreRoute
+  ApiBackupsRestoreMomentRoute: typeof ApiBackupsRestoreMomentRoute
   ApiBackupsRestorePointsRestoreRoute: typeof ApiBackupsRestorePointsRestoreRoute
 }
 
@@ -6784,6 +6944,7 @@ const ApiBackupsRouteChildren: ApiBackupsRouteChildren = {
   ApiBackupsAuthorizeRoute: ApiBackupsAuthorizeRoute,
   ApiBackupsDownloadRoute: ApiBackupsDownloadRoute,
   ApiBackupsRestoreRoute: ApiBackupsRestoreRoute,
+  ApiBackupsRestoreMomentRoute: ApiBackupsRestoreMomentRoute,
   ApiBackupsRestorePointsRestoreRoute: ApiBackupsRestorePointsRestoreRoute,
 }
 
@@ -7123,6 +7284,17 @@ const ApiAuthTokensRouteWithChildren = ApiAuthTokensRoute._addFileChildren(
   ApiAuthTokensRouteChildren,
 )
 
+interface ApiAuthVerifyEmailRouteChildren {
+  ApiAuthVerifyEmailSendRoute: typeof ApiAuthVerifyEmailSendRoute
+}
+
+const ApiAuthVerifyEmailRouteChildren: ApiAuthVerifyEmailRouteChildren = {
+  ApiAuthVerifyEmailSendRoute: ApiAuthVerifyEmailSendRoute,
+}
+
+const ApiAuthVerifyEmailRouteWithChildren =
+  ApiAuthVerifyEmailRoute._addFileChildren(ApiAuthVerifyEmailRouteChildren)
+
 interface ApiBankingReconciliationsSourceIdRouteChildren {
   ApiBankingReconciliationsSourceIdClearRoute: typeof ApiBankingReconciliationsSourceIdClearRoute
   ApiBankingReconciliationsSourceIdFinishRoute: typeof ApiBankingReconciliationsSourceIdFinishRoute
@@ -7331,6 +7503,7 @@ const ApiWebhooksStripeRouteWithChildren =
 interface ApiBankingConnectionsSourceIdRouteChildren {
   ApiBankingConnectionsSourceIdAccountsRoute: typeof ApiBankingConnectionsSourceIdAccountsRoute
   ApiBankingConnectionsSourceIdDisconnectRoute: typeof ApiBankingConnectionsSourceIdDisconnectRoute
+  ApiBankingConnectionsSourceIdLedgerAccountRoute: typeof ApiBankingConnectionsSourceIdLedgerAccountRoute
   ApiBankingConnectionsSourceIdNewAccountsRoute: typeof ApiBankingConnectionsSourceIdNewAccountsRoute
   ApiBankingConnectionsSourceIdSyncRoute: typeof ApiBankingConnectionsSourceIdSyncRoute
 }
@@ -7341,6 +7514,8 @@ const ApiBankingConnectionsSourceIdRouteChildren: ApiBankingConnectionsSourceIdR
       ApiBankingConnectionsSourceIdAccountsRoute,
     ApiBankingConnectionsSourceIdDisconnectRoute:
       ApiBankingConnectionsSourceIdDisconnectRoute,
+    ApiBankingConnectionsSourceIdLedgerAccountRoute:
+      ApiBankingConnectionsSourceIdLedgerAccountRoute,
     ApiBankingConnectionsSourceIdNewAccountsRoute:
       ApiBankingConnectionsSourceIdNewAccountsRoute,
     ApiBankingConnectionsSourceIdSyncRoute:
@@ -7413,6 +7588,7 @@ const ApiInvoicesSourceIdAttachmentsRouteWithChildren =
 
 interface ApiInvoicesSourceIdChargeRouteChildren {
   ApiInvoicesSourceIdChargeConfirmRoute: typeof ApiInvoicesSourceIdChargeConfirmRoute
+  ApiInvoicesSourceIdChargePaypalHoldRoute: typeof ApiInvoicesSourceIdChargePaypalHoldRoute
   ApiInvoicesSourceIdChargePendingRoute: typeof ApiInvoicesSourceIdChargePendingRoute
 }
 
@@ -7420,6 +7596,8 @@ const ApiInvoicesSourceIdChargeRouteChildren: ApiInvoicesSourceIdChargeRouteChil
   {
     ApiInvoicesSourceIdChargeConfirmRoute:
       ApiInvoicesSourceIdChargeConfirmRoute,
+    ApiInvoicesSourceIdChargePaypalHoldRoute:
+      ApiInvoicesSourceIdChargePaypalHoldRoute,
     ApiInvoicesSourceIdChargePendingRoute:
       ApiInvoicesSourceIdChargePendingRoute,
   }
@@ -7657,6 +7835,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiAuthResetPasswordRoute: ApiAuthResetPasswordRoute,
   ApiAuthSessionRoute: ApiAuthSessionRoute,
   ApiAuthTokensRoute: ApiAuthTokensRouteWithChildren,
+  ApiAuthVerifyEmailRoute: ApiAuthVerifyEmailRouteWithChildren,
   ApiAuthVerifyTokenRoute: ApiAuthVerifyTokenRoute,
   ApiBankingImportStatementRoute: ApiBankingImportStatementRoute,
   ApiBankingParsePreviewRoute: ApiBankingParsePreviewRoute,
@@ -7670,11 +7849,13 @@ const rootRouteChildren: RootRouteChildren = {
   ApiClientsPickRoute: ApiClientsPickRoute,
   ApiCreditNotesListRoute: ApiCreditNotesListRoute,
   ApiEstimatesListRoute: ApiEstimatesListRoute,
+  ApiEstimatesNextNumberRoute: ApiEstimatesNextNumberRoute,
   ApiEstimatesRecentRoute: ApiEstimatesRecentRoute,
   ApiImportFreshbooksRoute: ApiImportFreshbooksRouteWithChildren,
   ApiIntegrationsWebhooksRoute: ApiIntegrationsWebhooksRouteWithChildren,
   ApiInvoicesBulkRoute: ApiInvoicesBulkRoute,
   ApiInvoicesListRoute: ApiInvoicesListRoute,
+  ApiInvoicesNextNumberRoute: ApiInvoicesNextNumberRoute,
   ApiInvoicesPrintRoute: ApiInvoicesPrintRoute,
   ApiOnlinePaymentsListRoute: ApiOnlinePaymentsListRoute,
   ApiOtherIncomeListRoute: ApiOtherIncomeListRoute,
@@ -7769,6 +7950,8 @@ const rootRouteChildren: RootRouteChildren = {
     ApiBankingTransactionsTransactionIdCreateIncomeRoute,
   ApiBankingTransactionsTransactionIdMatchRoute:
     ApiBankingTransactionsTransactionIdMatchRoute,
+  ApiBankingTransactionsTransactionIdMatchSeveralRoute:
+    ApiBankingTransactionsTransactionIdMatchSeveralRoute,
   ApiBankingTransactionsTransactionIdTransferRoute:
     ApiBankingTransactionsTransactionIdTransferRoute,
   ApiBankingTransactionsTransactionIdUnmatchRoute:

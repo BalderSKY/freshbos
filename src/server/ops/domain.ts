@@ -4,6 +4,7 @@
  */
 import * as listPages from "./domain-list-pages";
 import * as documentListPages from "./domain-list-pages-documents";
+import * as documentNumbers from "./document-numbers";
 import * as clientListPages from "./domain-list-pages-clients";
 import * as pickers from "./domain-pickers";
 import * as incomeListPages from "./domain-list-pages-income";
@@ -11,6 +12,7 @@ import * as dashboardWidgets from "./domain-dashboard-widgets";
 import * as dashboardLayout from "./dashboard-layout";
 import * as dashboardRevenueExpenses from "./dashboard-revenue-expenses";
 import * as activity from "./domain-activity";
+import * as paypal from "./paypal";
 import * as ai from "./domain-ai";
 import * as banking from "./domain-banking";
 import * as bankingList from "./domain-banking-list";
@@ -49,6 +51,8 @@ export const domainOps = {
   "timeEntries.listPage": listPages.timeEntriesPage,
   "estimates.listPage": documentListPages.estimatesPage,
   "estimates.recent": documentListPages.estimatesRecent,
+  "estimates.nextNumber": documentNumbers.nextEstimateNumber,
+  "invoices.nextNumber": documentNumbers.nextInvoiceNumber,
   "bills.listPage": documentListPages.billsPage,
   "bills.vendorBills": documentListPages.vendorBills,
   "clients.listPage": clientListPages.clientsPage,
@@ -75,6 +79,8 @@ export const domainOps = {
   "invoices.chargeCard": virtualTerminal.create,
   "invoices.chargeConfirm": virtualTerminal.confirm,
   "invoices.chargeCheckPending": virtualTerminal.checkPending,
+  "invoices.paypalHold": paypal.paypalHold,
+  "invoices.releasePayPalHold": paypal.releasePayPalHold,
 
   "payments.refundInfo": paymentRefunds.get,
   "payments.refund": paymentRefunds.create,
@@ -143,6 +149,7 @@ export const domainOps = {
   "banking.sync": banking.sync,
   "banking.transactionsPage": bankingList.bankTransactionsPage,
   "banking.disconnect": banking.disconnect,
+  "banking.createLedgerAccount": banking.createLedgerAccount,
   "banking.removalPreview": banking.removalPreview,
   "banking.removeConnection": banking.removeConnection,
   "banking.plaidItemAccounts": banking.plaidItemAccounts,
@@ -165,6 +172,7 @@ export const domainOps = {
   "banking.reconciliations.delete": reconciliation.remove,
   "banking.transactions.matchCandidates": reconciliation.matchCandidates,
   "banking.transactions.match": reconciliation.match,
+  "banking.transactions.matchSeveral": reconciliation.matchSeveral,
   "banking.transactions.unmatch": reconciliation.unmatch,
   "banking.transactions.transfer": reconciliation.transfer,
   "banking.transferSuggestions": reconciliation.transferSuggestions,

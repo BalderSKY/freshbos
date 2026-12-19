@@ -20,6 +20,7 @@ import { APP_NAME } from "../../../shared/app-info";
 import { emailProviderName } from "../../../shared/email-providers";
 import { IMPORT_PAGE_PATH } from "../../lib/docs-links";
 import { currencyOptions } from "../settings/options";
+import { assertNoRefusedAmount } from "../../lib/refused-amount";
 
 type Settings = Record<string, Record<string, unknown>>;
 type Status = { tone: "ok" | "warn" | "muted"; label: string };
@@ -31,6 +32,8 @@ const num = (v: unknown) => {
 };
 
 async function postJson<T = Record<string, unknown>>(path: string, body: unknown): Promise<T> {
+  // Nothing is sent while a number field in the same form refuses its text (#717).
+  assertNoRefusedAmount();
   const res = await fetch(path, {
     method: "POST",
     credentials: "same-origin",
@@ -65,7 +68,9 @@ function StatusPill({ status }: { status: Status }) {
         borderRadius: 999,
         background: palette.bg,
         color: palette.fg,
-        whiteSpace: "nowrap",
+        // Long labels ("Configured (Cloudflare Email Service)") wrap on a phone instead of widening the page (#760).
+        maxWidth: "100%",
+        overflowWrap: "anywhere",
       }}
     >
       {status.label}
@@ -92,9 +97,15 @@ function IntegrationCard({
       style={{ padding: 20, display: "flex", flexDirection: "column", gap: 10, minHeight: 170 }}
     >
       <div
-        style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 }}
+        style={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 10,
+          flexWrap: "wrap",
+        }}
       >
-        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
           <div
             aria-hidden="true"
             style={{
@@ -180,7 +191,7 @@ export function AppsPage() {
       <div
         style={{
           display: "grid",
-          gridTemplateColumns: "repeat(auto-fill, minmax(300px, 1fr))",
+          gridTemplateColumns: "repeat(auto-fill, minmax(min(300px, 100%), 1fr))",
           gap: 16,
         }}
       >

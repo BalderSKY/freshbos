@@ -1,7 +1,7 @@
 import { moneyDecimals } from "../../shared/money";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
-import { Check, ChevronDown } from "lucide-react";
+import { Check, ChevronDown, Upload } from "lucide-react";
 import { defaultCurrency, defaultLocale } from "../lib/format";
 import { DecimalInput } from "./decimal-input";
 
@@ -403,6 +403,80 @@ export function Toggle({
   );
 }
 
+// ---------------- File button ----------------
+/**
+ * A file picker that looks like the app's buttons (the bank-statement import's): a hidden file input
+ * opened by a "Choose file" button, with the chosen file's name beside it unless the form shows it
+ * itself (`showName={false}`, with `describedBy` naming that note). A file dropped on it is a pick too.
+ */
+export function FileButton({
+  id,
+  accept,
+  onFile,
+  text = "Choose file",
+  showName = true,
+  labelledBy,
+  describedBy,
+}: {
+  id?: string;
+  accept: string;
+  onFile: (file: File | undefined) => void;
+  text?: string;
+  showName?: boolean;
+  /** The visible label's id: the button is named by it and its own text (WCAG 2.5.3, label in name). */
+  labelledBy?: string;
+  describedBy?: string;
+}) {
+  const input = useRef<HTMLInputElement>(null);
+  const ownId = useId();
+  const buttonId = id ?? ownId;
+  const nameId = `${ownId}-name`;
+  const [name, setName] = useState("");
+  function pick(file: File | undefined) {
+    setName(file?.name ?? "");
+    onFile(file);
+  }
+  return (
+    <div
+      style={{ display: "flex", gap: 8, alignItems: "center", minWidth: 0 }}
+      // Without this, a file dropped here opens in the tab in place of the page and the form is lost.
+      onDragOver={(e) => e.preventDefault()}
+      onDrop={(e) => {
+        e.preventDefault();
+        const file = e.dataTransfer.files[0];
+        if (file) pick(file);
+      }}
+    >
+      <input
+        ref={input}
+        type="file"
+        accept={accept}
+        hidden
+        onChange={(e) => {
+          pick(e.target.files?.[0]);
+          // Cleared, so choosing the same file again still fires change.
+          e.target.value = "";
+        }}
+      />
+      <button
+        id={buttonId}
+        type="button"
+        className="btn sm"
+        aria-labelledby={labelledBy ? `${labelledBy} ${buttonId}` : undefined}
+        aria-describedby={showName ? nameId : describedBy}
+        onClick={() => input.current?.click()}
+      >
+        <Upload size={14} aria-hidden="true" /> {text}
+      </button>
+      {showName ? (
+        <span id={nameId} className="muted" style={{ fontSize: 12.5, overflowWrap: "anywhere" }}>
+          {name || "No file chosen"}
+        </span>
+      ) : null}
+    </div>
+  );
+}
+
 // ---------------- Money input ----------------
 /**
  * The symbol shown in a money field: the short one ("$") for the business's own currency, and an
@@ -432,6 +506,7 @@ export function currencySymbol(
  * changes) capped at 999,999,999.99 like the server (src/shared/money.ts moneyAmountProblem).
  * Positive only unless `allowNegative` (an opening balance, a statement balance). Takes the decimals
  * the currency keeps unless `maxDecimals` says otherwise (a unit price): none in JPY or UGX.
+ * Left, the amount is formatted after the symbol ("1,234.50"); focused, it is a plain number (#663).
  */
 export function MoneyInput({
   value,
@@ -459,7 +534,8 @@ export function MoneyInput({
   keepRefusedPaste?: boolean;
   onRefusedChange?: (reason: string | null) => void;
 }) {
-  const decimals = maxDecimals ?? moneyDecimals(currency || defaultCurrency());
+  const code = currency || defaultCurrency();
+  const decimals = maxDecimals ?? moneyDecimals(code);
   return (
     <div className="money-input">
       <span className="cur">{currencySymbol(currency || defaultCurrency())}</span>
@@ -469,6 +545,8 @@ export function MoneyInput({
         disabled={disabled}
         allowNegative={allowNegative}
         maxDecimals={decimals}
+        currency={code}
+        hideCurrencySymbol
         value={value}
         placeholder={placeholder ?? (decimals === 0 ? "0" : "0.00")}
         keepRefusedPaste={keepRefusedPaste}

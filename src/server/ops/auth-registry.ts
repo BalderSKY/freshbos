@@ -18,6 +18,8 @@ export const authOps = {
   "auth.changePassword": auth.changePassword,
   "auth.updateProfile": auth.updateProfile,
   "auth.syncProfile": auth.syncProfile,
+  "auth.sendEmailVerification": auth.sendEmailVerification,
+  "auth.confirmEmailVerification": auth.confirmEmailVerification,
   "auth.adminSetPassword": auth.adminSetPassword,
   "auth.tokens.list": auth.listTokens,
   "auth.tokens.create": auth.createToken,

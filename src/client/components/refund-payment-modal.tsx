@@ -176,6 +176,19 @@ export function RefundPaymentModal({
     );
   };
 
+  /** Why the amount chosen can't be refunded, or null: shown as typed, and Refund stays off (#766). */
+  const amountError = (() => {
+    if (!info || mode === "full") return null;
+    const text = amount.trim();
+    if (!text) return "Enter an amount greater than zero";
+    const problem = otherAmountProblem(text);
+    if (problem) return problem;
+    const value = Number(text);
+    if (!(value > 0)) return "Enter an amount greater than zero";
+    if (value > refundable) return `You can refund up to ${money(refundable, currency)}`;
+    return null;
+  })();
+
   const save = async () => {
     if (!info || inFlight.current) return;
     // The same rules as payments (1.005 is refused, not rounded), and only amounts the gateway can
@@ -243,7 +256,7 @@ export function RefundPaymentModal({
             type="button"
             className="btn primary"
             onClick={save}
-            disabled={saving || !info || refundable <= 0}
+            disabled={saving || !info || refundable <= 0 || Boolean(amountError)}
           >
             {saving ? "Refunding…" : "Refund"}
           </button>
@@ -309,10 +322,8 @@ export function RefundPaymentModal({
                 <Field
                   label={`Amount (${currency})`}
                   hint={
-                    otherAmountProblem(amount.trim()) ? (
-                      <span style={{ color: "var(--red)" }}>
-                        {otherAmountProblem(amount.trim())}
-                      </span>
+                    amount.trim() && amountError ? (
+                      <span style={{ color: "var(--red)" }}>{amountError}</span>
                     ) : undefined
                   }
                 >

@@ -376,6 +376,14 @@ async function createRefund(
     // An answer from the gateway (a 4xx) means no refund was made. Anything else (no response,
     // a 5xx) may have refunded: the form keeps its request id so a retry can't refund twice.
     const status = (err as { status?: unknown }).status;
+    // The same refund already being made (Stripe's 409 idempotency_key_in_use, a second click or
+    // tab): it may go through, so it's said plainly and the request id kept (#766).
+    if (status === 409 || status === 429)
+      throw new OpError(
+        409,
+        "A refund of this payment is already in progress. Refresh to see it.",
+        { uncertain: true, code: "refund_in_progress" },
+      );
     const declined = typeof status === "number" && status >= 400 && status < 500;
     throw new OpError(
       502,

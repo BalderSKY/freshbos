@@ -700,6 +700,7 @@ export function GenerateInvoiceModal({
           <div className="field">
             <label htmlFor="gen-rate">Override Hourly Rate ({currency}, optional)</label>
             <DecimalInput
+              currency={currency}
               id="gen-rate"
               className="input"
               placeholder="Blank = each project's billing method"

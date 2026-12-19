@@ -764,6 +764,8 @@ export const projectMemberRates = sqliteTable(
     billableRate: real("billable_rate"),
     costRate: real("cost_rate"),
     updatedAt: text("updated_at"),
+    /** The billable rate's currency (migration 55, #756); null = the business's base currency. */
+    currencyCode: text("currency_code"),
   },
   (table) => ({
     projectUserUnique: uniqueIndex("project_member_rates_project_user_unique").on(
@@ -1118,6 +1120,8 @@ export const bankConnections = sqliteTable("bank_connections", {
   status: text("status"),
   lastSyncedAt: text("last_synced_at"),
   rawJson: text("raw_json", { mode: "json" }).notNull(),
+  /** The ledger account its matched transactions move to; null leaves them in the Cash account. */
+  accountSourceId: text("account_source_id"),
 });
 
 /**
@@ -1568,6 +1572,27 @@ export const bankTransactionMatches = sqliteTable(
     recordIdx: index("bank_transaction_matches_record_idx").on(
       table.matchType,
       table.matchSourceId,
+    ),
+  }),
+);
+
+/**
+ * The records of a bank transaction matched to several (match_type "multiple",
+ * src/server/repositories/bank-match-records.ts). A record is in one match at most. Migration 54.
+ */
+export const bankTransactionMatchRecords = sqliteTable(
+  "bank_transaction_match_records",
+  {
+    matchType: text("match_type").notNull(),
+    matchSourceId: text("match_source_id").notNull(),
+    bankTransactionSourceId: text("bank_transaction_source_id")
+      .notNull()
+      .references(() => bankTransactionMatches.bankTransactionSourceId, { onDelete: "cascade" }),
+  },
+  (table) => ({
+    pk: primaryKey({ columns: [table.matchType, table.matchSourceId] }),
+    transactionIdx: index("bank_transaction_match_records_transaction_idx").on(
+      table.bankTransactionSourceId,
     ),
   }),
 );

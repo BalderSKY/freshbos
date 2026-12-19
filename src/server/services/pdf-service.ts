@@ -34,6 +34,7 @@ import {
   documentFallbackFonts,
   isCjkChar,
   loadCjkFonts,
+  loadEmojiFont,
   setDocumentCjkFonts,
   standardFont,
 } from "./pdf-font";
@@ -108,6 +109,8 @@ type RenderState = {
   needsUnicode: boolean;
   /** CJK characters the render had no font for. pdfWithFonts loads fallback fonts for them. */
   cjkWanted: Set<string>;
+  /** Emoji the render had no font for. pdfWithFonts loads the emoji fallback font for them. */
+  emojiWanted: Set<string>;
   /** The PDF's WinAnsi font family (see pdfFontFor). */
   font: PdfFontFamily;
   /** Brand colour, set by drawSenderHeader. */
@@ -124,6 +127,7 @@ function freshRenderState(): RenderState {
     unicode: false,
     needsUnicode: false,
     cjkWanted: new Set(),
+    emojiWanted: new Set(),
     font: "helvetica",
     accent: [0.2, 0.255, 0.333], // #334155
   };
@@ -1552,8 +1556,12 @@ let NEXT_CJK_FONTS: TrueTypeFont[] = [];
 function noteUnicode(text: string): void {
   if (isWinAnsiEncodable(text)) return;
   for (const ch of text) if (isCjkChar(ch) && !embeddedFontCanDraw(ch)) R.cjkWanted.add(ch);
+  for (const [base] of text.matchAll(EMOJI_SEQUENCE_RE)) {
+    const ch = String.fromCodePoint(base.codePointAt(0) ?? 0);
+    if (!embeddedFontCanDraw(ch)) R.emojiWanted.add(ch);
+  }
   if (R.unicode || R.needsUnicode) return;
-  for (const ch of text.normalize("NFC").replaceAll(EMOJI_RE, "")) {
+  for (const ch of withoutEmoji(text.normalize("NFC"), embeddedFontCanDraw)) {
     if (!isWinAnsiEncodable(ch) && !(ch in PUNCTUATION_FALLBACK) && embeddedFontCanDraw(ch)) {
       R.needsUnicode = true;
       return;
@@ -1586,15 +1594,18 @@ function withPdfFonts<A extends unknown[]>(
 
 /**
  * Runs a PDF render (generateInvoicePdfBuffer and the others) and, when the document has Japanese,
- * Chinese or Korean text, loads the CJK fallback fonts (static assets, see pdf-font.ts) and renders
- * it again with them. Without those fonts (not deployed, or unreachable) the characters print as
- * "?", and a warning is logged.
+ * Chinese or Korean text or emoji, loads the CJK or emoji fallback fonts (static assets, see
+ * pdf-font.ts) and renders it again with them. Without those fonts (not deployed, or unreachable)
+ * CJK characters print as "?" and emoji are left out, and a warning is logged.
  */
 export async function pdfWithFonts<T>(render: () => T): Promise<T> {
   NEXT_CJK_FONTS = [];
   const first = render();
-  if (R.cjkWanted.size === 0 || !first) return first;
-  const fonts = await loadCjkFonts([...R.cjkWanted]);
+  if ((R.cjkWanted.size === 0 && R.emojiWanted.size === 0) || !first) return first;
+  const emojiWanted = [...R.emojiWanted];
+  const fonts = R.cjkWanted.size ? await loadCjkFonts([...R.cjkWanted]) : [];
+  const emoji = await loadEmojiFont(emojiWanted);
+  if (emoji) fonts.push(emoji);
   if (fonts.length === 0) return first;
   NEXT_CJK_FONTS = fonts;
   try {
@@ -1624,21 +1635,36 @@ const PUNCTUATION_FALLBACK: Record<string, string> = {
 };
 
 /**
- * `text` without emoji, their joiners, variation selectors, skin tones and flag letters. Pictographic
- * characters the current fonts draw as text, such as ©, ® and ™, are kept.
+ * An emoji with its variation selector, skin tone and keycap marks, and the emoji joined to it (a
+ * ZWJ sequence such as 👩‍💻). The PDF draws single code points only, so a sequence prints as its
+ * first (base) emoji.
  */
-function withoutEmoji(text: string): string {
-  return text.replaceAll(EMOJI_RE, (m) =>
-    /^\p{Extended_Pictographic}$/u.test(m) && canDraw(m) ? m : "",
-  );
+const EMOJI_MARK = String.raw`(?:\u{FE0E}|\u{FE0F}|\u{20E3}|[\u{1F3FB}-\u{1F3FF}])`;
+const EMOJI_SEQUENCE_RE = new RegExp(
+  String.raw`\p{Extended_Pictographic}${EMOJI_MARK}*(?:\u{200D}\p{Extended_Pictographic}${EMOJI_MARK}*)*`,
+  "gu",
+);
+
+/**
+ * `text` without the emoji the fonts can't draw, and without joiners, variation selectors, skin
+ * tones and flag letters. An emoji the fonts draw (the emoji fallback font, or ©, ® and ™ as text)
+ * is kept; of a sequence only its base emoji is kept.
+ */
+function withoutEmoji(text: string, draw: (text: string) => boolean = canDraw): string {
+  return text
+    .replaceAll(EMOJI_SEQUENCE_RE, (m) => {
+      const base = String.fromCodePoint(m.codePointAt(0) ?? 0);
+      return draw(base) ? base : "";
+    })
+    .replaceAll(EMOJI_RE, (m) => (/^\p{Extended_Pictographic}$/u.test(m) && draw(m) ? m : ""));
 }
 
 /**
  * The text the PDF's fonts can draw (the standard fonts, or Noto Sans when the document embeds it).
- * Emoji (and their joiners and skin tones) are left out, accented letters the fonts lack lose their
- * accent ("ő" → "o" in the standard fonts), a few symbols get an ASCII
- * stand-in, and anything else is dropped, so a name like "Maple 🍁 Studio" prints as "Maple Studio"
- * instead of "Maple ? Studio". Text in a script the fonts don't have at all (e.g. Japanese) keeps
+ * Emoji print with the emoji fallback font when pdfWithFonts loaded it (a sequence as its base
+ * emoji) and are otherwise left out, accented letters the fonts lack lose their accent ("ő" → "o"
+ * in the standard fonts), a few symbols get an ASCII stand-in, and anything else is dropped, so
+ * without the emoji font "Maple 🍁 Studio" prints as "Maple Studio" instead of "Maple ? Studio". Text in a script the fonts don't have at all (e.g. Japanese) keeps
  * "?" placeholders rather than vanishing.
  */
 export function pdfDisplayText(value: unknown): string {

@@ -515,7 +515,8 @@ export const publicViewed = defineOp({
   input: TokenInput,
   run: async (ctx, { token }) => {
     publicRateLimit(ctx, "agreement-viewed", 30);
-    await run(() => markViewed(deps(ctx), token, req(ctx)));
+    // A signed-in team member opening a signer's link isn't the signer viewing it (#762).
+    if (!ctx.session) await run(() => markViewed(deps(ctx), token, req(ctx)));
     return { ok: true as const };
   },
 });

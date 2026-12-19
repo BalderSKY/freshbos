@@ -15,6 +15,7 @@ import {
   connectSimpleFin,
   createPlaidLinkToken,
   exchangePlaidPublicToken,
+  guessAccountType,
   parseAndImportBankStatement,
   relinkPlaidConnection,
   syncBankConnection,
@@ -107,6 +108,51 @@ describe("start importing from (#286)", () => {
       [{ d: "2026-11-01" }],
     );
     expect(all("SELECT COUNT(*) AS n FROM bank_transactions")).toEqual([{ n: 1 }]);
+  });
+
+  it("SimpleFIN: guesses a new account's type from its name, then keeps the one it has", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Response.json({
+          accounts: [
+            { id: "ACT-1", name: "Business Platinum Card", currency: "USD", balance: "-120.00" },
+            { id: "ACT-2", name: "Visa Signature 1234", currency: "USD", balance: "-45.00" },
+          ],
+        }),
+      ),
+    );
+    const connect = () =>
+      connectSimpleFin(db, { accessUrl: "https://user:pass@bridge.simplefin.org/simplefin" });
+    const types = () =>
+      all("SELECT source_id AS id, account_type AS type FROM bank_connections ORDER BY source_id");
+    await connect();
+    expect(types()).toEqual([
+      { id: "simplefin-ACT-1", type: "checking" },
+      { id: "simplefin-ACT-2", type: "credit_card" },
+    ]);
+    // The owner corrects the first one in Banking; syncing or connecting again doesn't undo it.
+    sqlite.exec(
+      "UPDATE bank_connections SET account_type = 'credit_card' WHERE source_id = 'simplefin-ACT-1'",
+    );
+    await syncBankConnection(db, "simplefin-ACT-1");
+    sqlite.exec(
+      "UPDATE bank_connections SET status = 'unlinked' WHERE source_id = 'simplefin-ACT-1'",
+    );
+    await connect();
+    expect(types().map((a) => a.type)).toEqual(["credit_card", "credit_card"]);
+  });
+
+  it("guesses an account's type from its name", () => {
+    expect(guessAccountType("Visa Signature")).toBe("credit_card");
+    expect(guessAccountType("Business Credit Card (1234)")).toBe("credit_card");
+    expect(guessAccountType("High Yield Savings")).toBe("savings");
+    expect(guessAccountType("Credit-Card 1234")).toBe("credit_card");
+    expect(guessAccountType("Visa Debit")).toBe("checking");
+    expect(guessAccountType("Visa Check Card")).toBe("checking");
+    expect(guessAccountType("Prepaid Visa")).toBe("checking");
+    expect(guessAccountType("Credit Union Checking")).toBe("checking");
+    expect(guessAccountType("Operating")).toBe("checking");
   });
 
   function fakePlaid(calls: Array<{ path: string; body: Record<string, unknown> }>) {

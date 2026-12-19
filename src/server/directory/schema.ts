@@ -14,6 +14,18 @@ import type { SqlLike } from "../services/auth-store";
 
 export type DirectoryMigration = { id: number; name: string; sql: string[] };
 
+/**
+ * Grants for consents that have none (apps connected before grants per business): business #1, or
+ * the business whose endpoint the consent names. Also run when a business's sign-in data is copied
+ * in (./service.ts finishIdentityImport).
+ */
+export const BACKFILL_MCP_GRANTS = `INSERT OR IGNORE INTO mcp_grants (user_id, client_id, business_id, created_at)
+       SELECT c.user_id, c.client_id, b.id, COALESCE(datetime(c.created_at / 1000, 'unixepoch'), datetime('now'))
+       FROM oauth_consent c JOIN businesses b
+         ON (b.do_name = 'primary' AND (c.resources IS NULL OR c.resources NOT LIKE '%/api/mcp/biz_%'))
+         OR (b.do_name != 'primary' AND c.resources LIKE '%/api/mcp/' || b.id || '%')
+       WHERE c.user_id IS NOT NULL`;
+
 export const DIRECTORY_MIGRATIONS: DirectoryMigration[] = [
   {
     id: 1,
@@ -274,6 +286,65 @@ export const DIRECTORY_MIGRATIONS: DirectoryMigration[] = [
         phone TEXT NOT NULL DEFAULT '',
         timezone TEXT NOT NULL DEFAULT '',
         updated_at TEXT NOT NULL
+      )`,
+    ],
+  },
+  {
+    id: 3,
+    name: "language in the personal profile",
+    sql: [
+      // NULL: saved before the language was part of the profile (leave each business's as it is).
+      `ALTER TABLE user_profiles ADD COLUMN language TEXT`,
+    ],
+  },
+  {
+    id: 4,
+    name: "connected app last used (#755)",
+    sql: [
+      // When a connected app's access token last reached an MCP endpoint (Unix ms). Its JWTs aren't
+      // stored, so this is the only record of use between token refreshes.
+      `CREATE TABLE IF NOT EXISTS oauth_app_usage (
+        user_id TEXT NOT NULL,
+        client_id TEXT NOT NULL,
+        last_used_at INTEGER NOT NULL,
+        PRIMARY KEY (user_id, client_id)
+      )`,
+    ],
+  },
+  {
+    id: 5,
+    name: "connected apps per business",
+    sql: [
+      // Which business's MCP endpoint a person connected an app to (Better Auth keeps one consent
+      // per person and app): disconnecting in one business leaves the others connected.
+      `CREATE TABLE IF NOT EXISTS mcp_grants (
+        user_id TEXT NOT NULL REFERENCES auth_user(id) ON DELETE CASCADE,
+        client_id TEXT NOT NULL,
+        business_id TEXT NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
+        created_at TEXT NOT NULL,
+        PRIMARY KEY (user_id, client_id, business_id)
+      )`,
+      // Apps connected before: to business #1, or the business their consent names.
+      BACKFILL_MCP_GRANTS,
+    ],
+  },
+  {
+    id: 6,
+    name: "verified sign-in emails",
+    sql: [
+      // The sign-in addresses a person proved they receive mail at (an emailed link): needed to
+      // join another business with a login.
+      `CREATE TABLE IF NOT EXISTS email_verifications (
+        user_id TEXT NOT NULL REFERENCES auth_user(id) ON DELETE CASCADE,
+        email TEXT NOT NULL,
+        verified_at TEXT NOT NULL,
+        PRIMARY KEY (user_id, email)
+      )`,
+      `CREATE TABLE IF NOT EXISTS email_verification_tokens (
+        token_hash TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL REFERENCES auth_user(id) ON DELETE CASCADE,
+        email TEXT NOT NULL,
+        expires_at TEXT NOT NULL
       )`,
     ],
   },

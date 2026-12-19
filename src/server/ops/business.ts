@@ -20,7 +20,9 @@ import {
   getBusinessProfile,
   isValidCurrency,
   isValidTimezone,
+  readSettings,
   updateBusinessProfile,
+  writeSettingsSection,
 } from "../settings-store";
 import { defineOp, OpError } from "./types";
 
@@ -92,8 +94,7 @@ export const listBusinesses = defineOp({
       data,
       current,
       activeBusiness: data.find((b) => b.current) ?? null,
-      /** Any owner may create another business (Wes's decision on #290). */
-      canCreate: auth.member.role === "owner",
+      canCreate: ownsABusiness(auth, list),
     };
   },
 });
@@ -101,7 +102,58 @@ export const listBusinesses = defineOp({
 export const CreateBusinessInput = SetupInput.shape.business;
 
 /**
- * POST /api/businesses: an owner creates another business, with themselves as its owner. The route
+ * Who may create a business (Wes's decision on #290): an Owner of at least one business on the
+ * install, from any business they're in. Someone who is only an employee or contractor everywhere
+ * can't.
+ */
+function ownsABusiness(
+  auth: NonNullable<OpContext["session"]>,
+  memberships: Array<{ status: string; roleLabel: string | null }>,
+): boolean {
+  if (auth.member.role === "owner") return true;
+  return memberships.some(
+    (b) => b.status === "active" && b.roleLabel === ROLE_DEFINITIONS.owner.label,
+  );
+}
+
+/**
+ * How a business sends email (Settings → Email): the provider, its server or key, and the From
+ * address. A business created from this one starts with the same (#752), so its invites and
+ * invoices go out without setting email up again, as in FreshBooks. Templates, the signature and
+ * the reply-to address stay with each business. Env EMAIL_ and SMTP_ settings apply to every business anyway.
+ */
+export const EmailSetup = z
+  .object({
+    provider: z.string().max(20),
+    smtpHost: z.string().max(253),
+    smtpPort: z.number().int().min(1).max(65535),
+    smtpSecure: z.boolean(),
+    smtpUser: z.string().max(254),
+    smtpPass: z.string().max(1024),
+    smtpFrom: z.string().max(320),
+    apiKey: z.string().max(1024),
+  })
+  .partial();
+export type EmailSetup = z.infer<typeof EmailSetup>;
+
+/** This business's email setup, to copy into a new business (only what is set). */
+export function emailSetupToCopy(db: OpContext["db"]): EmailSetup | null {
+  const emails = (readSettings(db) as Record<string, any>).emails ?? {};
+  const out: Record<string, unknown> = {};
+  for (const key of Object.keys(EmailSetup.shape) as Array<keyof EmailSetup>) {
+    const value = emails[key];
+    if (typeof value === "string" ? value.trim() !== "" : typeof value === "boolean")
+      out[key] = typeof value === "string" ? value.trim() : value;
+    else if (key === "smtpPort" && Number.isInteger(value) && value > 0) out[key] = value;
+  }
+  // Nothing set but the defaults (no provider, server or key): nothing to copy.
+  if (!out.provider && !out.smtpHost && !out.apiKey) return null;
+  const parsed = EmailSetup.safeParse(out);
+  return parsed.success ? parsed.data : null;
+}
+
+/**
+ * POST /api/businesses: anyone signed in creates another business, with themselves as its owner. The route
  * then sets it up in its own Durable Object (initialize).
  */
 export const createBusiness = defineOp({
@@ -109,8 +161,11 @@ export const createBusiness = defineOp({
   input: CreateBusinessInput,
   run: async (ctx, input) => {
     const auth = ctx.session!;
-    if (auth.member.role !== "owner")
-      throw new OpError(403, "Only an owner can create a business.");
+    // A personal access token or a connected app acts in this business only: never makes another.
+    if (auth.apiTokenId || auth.oauthGrantId)
+      throw new OpError(403, "Create a business while signed in to Freshbos.");
+    if (!ownsABusiness(auth, await ctx.services.identity.listBusinessesOf(auth.userSourceId)))
+      throw new OpError(403, "Only an owner of a business can create another business.");
     const created = await ctx.services.identity.createBusiness(auth.userSourceId, input.name);
     ctx.services.recordEvent("business.created", "settings-api", {
       userSourceId: auth.userSourceId,
@@ -121,6 +176,9 @@ export const createBusiness = defineOp({
     return {
       ok: true as const,
       businessId: created.businessId,
+      /** For the new business's own setup (src/routes/api/businesses.ts); never sent to the browser. */
+      // Only someone who manages this business's settings takes its mail server along.
+      emails: auth.member.level >= ROLE_DEFINITIONS.admin.level ? emailSetupToCopy(ctx.db) : null,
       owner: {
         firstName: auth.member.firstName || auth.member.fullName || "Owner",
         lastName: auth.member.lastName,
@@ -137,6 +195,8 @@ export const InitializeBusinessInput = z.object({
     lastName: z.string().trim().max(100).default(""),
     email: z.string().trim().toLowerCase().max(254),
   }),
+  /** The creating business's email setup (emailSetupToCopy). */
+  emails: EmailSetup.nullable().optional(),
 });
 
 /**
@@ -155,6 +215,14 @@ export const initializeBusiness = defineOp({
     const owner = establishBusiness(ctx.db, input, { userSourceId: userId });
     if (owner.userSourceId !== userId) throw new OpError(409, "This business is already set up.");
     markHasPassword(ctx.sqlite, userId);
+    if (input.emails) {
+      // Replies reach this business (its email: the owner's), not the one whose From it copied.
+      const replyTo = input.emails.smtpFrom ? getBusinessProfile(ctx.db).email : "";
+      writeSettingsSection(ctx.db, "emails", {
+        ...input.emails,
+        ...(replyTo ? { replyToEmail: replyTo } : {}),
+      });
+    }
     ctx.services.recordEvent("setup.completed", "auth-api", { userSourceId: userId });
     return { ok: true as const, businessId: await ctx.services.identity.businessId() };
   },
@@ -180,8 +248,12 @@ export const acceptInvitation = defineOp({
   access: "public",
   run: async (ctx) => {
     const member = await invitedMember(ctx);
-    if (!(await ctx.services.identity.acceptInvitation(member.userSourceId)))
-      throw new OpError(404, "No invitation to this business.");
+    const accepted = await ctx.services.identity.acceptInvitation(member.userSourceId);
+    if (accepted === "verify_email")
+      throw new OpError(403, "Confirm your email address first: we'll email you a link.", {
+        code: "verify_email",
+      });
+    if (!accepted) throw new OpError(404, "No invitation to this business.");
     activateInvitedMember(ctx.db, member.userSourceId);
     ctx.services.recordEvent("auth.invite_accepted", "auth-api", {
       userSourceId: member.userSourceId,

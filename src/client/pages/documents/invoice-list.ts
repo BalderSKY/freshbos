@@ -1,6 +1,7 @@
 // Pure helpers for the invoice list's bulk actions and CSV export, Assign to Project and Mark as Bad
 // Debt (src/client/pages/invoices.tsx).
 import { fromMinor, toMinor } from "../../../shared/business";
+import { tabUrl } from "../../lib/tab-business";
 import { defaultRemindersSettings, normalizeReminders } from "../../../shared/late-payments";
 import type { LateReminder } from "../../../shared/late-payments";
 import { computeDocumentTotals } from "./totals";
@@ -316,8 +317,8 @@ export const MAX_PRINT = 50;
 /** The printable page for these invoices (one sheet each), opening the print dialog. */
 export function invoicesPrintUrl(sourceIds: string[]): string {
   return sourceIds.length === 1
-    ? `/api/invoices/${encodeURIComponent(sourceIds[0])}/pdf?print=1`
-    : `/api/invoices/print?ids=${sourceIds.map(encodeURIComponent).join(",")}&print=1`;
+    ? tabUrl(`/api/invoices/${encodeURIComponent(sourceIds[0])}/pdf?print=1`)
+    : tabUrl(`/api/invoices/print?ids=${sourceIds.map(encodeURIComponent).join(",")}&print=1`);
 }
 
 /** The one client all these invoices are for, or null when they're for different clients (or none). */

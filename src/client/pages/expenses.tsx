@@ -1,4 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { tabUrl } from "../lib/tab-business";
 import { UnsavedChangesGuard, useUnsavedChanges } from "../components/unsaved-changes";
 import { RecordChangeHistory } from "./documents/record-change-history";
 import { LockedSettingsNote } from "../components/locked-settings-note";
@@ -56,6 +57,7 @@ import {
 import type { ListColumn, ListServerQuery } from "../components/kit";
 import type { ExpenseListRow } from "../../shared/expense-list";
 import { Dropdown, PageHeader, StatusBadge } from "../components/ui";
+import { FileButton } from "../components/inputs";
 import { CameraCaptureButton } from "../components/camera-capture";
 import { useToast } from "../components/toast";
 import { useCanRequest } from "../lib/can";
@@ -1572,6 +1574,7 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
             <div className="field">
               <label htmlFor="inline-expense-amount">Amount *</label>
               <DecimalInput
+                currency={newCurrency || baseCurrency}
                 id="inline-expense-amount"
                 className="input"
                 placeholder="0.00"
@@ -1603,6 +1606,7 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
             <div className="field">
               <label htmlFor="inline-expense-tax-amount">Tax amount</label>
               <DecimalInput
+                currency={newCurrency || baseCurrency}
                 id="inline-expense-tax-amount"
                 className="input"
                 placeholder={(() => {
@@ -2535,7 +2539,7 @@ function ExpenseDetailReceiptDrawer({
 
   const previewUrl =
     uploadedPreviewUrl ??
-    (fileSourceId ? `/api/files/${encodeURIComponent(fileSourceId)}/content` : null);
+    (fileSourceId ? tabUrl(`/api/files/${encodeURIComponent(fileSourceId)}/content`) : null);
 
   const isPdf = mediaType.includes("pdf") || originalFilename.toLowerCase().endsWith(".pdf");
 
@@ -2645,7 +2649,9 @@ function ExpenseDetailReceiptDrawer({
       });
       // Preview the stored copy from the server, never an unsaved local blob.
       if (uploaded.sourceId) {
-        setUploadedPreviewUrl(`/api/files/${encodeURIComponent(uploaded.sourceId)}/content`);
+        setUploadedPreviewUrl(
+          tabUrl(`/api/files/${encodeURIComponent(uploaded.sourceId)}/content`),
+        );
         setUploadedFileName(file.name);
         setUploadedFileMime(file.type);
       }
@@ -2831,6 +2837,7 @@ function ExpenseDetailReceiptDrawer({
               <div className="field">
                 <label htmlFor={idFor("amount")}>Total Amount</label>
                 <DecimalInput
+                  currency={currency}
                   id={idFor("amount")}
                   className="input"
                   value={amount}
@@ -3692,13 +3699,10 @@ function ImportExpensesCsvModal({
         <label>
           Upload CSV File or Paste Rows (columns: date, vendor, category, amount, currency, notes)
         </label>
-        <input
-          type="file"
+        <FileButton
           accept=".csv,text/csv"
-          className="input"
-          style={{ marginBottom: 10 }}
-          onChange={async (e) => {
-            const f = e.target.files?.[0];
+          text="Choose CSV file"
+          onFile={async (f) => {
             if (!f) return;
             try {
               setCsvText(await readFileText(f));
@@ -3719,7 +3723,7 @@ function ImportExpensesCsvModal({
             ",Monthly plan"
           }
           onChange={(e) => setCsvText(e.target.value)}
-          style={{ fontFamily: "monospace", fontSize: 12.5 }}
+          style={{ fontFamily: "monospace", fontSize: 12.5, marginTop: 10 }}
         />
         <p className="muted" style={{ fontSize: 12, margin: "6px 0 0" }}>
           Before anything is imported, each row is checked against your expenses and the rows above
@@ -4343,7 +4347,7 @@ function UploadReceiptToExpenseModal({
               you save it.{" "}
               {draft.fileSourceId ? (
                 <a
-                  href={`/api/files/${encodeURIComponent(draft.fileSourceId)}/content`}
+                  href={tabUrl(`/api/files/${encodeURIComponent(draft.fileSourceId)}/content`)}
                   target="_blank"
                   rel="noreferrer"
                 >
@@ -4359,16 +4363,19 @@ function UploadReceiptToExpenseModal({
                 disabled={scanning}
                 label={file ? "Retake photo" : "Take a photo"}
               />
-              <label htmlFor="receipt-file-input">Receipt File (PDF, JPG, PNG)</label>
-              <input
+              <label htmlFor="receipt-file-input" id="receipt-file-label">
+                Receipt File (PDF, JPG, PNG)
+              </label>
+              <FileButton
                 id="receipt-file-input"
-                type="file"
+                labelledBy="receipt-file-label"
+                describedBy="receipt-file-hint"
                 accept={RECEIPT_ACCEPT}
-                className="input"
-                onChange={(e) => void pickFile(e.target.files?.[0] ?? null)}
+                showName={false}
+                onFile={(f) => void pickFile(f ?? null)}
               />
               {file ? (
-                <span className="field-hint">
+                <span className="field-hint" id="receipt-file-hint">
                   {file.name || "Photo"} ({Math.max(1, Math.round(file.size / 1024))} KB)
                 </span>
               ) : null}
@@ -4425,6 +4432,7 @@ function UploadReceiptToExpenseModal({
             <div className="field">
               <label>Amount *</label>
               <DecimalInput
+                currency={currency}
                 className="input"
                 aria-label="Amount"
                 placeholder="0.00"
@@ -4991,6 +4999,7 @@ export function BillsPage() {
               <div className="field">
                 <label htmlFor="bill-payment-amount">Payment Amount</label>
                 <DecimalInput
+                  currency={billCurrency(activeBill)}
                   id="bill-payment-amount"
                   className="input"
                   value={payAmount}
@@ -6198,7 +6207,7 @@ export function UploadsPage() {
             {filteredFiles.map((f: FileRow) => {
               const mime = String(f.media_type ?? "").toLowerCase();
               const isImg = mime.includes("image");
-              const url = `/api/files/${encodeURIComponent(f.source_id)}/content`;
+              const url = tabUrl(`/api/files/${encodeURIComponent(f.source_id)}/content`);
               return (
                 <div
                   key={f.source_id}
@@ -6290,7 +6299,7 @@ export function UploadsPage() {
                 <Plus size={14} /> New Expense from Receipt
               </button>
               <a
-                href={`/api/files/${encodeURIComponent(previewFile.source_id)}/content`}
+                href={tabUrl(`/api/files/${encodeURIComponent(previewFile.source_id)}/content`)}
                 download={previewFile.original_filename || previewFile.source_id}
                 className="btn primary"
                 style={{ textDecoration: "none" }}
@@ -6334,13 +6343,13 @@ export function UploadsPage() {
               .toLowerCase()
               .includes("pdf") ? (
               <SafePdfFrame
-                src={`/api/files/${encodeURIComponent(previewFile.source_id)}/content`}
+                src={tabUrl(`/api/files/${encodeURIComponent(previewFile.source_id)}/content`)}
                 title={previewFile.original_filename ?? "PDF Preview"}
                 style={{ width: "100%", height: "100%", border: "none", background: "#fff" }}
               />
             ) : (
               <img
-                src={`/api/files/${encodeURIComponent(previewFile.source_id)}/content`}
+                src={tabUrl(`/api/files/${encodeURIComponent(previewFile.source_id)}/content`)}
                 alt={previewFile.original_filename ?? "Receipt Preview"}
                 style={{ maxWidth: "100%", maxHeight: "100%", objectFit: "contain" }}
               />

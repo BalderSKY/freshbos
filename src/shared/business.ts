@@ -49,6 +49,8 @@ export type BusinessProfile = {
    * business set finance.expenseAmountsIncludeTax to false. Both expense forms start from it.
    */
   expenseAmountsIncludeTax: boolean;
+  /** Settings → Invoices → Payment terms: days from issue to due for new invoices (#735). */
+  paymentTermsDays: number;
 };
 
 export const EMPTY_BUSINESS_PROFILE: BusinessProfile = {
@@ -74,6 +76,7 @@ export const EMPTY_BUSINESS_PROFILE: BusinessProfile = {
   timeWeekStart: 0,
   defaultProjectServiceIds: [],
   expenseAmountsIncludeTax: true,
+  paymentTermsDays: 30,
 };
 
 /** Today's date (YYYY-MM-DD) in the given IANA timezone. Use instead of new Date().toISOString().slice(0,10). */

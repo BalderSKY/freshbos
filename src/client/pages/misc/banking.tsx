@@ -17,8 +17,15 @@ import {
   Unplug,
   Upload,
 } from "lucide-react";
-import { apiGet, apiSend, useCreateResource, useResourceList } from "../../lib/api";
+import {
+  apiGet,
+  apiSend,
+  useCreateResource,
+  useResourceList,
+  useUpdateResource,
+} from "../../lib/api";
 import type { GenericRow } from "../../lib/api";
+import { useCanRequest } from "../../lib/can";
 import { PageHeader, StatusBadge, onTabListKeyDown } from "../../components/ui";
 import { Field, Modal, TextField } from "../../components/form-bits";
 import { Select, Toggle } from "../../components/inputs";
@@ -38,6 +45,7 @@ import { useDuplicateExpenseCheck } from "../../components/duplicate-expense-che
 import { hasCategorySuggestion } from "./bank-expense";
 import { ImportFromField } from "./ImportFromField";
 import { isBeforeImportFrom } from "../../../shared/bank-import-from";
+import { assertNoRefusedAmount } from "../../lib/refused-amount";
 
 type Row = GenericRow & Record<string, unknown>;
 
@@ -110,6 +118,8 @@ const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /** POST JSON and surface the server's `error` message on failure. */
 async function postJson<T = Record<string, unknown>>(path: string, body: unknown): Promise<T> {
+  // Nothing is sent while a number field in the same form refuses its text (#717).
+  assertNoRefusedAmount();
   const res = await fetch(path, {
     method: "POST",
     credentials: "same-origin",
@@ -192,6 +202,13 @@ function toTx(row: Row): BankTx {
   };
 }
 
+const ACCOUNT_TYPES: Option[] = [
+  { value: "checking", label: "Chequing / Checking" },
+  { value: "savings", label: "Savings" },
+  { value: "credit_card", label: "Credit Card" },
+  { value: "other", label: "Other" },
+];
+
 const isFeed = (c: BankConnection) => c.provider === "plaid" || c.provider === "simplefin";
 const canSync = (c: BankConnection) => isFeed(c) && c.status !== "unlinked";
 /** Unticked in Plaid Link (#351): it can't sync until it's added back or disconnected. */
@@ -263,6 +280,7 @@ export function BankingPage() {
   const [reconnectAsk, setReconnectAsk] = useState<BankConnection | null>(null);
   const [disconnecting, setDisconnecting] = useState<BankConnection | null>(null);
   const [removing, setRemoving] = useState<BankConnection | null>(null);
+  const [changingType, setChangingType] = useState<BankConnection | null>(null);
 
   const connections = useMemo(
     () => (bankConnQuery.data ?? []).map(toConnection),
@@ -284,6 +302,8 @@ export function BankingPage() {
       qc.invalidateQueries({ queryKey: ["resources", "bankConnections"] }),
       qc.invalidateQueries({ queryKey: ["resources", "bankTransactions"] }),
       qc.invalidateQueries({ queryKey: ["banking", "transfer-suggestions"] }),
+      qc.invalidateQueries({ queryKey: ["reconciliations"] }),
+      qc.invalidateQueries({ queryKey: ["reconciliation"] }),
       qc.invalidateQueries({ queryKey: ["expenses"] }),
       qc.invalidateQueries({ queryKey: ["dashboard"] }),
     ]);
@@ -524,6 +544,7 @@ export function BankingPage() {
               onChooseAccounts={() => setChooseAccountsFor(conn.sourceId)}
               addingBack={addingAccountsFor === conn.sourceId}
               onAddBack={() => setAddAccountsAsk(conn)}
+              onChangeType={() => setChangingType(conn)}
               onRemove={() => setRemoving(conn)}
               onChanged={invalidateBankingQueries}
             />
@@ -553,6 +574,18 @@ export function BankingPage() {
             await invalidateBankingQueries();
             toast(message, "success");
             setDisconnecting(null);
+          }}
+        />
+      )}
+
+      {changingType && (
+        <AccountTypeModal
+          conn={changingType}
+          onClose={() => setChangingType(null)}
+          onDone={async (message) => {
+            await invalidateBankingQueries();
+            toast(message, "success");
+            setChangingType(null);
           }}
         />
       )}
@@ -636,6 +669,7 @@ function ConnectionCard({
   onChooseAccounts,
   addingBack,
   onAddBack,
+  onChangeType,
   onRemove,
   onChanged,
 }: {
@@ -654,10 +688,12 @@ function ConnectionCard({
   addingBack: boolean;
   /** Reopens Plaid Link to share an account unticked there again (#351). */
   onAddBack: () => void;
+  onChangeType: () => void;
   onRemove: () => void;
   onChanged: () => Promise<void>;
 }) {
   const canManageFeeds = useCanManageBankFeeds();
+  const can = useCanRequest();
   const removedAtBank = isRemovedAtBank(conn);
   const toast = useToast();
   const [expanded, setExpanded] = useState(false);
@@ -851,6 +887,18 @@ function ConnectionCard({
                   .filter(Boolean)
                   .join(" · ")}
               </span>
+              {/* Plaid gives the account's type; a SimpleFIN feed or a statement file doesn't. */}
+              {conn.provider !== "plaid" &&
+              can("PUT", `/api/resources/bankConnections/${conn.sourceId}`) ? (
+                <button
+                  type="button"
+                  className="link-btn"
+                  onClick={onChangeType}
+                  aria-label={`Change type of ${conn.institutionName} ${conn.accountName}`}
+                >
+                  Change type
+                </button>
+              ) : null}
             </div>
             <div className="muted" style={{ fontSize: 12.5, marginTop: 4 }}>
               {conn.lastSyncedAt ? `Last updated ${formatDate(conn.lastSyncedAt)}` : "Never synced"}
@@ -1248,6 +1296,83 @@ function DisconnectConnectionModal({
           account or import statements into it. To delete them too, use Remove.
         </p>
         {error ? <ErrorNote message={error} /> : null}
+      </div>
+    </Modal>
+  );
+}
+
+function AccountTypeModal({
+  conn,
+  onClose,
+  onDone,
+}: {
+  conn: BankConnection;
+  onClose: () => void;
+  onDone: (message: string) => Promise<void>;
+}) {
+  const updateConnection = useUpdateResource("bankConnections");
+  const [accountType, setAccountType] = useState(conn.accountType);
+  const [error, setError] = useState<string | null>(null);
+  // A type set through the API or an import may not be one of the choices.
+  const options =
+    !conn.accountType || ACCOUNT_TYPES.some((t) => t.value === conn.accountType)
+      ? ACCOUNT_TYPES
+      : [
+          ...ACCOUNT_TYPES,
+          { value: conn.accountType, label: conn.accountType.replaceAll("_", " ") },
+        ];
+  const handleSave = async () => {
+    setError(null);
+    try {
+      await updateConnection.mutateAsync({ sourceId: conn.sourceId, body: { accountType } });
+      await onDone(`Account type saved for ${accountLabel(conn)}`);
+    } catch (err) {
+      setError(errMsg(err));
+    }
+  };
+  return (
+    <Modal
+      title="Change account type"
+      onClose={onClose}
+      footer={
+        <>
+          <button type="button" className="btn" onClick={onClose}>
+            Cancel
+          </button>
+          <button
+            type="button"
+            className="btn primary"
+            disabled={updateConnection.isPending || !accountType}
+            onClick={handleSave}
+          >
+            {updateConnection.isPending ? "Saving…" : "Save"}
+          </button>
+        </>
+      }
+    >
+      <div style={{ display: "flex", flexDirection: "column", gap: 12, fontSize: 13.5 }}>
+        <p className="muted" style={{ margin: 0 }}>
+          Reconciling a credit card works from what you owe: charges raise the balance and payments
+          lower it.
+        </p>
+        <Field label={`Account type of ${accountLabel(conn)}`} error={error}>
+          <select
+            className="select"
+            value={accountType}
+            onChange={(e) => setAccountType(e.target.value)}
+          >
+            {accountType ? null : (
+              <option value="" disabled>
+                Choose a type…
+              </option>
+            )}
+            {options.map((o) => (
+              <option key={o.value} value={o.value}>
+                {o.label}
+              </option>
+            ))}
+          </select>
+        </Field>
       </div>
     </Modal>
   );
@@ -2359,16 +2484,7 @@ function ConnectBankModal({
                 onChange={(v) => setAccountMask(v.replaceAll(/\D/g, "").slice(0, 4))}
               />
               <Field label="Account Type">
-                <Select
-                  value={accountType}
-                  options={[
-                    { value: "checking", label: "Chequing / Checking" },
-                    { value: "savings", label: "Savings" },
-                    { value: "credit_card", label: "Credit Card" },
-                    { value: "other", label: "Other" },
-                  ]}
-                  onChange={setAccountType}
-                />
+                <Select value={accountType} options={ACCOUNT_TYPES} onChange={setAccountType} />
               </Field>
               <Field label="Currency">
                 <Select

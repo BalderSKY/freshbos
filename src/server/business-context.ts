@@ -40,3 +40,12 @@ export function nonPrimaryBusinessId(db: object): string | null {
   const ctx = contextOf(db);
   return ctx.primary ? null : ctx.businessId;
 }
+
+/**
+ * `&business=<id>` for a sign-in link (`/login?reset=…`) of a business other than #1, else "" (#749):
+ * the page then sends its requests to that business, where the person is a member.
+ */
+export function businessLinkParam(db: object): string {
+  const id = nonPrimaryBusinessId(db);
+  return id ? `&business=${encodeURIComponent(id)}` : "";
+}

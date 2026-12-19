@@ -538,6 +538,54 @@ describe("Japanese, Chinese and Korean text (CJK fallback fonts)", () => {
     expect(read).toHaveLength(3);
   });
 
+  it("draws emoji with the emoji fallback font, a sequence as its base emoji (#779)", async () => {
+    const { t } = await setup();
+    t.db
+      .insert(clients)
+      .values({ sourceId: "e-client", organization: "Acme 🚀 Launch", rawJson: {} })
+      .run();
+    t.db
+      .insert(invoices)
+      .values({
+        sourceId: "81",
+        invoiceNumber: "0081",
+        clientSourceId: "e-client",
+        status: "sent",
+        currencyCode: "USD",
+        amount: "10.00",
+        createDate: "2026-03-05",
+        rawJson: {
+          lines: [
+            { name: "Maple 🍁 Studio 👩🏽‍💻 ✅ 🇬🇷 © 2026", qty: 1, unit_cost: "10", amount: "10" },
+          ],
+        },
+      })
+      .run();
+    const read = fontsFromDisk();
+    const pdf = (await pdfWithFonts(() => generateInvoicePdfBuffer(t.db, "81")))!;
+    const { text, fonts, missing } = extractText(pdf);
+    expect(missing).toEqual([]);
+    expect(text).toContain("Acme 🚀 Launch");
+    // ZWJ sequence and skin tone: the base emoji; flag letters: left out.
+    expect(text).toContain("Maple 🍁 Studio 👩 ✅ © 2026");
+    const codes = Array.from(text, (ch) => ch.codePointAt(0)!);
+    const isMark = (cp: number) =>
+      (cp >= 0x1f1e6 && cp <= 0x1f1ff) ||
+      (cp >= 0x1f3fb && cp <= 0x1f3ff) ||
+      cp === 0x200d ||
+      cp === 0xfe0f;
+    expect(codes.filter(isMark)).toEqual([]);
+    expect(fonts.every((name) => /^[A-Z]{6}\+NotoSans-(Regular|Bold)$/.test(name))).toBe(true);
+    expect(read).toEqual(["/pdf-fonts/noto-emoji.ttf.gz"]);
+    expect(pdf.length).toBeLessThan(80_000);
+
+    // Without the font, the emoji are left out as before.
+    setPdfFontSource(async () => null);
+    const without = extractText((await pdfWithFonts(() => generateInvoicePdfBuffer(t.db, "81")))!);
+    expect(without.missing).toEqual([]);
+    expect(without.text).toContain("Acme Launch");
+  });
+
   it("prints a visible ? for CJK text when the fonts aren't available, instead of dropping it", async () => {
     const t = await cjkInvoice();
     setPdfFontSource(async () => null);

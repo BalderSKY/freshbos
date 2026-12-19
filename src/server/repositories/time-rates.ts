@@ -31,13 +31,15 @@ import type { TimeInvoiceFormat } from "../../shared/time-entry-times";
 import type { EntryRate } from "../../shared/time-rates";
 import { loadReportBusinessInfo } from "./business-info";
 import { lineAmountIn, toThousandths } from "../../shared/money";
-import { memberRateBook } from "./project-member-rates";
+import { entryCurrencyResolver, memberRateBook } from "./project-member-rates";
 
 export type RateEntry = {
   projectSourceId?: string | null;
   serviceSourceId?: string | null;
   taskSourceId?: string | null;
   identitySourceId?: string | null;
+  /** The entry's client: with its project's, the currency it bills in (#756). */
+  clientSourceId?: string | null;
 };
 
 type ProjectRow = typeof projects.$inferSelect;
@@ -47,6 +49,10 @@ export type TimeRateResolver = {
   project: (id: string | null | undefined) => ProjectRow | undefined;
   /** The seconds an entry bills: its logged time, rounded up per Settings → Time Tracking. */
   billedSeconds: (seconds: number) => number;
+  /** The currency an entry bills in (its client's, else its project's client's, else base). */
+  currencyOf: (te: RateEntry) => string;
+  /** The business's base currency: the default hourly rate's and task rates' currency. */
+  baseCurrency: string;
 };
 
 /** Settings → Time Tracking → Round time, in minutes (0 = exact time). */
@@ -60,12 +66,36 @@ function n(v: unknown): number {
   return Number.isFinite(x) ? x : 0;
 }
 
+/**
+ * What to do about time with no hourly rate (#788): for time billed in the base currency, set a
+ * rate somewhere; for time billed in another currency, say that rates aren't converted, so the
+ * default hourly rate and rates in other currencies aren't used, and where to set one in it.
+ */
+export function noRateAdvice(currencies: Iterable<string>, baseCurrency: string): string {
+  const base = baseCurrency.toUpperCase();
+  const foreign = [...new Set([...currencies].map((c) => c.toUpperCase()))]
+    .filter((c) => c !== base)
+    .sort();
+  if (foreign.length === 0)
+    return "Set a rate on the project, service or team member, or a default hourly rate in Settings.";
+  const list = foreign.join(", ");
+  return `Time billed in ${list} needs a rate in ${list}: rates aren't converted, so the default hourly rate and ${base} service, task and team member rates aren't used for it. Set a ${list} rate on the project, a ${list} service rate, or the member's rate in the project's Team Rates.`;
+}
+
 /** Loads every rate once; `rateFor` then values entries without more queries. */
 export function timeRateResolver(db: DatabaseClient): TimeRateResolver {
-  const businessRate = loadReportBusinessInfo(db).defaultHourlyRate ?? 0;
-  const serviceRate = new Map<string, number>();
+  const info = loadReportBusinessInfo(db);
+  const base = info.baseCurrency.toUpperCase();
+  const businessRate = info.defaultHourlyRate ?? 0;
+  // Every rate keeps its currency (#756, #788): it values only time billed in that currency, and is
+  // never billed as a plain number in another (a USD rate is never billed as yen).
+  // Service rates: per service, by currency (a rate with no currency is in the base currency).
+  const serviceRate = new Map<string, Map<string, number>>();
   for (const r of db.select().from(serviceRates).all()) {
-    if (!serviceRate.has(r.serviceSourceId)) serviceRate.set(r.serviceSourceId, n(r.amount));
+    const byCurrency = serviceRate.get(r.serviceSourceId) ?? new Map<string, number>();
+    serviceRate.set(r.serviceSourceId, byCurrency);
+    const code = (r.currencyCode || base).toUpperCase();
+    if (!byCurrency.has(code)) byCurrency.set(code, n(r.amount));
   }
   const projectById = new Map(
     db
@@ -74,32 +104,48 @@ export function timeRateResolver(db: DatabaseClient): TimeRateResolver {
       .all()
       .map((p) => [p.sourceId, p]),
   );
+  // Task rates: in the currency FreshBooks sent with them (raw rate.code), else the base currency.
   const taskRate = new Map(
     db
       .select()
       .from(tasks)
       .all()
-      .map((t) => [t.sourceId, n(t.rateAmount)]),
+      .map((t) => {
+        const raw = (t.rawJson ?? {}) as Record<string, unknown>;
+        const rate =
+          raw.rate && typeof raw.rate === "object" ? (raw.rate as Record<string, unknown>) : {};
+        const code = typeof rate.code === "string" && rate.code ? rate.code.toUpperCase() : base;
+        return [t.sourceId, { rate: n(t.rateAmount), code }] as const;
+      }),
   );
   // The member's rate on the entry's project (#559), else their profile rate.
   const memberRates = memberRateBook(db);
+  const currencyOf = entryCurrencyResolver(db);
   const project = (id: string | null | undefined) => (id ? projectById.get(id) : undefined);
   const roundTo = timeRoundingMinutes(db);
   return {
     project,
     billedSeconds: (seconds) => roundTimeSeconds(seconds, roundTo),
+    currencyOf,
+    baseCurrency: base,
     rateFor: (te, explicitRate) => {
       const p = project(te.projectSourceId);
+      const currency = currencyOf(te).toUpperCase();
+      const task = te.taskSourceId ? taskRate.get(te.taskSourceId) : undefined;
       return rateForEntry({
         project: p
           ? { billingMethod: p.billingMethod, projectType: p.projectType, rate: p.rateAmount }
           : null,
-        serviceRate: te.serviceSourceId ? serviceRate.get(te.serviceSourceId) : null,
-        taskRate: te.taskSourceId ? taskRate.get(te.taskSourceId) : null,
-        teamMemberRate: te.identitySourceId
-          ? memberRates.billableRate(te.projectSourceId, te.identitySourceId)
+        // Only rates in the currency the time bills in (#756, #788). The project's own rate is
+        // asked for in its client's currency when the client changes (#719).
+        serviceRate: te.serviceSourceId
+          ? (serviceRate.get(te.serviceSourceId)?.get(currency) ?? null)
           : null,
-        businessRate,
+        taskRate: task && task.code === currency ? task.rate : null,
+        teamMemberRate: te.identitySourceId
+          ? memberRates.billableRate(te.projectSourceId, te.identitySourceId, currency)
+          : null,
+        businessRate: currency === base ? businessRate : 0,
         explicitRate,
       });
     },
@@ -312,6 +358,24 @@ export function projectBilledByCurrency(p: FlatProject): Map<string, number> | n
   return out;
 }
 
+/**
+ * Flat-rate lines that billed the project's full price, per currency (recomputeProjectTotals). Null
+ * when not recorded yet (a project not recomputed since #660): then billing that reached the price
+ * in another currency counts, as it did before.
+ */
+function flatFullByCurrency(p: FlatProject): Map<string, number> | null {
+  const raw =
+    p.rawJson && typeof p.rawJson === "object" ? (p.rawJson as Record<string, unknown>) : {};
+  const by = raw.billed_flat_full_by_currency;
+  const out = new Map<string, number>();
+  if (!by || typeof by !== "object" || Array.isArray(by)) return null;
+  for (const [code, amount] of Object.entries(by as Record<string, unknown>)) {
+    const m = toThousandths(n(amount));
+    if (m > 0) out.set(code.toUpperCase(), m);
+  }
+  return out;
+}
+
 export type FlatProjectBilling = {
   /** The flat price. */
   price: number;
@@ -320,8 +384,8 @@ export type FlatProjectBilling = {
   /** What it billed in other currencies, which isn't taken off the price (#660). */
   billedElsewhere: Array<{ currency: string; amount: number }>;
   /**
-   * Set when its billing in one currency reached the price: billed in full, whatever the client's
-   * currency is now (#660). The currency and amount it was billed in.
+   * Set when it's billed in full: its billing in `currency` reached the price, or a flat-rate line in
+   * another currency billed the full price (#660). The currency and amount it was billed in.
    */
   billedInFull: { currency: string; amount: number } | null;
   /** What it still bills in `currency`: the price less `billed`, never below 0; 0 once billed in full. */
@@ -333,10 +397,11 @@ export type FlatProjectBilling = {
  * price less what its invoices in that currency already billed (0 once that reaches the price). A
  * project switched to Flat Rate after some hourly billing, or whose price was raised after it was
  * invoiced, bills the difference, so the project bills its price in all (#343). A project whose
- * billing in any one currency reached its price is billed in full, even after its client's currency
- * changed or it moved to a client in another currency (Bill it again still bills it). Partial
- * billing in another currency isn't subtracted: 200.00 USD can't be taken off a EUR price, so the
- * full price is offered and the earlier billing is noted (#660).
+ * flat-rate price was billed in full in another currency stays billed in full after its client's
+ * currency changed or it moved to a client in another currency (Bill it again still bills it).
+ * Other billing in another currency (hourly, or part of the price) isn't subtracted: 200.00 USD
+ * can't be taken off a EUR price, so the full price is offered and the earlier billing is noted
+ * (#660).
  */
 export function flatProjectBilling(p: FlatProject, currency: string): FlatProjectBilling {
   const price = toThousandths(p.fixedPriceAmount ?? p.flatRate ?? 0);
@@ -349,11 +414,17 @@ export function flatProjectBilling(p: FlatProject, currency: string): FlatProjec
         .map(([c, m]) => ({ currency: c, amount: m / 1000 }))
         .sort((a, b) => a.currency.localeCompare(b.currency))
     : [];
+  // Another currency counts only when a flat-rate line there billed the full price: hourly billing
+  // in another currency is never "billed in full" (¥10,000 of hours isn't a USD 1,000 price, #660).
+  const flatFull = flatFullByCurrency(p);
+  const fullElsewhere = billedElsewhere.find((b) =>
+    flatFull ? (flatFull.get(b.currency) ?? 0) > 0 : toThousandths(b.amount) >= price,
+  );
   const full =
     price > 0 && billed >= price
       ? { currency: code, amount: billed / 1000 }
-      : price > 0
-        ? (billedElsewhere.find((b) => toThousandths(b.amount) >= price) ?? null)
+      : price > 0 && fullElsewhere
+        ? fullElsewhere
         : null;
   return {
     price: price / 1000,

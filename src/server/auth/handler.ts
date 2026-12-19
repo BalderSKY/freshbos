@@ -30,7 +30,49 @@ export type AuthEventSink = (
   payload: Record<string, unknown>,
 ) => void;
 
-type AuthRequestDeps = AuthStoreDeps & { recordEvent: AuthEventSink };
+type AuthRequestDeps = AuthStoreDeps & {
+  recordEvent: AuthEventSink;
+  /** An access token was issued: `userId` connected `clientId` to the MCP endpoint `resource`. */
+  onGrant?: (userId: string, clientId: string, resource: string) => void;
+};
+
+/** The claims of a JWT this server just issued (no need to verify it again). */
+function jwtClaims(token: unknown): Record<string, unknown> | null {
+  if (typeof token !== "string") return null;
+  const part = token.split(".")[1];
+  if (!part) return null;
+  try {
+    return JSON.parse(atob(part.replaceAll("-", "+").replaceAll("_", "/"))) as Record<
+      string,
+      unknown
+    >;
+  } catch {
+    return null;
+  }
+}
+
+/** Notes which MCP endpoint (business) an issued access token is for (onGrant). */
+async function noteGrant(services: AuthRequestDeps, response: Response): Promise<void> {
+  if (!services.onGrant || !response.ok) return;
+  const body = (await response
+    .clone()
+    .json()
+    .catch(() => null)) as { access_token?: unknown } | null;
+  const claims = jwtClaims(body?.access_token);
+  if (!claims) return;
+  const userId = typeof claims.sub === "string" ? claims.sub : null;
+  const clientId =
+    typeof claims.azp === "string"
+      ? claims.azp
+      : typeof claims.client_id === "string"
+        ? claims.client_id
+        : null;
+  const audiences = Array.isArray(claims.aud) ? claims.aud : [claims.aud];
+  if (!userId || !clientId) return;
+  for (const aud of audiences)
+    if (typeof aud === "string" && /\/api\/mcp(\/|$)/.test(aud))
+      services.onGrant(userId, clientId, aud);
+}
 
 export type SerializedRequest = {
   method: string;
@@ -327,12 +369,15 @@ export async function handleAuthRequest(
   const origin = originOf(request.url, forwarded);
   const auth = authFor(services, origin);
   let response = await runAudited(services, auth, request);
+  if (pathname0(request) === "/api/auth/oauth2/token") await noteGrant(services, response);
   if (businessResource && response.ok)
     response = await withResource(response, `${origin}${businessResource}`);
   const pathname = new URL(request.url).pathname;
   const served = pathname.includes("/.well-known/") ? await servedMetadataOnly(response) : response;
   return serializeResponse(await explainOriginError(served, new URL(request.url).origin));
 }
+
+const pathname0 = (request: Request) => new URL(request.url).pathname;
 
 /** Protected resource metadata with `resource` set to another business's MCP endpoint. */
 async function withResource(response: Response, resource: string): Promise<Response> {

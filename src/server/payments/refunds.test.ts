@@ -566,6 +566,21 @@ describe("refunding a Stripe payment", () => {
     expect(s.payment().amount).toBe("84.75");
   });
 
+  it("says a refund is already in progress, not Stripe's idempotency text (#766)", async () => {
+    const s = await setup();
+    const stripe = fakeStripe({ slow: true });
+    // Two tabs, no request id: the same key, the second while Stripe is still on the first.
+    const answers = await Promise.all([
+      s.refund({ amount: "15.25" }),
+      s.refund({ amount: "15.25" }),
+    ]);
+    expect(answers.map((a) => a.status).sort((a, b) => a - b)).toEqual([200, 409]);
+    const refused = answers.find((a) => a.status === 409)!;
+    expect(JSON.stringify(refused.json)).toMatch(/already in progress/);
+    expect(JSON.stringify(refused.json)).not.toMatch(/Idempotent|Key in use/);
+    expect(stripe.refunds).toHaveLength(1);
+  });
+
   it("answers a retried full refund with the first refund, without asking Stripe again", async () => {
     const s = await setup();
     const stripe = fakeStripe({ loseFirstResponse: true });

@@ -11,6 +11,7 @@ import { money } from "../../lib/format";
 import { projectServiceBudgets } from "../../../shared/project-settings";
 import { checkedHourlyRate } from "../../../shared/money";
 import type { GenericRow } from "../../lib/api";
+import { stopForRefusedAmount } from "../../lib/refused-amount";
 
 export type ProjectTeamRateRow = {
   userSourceId: string;
@@ -21,6 +22,10 @@ export type ProjectTeamRateRow = {
   profileCostRate: number;
   billableRate: number | null;
   costRate: number | null;
+  /** The currency of the billable rate that applies (#756). */
+  billableCurrency?: string;
+  /** That rate is in another currency than the project bills in: it isn't used (#756). */
+  billableCurrencyMismatch?: boolean;
 };
 
 const rateText = (v: number | null) => (v !== null && v > 0 ? String(v) : "");
@@ -67,7 +72,11 @@ export function changedTeamRates(
   for (const r of rows) {
     const e = edits[r.userSourceId];
     if (!e) continue;
-    const billable = fieldChange(e.billable, r.billableRate, e.profileBillable);
+    // A rate in another currency isn't shown in the field (#756): a blank field leaves it alone.
+    const billable =
+      r.billableCurrencyMismatch && !e.billable.trim()
+        ? undefined
+        : fieldChange(e.billable, r.billableRate, e.profileBillable);
     const cost = fieldChange(e.cost, r.costRate, e.profileCost);
     if (billable === undefined && cost === undefined) continue;
     out.push({
@@ -118,6 +127,27 @@ function FrozenNoRate({
   );
 }
 
+/** The project's Team rates, with the currencies they're in (owners and admins only). */
+export function useProjectTeamRates(projectId: string, enabled = true) {
+  return useQuery({
+    queryKey: ["project-team-rates", projectId],
+    enabled,
+    queryFn: async () => {
+      const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/team-rates`, {
+        credentials: "same-origin",
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        data?: ProjectTeamRateRow[];
+        currency?: string;
+        baseCurrency?: string;
+        error?: string;
+      };
+      if (!res.ok) throw new Error(json.error || "Couldn't load team rates");
+      return { rows: json.data ?? [], currency: json.currency, baseCurrency: json.baseCurrency };
+    },
+  });
+}
+
 export function ProjectTeamRatesModal({
   projectId,
   projectTitle,
@@ -131,25 +161,18 @@ export function ProjectTeamRatesModal({
 }) {
   const toast = useToast();
   const qc = useQueryClient();
-  const q = useQuery({
-    queryKey: ["project-team-rates", projectId],
-    queryFn: async () => {
-      const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/team-rates`, {
-        credentials: "same-origin",
-      });
-      const json = (await res.json().catch(() => ({}))) as {
-        data?: ProjectTeamRateRow[];
-        error?: string;
-      };
-      if (!res.ok) throw new Error(json.error || "Couldn't load team rates");
-      return json.data ?? [];
-    },
-  });
-  const rows = q.data ?? [];
+  const q = useProjectTeamRates(projectId);
+  const rows = q.data?.rows ?? [];
+  // Billable rates are in the currency the project bills in, cost rates in the base currency (#756).
+  const billCurrency = q.data?.currency || currency;
+  const baseCurrency = q.data?.baseCurrency || currency;
   const [edits, setEdits] = useState<Record<string, TeamRateEdit>>({});
   const [saving, setSaving] = useState(false);
   const valueOf = (r: ProjectTeamRateRow): TeamRateEdit =>
-    edits[r.userSourceId] ?? { billable: rateText(r.billableRate), cost: rateText(r.costRate) };
+    edits[r.userSourceId] ?? {
+      billable: r.billableCurrencyMismatch ? "" : rateText(r.billableRate),
+      cost: rateText(r.costRate),
+    };
   const edit = (r: ProjectTeamRateRow, change: Partial<TeamRateEdit>) =>
     setEdits((s) => ({ ...s, [r.userSourceId]: { ...valueOf(r), ...change } }));
 
@@ -170,6 +193,12 @@ export function ProjectTeamRatesModal({
     }
     if (rates.length === 0) {
       onClose();
+      return;
+    }
+    // Nothing is saved while a rate field refuses its text (#717).
+    const refused = stopForRefusedAmount();
+    if (refused) {
+      toast(refused, "error");
       return;
     }
     setSaving(true);
@@ -235,8 +264,8 @@ export function ProjectTeamRatesModal({
             <thead>
               <tr>
                 <th>Team Member</th>
-                <th>Billable Rate ({currency}/hr)</th>
-                <th>Cost Rate ({currency}/hr)</th>
+                <th>Billable Rate ({billCurrency}/hr)</th>
+                <th>Cost Rate ({baseCurrency}/hr)</th>
               </tr>
             </thead>
             <tbody>
@@ -256,22 +285,34 @@ export function ProjectTeamRatesModal({
                       <MoneyInput
                         value={v.billable}
                         onChange={(x) => edit(r, { billable: x, profileBillable: false })}
-                        currency={currency}
+                        currency={billCurrency}
                         ariaLabel={`Billable rate for ${r.name}`}
                         placeholder={
-                          r.billableRate === 0 && !v.profileBillable
-                            ? "No rate"
-                            : r.profileBillableRate > 0
-                              ? `Profile: ${money(r.profileBillableRate, currency)}`
-                              : "No rate"
+                          r.billableCurrencyMismatch
+                            ? `Enter a ${billCurrency} rate`
+                            : r.billableRate === 0 && !v.profileBillable
+                              ? "No rate"
+                              : r.profileBillableRate > 0
+                                ? `Profile: ${money(r.profileBillableRate, baseCurrency)}`
+                                : "No rate"
                         }
                       />
+                      {r.billableCurrencyMismatch && !v.billable.trim() ? (
+                        <div
+                          role="alert"
+                          style={{ fontSize: 12, marginTop: 4, color: "var(--danger, #b91c1c)" }}
+                        >
+                          {money(r.billableRate ?? r.profileBillableRate, r.billableCurrency)}{" "}
+                          isn&apos;t used: this project bills in {billCurrency}, and rates
+                          aren&apos;t converted. Enter the rate in {billCurrency}.
+                        </div>
+                      ) : null}
                       {r.billableRate === 0 && !v.billable.trim() ? (
                         <FrozenNoRate
                           billable
                           usingProfile={!!v.profileBillable}
                           profileRate={r.profileBillableRate}
-                          currency={currency}
+                          currency={baseCurrency}
                           onUseProfile={(use) => edit(r, { profileBillable: use })}
                         />
                       ) : null}
@@ -280,13 +321,13 @@ export function ProjectTeamRatesModal({
                       <MoneyInput
                         value={v.cost}
                         onChange={(x) => edit(r, { cost: x, profileCost: false })}
-                        currency={currency}
+                        currency={baseCurrency}
                         ariaLabel={`Cost rate for ${r.name}`}
                         placeholder={
                           r.costRate === 0 && !v.profileCost
                             ? "No cost rate"
                             : r.profileCostRate > 0
-                              ? `Profile: ${money(r.profileCostRate, currency)}`
+                              ? `Profile: ${money(r.profileCostRate, baseCurrency)}`
                               : "No rate"
                         }
                       />
@@ -295,7 +336,7 @@ export function ProjectTeamRatesModal({
                           billable={false}
                           usingProfile={!!v.profileCost}
                           profileRate={r.profileCostRate}
-                          currency={currency}
+                          currency={baseCurrency}
                           onUseProfile={(use) => edit(r, { profileCost: use })}
                         />
                       ) : null}

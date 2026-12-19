@@ -35,7 +35,8 @@ export function generateNowMessage(res: GenerateNowResult): {
   if (chargeFailed)
     parts.push(`the card charge failed: ${res.autoBill?.message ?? "unknown error"}`);
   return {
-    message: `${parts.join("; ")}.`,
+    // Stripe's message ends with its own full stop: not "declined.." (#766).
+    message: `${parts.join("; ").replace(/[.!?]+$/, "")}.`,
     tone: res.sendError || chargeFailed ? "error" : "success",
   };
 }

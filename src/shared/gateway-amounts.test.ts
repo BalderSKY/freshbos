@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
-import { fromStripeAmount, stripeUnit, toPayPalValue, toStripeAmount } from "./gateway-amounts";
+import {
+  fromStripeAmount,
+  stripeMinimumChargeMinor,
+  stripeUnit,
+  toPayPalValue,
+  toStripeAmount,
+} from "./gateway-amounts";
 
 describe("Stripe amounts (docs.stripe.com/currencies)", () => {
   it("multiplies two-decimal currencies by 100, exactly", () => {
@@ -46,5 +52,16 @@ describe("PayPal values (developer.paypal.com currency codes)", () => {
     expect(toPayPalValue(125050, "jpy")).toBe("1251");
     expect(toPayPalValue(104549, "HUF")).toBe("1045");
     expect(toPayPalValue(80000, "TWD")).toBe("800");
+  });
+});
+
+describe("stripeMinimumChargeMinor (#764)", () => {
+  it("is Stripe's smallest charge, at the currency's scale", () => {
+    expect(stripeMinimumChargeMinor("JPY")).toBe(5000);
+    expect(stripeMinimumChargeMinor("USD")).toBe(50);
+    expect(stripeMinimumChargeMinor("HKD")).toBe(400);
+    expect(stripeMinimumChargeMinor("GBP")).toBe(30);
+    // Others: about 0.50.
+    expect(stripeMinimumChargeMinor("KWD")).toBe(500);
   });
 });

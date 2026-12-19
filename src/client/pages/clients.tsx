@@ -199,8 +199,9 @@ function useClientsPage(params: ClientListParams, table: ListServerQuery | null)
 }
 
 /** One page of the Sent Emails tab (the first page until the tab is opened, for its count). */
-function useClientEmailsPage(table: ListServerQuery | null) {
+function useClientEmailsPage(table: ListServerQuery | null, enabled = true) {
   return useQuery({
+    enabled,
     queryKey: ["resources", "sentEmails", "clients-page", table],
     queryFn: () =>
       apiGet<{ data: { rows: Array<SentEmailListRow & { body: string }>; total: number } }>(
@@ -299,6 +300,7 @@ export function ClientsPage() {
   const canAddClient = useCanRequest()("POST", "/api/resources/clients");
   // Balances come from invoices and credit notes: members without Invoices don't see them (#681).
   const seesBalances = useCanRequest()("GET", "/api/resources/invoices");
+  const seesSentEmails = useCanRequest()("GET", "/api/emails");
   const canMerge = useCanMergeClients();
   const [mergePair, setMergePair] = useState<[string, string] | null>(null);
 
@@ -343,7 +345,7 @@ export function ClientsPage() {
   const listParams: ClientListParams = { ...appliedAdv, kpiCurrency };
   const clientsPage = useClientsPage(listParams, tableQuery);
   const pageData = clientsPage.data;
-  const emailsPage = useClientEmailsPage(emailQuery);
+  const emailsPage = useClientEmailsPage(emailQuery, seesSentEmails);
   // Active invoices per client seen so far (the delete warning).
   const invoiceCounts = useRef(new Map<string, number>());
   useEffect(() => {
@@ -810,13 +812,22 @@ export function ClientsPage() {
       <FolderSubTabs
         tabs={[
           { value: "clients", label: "Clients" },
-          { value: "emails", label: "Sent Emails", count: emailsPage.data?.total ?? 0 },
+          // Sent Emails need the module of the emailed documents (Invoices or Estimates).
+          ...(seesSentEmails
+            ? [
+                {
+                  value: "emails" as const,
+                  label: "Sent Emails",
+                  count: emailsPage.data?.total ?? 0,
+                },
+              ]
+            : []),
         ]}
         value={tab}
         onChange={setTab}
       />
 
-      {tab === "emails" ? (
+      {tab === "emails" && seesSentEmails ? (
         <DataTable<SentEmailItem>
           title="Sent Emails"
           rows={sentEmails}
@@ -1379,6 +1390,28 @@ export function ClientDetailPage() {
 
   const [topMode, setTopMode] = useState<"overview" | "relationship">("overview");
   const [subTab, setSubTab] = useState<DetailFolderTab>("invoices");
+  // Only the tabs of modules the member can see (#758): an employee without Invoices sees no
+  // Invoices, Recurring, Retainer, Credits or Checkout Links tabs.
+  const detailTabs = (
+    [
+      { value: "invoices", label: "Invoices", show: canSeeRevenue },
+      { value: "recurring", label: "Recurring Templates", show: canSeeRevenue },
+      { value: "contacts", label: "Contacts", show: true },
+      { value: "retainer", label: "Retainer", show: canSeeRevenue },
+      { value: "credits", label: "Credits", show: canSeeRevenue },
+      { value: "checkout", label: "Checkout Links", show: canSeeRevenue },
+      { value: "estimates", label: w("Estimates"), show: can("GET", "/api/resources/estimates") },
+      { value: "expenses", label: "Expenses", show: can("GET", "/api/resources/expenses") },
+      { value: "projects", label: "Projects", show: can("GET", "/api/resources/projects") },
+      { value: "time", label: "Time Tracking", show: can("GET", "/api/resources/timeEntries") },
+      { value: "agreements", label: "Agreements", show: canSeeAgreements },
+    ] as Array<{ value: DetailFolderTab; label: string; show: boolean }>
+  )
+    .filter((t) => t.show)
+    .map(({ value, label }) => ({ value, label }));
+  const shownSubTab = detailTabs.some((t) => t.value === subTab)
+    ? subTab
+    : (detailTabs[0]?.value ?? "contacts");
   const [revenueCurrency, setRevenueCurrency] = useState<string>("");
 
   // Modals
@@ -1635,6 +1668,8 @@ export function ClientDetailPage() {
 
   // FreshBooks vis_state: 0 active, 1 deleted, 2 archived. Archived and deleted clients offer Restore (#691).
   const clientVisibility = mergedIntoId ? 0 : Number(client.visibilityState ?? 0);
+  // A deleted (or merged-away) client only offers Restore: nothing new is made for it (#763).
+  const clientDeleted = Boolean(mergedIntoId) || clientVisibility === 1;
   const restoreClient = async () => {
     try {
       await updateClient.mutateAsync({ sourceId: effectiveClientId, body: { visibilityState: 0 } });
@@ -1693,116 +1728,125 @@ export function ClientDetailPage() {
           </div>
 
           <div className="actions">
-            <Dropdown label="More Actions">
-              <button type="button" onClick={() => setStatementOpen(true)}>
-                <FileSpreadsheet size={15} /> Generate Statement
-              </button>
-              <Link to="/invoices/new" search={{ clientId: effectiveClientId }}>
-                <FileText size={15} /> New Invoice
-              </Link>
-              <Link to="/estimates/new" search={{ clientId: effectiveClientId }}>
-                <FileText size={15} /> {w("New Estimate")}
-              </Link>
-              <button type="button" onClick={() => setNewCreditOpen(true)}>
-                <DollarSign size={15} /> New Credit
-              </button>
-              <Link to="/time-tracking" search={{ clientId: effectiveClientId }}>
-                <Clock size={15} /> Log Time
-              </Link>
-              {can(
-                "POST",
-                `/api/clients/${encodeURIComponent(effectiveClientId)}/portal-invite`,
-              ) ? (
-                <button
-                  type="button"
-                  disabled={invitingToPortal}
-                  title={w(
-                    "Email the client a sign-in link to their client account, where they see all their invoices, estimates and payments",
-                  )}
-                  onClick={async () => {
-                    setInvitingToPortal(true);
-                    try {
-                      const res = await apiSend<{ email: string }>(
-                        `/api/clients/${encodeURIComponent(effectiveClientId)}/portal-invite`,
-                        "POST",
-                      );
-                      toast(`Portal invite sent to ${res.email}`, "success");
-                    } catch (err) {
-                      toast(errorMessage(err, "Couldn't send the portal invite"), "error");
-                    } finally {
-                      setInvitingToPortal(false);
-                    }
-                  }}
-                >
-                  <KeyRound size={15} />{" "}
-                  {invitingToPortal ? "Sending invite…" : "Send Portal Invite"}
-                </button>
-              ) : null}
-              {canMerge ? (
-                <button
-                  type="button"
-                  title="Move everything from a duplicate of this client here, then delete the duplicate"
-                  onClick={() => setMergeOpen(true)}
-                >
-                  <Users size={15} /> Merge Duplicate…
-                </button>
-              ) : null}
-              <div className="sep" />
-              {clientVisibility !== 0 ? (
-                <button type="button" onClick={() => void restoreClient()}>
-                  <RotateCcw size={15} /> Restore
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={async () => {
-                    try {
-                      await updateClient.mutateAsync({
-                        sourceId: effectiveClientId,
-                        body: { visibilityState: 2 },
-                      });
-                      toast(`Archived ${name}`, "success");
-                      navigate({ to: "/clients" });
-                    } catch (err) {
-                      toast(
-                        `Could not archive ${name}: ${err instanceof Error ? err.message : String(err)}`,
-                        "error",
-                      );
-                    }
-                  }}
-                >
-                  <Archive size={15} /> Archive
-                </button>
-              )}
-              <button
-                type="button"
-                style={{ color: "var(--red)" }}
-                onClick={async () => {
-                  const warning =
-                    clientInvoices.length > 0
-                      ? `\n\nThis client has ${clientInvoices.length} invoice${clientInvoices.length === 1 ? "" : "s"}. The invoices and payments are kept, but the client will be hidden. Consider archiving instead.`
-                      : "";
-                  if (
-                    !window.confirm(
-                      `Delete ${name}?${warning}\n\nTheir recurring templates and retainers stop issuing invoices until the client is restored.`,
-                    )
-                  )
-                    return;
-                  try {
-                    await deleteClient.mutateAsync(effectiveClientId);
-                    toast(`Deleted ${name}`, "success");
-                    navigate({ to: "/clients" });
-                  } catch (err) {
-                    toast(
-                      `Could not delete ${name}: ${err instanceof Error ? err.message : String(err)}`,
-                      "error",
-                    );
-                  }
-                }}
-              >
-                <Trash2 size={15} /> Delete
-              </button>
-            </Dropdown>
+            {mergedIntoId ? null : (
+              <Dropdown label="More Actions">
+                {clientDeleted ? null : (
+                  <>
+                    <button type="button" onClick={() => setStatementOpen(true)}>
+                      <FileSpreadsheet size={15} /> Generate Statement
+                    </button>
+                    <Link to="/invoices/new" search={{ clientId: effectiveClientId }}>
+                      <FileText size={15} /> New Invoice
+                    </Link>
+                    <Link to="/estimates/new" search={{ clientId: effectiveClientId }}>
+                      <FileText size={15} /> {w("New Estimate")}
+                    </Link>
+                    <button type="button" onClick={() => setNewCreditOpen(true)}>
+                      <DollarSign size={15} /> New Credit
+                    </button>
+                    <Link to="/time-tracking" search={{ clientId: effectiveClientId }}>
+                      <Clock size={15} /> Log Time
+                    </Link>
+                  </>
+                )}
+                {!clientDeleted &&
+                can(
+                  "POST",
+                  `/api/clients/${encodeURIComponent(effectiveClientId)}/portal-invite`,
+                ) ? (
+                  <button
+                    type="button"
+                    disabled={invitingToPortal}
+                    title={w(
+                      "Email the client a sign-in link to their client account, where they see all their invoices, estimates and payments",
+                    )}
+                    onClick={async () => {
+                      setInvitingToPortal(true);
+                      try {
+                        const res = await apiSend<{ email: string }>(
+                          `/api/clients/${encodeURIComponent(effectiveClientId)}/portal-invite`,
+                          "POST",
+                        );
+                        toast(`Portal invite sent to ${res.email}`, "success");
+                      } catch (err) {
+                        toast(errorMessage(err, "Couldn't send the portal invite"), "error");
+                      } finally {
+                        setInvitingToPortal(false);
+                      }
+                    }}
+                  >
+                    <KeyRound size={15} />{" "}
+                    {invitingToPortal ? "Sending invite…" : "Send Portal Invite"}
+                  </button>
+                ) : null}
+                {canMerge && !clientDeleted ? (
+                  <button
+                    type="button"
+                    title="Move everything from a duplicate of this client here, then delete the duplicate"
+                    onClick={() => setMergeOpen(true)}
+                  >
+                    <Users size={15} /> Merge Duplicate…
+                  </button>
+                ) : null}
+                {clientDeleted ? null : <div className="sep" />}
+                {clientVisibility !== 0 ? (
+                  <button type="button" onClick={() => void restoreClient()}>
+                    <RotateCcw size={15} /> Restore
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        await updateClient.mutateAsync({
+                          sourceId: effectiveClientId,
+                          body: { visibilityState: 2 },
+                        });
+                        toast(`Archived ${name}`, "success");
+                        navigate({ to: "/clients" });
+                      } catch (err) {
+                        toast(
+                          `Could not archive ${name}: ${err instanceof Error ? err.message : String(err)}`,
+                          "error",
+                        );
+                      }
+                    }}
+                  >
+                    <Archive size={15} /> Archive
+                  </button>
+                )}
+                {clientDeleted ? null : (
+                  <button
+                    type="button"
+                    style={{ color: "var(--red)" }}
+                    onClick={async () => {
+                      const warning =
+                        clientInvoices.length > 0
+                          ? `\n\nThis client has ${clientInvoices.length} invoice${clientInvoices.length === 1 ? "" : "s"}. The invoices and payments are kept, but the client will be hidden. Consider archiving instead.`
+                          : "";
+                      if (
+                        !window.confirm(
+                          `Delete ${name}?${warning}\n\nTheir recurring templates and retainers stop issuing invoices until the client is restored.`,
+                        )
+                      )
+                        return;
+                      try {
+                        await deleteClient.mutateAsync(effectiveClientId);
+                        toast(`Deleted ${name}`, "success");
+                        navigate({ to: "/clients" });
+                      } catch (err) {
+                        toast(
+                          `Could not delete ${name}: ${err instanceof Error ? err.message : String(err)}`,
+                          "error",
+                        );
+                      }
+                    }}
+                  >
+                    <Trash2 size={15} /> Delete
+                  </button>
+                )}
+              </Dropdown>
+            )}
 
             {canEditContacts && (
               <Link to="/clients/$clientId/edit" params={{ clientId }} className="btn primary">
@@ -1810,26 +1854,41 @@ export function ClientDetailPage() {
               </Link>
             )}
 
-            <Dropdown label="Create New…">
-              <Link to="/invoices/new" search={{ clientId: effectiveClientId }}>
-                Invoice
-              </Link>
-              <Link to="/estimates/new" search={{ clientId: effectiveClientId }}>
-                {w("Estimate")}
-              </Link>
-              <button type="button" onClick={() => setNewCreditOpen(true)}>
-                Credit
-              </button>
-              <Link to="/expenses/new" search={{ clientId: effectiveClientId }}>
-                Expense
-              </Link>
-              <Link to="/projects/new" search={{ clientId: effectiveClientId }}>
-                Project
-              </Link>
-              <Link to="/time-tracking" search={{ clientId: effectiveClientId }}>
-                Time Entry
-              </Link>
-            </Dropdown>
+            {/* Only what the member's role can create (#758). */}
+            {clientDeleted ? null : (
+              <Dropdown label="Create New…">
+                {can("POST", "/api/resources/invoices") ? (
+                  <Link to="/invoices/new" search={{ clientId: effectiveClientId }}>
+                    Invoice
+                  </Link>
+                ) : null}
+                {can("POST", "/api/resources/estimates") ? (
+                  <Link to="/estimates/new" search={{ clientId: effectiveClientId }}>
+                    {w("Estimate")}
+                  </Link>
+                ) : null}
+                {can("POST", "/api/resources/creditNotes") ? (
+                  <button type="button" onClick={() => setNewCreditOpen(true)}>
+                    Credit
+                  </button>
+                ) : null}
+                {can("POST", "/api/resources/expenses") ? (
+                  <Link to="/expenses/new" search={{ clientId: effectiveClientId }}>
+                    Expense
+                  </Link>
+                ) : null}
+                {can("POST", "/api/resources/projects") ? (
+                  <Link to="/projects/new" search={{ clientId: effectiveClientId }}>
+                    Project
+                  </Link>
+                ) : null}
+                {can("POST", "/api/resources/timeEntries") ? (
+                  <Link to="/time-tracking" search={{ clientId: effectiveClientId }}>
+                    Time Entry
+                  </Link>
+                ) : null}
+              </Dropdown>
+            )}
           </div>
         </div>
       </div>
@@ -2335,26 +2394,10 @@ export function ClientDetailPage() {
       <SavedCardBar clientSourceId={effectiveClientId} />
 
       {/* All 10 Boxed FolderSubTabs */}
-      <FolderSubTabs<DetailFolderTab>
-        tabs={[
-          { value: "invoices", label: "Invoices" },
-          { value: "recurring", label: "Recurring Templates" },
-          { value: "contacts", label: "Contacts" },
-          { value: "retainer", label: "Retainer" },
-          { value: "credits", label: "Credits" },
-          { value: "checkout", label: "Checkout Links" },
-          { value: "estimates", label: w("Estimates") },
-          { value: "expenses", label: "Expenses" },
-          { value: "projects", label: "Projects" },
-          { value: "time", label: "Time Tracking" },
-          ...(canSeeAgreements ? [{ value: "agreements" as const, label: "Agreements" }] : []),
-        ]}
-        value={subTab}
-        onChange={setSubTab}
-      />
+      <FolderSubTabs<DetailFolderTab> tabs={detailTabs} value={shownSubTab} onChange={setSubTab} />
 
       {/* Tab 1: Invoices */}
-      {subTab === "invoices" && (
+      {shownSubTab === "invoices" && (
         <DataTable<InvoiceRow>
           title={`Invoices for ${name}`}
           rows={clientInvoices}
@@ -2383,7 +2426,7 @@ export function ClientDetailPage() {
       )}
 
       {/* Tab 2: Recurring Templates */}
-      {subTab === "recurring" && (
+      {shownSubTab === "recurring" && (
         <DataTable<GenericRow>
           title={`Recurring Templates for ${name}`}
           rows={clientRecurring}
@@ -2442,7 +2485,7 @@ export function ClientDetailPage() {
       )}
 
       {/* Tab 3: Contacts */}
-      {subTab === "contacts" && (
+      {shownSubTab === "contacts" && (
         <section className="ui-table-section">
           <div className="ui-table-titlebar">
             <div className="ui-table-title-left">
@@ -2545,7 +2588,7 @@ export function ClientDetailPage() {
       )}
 
       {/* Tab 4: Retainer */}
-      {subTab === "retainer" && (
+      {shownSubTab === "retainer" && (
         <section className="card pad">
           <div
             style={{
@@ -2601,7 +2644,7 @@ export function ClientDetailPage() {
       )}
 
       {/* Tab 5: Credits */}
-      {subTab === "credits" && (
+      {shownSubTab === "credits" && (
         <section className="ui-table-section">
           <div className="ui-table-titlebar">
             <div className="ui-table-title-left">
@@ -2632,7 +2675,7 @@ export function ClientDetailPage() {
       )}
 
       {/* Tab 6: Checkout Links */}
-      {subTab === "checkout" && (
+      {shownSubTab === "checkout" && (
         <DataTable<GenericRow>
           title={`Checkout Links for ${name}`}
           rows={(checkoutLinksQuery.data ?? []).filter(
@@ -2662,7 +2705,7 @@ export function ClientDetailPage() {
       )}
 
       {/* Tab 7: Estimates */}
-      {subTab === "estimates" && (
+      {shownSubTab === "estimates" && (
         <DataTable<EstimateRow>
           title={`${w("Estimates")} for ${name}`}
           rows={clientEstimates}
@@ -2709,7 +2752,7 @@ export function ClientDetailPage() {
       )}
 
       {/* Tab 8: Expenses */}
-      {subTab === "expenses" && (
+      {shownSubTab === "expenses" && (
         <DataTable<ExpenseRow>
           title={`Expenses for ${name}`}
           rows={clientExpenses}
@@ -2747,7 +2790,7 @@ export function ClientDetailPage() {
       )}
 
       {/* Tab 9: Projects */}
-      {subTab === "projects" && (
+      {shownSubTab === "projects" && (
         <DataTable<GenericRow>
           title={`Projects for ${name}`}
           rows={clientProjects}
@@ -2786,7 +2829,7 @@ export function ClientDetailPage() {
       )}
 
       {/* Tab 11: Agreements, with a link to the full list for this client */}
-      {subTab === "agreements" && canSeeAgreements ? (
+      {shownSubTab === "agreements" && canSeeAgreements ? (
         <>
           <LinkedAgreements
             filter={{ clientSourceId: effectiveClientId }}
@@ -2802,7 +2845,7 @@ export function ClientDetailPage() {
       ) : null}
 
       {/* Tab 10: Time Tracking */}
-      {subTab === "time" && (
+      {shownSubTab === "time" && (
         <DataTable<GenericRow>
           title={`Time Tracking for ${name}`}
           rows={clientTimeEntries}
@@ -3641,6 +3684,7 @@ function NewCreditModal({
                   Amount
                 </label>
                 <DecimalInput
+                  currency={currencyCode}
                   id="new-credit-amount"
                   className="input"
                   required
@@ -3757,6 +3801,7 @@ function NewRetainerModal({
               <div className="field">
                 <label className="req">Monthly Fee</label>
                 <DecimalInput
+                  currency={currencyCode}
                   className="input"
                   required
                   value={amount}

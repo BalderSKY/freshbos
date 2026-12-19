@@ -226,6 +226,7 @@ const EN = {
     "Your payment of {amount} from {method} is processing. It can take a few business days to clear.",
   savedPayDeclined: "{method} was declined. Try paying with another card.",
   bankAccount: "Bank account",
+  bankAccountEnding: "Bank account ending {last4}",
   cardExpires: "Expires {date}",
   savedCardAutoBill: "Your recurring invoices are charged to this card automatically.",
   savedCardNoAutoBill:
@@ -471,6 +472,8 @@ const EN = {
   receiptBalance: "Amount outstanding: {amount}",
   receiptPaidInFull: "The invoice is now paid in full.",
   receiptView: "View the invoice: {link}",
+  receiptPaidInFullMany: "These invoices are now paid in full.",
+  receiptViewMany: "View your invoices: {link}",
   receiptIncludesTip: "This includes a tip of {amount}.",
   receiptIncludesRounding: "This includes {amount} of card rounding.",
   thankYouSubject: "Thank you for your payment, from {business}",
@@ -680,6 +683,7 @@ const FR: Dictionary = {
     "Votre paiement de {amount} depuis {method} est en cours de traitement. Il peut prendre quelques jours ouvrables.",
   savedPayDeclined: "{method} a été refusé. Essayez de payer avec une autre carte.",
   bankAccount: "Compte bancaire",
+  bankAccountEnding: "Compte bancaire se terminant par {last4}",
   cardExpires: "Expire le {date}",
   savedCardAutoBill: "Vos factures récurrentes sont débitées automatiquement sur cette carte.",
   savedCardNoAutoBill:
@@ -933,6 +937,8 @@ const FR: Dictionary = {
   receiptBalance: "Montant restant dû : {amount}",
   receiptPaidInFull: "La facture est maintenant entièrement payée.",
   receiptView: "Voir la facture : {link}",
+  receiptPaidInFullMany: "Ces factures sont maintenant entièrement payées.",
+  receiptViewMany: "Voir vos factures : {link}",
   receiptIncludesTip: "Ce montant comprend un pourboire de {amount}.",
   receiptIncludesRounding: "Ce montant comprend {amount} d'arrondi de carte.",
   thankYouSubject: "Merci pour votre paiement, de la part de {business}",
@@ -1138,6 +1144,7 @@ const ES: Dictionary = {
     "Su pago de {amount} desde {method} se está procesando. Puede tardar unos días hábiles.",
   savedPayDeclined: "{method} fue rechazada. Intente pagar con otra tarjeta.",
   bankAccount: "Cuenta bancaria",
+  bankAccountEnding: "Cuenta bancaria terminada en {last4}",
   cardExpires: "Caduca el {date}",
   savedCardAutoBill: "Sus facturas recurrentes se cargan automáticamente a esta tarjeta.",
   savedCardNoAutoBill:
@@ -1387,6 +1394,8 @@ const ES: Dictionary = {
   receiptBalance: "Importe pendiente: {amount}",
   receiptPaidInFull: "La factura ya está pagada en su totalidad.",
   receiptView: "Ver la factura: {link}",
+  receiptPaidInFullMany: "Estas facturas ya están pagadas en su totalidad.",
+  receiptViewMany: "Ver sus facturas: {link}",
   receiptIncludesTip: "Este importe incluye una propina de {amount}.",
   receiptIncludesRounding: "Este importe incluye {amount} de redondeo de la tarjeta.",
   thankYouSubject: "Gracias por su pago, de parte de {business}",
@@ -1597,6 +1606,7 @@ const DE: Dictionary = {
     "Ihre Zahlung von {amount} über {method} wird bearbeitet. Das kann einige Werktage dauern.",
   savedPayDeclined: "{method} wurde abgelehnt. Bitte zahlen Sie mit einer anderen Karte.",
   bankAccount: "Bankkonto",
+  bankAccountEnding: "Bankkonto mit Endziffern {last4}",
   cardExpires: "Gültig bis {date}",
   savedCardAutoBill:
     "Ihre wiederkehrenden Rechnungen werden automatisch über diese Karte abgerechnet.",
@@ -1856,6 +1866,8 @@ const DE: Dictionary = {
   receiptBalance: "Offener Betrag: {amount}",
   receiptPaidInFull: "Die Rechnung ist jetzt vollständig bezahlt.",
   receiptView: "Rechnung ansehen: {link}",
+  receiptPaidInFullMany: "Diese Rechnungen sind jetzt vollständig bezahlt.",
+  receiptViewMany: "Ihre Rechnungen ansehen: {link}",
   receiptIncludesTip: "Darin ist ein Trinkgeld von {amount} enthalten.",
   receiptIncludesRounding: "Darin sind {amount} Kartenrundung enthalten.",
   thankYouSubject: "Vielen Dank für Ihre Zahlung, von {business}",
@@ -2062,6 +2074,7 @@ const IT: Dictionary = {
     "Il pagamento di {amount} da {method} è in elaborazione. Può richiedere alcuni giorni lavorativi.",
   savedPayDeclined: "{method} è stata rifiutata. Prova a pagare con un'altra carta.",
   bankAccount: "Conto bancario",
+  bankAccountEnding: "Conto bancario che termina con {last4}",
   cardExpires: "Scade il {date}",
   savedCardAutoBill:
     "Le tue fatture ricorrenti vengono addebitate automaticamente su questa carta.",
@@ -2312,6 +2325,8 @@ const IT: Dictionary = {
   receiptBalance: "Importo da pagare: {amount}",
   receiptPaidInFull: "La fattura è ora interamente pagata.",
   receiptView: "Visualizza la fattura: {link}",
+  receiptPaidInFullMany: "Queste fatture sono ora interamente pagate.",
+  receiptViewMany: "Visualizza le tue fatture: {link}",
   receiptIncludesTip: "L'importo include una mancia di {amount}.",
   receiptIncludesRounding: "L'importo include {amount} di arrotondamento della carta.",
   thankYouSubject: "Grazie per il pagamento, da {business}",
@@ -2521,6 +2536,7 @@ const NL: Dictionary = {
     "Uw betaling van {amount} via {method} wordt verwerkt. Dit kan enkele werkdagen duren.",
   savedPayDeclined: "{method} is geweigerd. Probeer te betalen met een andere kaart.",
   bankAccount: "Bankrekening",
+  bankAccountEnding: "Bankrekening eindigend op {last4}",
   cardExpires: "Verloopt {date}",
   savedCardAutoBill: "Uw terugkerende facturen worden automatisch van deze kaart afgeschreven.",
   savedCardNoAutoBill:
@@ -2767,6 +2783,8 @@ const NL: Dictionary = {
   receiptBalance: "Openstaand bedrag: {amount}",
   receiptPaidInFull: "De factuur is nu volledig betaald.",
   receiptView: "Bekijk de factuur: {link}",
+  receiptPaidInFullMany: "Deze facturen zijn nu volledig betaald.",
+  receiptViewMany: "Bekijk uw facturen: {link}",
   receiptIncludesTip: "Dit is inclusief een fooi van {amount}.",
   receiptIncludesRounding: "Dit is inclusief {amount} kaartafronding.",
   thankYouSubject: "Bedankt voor uw betaling, van {business}",
@@ -2971,6 +2989,7 @@ const PT: Dictionary = {
     "O seu pagamento de {amount} com {method} está em processamento. Pode levar alguns dias úteis.",
   savedPayDeclined: "{method} foi recusado. Tente pagar com outro cartão.",
   bankAccount: "Conta bancária",
+  bankAccountEnding: "Conta bancária terminada em {last4}",
   cardExpires: "Expira em {date}",
   savedCardAutoBill: "As suas faturas recorrentes são cobradas automaticamente neste cartão.",
   savedCardNoAutoBill:
@@ -3216,6 +3235,8 @@ const PT: Dictionary = {
   receiptBalance: "Valor em dívida: {amount}",
   receiptPaidInFull: "A fatura está agora totalmente paga.",
   receiptView: "Ver a fatura: {link}",
+  receiptPaidInFullMany: "Estas faturas estão agora totalmente pagas.",
+  receiptViewMany: "Ver as suas faturas: {link}",
   receiptIncludesTip: "Este valor inclui uma gorjeta de {amount}.",
   receiptIncludesRounding: "Este valor inclui {amount} de arredondamento do cartão.",
   thankYouSubject: "Obrigado pelo seu pagamento, de {business}",
@@ -3421,6 +3442,7 @@ const SV: Dictionary = {
     "Din betalning på {amount} från {method} behandlas. Det kan ta några bankdagar.",
   savedPayDeclined: "{method} nekades. Försök betala med ett annat kort.",
   bankAccount: "Bankkonto",
+  bankAccountEnding: "Bankkonto som slutar på {last4}",
   cardExpires: "Går ut {date}",
   savedCardAutoBill: "Dina återkommande fakturor dras automatiskt från det här kortet.",
   savedCardNoAutoBill:
@@ -3665,6 +3687,8 @@ const SV: Dictionary = {
   receiptBalance: "Utestående belopp: {amount}",
   receiptPaidInFull: "Fakturan är nu helt betald.",
   receiptView: "Visa fakturan: {link}",
+  receiptPaidInFullMany: "Dessa fakturor är nu helt betalda.",
+  receiptViewMany: "Visa dina fakturor: {link}",
   receiptIncludesTip: "Beloppet inkluderar dricks på {amount}.",
   receiptIncludesRounding: "Beloppet inkluderar {amount} i kortavrundning.",
   thankYouSubject: "Tack för din betalning, från {business}",
@@ -3870,6 +3894,7 @@ const DA: Dictionary = {
     "Din betaling på {amount} fra {method} behandles. Det kan tage et par hverdage.",
   savedPayDeclined: "{method} blev afvist. Prøv at betale med et andet kort.",
   bankAccount: "Bankkonto",
+  bankAccountEnding: "Bankkonto der slutter på {last4}",
   cardExpires: "Udløber {date}",
   savedCardAutoBill: "Dine tilbagevendende fakturaer trækkes automatisk på dette kort.",
   savedCardNoAutoBill:
@@ -4114,6 +4139,8 @@ const DA: Dictionary = {
   receiptBalance: "Udestående beløb: {amount}",
   receiptPaidInFull: "Fakturaen er nu betalt fuldt ud.",
   receiptView: "Se fakturaen: {link}",
+  receiptPaidInFullMany: "Disse fakturaer er nu fuldt betalt.",
+  receiptViewMany: "Se dine fakturaer: {link}",
   receiptIncludesTip: "Beløbet inkluderer drikkepenge på {amount}.",
   receiptIncludesRounding: "Beløbet inkluderer {amount} i kortafrunding.",
   thankYouSubject: "Tak for din betaling, fra {business}",
@@ -4319,6 +4346,7 @@ const NB: Dictionary = {
     "Betalingen din på {amount} fra {method} behandles. Det kan ta noen virkedager.",
   savedPayDeclined: "{method} ble avvist. Prøv å betale med et annet kort.",
   bankAccount: "Bankkonto",
+  bankAccountEnding: "Bankkonto som slutter på {last4}",
   cardExpires: "Utløper {date}",
   savedCardAutoBill: "De gjentakende fakturaene dine trekkes automatisk fra dette kortet.",
   savedCardNoAutoBill:
@@ -4561,6 +4589,8 @@ const NB: Dictionary = {
   receiptBalance: "Utestående beløp: {amount}",
   receiptPaidInFull: "Fakturaen er nå betalt i sin helhet.",
   receiptView: "Se fakturaen: {link}",
+  receiptPaidInFullMany: "Disse fakturaene er nå fullt betalt.",
+  receiptViewMany: "Se fakturaene dine: {link}",
   receiptIncludesTip: "Beløpet inkluderer tips på {amount}.",
   receiptIncludesRounding: "Beløpet inkluderer {amount} i kortavrunding.",
   thankYouSubject: "Takk for betalingen, fra {business}",
@@ -4768,6 +4798,7 @@ const HR: Dictionary = {
     "Vaše plaćanje od {amount} s {method} se obrađuje. Može potrajati nekoliko radnih dana.",
   savedPayDeclined: "{method} je odbijena. Pokušajte platiti drugom karticom.",
   bankAccount: "Bankovni račun",
+  bankAccountEnding: "Bankovni račun koji završava na {last4}",
   cardExpires: "Vrijedi do {date}",
   savedCardAutoBill: "Vaši ponavljajući računi automatski se naplaćuju s ove kartice.",
   savedCardNoAutoBill:
@@ -5015,6 +5046,8 @@ const HR: Dictionary = {
   receiptBalance: "Preostali iznos: {amount}",
   receiptPaidInFull: "Račun je sada u potpunosti plaćen.",
   receiptView: "Pogledajte račun: {link}",
+  receiptPaidInFullMany: "Ovi računi su sada u cijelosti plaćeni.",
+  receiptViewMany: "Pogledajte svoje račune: {link}",
   receiptIncludesTip: "Iznos uključuje napojnicu od {amount}.",
   receiptIncludesRounding: "Iznos uključuje {amount} zaokruživanja kartice.",
   thankYouSubject: "Hvala na uplati, {business}",
@@ -5219,6 +5252,7 @@ const ET: Dictionary = {
     "Teie makse {amount} ({method}) on töötlemisel. See võib võtta mõne tööpäeva.",
   savedPayDeclined: "{method} lükati tagasi. Proovige maksta teise kaardiga.",
   bankAccount: "Pangakonto",
+  bankAccountEnding: "Pangakonto, mis lõpeb numbritega {last4}",
   cardExpires: "Aegub {date}",
   savedCardAutoBill: "Sinu korduvad arved võetakse sellelt kaardilt automaatselt.",
   savedCardNoAutoBill:
@@ -5458,6 +5492,8 @@ const ET: Dictionary = {
   receiptBalance: "Tasumata summa: {amount}",
   receiptPaidInFull: "Arve on nüüd täielikult tasutud.",
   receiptView: "Vaata arvet: {link}",
+  receiptPaidInFullMany: "Need arved on nüüd täielikult tasutud.",
+  receiptViewMany: "Vaadake oma arveid: {link}",
   receiptIncludesTip: "Summa sisaldab {amount} jootraha.",
   receiptIncludesRounding: "Summa sisaldab {amount} kaardi ümardust.",
   thankYouSubject: "Täname makse eest, {business}",
@@ -5664,6 +5700,7 @@ const EL: Dictionary = {
     "Η πληρωμή σας {amount} από {method} βρίσκεται σε επεξεργασία. Μπορεί να χρειαστούν λίγες εργάσιμες ημέρες.",
   savedPayDeclined: "Η {method} απορρίφθηκε. Δοκιμάστε να πληρώσετε με άλλη κάρτα.",
   bankAccount: "Τραπεζικός λογαριασμός",
+  bankAccountEnding: "Τραπεζικός λογαριασμός που τελειώνει σε {last4}",
   cardExpires: "Λήγει {date}",
   savedCardAutoBill: "Τα επαναλαμβανόμενα τιμολόγιά σας χρεώνονται αυτόματα σε αυτή την κάρτα.",
   savedCardNoAutoBill:
@@ -5920,6 +5957,8 @@ const EL: Dictionary = {
   receiptBalance: "Υπόλοιπο προς πληρωμή: {amount}",
   receiptPaidInFull: "Το τιμολόγιο έχει πλέον εξοφληθεί πλήρως.",
   receiptView: "Δείτε το τιμολόγιο: {link}",
+  receiptPaidInFullMany: "Αυτά τα τιμολόγια έχουν πλέον εξοφληθεί πλήρως.",
+  receiptViewMany: "Δείτε τα τιμολόγιά σας: {link}",
   receiptIncludesTip: "Το ποσό περιλαμβάνει φιλοδώρημα {amount}.",
   receiptIncludesRounding: "Το ποσό περιλαμβάνει στρογγυλοποίηση κάρτας {amount}.",
   thankYouSubject: "Σας ευχαριστούμε για την πληρωμή σας, από {business}",
@@ -6126,6 +6165,7 @@ const RO: Dictionary = {
     "Plata dvs. de {amount} din {method} este în curs de procesare. Poate dura câteva zile lucrătoare.",
   savedPayDeclined: "{method} a fost refuzat. Încercați să plătiți cu alt card.",
   bankAccount: "Cont bancar",
+  bankAccountEnding: "Cont bancar care se termină în {last4}",
   cardExpires: "Expiră {date}",
   savedCardAutoBill: "Facturile recurente vă sunt debitate automat de pe acest card.",
   savedCardNoAutoBill:
@@ -6379,6 +6419,8 @@ const RO: Dictionary = {
   receiptBalance: "Sumă de plată rămasă: {amount}",
   receiptPaidInFull: "Factura este acum plătită integral.",
   receiptView: "Vedeți factura: {link}",
+  receiptPaidInFullMany: "Aceste facturi sunt acum plătite integral.",
+  receiptViewMany: "Vizualizați facturile dvs.: {link}",
   receiptIncludesTip: "Suma include un bacșiș de {amount}.",
   receiptIncludesRounding: "Suma include {amount} rotunjire de card.",
   thankYouSubject: "Vă mulțumim pentru plată, din partea {business}",
@@ -6586,6 +6628,7 @@ const RU: Dictionary = {
     "Ваш платёж {amount} ({method}) обрабатывается. Это может занять несколько рабочих дней.",
   savedPayDeclined: "{method}: платёж отклонён. Попробуйте оплатить другой картой.",
   bankAccount: "Банковский счёт",
+  bankAccountEnding: "Банковский счёт, оканчивающийся на {last4}",
   cardExpires: "Действует до {date}",
   savedCardAutoBill: "Ваши регулярные счета автоматически списываются с этой карты.",
   savedCardNoAutoBill:
@@ -6830,6 +6873,8 @@ const RU: Dictionary = {
   receiptBalance: "Остаток к оплате: {amount}",
   receiptPaidInFull: "Счёт полностью оплачен.",
   receiptView: "Посмотреть счёт: {link}",
+  receiptPaidInFullMany: "Эти счета теперь полностью оплачены.",
+  receiptViewMany: "Посмотреть ваши счета: {link}",
   receiptIncludesTip: "Сумма включает чаевые в размере {amount}.",
   receiptIncludesRounding: "Сумма включает {amount} округления по карте.",
   thankYouSubject: "Спасибо за оплату, от {business}",
@@ -7281,10 +7326,12 @@ export function defaultClientEmail(opts: {
           opts.asCredit
             ? t("receiptAsCredit", { amount: "{{amount_paid}}" })
             : opts.paidInFull
-              ? t("receiptPaidInFull")
+              ? t(opts.manyInvoices ? "receiptPaidInFullMany" : "receiptPaidInFull")
               : t("receiptBalance", { amount: "{{amount_outstanding}}" }),
           "",
-          opts.asCredit ? account : t("receiptView", { link: "{{link}}" }),
+          opts.asCredit
+            ? account
+            : t(opts.manyInvoices ? "receiptViewMany" : "receiptView", { link: "{{link}}" }),
         ),
       };
     }

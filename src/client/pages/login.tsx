@@ -396,11 +396,19 @@ function ResetPasswordForm({
   // Check the link when the page opens, so a used or expired one says so straight away instead of
   // after a new password has been typed (#523).
   const [linkState, setLinkState] = useState<ResetLinkState>(token ? "checking" : "invalid");
+  // The business that invited them (#749), when the link names one they belong to.
+  const [businessName, setBusinessName] = useState("");
   useEffect(() => {
     if (!token) return;
     let live = true;
-    apiGet<{ valid?: boolean }>(`/api/auth/reset-password?token=${encodeURIComponent(token)}`)
-      .then((r) => live && setLinkState(r.valid === false ? "invalid" : "valid"))
+    apiGet<{ valid?: boolean; business?: string }>(
+      `/api/auth/reset-password?token=${encodeURIComponent(token)}`,
+    )
+      .then((r) => {
+        if (!live) return;
+        setBusinessName(typeof r.business === "string" ? r.business : "");
+        setLinkState(r.valid === false ? "invalid" : "valid");
+      })
       .catch((err) => live && setLinkState(resetLinkStateFromError(err)));
     return () => {
       live = false;
@@ -493,7 +501,15 @@ function ResetPasswordForm({
       <h1 className="auth-title">{invite ? "Set your password" : "Choose a new password"}</h1>
       {invite ? (
         <p className="muted" style={{ marginTop: 0 }}>
-          You've been invited to {APP_NAME}. Choose a password to finish setting up your account.
+          You've been invited to{" "}
+          {businessName ? (
+            <>
+              join <strong>{businessName}</strong> on {APP_NAME}
+            </>
+          ) : (
+            APP_NAME
+          )}
+          . Choose a password to finish setting up your account.
         </p>
       ) : null}
       <FormError message={error} id="reset-error" />

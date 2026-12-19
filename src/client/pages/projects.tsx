@@ -55,7 +55,11 @@ import {
 } from "./ops/shared";
 import { TeamMemberSelect } from "./ops/team-member-select";
 import { ProjectTeamModal } from "./ops/project-team-modal";
-import { ProjectTeamRatesModal, ServiceBudgetsModal } from "./ops/project-rates-modals";
+import {
+  ProjectTeamRatesModal,
+  ServiceBudgetsModal,
+  useProjectTeamRates,
+} from "./ops/project-rates-modals";
 import { projectServiceBudgets } from "../../shared/project-settings";
 import { useSession } from "../lib/session";
 import {
@@ -227,6 +231,7 @@ export function ProjectsPage() {
   const canList = useCanRequest();
   const canAddProject = canList("POST", "/api/resources/projects");
   const canCreateInvoices = canList("POST", "/api/resources/invoices");
+  const canManageTeamMembers = canList("POST", "/api/team-members");
   // Archived and deleted projects too, for the archived/deleted views (the table filters by visibility).
   const projects = useResourceList<GenericRow>("projects", undefined, {
     list: { includeArchived: true, includeDeleted: true },
@@ -565,35 +570,50 @@ export function ProjectsPage() {
         </div>
       </div>
 
-      <OnboardingBanner
-        storageKey="projects-v1"
-        headline="Scope Projects, Track Time and Get Paid Accurately"
-        columns={[
-          {
-            illustration: "project-flask",
-            title: "Get Started with Projects",
-            description: "Set the budget for the project and track time against it.",
-            ctaLabel: "Create a Project",
-            onCtaClick: () => navigate({ to: "/projects/new" }),
-          },
-          {
-            illustration: "project-team",
-            title: "Assign a Project Manager",
-            description:
-              "Bring your team on board and choose who's responsible for keeping an eye on project progress.",
-            ctaLabel: "Manage Team",
-            onCtaClick: () => navigate({ to: "/team-members" }),
-          },
-          {
-            illustration: "project-bill",
-            title: "Easily Bill Your Client",
-            description:
-              "Create invoices in a few clicks to bill your client for time and expenses",
-            ctaLabel: "Invoice Tracked Time",
-            onCtaClick: () => navigate({ to: "/time-tracking" }),
-          },
-        ]}
-      />
+      {canAddProject || canManageTeamMembers || canCreateInvoices ? (
+        <OnboardingBanner
+          storageKey="projects-v1"
+          headline="Scope Projects, Track Time and Get Paid Accurately"
+          // Only the steps this role can take (#758).
+          columns={[
+            ...(canAddProject
+              ? [
+                  {
+                    illustration: "project-flask" as const,
+                    title: "Get Started with Projects",
+                    description: "Set the budget for the project and track time against it.",
+                    ctaLabel: "Create a Project",
+                    onCtaClick: () => navigate({ to: "/projects/new" }),
+                  },
+                ]
+              : []),
+            ...(canManageTeamMembers
+              ? [
+                  {
+                    illustration: "project-team" as const,
+                    title: "Assign a Project Manager",
+                    description:
+                      "Bring your team on board and choose who's responsible for keeping an eye on project progress.",
+                    ctaLabel: "Manage Team",
+                    onCtaClick: () => navigate({ to: "/team-members" }),
+                  },
+                ]
+              : []),
+            ...(canCreateInvoices
+              ? [
+                  {
+                    illustration: "project-bill" as const,
+                    title: "Easily Bill Your Client",
+                    description:
+                      "Create invoices in a few clicks to bill your client for time and expenses",
+                    ctaLabel: "Invoice Tracked Time",
+                    onCtaClick: () => navigate({ to: "/time-tracking" }),
+                  },
+                ]
+              : []),
+          ]}
+        />
+      ) : null}
 
       <DataTable
         title="All Projects"
@@ -834,8 +854,9 @@ export function ProjectsPage() {
                 <DatePicker aria-label="Date" value={logDate} onChange={(v) => setLogDate(v)} />
               </div>
               <div className="field">
-                <label>Duration (H:MM)</label>
+                <label htmlFor="project-log-duration">Duration</label>
                 <input
+                  id="project-log-duration"
                   className="input"
                   value={logDuration}
                   onChange={(e) => setLogDuration(e.target.value)}
@@ -853,8 +874,9 @@ export function ProjectsPage() {
                 />
               ) : null}
               <div className="field" style={{ gridColumn: "1 / -1" }}>
-                <label>Service</label>
+                <label htmlFor="project-log-service">Service</label>
                 <select
+                  id="project-log-service"
                   className="select"
                   value={logServiceId}
                   onChange={(e) => setLogServiceId(e.target.value)}
@@ -872,8 +894,9 @@ export function ProjectsPage() {
                 </select>
               </div>
               <div className="field" style={{ gridColumn: "1 / -1" }}>
-                <label>Note</label>
+                <label htmlFor="project-log-note">Note</label>
                 <textarea
+                  id="project-log-note"
                   className="input"
                   style={{ height: 72, padding: 10 }}
                   placeholder="What did you work on?"
@@ -1022,6 +1045,9 @@ export function ProjectDetailPage() {
   const canManageTeam =
     sessionPerms?.modules.teamMembers === true &&
     sessionPerms.capabilities.canEditTeamRoles === true;
+  // Team rates in another currency than the project bills in aren't used (#756): say so.
+  const teamRates = useProjectTeamRates(projectId, canManageTeam);
+  const foreignRates = (teamRates.data?.rows ?? []).filter((r) => r.billableCurrencyMismatch);
   const [newServiceId, setNewServiceId] = useState("");
   const [newNote, setNewNote] = useState("");
   const [newDuration, setNewDuration] = useState("");
@@ -1380,18 +1406,20 @@ export function ProjectDetailPage() {
                 <Trash2 size={15} /> Delete
               </button>
             ) : null}
-            <button
-              type="button"
-              className="btn"
-              onClick={() =>
-                navigate({
-                  to: "/projects/$projectId/edit",
-                  params: (p) => ({ ...p, projectId }),
-                })
-              }
-            >
-              <Edit2 size={15} /> Edit Project
-            </button>
+            {canEditProject ? (
+              <button
+                type="button"
+                className="btn"
+                onClick={() =>
+                  navigate({
+                    to: "/projects/$projectId/edit",
+                    params: (p) => ({ ...p, projectId }),
+                  })
+                }
+              >
+                <Edit2 size={15} /> Edit Project
+              </button>
+            ) : null}
             {canInvoice ? (
               <button
                 type="button"
@@ -1518,6 +1546,19 @@ export function ProjectDetailPage() {
               ? projectTeam.map((m) => m.name).join(", ")
               : "No team members on this project yet."}
           </p>
+          {foreignRates.length ? (
+            <p
+              role="alert"
+              style={{ margin: "6px 0 0", fontSize: 13, color: "var(--danger, #b91c1c)" }}
+            >
+              {foreignRates.map((r) => r.name).join(", ")}
+              {foreignRates.length === 1 ? " has a rate" : " have rates"} in{" "}
+              {foreignRates[0].billableCurrency}, but this project bills in{" "}
+              {teamRates.data?.currency}. Rates aren&apos;t converted, so{" "}
+              {foreignRates.length === 1 ? "it isn't" : "they aren't"} used: set{" "}
+              {foreignRates.length === 1 ? "it" : "them"} in Team Rates.
+            </p>
+          ) : null}
         </section>
       ) : null}
       {showRatesModal ? (
@@ -1641,8 +1682,9 @@ export function ProjectDetailPage() {
                 <DatePicker aria-label="Date" value={newDate} onChange={(v) => setNewDate(v)} />
               </div>
               <div className="field">
-                <label>Service</label>
+                <label htmlFor="project-new-entry-service">Service</label>
                 <select
+                  id="project-new-entry-service"
                   className="select"
                   value={newServiceId}
                   onChange={(e) => setNewServiceId(e.target.value)}
@@ -1656,8 +1698,9 @@ export function ProjectDetailPage() {
                 </select>
               </div>
               <div className="field">
-                <label>Note</label>
+                <label htmlFor="project-new-entry-note">Note</label>
                 <input
+                  id="project-new-entry-note"
                   className="input"
                   placeholder="Add a description of your work…"
                   value={newNote}
@@ -1665,8 +1708,9 @@ export function ProjectDetailPage() {
                 />
               </div>
               <div className="field">
-                <label>Duration (H:MM)</label>
+                <label htmlFor="project-new-entry-duration">Duration</label>
                 <input
+                  id="project-new-entry-duration"
                   className="input"
                   value={newDuration}
                   onChange={(e) => setNewDuration(e.target.value)}

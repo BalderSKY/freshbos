@@ -173,7 +173,8 @@ describe("three-decimal currencies keep their fils (#460)", () => {
     // In fils, not ten times too much (5.05 → 5.06) as when they were read as cents.
     expect(changes).toContain("0.505");
     expect(changes).toContain("0.506");
-    expect(changes).not.toContain("5.05");
+    // As a value only: the entries' timestamps can contain "5.05" too ("12:01:35.05Z").
+    expect(changes).not.toMatch(/(^|[^\d.])5\.05(?!\d)/);
   });
 
   it("imports a KWD statement to the fils and skips it on re-import, old ids included (#601)", async () => {

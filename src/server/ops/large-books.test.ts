@@ -96,7 +96,8 @@ function fill(app: ReturnType<typeof createTestApp>, n: number) {
   insert();
 }
 
-describe("large books", () => {
+// About a second each alone, several times that while the whole suite runs in parallel.
+describe("large books", { timeout: 30_000 }, () => {
   it("pages invoices, payments and time entries in SQL exactly like the whole list", async () => {
     const app = await owner();
     fill(app, 300);
@@ -177,7 +178,8 @@ describe("large books", () => {
   });
 });
 
-describe("invoice search", () => {
+// About a second each alone, several times that while the whole suite runs in parallel.
+describe("invoice search", { timeout: 30_000 }, () => {
   it("finds the same invoices as reading every one", async () => {
     const app = await owner();
     fill(app, 120);
@@ -262,7 +264,8 @@ const PAGES = (total: number) => [
   [total + 5, 10],
 ];
 
-describe("filtered pages (#530)", () => {
+// About a second each alone, several times that while the whole suite runs in parallel.
+describe("filtered pages (#530)", { timeout: 30_000 }, () => {
   it("pages a search or a status exactly like the whole list, a page at a time", async () => {
     const app = await owner();
     fill(app, 300);

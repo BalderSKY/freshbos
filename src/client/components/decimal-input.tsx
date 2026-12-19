@@ -18,10 +18,17 @@
  * digits after a dropped key would still go in ("1,00.00" → "1,000", "-5" → "5", "12.345" → ...),
  * and the amount saved would differ from the one typed by orders of magnitude. The field always
  * shows exactly the number it reports.
+ *
+ * A money field (`currency` given, #663) shows the amount formatted in that currency when it isn't
+ * focused, the way FreshBooks does: "$10.00", "10,00 €" for a comma-decimal locale, "KWD 10.000",
+ * keeping extra decimals that were typed ("$10.1234"). Focused, it shows the plain number to edit
+ * ("10.00"). A currency symbol typed or pasted around the number ("$10", "10 €") is dropped.
  */
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { InputHTMLAttributes } from "react";
+import { flushSync } from "react-dom";
 import { defaultLocale } from "../lib/format";
+import { moneyDecimals } from "../../shared/money";
 
 // useLayoutEffect warns during SSR; the attributes it sets only matter in the browser.
 const useIsoLayoutEffect = typeof window === "undefined" ? useEffect : useLayoutEffect;
@@ -181,6 +188,14 @@ function readPasted(
   return r && r.grouped && (r.int || r.frac) ? r : null;
 }
 
+/**
+ * Text without a currency symbol typed around the number: "$10" → "10", "-$5" and "$-5" → "-5",
+ * "10 €" → "10", "CA$1" → "1". Anything else is left as it is.
+ */
+export function withoutTypedCurrency(text: string): string {
+  return text.replace(/^(-?)\s*[A-Za-z]{0,2}\p{Sc}\s*(-?)/u, "$1$2").replace(/\s*\p{Sc}\s*$/u, "");
+}
+
 export type DecimalChange = {
   /** What the field shows now: the new text, or the old one when the change was refused. */
   text: string;
@@ -218,6 +233,13 @@ export function decimalChange(
   const whole = rules.maxDecimals === 0;
   const pasted = pastedNow || next.length - prev.length >= 2;
   if (!pasted) {
+    // A currency symbol typed before or after the number ("$10", "-$5", "10 €") is dropped, like a
+    // pasted one (#663): the field shows the number without it.
+    const bare = withoutTypedCurrency(next);
+    if (bare !== next) {
+      if (bare === prev) return { text: prev };
+      next = bare;
+    }
     const deleting = next.length < prev.length;
     // A key typed after a refused one (not a deletion, not a replacement of the text) is refused.
     if (blocked && next.length > prev.length) return { text: prev, refused: blocked };
@@ -291,6 +313,75 @@ export function decimalTextOf(
   return shown(s.includes("e") ? String(Number(value.toFixed(maxDecimals))) : s, decimalSeparator);
 }
 
+/** The decimals a money field always shows: the currency's (2 for USD, 3 for KWD), capped by the field's. */
+function moneyMinDecimals(currency: string, maxDecimals: number): number {
+  return Math.min(moneyDecimals(currency), maxDecimals);
+}
+
+/**
+ * How a money field shows its text when it isn't focused (#663): the amount formatted in `currency`
+ * and `locale` ("$1,234.50", "1.234,50 €", "KWD 10.000", "¥1,235"), with the currency's decimals and
+ * any extra ones that were typed ("$10.1234"). `symbol: false` leaves the symbol out ("1,234.50"),
+ * for a field that shows it beside the input. Empty text stays empty; text that isn't a number
+ * (a refused key) is shown as it is.
+ */
+export function formatMoneyText(
+  text: string,
+  currency: string,
+  {
+    locale = defaultLocale(),
+    maxDecimals = 2,
+    symbol = true,
+    decimalSeparator = ".",
+  }: {
+    locale?: string;
+    maxDecimals?: number;
+    symbol?: boolean;
+    decimalSeparator?: DecimalSeparator;
+  } = {},
+): string {
+  const tidy = tidyDecimalText(text, decimalSeparator, maxDecimals === 0);
+  if (!tidy || !/^-?\d+(\.\d*)?$/.test(tidy)) return text;
+  const typedDecimals = tidy.split(".")[1]?.length ?? 0;
+  const min = moneyMinDecimals(currency, maxDecimals);
+  const max = Math.min(20, Math.max(min, typedDecimals));
+  const opts: Intl.NumberFormatOptions = {
+    minimumFractionDigits: min,
+    maximumFractionDigits: max,
+  };
+  try {
+    return new Intl.NumberFormat(
+      locale || undefined,
+      symbol ? { ...opts, style: "currency", currency } : opts,
+    ).format(Number(tidy));
+  } catch {
+    try {
+      return new Intl.NumberFormat(locale || undefined, opts).format(Number(tidy));
+    } catch {
+      return text;
+    }
+  }
+}
+
+/**
+ * The plain text a money field shows when it is focused (#663): the number with at least the
+ * currency's decimals, in the locale's decimal separator ("10" → "10.00", "10,00" with ","), with no
+ * thousands separators or symbol.
+ */
+export function moneyEditText(
+  text: string,
+  currency: string,
+  maxDecimals = 2,
+  decimalSeparator: DecimalSeparator = ".",
+): string {
+  const tidy = tidyDecimalText(text, decimalSeparator, maxDecimals === 0);
+  if (!tidy || !/^-?\d+(\.\d*)?$/.test(tidy)) return text;
+  const min = moneyMinDecimals(currency, maxDecimals);
+  const [int, frac = ""] = tidy.split(".");
+  const padded = min > 0 || frac ? `${int}.${frac.padEnd(min, "0")}` : int;
+  return shown(padded, decimalSeparator);
+}
+
 type InputProps = Omit<
   InputHTMLAttributes<HTMLInputElement>,
   "value" | "onChange" | "type" | "inputMode" | "defaultValue"
@@ -305,30 +396,44 @@ export type DecimalInputProps = InputProps &
     /** Show an empty field for 0 (with a placeholder) instead of "0". */
     blankZero?: boolean;
     /**
-     * Keep a pasted number the rules refuse ("75.555" in a 2-decimal field) in the field, refused,
-     * instead of the text before the paste, and report it: an amount to charge must never fall back
-     * to an earlier value without the person seeing it (#701).
+     * Keep a pasted number the rules refuse ("77.777" in a 2-decimal field) in the field, refused
+     * with the reason, instead of the text before the paste (on by default: #701, #717). The number
+     * is reported as pasted, so totals that depend on it still show; the field stays invalid until
+     * it is corrected. `false` puts the text before the paste back.
      */
     keepRefusedPaste?: boolean;
     /** Why the field's text is refused (a paste or key it can't take), or null once corrected. */
     onRefusedChange?: (reason: string | null) => void;
+    /**
+     * The currency of a money field (#663): when it isn't focused it shows the amount formatted
+     * ("$10.00"). Leave it out for a quantity, percent, count or hours.
+     */
+    currency?: string | null;
+    /** Leave the currency symbol out of the formatted amount ("1,234.50"): the symbol is shown beside it. */
+    hideCurrencySymbol?: boolean;
   };
 
 export function DecimalInput({
   value,
   onValueChange,
   allowNegative,
-  maxDecimals = 2,
+  maxDecimals: maxDecimalsProp,
   maxIntegerDigits,
   blankZero,
-  keepRefusedPaste,
+  keepRefusedPaste = true,
   onRefusedChange,
+  currency,
+  hideCurrencySymbol,
   onBlur,
   onKeyDown,
   onFocus,
   ...rest
 }: DecimalInputProps) {
-  const decimalSeparator = localeDecimalSeparator(defaultLocale());
+  // A money field takes the decimals its currency keeps (3 for KWD, none for JPY) unless it says
+  // otherwise (4 for a unit price), like the server (src/shared/money.ts moneyAmountProblem).
+  const maxDecimals = maxDecimalsProp ?? (currency ? moneyDecimals(currency) : 2);
+  const locale = defaultLocale();
+  const decimalSeparator = localeDecimalSeparator(locale);
   const rules = { allowNegative, maxDecimals, maxIntegerDigits, decimalSeparator };
   const whole = maxDecimals === 0;
   const [text, setText] = useState(() =>
@@ -362,6 +467,24 @@ export function DecimalInput({
     input.current?.setCustomValidity(message);
   };
   const refusedId = useId();
+  // Why the field's own text breaks the rules (a kept refused paste, "77.777" in a 2-decimal field).
+  const textProblem = (t: string): string | null => {
+    const r = readDecimal(t.trim(), decimalSeparator, false, whole);
+    return r ? ruleProblem(r, rules) : null;
+  };
+  // Why the field can't be saved: a refused key or paste, or text that breaks the rules (#717).
+  const invalid = blocked ?? textProblem(text);
+  // A money field is formatted while it isn't focused (#663); the text it edits stays plain.
+  const [focused, setFocused] = useState(false);
+  const shownText =
+    currency && !focused && !blocked
+      ? formatMoneyText(text, currency, {
+          locale,
+          maxDecimals,
+          symbol: !hideCurrencySymbol,
+          decimalSeparator,
+        })
+      : text;
   // After every render: describe the field by the refusal while there is one, and keep an
   // aria-invalid that a surrounding Field set (React would drop it when `blocked` clears).
   useIsoLayoutEffect(() => {
@@ -380,10 +503,11 @@ export function DecimalInput({
         type="text"
         inputMode="decimal"
         autoComplete="off"
-        value={text}
-        aria-invalid={blocked ? true : rest["aria-invalid"]}
+        value={shownText}
+        aria-invalid={invalid ? true : rest["aria-invalid"]}
         title={blocked ?? rest.title}
-        data-refused={blocked ? "" : undefined}
+        // Why the field can't be saved as it is: Save, Send and Charge stop here (lib/refused-amount).
+        data-refused={invalid ?? undefined}
         onKeyDown={(e) => {
           // Backspace, Delete or Escape starts the correction, even in an empty field ("-" refused).
           if (blocked && ["Backspace", "Delete", "Escape"].includes(e.key)) {
@@ -394,9 +518,23 @@ export function DecimalInput({
         }}
         onFocus={(e) => {
           // Coming back to the field to fix it: it takes keys again (the text is the number reported).
-          if (blocked) {
+          // A kept refused paste stays refused until it is corrected (#717).
+          if (blocked && !textProblem(text)) {
             setBlocked(null);
             e.currentTarget.setCustomValidity("");
+          }
+          // A money field shows the plain number to edit: "$1,234.50" → "1234.50", "$10" → "10.00".
+          // It changes now, inside the focus event, and the whole amount is selected, ready to type
+          // over: Tab or a script's select-all made before the focus isn't lost to the new text, and a
+          // click still puts the caret where it lands.
+          if (currency) {
+            const el = e.currentTarget;
+            const edit = moneyEditText(text, currency, maxDecimals, decimalSeparator);
+            flushSync(() => {
+              setFocused(true);
+              if (edit !== text) setText(edit);
+            });
+            if (el.value !== shownText) el.select();
           }
           onFocus?.(e);
         }}
@@ -424,6 +562,14 @@ export function DecimalInput({
           if (display !== text) {
             setText(display);
             onValueChange(parseDecimalText(display, decimalSeparator, whole), tidy);
+          }
+          setFocused(false);
+          // Text that still breaks the rules (a refused paste kept, then Backspace pressed and the
+          // field left unchanged) is said again, so it never looks like a good amount (#717).
+          const problem = textProblem(display);
+          if (problem && !blocked) {
+            setBlocked(problem);
+            tell(problem);
           }
           onBlur?.(e);
         }}

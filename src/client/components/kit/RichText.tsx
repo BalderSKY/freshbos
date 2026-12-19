@@ -4,11 +4,13 @@
  * sanitiser (src/shared/rich-text.ts); the server sanitises again before storing.
  */
 import { useEffect, useRef, useState } from "react";
+import { tabUrl } from "../../lib/tab-business";
 import type { CSSProperties } from "react";
 import { plainTextToHtml, sanitizeRichText } from "../../../shared/rich-text";
 
 /** URL of a stored image for signed-in team members (the files API). */
-export const teamImageSrc = (fileId: string) => `/api/files/${encodeURIComponent(fileId)}/content`;
+export const teamImageSrc = (fileId: string) =>
+  tabUrl(`/api/files/${encodeURIComponent(fileId)}/content`);
 
 const RICH_TEXT_CSS = `
 .ui-rich-text { line-height: 1.65; overflow-wrap: anywhere; }

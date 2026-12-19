@@ -188,11 +188,17 @@ export async function createStripeCheckoutSession(
     id?: string;
     url?: string;
     expires_at?: number;
-    error?: { message?: string };
+    error?: { message?: string; code?: string };
   };
   if (!resp.ok || !json.url || !json.id) {
-    throw new Error(
-      json.error?.message ? `Stripe: ${json.error.message}` : `Stripe returned HTTP ${resp.status}`,
+    // Stripe's error code goes with it: amount_too_small is the client's to fix, not "try later" (#764).
+    throw Object.assign(
+      new Error(
+        json.error?.message
+          ? `Stripe: ${json.error.message}`
+          : `Stripe returned HTTP ${resp.status}`,
+      ),
+      { status: resp.status, code: json.error?.code ?? null },
     );
   }
   return {
@@ -341,7 +347,18 @@ export type OffSessionChargeResult =
   /** Stripe accepted the charge; the webhook records the payment. */
   | { outcome: "started"; paymentIntentId: string; status: string }
   /** Declined, or the bank wants the client to confirm (SCA): nothing was charged. */
-  | { outcome: "failed"; paymentIntentId: string | null; code: string | null; message: string };
+  | {
+      outcome: "failed";
+      paymentIntentId: string | null;
+      code: string | null;
+      message: string;
+      /**
+       * Stripe answered that it is still working on this key's first request (409
+       * idempotency_key_in_use): it has the charge, so not finding it later doesn't mean it was
+       * never made (#659).
+       */
+      stripeHasIt?: boolean;
+    };
 
 /**
  * Charges a saved card without the client present (auto-bill). The idempotency key makes a repeated
@@ -396,6 +413,7 @@ export async function chargeSavedCard(
       paymentIntentId: json.error?.payment_intent?.id ?? null,
       code: "network_error",
       message: stripeError(status, json).message,
+      ...(status === 409 ? { stripeHasIt: true } : {}),
     };
   if (ok && json.id && (json.status === "succeeded" || json.status === "processing")) {
     return { outcome: "started", paymentIntentId: String(json.id), status: String(json.status) };
@@ -446,12 +464,15 @@ export async function chargeSavedCardPatiently(
   input: Parameters<typeof chargeSavedCard>[1],
 ): Promise<OffSessionChargeResult> {
   let result = await chargeSavedCard(config, input);
+  let stripeHasIt = result.outcome === "failed" && result.stripeHasIt === true;
   for (const pause of CHARGE_RETRY_BACKOFF_MS) {
     if (!(result.outcome === "failed" && result.code === "network_error")) break;
     await new Promise((r) => setTimeout(r, pause));
     result = await chargeSavedCard(config, input);
+    if (result.outcome === "failed" && result.stripeHasIt) stripeHasIt = true;
   }
-  return result;
+  // Any try that Stripe said it was still making: Stripe has the charge.
+  return result.outcome === "failed" && stripeHasIt ? { ...result, stripeHasIt } : result;
 }
 
 /**
@@ -897,22 +918,35 @@ export type StripePaymentIntentState = {
 };
 
 /**
- * PaymentIntents matching a Search query (https://docs.stripe.com/search), with their payment
- * method and latest charge. Search lags Stripe by about a minute, so a charge made just now may not
- * be found yet: callers wait before taking "none" as "never made".
+ * The customer's PaymentIntents created in a time window (List PaymentIntents: no Search lag, and
+ * available to every Stripe account, India's included; #659). Newest first, up to 500.
  */
-export async function searchStripePaymentIntents(
+export async function listStripePaymentIntents(
   config: StripeConfig,
-  query: string,
+  input: { customerId: string; createdFrom: number; createdTo: number },
 ): Promise<Array<Record<string, any>>> {
-  const q = new URLSearchParams({ query, limit: "10" });
-  const { ok, status, json } = await stripeCall(
-    config,
-    "GET",
-    `/v1/payment_intents/search?${q.toString()}`,
-  );
-  if (!ok) throw stripeError(status, json);
-  return Array.isArray(json.data) ? (json.data as Array<Record<string, any>>) : [];
+  const out: Array<Record<string, any>> = [];
+  let after: string | null = null;
+  for (let page = 0; page < 5; page++) {
+    const q = new URLSearchParams({
+      customer: input.customerId,
+      "created[gte]": String(Math.floor(input.createdFrom / 1000)),
+      "created[lte]": String(Math.ceil(input.createdTo / 1000)),
+      limit: "100",
+    });
+    if (after) q.set("starting_after", after);
+    const { ok, status, json } = await stripeCall(
+      config,
+      "GET",
+      `/v1/payment_intents?${q.toString()}`,
+    );
+    if (!ok) throw stripeError(status, json);
+    const data = Array.isArray(json.data) ? (json.data as Array<Record<string, any>>) : [];
+    out.push(...data);
+    if (!json.has_more || data.length === 0) break;
+    after = String(data[data.length - 1].id);
+  }
+  return out;
 }
 
 /** A PaymentIntent's status, or null when Stripe has no such PaymentIntent. */

@@ -39,7 +39,7 @@ import type { Option } from "../components/inputs";
 import { ListTable as RecordTable, OnboardingBanner, SegmentedPillSwitch } from "../components/kit";
 import type { BulkAction, ListColumn } from "../components/kit";
 import { useToast } from "../components/toast";
-import { exportCsv, parseCsv, readFileText } from "../lib/csv";
+import { exportCsv, parseCsvRecords, readFileText } from "../lib/csv";
 import { planItemImport, unknownItemCsvHeaders } from "../lib/item-csv";
 import type { ImportedItem } from "../lib/item-csv";
 import { defaultCurrency, defaultLocale, initials, money } from "../lib/format";
@@ -54,6 +54,7 @@ import type { ClientAccess } from "../../shared/client-access";
 import { teamMemberEditAccess } from "../../shared/team-access";
 import type { TeamMemberEditAccess } from "../../shared/team-access";
 import { currencyOptions, isValidEmail } from "./settings/options";
+import { stopForRefusedAmount } from "../lib/refused-amount";
 export { SettingsPage } from "./settings";
 export { BankingPage } from "./misc/banking";
 export { AppsPage } from "./misc/apps";
@@ -1320,7 +1321,10 @@ function ServiceFormModal({
         <Field label="Hourly Rate">
           <MoneyInput value={rate} onChange={setRate} currency={currency} />
         </Field>
-        <Field label="Currency">
+        <Field
+          label="Currency"
+          hint={`The rate values time billed in ${currency} only. Rates aren't converted: time for a client billed in another currency isn't billed at it, so give that client's project its own rate.`}
+        >
           <Select
             value={currency}
             options={currencyOptions(currency)}
@@ -1365,9 +1369,10 @@ function ImportItemsCsvModal({
   const parsed = useMemo(() => {
     if (!csvText.trim()) return { items: [], problems: [], duplicates: 0, ignored: [] as string[] };
     try {
-      const rows = parseCsv(csvText);
+      const { rows, lines } = parseCsvRecords(csvText);
       return {
         ...planItemImport(rows, {
+          lines,
           existingNames,
           defaultCurrency: defaultCurrency(),
           locale: defaultLocale(),
@@ -1944,6 +1949,12 @@ export function TeamMembersPage() {
         : {}),
     };
 
+    // Nothing is saved while a rate field refuses its text (#717).
+    const refused = stopForRefusedAmount();
+    if (refused) {
+      toast(refused, "error");
+      return;
+    }
     try {
       if (modalState?.mode === "create") {
         const resp = await fetch("/api/team-members", {
@@ -2071,7 +2082,16 @@ export function TeamMembersPage() {
       "success",
     );
   };
-  const handleArchiveMember = (member: TeamMemberRow) => setMemberArchived(member, true);
+  // One stray click shouldn't archive a member: ask first, as Delete does (#763).
+  const handleArchiveMember = (member: TeamMemberRow) => {
+    if (
+      !window.confirm(
+        `Archive ${member.fullName || member.email}? The recurring expenses they set up are paused. You can restore them from the Archived view.`,
+      )
+    )
+      return;
+    return setMemberArchived(member, true);
+  };
   const handleRestoreMember = (member: TeamMemberRow) => setMemberArchived(member, false);
 
   const handleDeleteMember = async (member: TeamMemberRow) => {
@@ -2820,6 +2840,8 @@ function TeamMemberFormModal({
     member?.clientAccess ?? defaultClientAccess,
   );
   const isSelf = Boolean(member && session?.user?.id === member.userSourceId);
+  // A set-up login's name and email are the person's own, changed in My Account (#753).
+  const ownDetails = mode === "edit" && Boolean(member?.hasPassword);
   const [firstName, setFirstName] = useState(member?.firstName ?? "");
   const [lastName, setLastName] = useState(member?.lastName ?? "");
   const [username, setUsername] = useState(member?.username ?? "");
@@ -3101,6 +3123,14 @@ function TeamMemberFormModal({
               required
               error={errors.firstName}
               placeholder="e.g. Sarah"
+              disabled={ownDetails}
+              hint={
+                ownDetails
+                  ? isSelf
+                    ? "Change your name and email in My Account."
+                    : "They change their name and email in My Account."
+                  : undefined
+              }
             />
             <TextField
               label="Last Name"
@@ -3108,6 +3138,7 @@ function TeamMemberFormModal({
               onChange={setLastName}
               required
               placeholder="e.g. Jenkins"
+              disabled={ownDetails}
             />
             <TextField
               label="Username"
@@ -3123,6 +3154,7 @@ function TeamMemberFormModal({
               required
               error={errors.email}
               placeholder="sarah@example.com"
+              disabled={ownDetails}
             />
             <TextField
               label="Phone"
@@ -3191,9 +3223,7 @@ function TeamMemberFormModal({
             </fieldset>
             <Field
               label={`Billable Rate (${businessCurrency} per hour, optional)`}
-              hint={
-                'Used on projects billed at "Team member rates". Copied to each project they join: a change applies to new projects moving forward, and each project\'s Team rates can be set on the project.'
-              }
+              hint={`Used on projects billed at "Team member rates", for time billed in ${businessCurrency}: rates aren't converted, so set a project's rate in its client's currency in the project's Team Rates. Copied to each project they join: a change applies to new projects moving forward.`}
             >
               <MoneyInput
                 value={billableRate}

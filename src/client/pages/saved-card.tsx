@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { formatDate } from "../lib/format";
+import { formatDate, formatDateTime } from "../lib/format";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CreditCard, Landmark, RotateCw, Send } from "lucide-react";
 import { useToast } from "../components/toast";
@@ -242,9 +242,8 @@ export function AutoPayBar({ invoiceSourceId }: { invoiceSourceId: string }) {
   if (!canRead || !state || state.status === "paid") return null;
   const what =
     state.paymentMethod || (state.method === "bank" ? "The saved bank account" : "The saved card");
-  const when = state.retryAt
-    ? new Date(state.retryAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })
-    : null;
+  // In the business's date format, with the time of day (#761).
+  const when = state.retryAt ? formatDateTime(state.retryAt) : null;
   let text: string;
   if (state.status === "pending") {
     text =
@@ -291,6 +290,63 @@ export function AutoPayBar({ invoiceSourceId }: { invoiceSourceId: string }) {
       {state.canRetry && can("POST", path) ? (
         <button type="button" className="btn sm" onClick={retry} disabled={retrying}>
           <RotateCw size={14} aria-hidden /> {retrying ? "Retrying…" : "Retry payment"}
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
+/**
+ * A PayPal payment whose capture answer was lost holds the invoice until PayPal says what happened
+ * (#659). Freshbos asks PayPal again itself; if PayPal was removed from Settings it can't, so owners
+ * and admins can release the hold after checking the order in PayPal.
+ */
+export function PayPalHoldBar({ invoiceSourceId }: { invoiceSourceId: string }) {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const can = useCanRequest();
+  const [releasing, setReleasing] = useState(false);
+  const path = `/api/invoices/${encodeURIComponent(invoiceSourceId)}/charge/paypal-hold`;
+  const canRead = can("GET", path);
+  const q = useQuery({
+    enabled: canRead,
+    queryKey: ["paypal-hold", invoiceSourceId],
+    queryFn: () =>
+      apiGet<{ data: { held: boolean; orderId: string | null; paypalConfigured: boolean } }>(path),
+  });
+  const state = q.data?.data;
+  if (!canRead || !state?.held) return null;
+  const release = async () => {
+    if (
+      !window.confirm(
+        `Check PayPal first: open order ${state.orderId} in your PayPal account. If it was captured, the client paid: record that payment on this invoice yourself. Release the hold, so the invoice can be paid or charged again?`,
+      )
+    )
+      return;
+    setReleasing(true);
+    try {
+      await apiSend(path, "POST", {});
+      toast("PayPal hold released", "success");
+    } catch (err) {
+      toast(errorMessage(err, "Couldn't release the hold"), "error");
+    } finally {
+      setReleasing(false);
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ["paypal-hold", invoiceSourceId] }),
+        qc.invalidateQueries({ queryKey: ["resource", "invoices", invoiceSourceId] }),
+      ]);
+    }
+  };
+  return (
+    <div className="saved-card-bar" role="status" style={{ marginBottom: 14 }}>
+      <span>
+        {state.paypalConfigured
+          ? "A PayPal payment for this invoice is being confirmed with PayPal. It can't be paid or charged another way until then."
+          : "A PayPal payment for this invoice couldn't be confirmed, and PayPal is no longer set up in Settings → Payments, so Freshbos can't ask PayPal about it."}
+      </span>
+      {can("POST", path) ? (
+        <button type="button" className="btn sm" onClick={release} disabled={releasing}>
+          {releasing ? "Releasing…" : "Release hold"}
         </button>
       ) : null}
     </div>

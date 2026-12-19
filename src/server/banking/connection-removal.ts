@@ -18,7 +18,9 @@ import { eq } from "drizzle-orm";
 import type { DatabaseClient } from "../../db/client";
 import { bankConnections, bankTransactions, expenses } from "../../db/schema";
 import { parseMinor } from "../../shared/money";
-import { isDateLocked } from "../repositories/lock-date";
+import { unmatchFromOthers } from "../repositories/bank-match-records";
+import { bankTransactionPosts, isDateLocked } from "../repositories/lock-date";
+import { openingBalanceMinor, openingBalanceOf } from "../repositories/opening-balance";
 import {
   forgetBankTransaction,
   isBankTransactionReconciled,
@@ -104,7 +106,7 @@ export type RemovalPlan = {
   expensesKept: number;
   /** Payments, other income, transfers... matched to these transactions: the records stay, the matches go. */
   matchesRemoved: number;
-  /** Why it can't be removed (completed reconciliations), or null. */
+  /** Why it can't be removed (completed reconciliations, postings in a locked period), or null. */
   blockedReason: string | null;
   /**
    * Other accounts on the same Plaid login that keep syncing. While there are any, Disconnect and
@@ -124,8 +126,12 @@ function plan(db: DatabaseClient, conn: Connection) {
   const keepExpenses: string[] = [];
   let matchesRemoved = 0;
   let reconciled = 0;
+  let locked = 0;
   for (const tx of txs) {
     if (isBankTransactionReconciled(db, tx.sourceId)) reconciled++;
+    // Lock Date (#211): a line that posts (owner's equity, a loan, or any match in an account with
+    // its own ledger account) can't go from a locked period.
+    if (isDateLocked(db, tx.date) && bankTransactionPosts(db, tx.sourceId)) locked++;
     if (otherMatches.has(tx.sourceId)) matchesRemoved++;
     if (!tx.matchedExpenseSourceId) continue;
     const exp = db
@@ -137,9 +143,19 @@ function plan(db: DatabaseClient, conn: Connection) {
     if (keepExpenseReason(db, exp, tx)) keepExpenses.push(exp.sourceId);
     else deleteExpenses.push(exp.sourceId);
   }
+  // Its opening balance posts an entry on its date (#757): removing the account removes it.
+  const opening = openingBalanceOf(conn.rawJson);
+  const openingLocked =
+    opening !== null &&
+    openingBalanceMinor(opening, conn.currencyCode) !== 0 &&
+    isDateLocked(db, opening.date);
   const blockedReason = reconciled
     ? `${reconciled} transaction${reconciled === 1 ? " is" : "s are"} in a completed reconciliation. Undo the reconciliation first, or disconnect the account instead to keep its history.`
-    : null;
+    : locked
+      ? `${locked} transaction${locked === 1 ? " posts" : "s post"} to a locked period. Move the lock date first, or disconnect the account instead to keep its history.`
+      : openingLocked
+        ? "Its opening balance is dated in the locked period. Move the lock date in Settings → Accounting first, or disconnect the account instead to keep its history."
+        : null;
   const summary: RemovalPlan = {
     connectionSourceId: conn.sourceId,
     feed: isFeedConnection(conn),
@@ -199,6 +215,7 @@ export async function removeBankConnection(
     prepareBankConnectionDelete(db, sourceId);
     const now = new Date().toISOString();
     for (const id of deleteExpenses) {
+      unmatchFromOthers(db, "expense", id);
       const exp = db.select().from(expenses).where(eq(expenses.sourceId, id)).get();
       const raw = isRecord(exp?.rawJson) ? exp.rawJson : {};
       db.update(expenses)
@@ -215,6 +232,11 @@ export async function removeBankConnection(
       db.update(expenses).set({ transactionSourceId: null }).where(eq(expenses.sourceId, id)).run();
     }
     for (const tx of txs) {
+      // An expense made from it can now be one of several records it is matched to.
+      db.update(expenses)
+        .set({ transactionSourceId: null })
+        .where(eq(expenses.transactionSourceId, tx.sourceId))
+        .run();
       forgetBankTransaction(db, tx.sourceId);
       db.delete(bankTransactions).where(eq(bankTransactions.sourceId, tx.sourceId)).run();
     }

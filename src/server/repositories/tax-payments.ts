@@ -20,13 +20,14 @@ import { and, desc, eq } from "drizzle-orm";
 import type { DatabaseClient } from "../../db/client";
 import { bankTransactionMatches, bankTransactions, taxPayments } from "../../db/schema";
 import { currencyDecimals, formatMinor, parseScaled } from "../../shared/money";
-import { getBusinessProfile } from "../settings-store";
+import { businessDate, getBusinessProfile } from "../settings-store";
 import {
   BooksLockedError,
   assertTransactionUnlocked,
   financialLockDate,
   isDateLocked,
 } from "./lock-date";
+import { transactionsMatchedTo, unmatchFromOthers } from "./bank-match-records";
 import {
   assertRecordDeletable,
   assertRecordUpdatable,
@@ -111,6 +112,15 @@ export function parseTaxPaymentAmount(value: unknown, currencyCode: string): num
   if (!text) throw fail(400, "Amount is required");
   const scaled = parseScaled(text, decimals);
   if (scaled === null) throw fail(400, "Amount must be a number");
+  // More decimals than the currency keeps are refused, not rounded away (#717).
+  const fine = parseScaled(text, 6);
+  if (fine !== null && fine % 10n ** BigInt(6 - Math.min(6, decimals)) !== 0n)
+    throw fail(
+      400,
+      decimals === 0
+        ? `${currencyCode.toUpperCase()} amounts are whole numbers: enter the amount with no decimals`
+        : `Enter the amount with no more than ${decimals} decimal places`,
+    );
   const minor = Number(scaled);
   if (!Number.isSafeInteger(minor)) throw fail(400, "Amount is too large");
   if (minor === 0) throw fail(400, "Amount can't be zero");
@@ -132,18 +142,7 @@ export function taxPaymentAmount(p: Pick<TaxPaymentRow, "amountMinor" | "currenc
 }
 
 function describe(db: DatabaseClient, row: TaxPaymentRow): TaxPayment {
-  const matched = Boolean(
-    db
-      .select({ id: bankTransactionMatches.bankTransactionSourceId })
-      .from(bankTransactionMatches)
-      .where(
-        and(
-          eq(bankTransactionMatches.matchType, "tax_payment"),
-          eq(bankTransactionMatches.matchSourceId, row.sourceId),
-        ),
-      )
-      .get(),
-  );
+  const matched = transactionsMatchedTo(db, "tax_payment", row.sourceId).length > 0;
   return {
     sourceId: row.sourceId,
     taxName: row.taxName,
@@ -185,7 +184,7 @@ export function getTaxPayment(db: DatabaseClient, sourceId: string): TaxPayment 
 
 function assertDateUnlocked(db: DatabaseClient, date: string) {
   const lock = financialLockDate(db);
-  if (lock && date <= lock) throw new BooksLockedError(lock, "tax payment");
+  if (lock && date <= lock) throw new BooksLockedError(lock, "tax payment", businessDate(db, lock));
 }
 
 type Normalized = Omit<TaxPaymentRow, "sourceId" | "createdAt" | "createdBy" | "updatedAt">;
@@ -294,23 +293,15 @@ export function deleteTaxPayment(db: DatabaseClient, sourceId: string): { delete
     loadRow(db, sourceId);
     assertTransactionUnlocked(db, "taxPayments", sourceId);
     assertRecordDeletable(db, "taxPayments", sourceId);
-    const matches = db
-      .select({ id: bankTransactionMatches.bankTransactionSourceId })
-      .from(bankTransactionMatches)
-      .where(
-        and(
-          eq(bankTransactionMatches.matchType, "tax_payment"),
-          eq(bankTransactionMatches.matchSourceId, sourceId),
-        ),
-      )
-      .all();
-    for (const m of matches) {
+    unmatchFromOthers(db, "tax_payment", sourceId);
+    for (const id of transactionsMatchedTo(db, "tax_payment", sourceId)) {
+      assertTransactionUnlocked(db, "bankTransactions", id);
       db.delete(bankTransactionMatches)
-        .where(eq(bankTransactionMatches.bankTransactionSourceId, m.id))
+        .where(eq(bankTransactionMatches.bankTransactionSourceId, id))
         .run();
       db.update(bankTransactions)
         .set({ status: "unmatched" })
-        .where(eq(bankTransactions.sourceId, m.id))
+        .where(eq(bankTransactions.sourceId, id))
         .run();
     }
     db.delete(taxPayments).where(eq(taxPayments.sourceId, sourceId)).run();

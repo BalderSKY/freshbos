@@ -17,7 +17,14 @@
  * All amounts are integer minor units (see money.ts).
  */
 import { isRealIsoDay } from "./iso-date";
-import { formatMinor, moneyScale, parseMinor, percentOfMinor, roundMinorToCurrency } from "./money";
+import {
+  formatMinor,
+  moneyAmountProblem,
+  moneyScale,
+  parseMinor,
+  percentOfMinor,
+  roundMinorToCurrency,
+} from "./money";
 
 export const MIN_INSTALLMENTS = 2;
 export const MAX_INSTALLMENTS = 12;
@@ -101,6 +108,8 @@ export function validatePaymentSchedule(
   baseMinor: number,
   /** The invoice's currency: amounts are at its scale (thousandths for KWD, moneyScale). */
   currency?: string | null,
+  /** Refuse amounts with more decimals than the currency keeps (#717): off for a stored schedule. */
+  checkPrecision = true,
 ): string | null {
   const scale = moneyScale(currency);
   const list = schedule.installments;
@@ -112,6 +121,11 @@ export function validatePaymentSchedule(
     if (i > 0 && inst.dueDate <= list[i - 1].dueDate)
       return `Installment ${i + 1} must be due after installment ${i}.`;
     if (!(Number(inst.value) > 0)) return `Installment ${i + 1} needs an amount.`;
+    // An amount with more decimals than the currency keeps is refused, not rounded (#717).
+    if (checkPrecision && schedule.mode !== "percent") {
+      const problem = moneyAmountProblem(inst.value, currency);
+      if (problem) return `Installment ${i + 1}: ${problem}`;
+    }
   }
   if (schedule.mode === "percent") {
     // In ten-thousandths of a percent (what a percent is kept to), so 33.33 + 33.33 + 33.34 and

@@ -4,6 +4,7 @@ import { lineTimeEntryIds } from "../../shared/line-time-entries";
 import type { DatabaseClient } from "../../db/client";
 import { allocateBillCash, billsOutstandingAsOf } from "./bill-tax";
 import { transactionMatch } from "../services/reconciliation-service";
+import { MULTIPLE_MATCH } from "./bank-match-records";
 import { isUncategorizedName, UNCATEGORIZED_LABEL } from "../../shared/uncategorized";
 import {
   appEvents,
@@ -45,7 +46,14 @@ import {
   localDateTimeISO,
   toMinor as amountToMinor,
 } from "../../shared/business";
-import { isBalanceSheetType, isCashLine, isCogsLine, loadLedgerLines, shownSides } from "./ledger";
+import {
+  CASH_MOVE,
+  isBalanceSheetType,
+  isCashLine,
+  isCogsLine,
+  loadLedgerLines,
+  shownSides,
+} from "./ledger";
 import {
   createAccountMapper,
   loadCategoriesAt,
@@ -85,6 +93,7 @@ import {
   flatProjectBalance,
   flatProjectsWithoutTime,
   invoicedValueByEntry,
+  noRateAdvice,
   timeRateResolver,
   timeEntryValue,
   valueUnbilledTime,
@@ -3459,8 +3468,10 @@ function buildReport(
             "Amounts are the full amount paid, including any sales tax recorded on the expense.",
           ];
           if (tax !== 0) {
+            // In the currency's own decimals: whole yen for JPY (#660).
+            const text = (v: number) => v.toFixed(currencyDecimals(currency));
             notes.push(
-              `${storedMoney(tax, currency)} ${currency} of that is recoverable sales tax. Profit and Loss and the dashboard's Spending count these expenses without it (${storedMoney(addMoney(grandTotal, -tax), currency)} ${currency}).`,
+              `${text(tax)} ${currency} of that is recoverable sales tax. Profit and Loss and the dashboard's Spending count these expenses without it (${text(addMoney(grandTotal, -tax))} ${currency}).`,
             );
           }
           return notes;
@@ -3902,7 +3913,8 @@ function buildReport(
           }
           const o = incomeById.get(r.sourceId);
           if (!o) return [];
-          const note = `Refund of ${o.categoryName || "other income"} received ${(o.date ?? "").slice(0, 10)}`;
+          const note =
+            `Refund of ${o.categoryName || "other income"} received ${o.date ? humanDate(o.date, locale) : ""}`.trim();
           return [
             {
               date: r.date,
@@ -4217,10 +4229,11 @@ function buildReport(
     case "cash-flow": {
       // Built from the ledger's cash and bank accounts, so it includes manual journal
       // entries to cash and its closing balance matches Cash on the balance sheet.
-      // Cash accounts only, summed per month (the report totals money in and out by month).
+      // Cash accounts only, summed per month (the report totals money in and out by month). Money
+      // moved between two of them (Cash to Checking) is neither in nor out.
       const cashLines = getLedger({
         key: "cash",
-        keep: isCashLine,
+        keep: (d) => isCashLine(d) && d.detailType !== CASH_MOVE,
         fold: "month",
         byAccountOnly: true,
         breaks: [period.start],
@@ -4299,7 +4312,7 @@ function buildReport(
         ],
         rows,
         footnotes: [
-          "Cash in and out of your cash and bank accounts: payments received (not credits applied), other income, expenses, bill payments, sales tax payments and manual journal entries. The cash balance includes everything before the start date.",
+          "Cash in and out of your cash and bank accounts: payments received (not credits applied), other income, expenses, bill payments, sales tax payments and manual journal entries. Transfers between them aren't counted, and a purchase on a credit card with its own account counts when the card is paid. The cash balance includes everything before the start date.",
         ],
         summaryCards: [
           { label: "Opening Cash", value: opening, isMoney: true },
@@ -4771,7 +4784,7 @@ function buildReport(
         footnotes: [
           ...(unratedBillable > 0
             ? [
-                `${unratedBillable} billable ${unratedBillable === 1 ? "entry has" : "entries have"} no hourly rate. Set a rate on the project, service or team member, or a default hourly rate in Settings.`,
+                `${unratedBillable} billable ${unratedBillable === 1 ? "entry has" : "entries have"} no hourly rate. ${noRateAdvice([currency], baseCurrency)}`,
               ]
             : []),
           ...(otherCurrencies.length > 0
@@ -5517,7 +5530,10 @@ function buildReport(
       // transfer, owner's equity or loan (bank_transaction_matches).
       const otherMatches = new Map(
         db
-          .select()
+          .select({
+            bankTransactionSourceId: bankTransactionMatches.bankTransactionSourceId,
+            matchType: bankTransactionMatches.matchType,
+          })
           .from(bankTransactionMatches)
           .all()
           .map((m) => [m.bankTransactionSourceId, m.matchType]),
@@ -5547,6 +5563,7 @@ function buildReport(
         // Bill #RENT-01)", "Matched (payment: Acme Inc., Invoice #12)", "Matched (transfer)".
         const kind = (otherMatches.get(t.sourceId) ?? "").replaceAll("_", " ");
         const label = transactionMatch(db, t, baseCurrency)?.label ?? "";
+        if (otherMatches.get(t.sourceId) === MULTIPLE_MATCH) return `Matched (${label})`;
         // A transfer recorded with both sides names the other account: "Transfer to Savings".
         if (/^Transfer (to|from) /.test(label))
           return `Matched (${label.toLowerCase().slice(0, 1)}${label.slice(1)})`;

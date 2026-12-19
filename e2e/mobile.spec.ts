@@ -7,6 +7,8 @@ import {
   expect,
   simulatedEmailsSince,
   test,
+  today,
+  uniq,
 } from "./helpers";
 
 test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
@@ -232,4 +234,59 @@ test.describe("phones, part 2 (#686)", () => {
       await context.close();
     });
   });
+});
+
+test.describe("phones, part 3 (#760)", () => {
+  for (const width of [390, 320]) {
+    test.describe(`at ${width}px`, () => {
+      test.use({ viewport: { width, height: 700 }, isMobile: true, hasTouch: true });
+
+      test("Time Tracking, the estimate view and Apps don't scroll sideways", async ({ page }) => {
+        const client = await createClient(page);
+        const project = await create(page, "projects", {
+          title: uniq("Website redesign"),
+          clientSourceId: client.sourceId,
+          projectType: "hourly_rate",
+          billingMethod: "project_rate",
+          rateAmount: 90,
+        });
+        const note = uniq("Homepage wireframes and a long note about the work");
+        await create(page, "timeEntries", {
+          projectSourceId: project.sourceId,
+          clientSourceId: client.sourceId,
+          duration: 9000,
+          billable: true,
+          isLogged: true,
+          note,
+          startedAt: `${today()}T12:00:00`,
+        });
+        const estimate = await create(page, "estimates", {
+          clientSourceId: client.sourceId,
+          lines: [{ name: "Consulting", qty: 1, unitCost: 100 }],
+        });
+
+        await page.goto("/time-tracking");
+        await expect(page.getByRole("row").filter({ hasText: note })).toBeVisible();
+        await expectNoSideScroll(page);
+
+        await page.goto(`/estimates/${estimate.sourceId}`);
+        await expect(page.getByRole("heading", { level: 1 }).first()).toBeVisible();
+        await expectNoSideScroll(page);
+        await expectOnScreen(page, page.getByRole("button", { name: /^Send/ }).first());
+        await expectOnScreen(page, page.getByRole("button", { name: /on behalf of client/ }));
+
+        // Email set up with Cloudflare, the longest status label ("Configured (Cloudflare Email Service)").
+        await page.route("**/api/settings", async (route) => {
+          const res = await route.fetch();
+          const json = await res.json();
+          const settings = json.data ?? json;
+          settings.emails = { ...settings.emails, configured: true, activeProvider: "cloudflare" };
+          await route.fulfill({ response: res, json });
+        });
+        await page.goto("/apps");
+        await expect(page.getByText("Configured (Cloudflare Email Service)")).toBeVisible();
+        await expectNoSideScroll(page);
+      });
+    });
+  }
 });

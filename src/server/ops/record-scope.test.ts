@@ -893,3 +893,70 @@ describe("project settings are for owners, admins, managers and the project mana
     expect((await put("owner", { projectManagerId: null })).status).toBe(200);
   });
 });
+
+describe("sent emails follow the module of their document and the member's clients", () => {
+  const ids = { invoice: "se-invoice", estimate: "se-estimate", payment: "se-payment" };
+  beforeAll(() => {
+    const insert = t.sqlite.prepare(
+      `INSERT INTO sent_emails (source_id, client_source_id, entity_type, entity_source_id, to_email,
+         subject, body, status, sent_at, raw_json)
+       VALUES (?, ?, ?, 'x', 'jane@example.com', ?, ?, 'sent', '2026-12-01T12:00:00', '{}')`,
+    );
+    insert.run(
+      ids.invoice,
+      projectClient,
+      "invoice",
+      "Invoice 1",
+      "View it: https://books.example.com/view/invoice/inv-token-123",
+    );
+    insert.run(
+      ids.estimate,
+      projectClient,
+      "estimate",
+      "Estimate 1",
+      "View it: https://books.example.com/view/estimate/est-token-456",
+    );
+    insert.run(ids.payment, otherClient, "payment", "Receipt", "Thanks for your payment");
+  });
+
+  const ours = (rows: Array<Record<string, unknown>>) =>
+    rows
+      .filter((r) => Object.values(ids).includes(String(r.sourceId ?? r.id)))
+      .map((r) => String(r.sourceId ?? r.id))
+      .sort((a, b) => a.localeCompare(b));
+
+  const tab = async (role: Role) => {
+    const res = await as(role).request("GET", "/api/clients/list?tab=emails&limit=500");
+    return { status: res.status, rows: (res.json.data?.rows ?? []) as Array<Record<string, any>> };
+  };
+
+  it("hides every email from an employee without Invoices, on every endpoint", async () => {
+    const page = await tab("employee");
+    expect(page.status).toBe(200);
+    expect(ours(page.rows)).toEqual([]);
+    expect((await as("employee").request("GET", "/api/emails")).status).toBe(403);
+    expect((await as("employee").request("GET", "/api/resources/sentEmails")).status).toBe(403);
+    expect((await tab("contractor")).rows).toEqual([]);
+  });
+
+  it("shows owners, admins and managers every email, links intact", async () => {
+    for (const role of ["owner", "admin", "manager"] as const) {
+      const page = await tab(role);
+      expect(ours(page.rows), role).toEqual([ids.estimate, ids.invoice, ids.payment]);
+      expect(page.rows.find((r) => r.id === ids.invoice)?.body, role).toContain("inv-token-123");
+    }
+  });
+
+  it("shows an accountant (Invoices and Payments, no Estimates) only those emails", async () => {
+    const page = await tab("accountant");
+    expect(page.status).toBe(200);
+    expect(ours(page.rows)).toEqual([ids.invoice, ids.payment]);
+    const api = (await as("accountant").request("GET", "/api/emails")).json.data as Array<
+      Record<string, unknown>
+    >;
+    expect(ours(api)).toEqual([ids.invoice, ids.payment]);
+    expect(
+      (await as("accountant").request("GET", `/api/resources/sentEmails/${ids.estimate}`)).status,
+    ).toBe(404);
+  });
+});

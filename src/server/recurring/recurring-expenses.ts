@@ -36,7 +36,7 @@ import { businessToday, loadReportBusinessInfo } from "../repositories/business-
 import { isDateLocked } from "../repositories/lock-date";
 import { addLockedSkip } from "./locked-skips";
 import type { LockedSkip } from "./locked-skips";
-import { createTypedResource } from "../repositories/resources";
+import { createTypedResource, withStoredAmounts } from "../repositories/resources";
 import type { ResourceActor } from "../repositories/resources";
 import {
   claimRun,
@@ -147,11 +147,13 @@ function createOne(
     return { ...base, skipped: "already-created" };
   try {
     const template = isRecord(r.templateJson) ? r.templateJson : {};
-    const created = createTypedResource(
-      deps.db,
-      "expenses",
-      { ...template, date },
-      { actor: actorFor(deps.db, r.staffSourceId) },
+    const created = withStoredAmounts(() =>
+      createTypedResource(
+        deps.db,
+        "expenses",
+        { ...template, date },
+        { actor: actorFor(deps.db, r.staffSourceId) },
+      ),
     ) as Record<string, unknown> | undefined;
     const expenseSourceId = created ? String(created.sourceId) : null;
     if (expenseSourceId) {

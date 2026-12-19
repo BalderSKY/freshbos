@@ -2,7 +2,9 @@ import { useMemo, useState } from "react";
 import type { ReactNode } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { ChevronDown, Edit2, Landmark, Plus, Star, Trash2, X } from "lucide-react";
+import { useQueryClient } from "@tanstack/react-query";
 import {
+  apiSend,
   useCreateResource,
   useDeleteResource,
   useResourceList,
@@ -14,11 +16,17 @@ import type { ListColumn } from "../components/kit";
 import { Loading, useMenuDismiss } from "../components/ui";
 import { TeamMemberModal } from "./forms";
 import { useToast } from "../components/toast";
-import { formatDate, money } from "../lib/format";
+import { useCanRequest } from "../lib/can";
+import { defaultCurrency, formatDate, money } from "../lib/format";
 import { fromMinor as fromMinorAt, toMinor as toMinorAt } from "../../shared/business";
 import { moneyScale, storedMoney } from "../../shared/money";
+import { isCreditAccount } from "../../shared/bank-account-kind";
 import { useBusinessProfile, useToday } from "../lib/business";
-import { apiErrorMessage, parseAccounts } from "./reporting/chart-of-accounts";
+import {
+  apiErrorMessage,
+  parseAccounts,
+  useBankAccountOptions,
+} from "./reporting/chart-of-accounts";
 import type { AccountApiRow } from "./reporting/chart-of-accounts";
 import {
   connectionLabel,
@@ -31,6 +39,9 @@ import { currencyChoices } from "./reporting/currencies";
 import { DecimalInput } from "../components/decimal-input";
 import { DialogBox, ModalBackdrop } from "../components/form-bits";
 import { DatePicker } from "../components/date-input";
+
+/** The "Posts To" choice that adds an account to the chart of accounts for the bank account. */
+const NEW_ACCOUNT = "new";
 
 // ---------- 9 Accounting Reports Metadata ----------
 
@@ -241,9 +252,9 @@ export function AccountingPage() {
   const [openingBalanceDate, setOpeningBalanceDate] = useState<string>("");
   const today = useToday();
   const bankConnections = useResourceList<BankConnectionRow>("bankConnections");
-  const bankTransactions = useResourceList<GenericRow & { bankConnectionSourceId?: string | null }>(
-    "bankTransactions",
-  );
+  const bankTransactions = useResourceList<
+    GenericRow & { bankConnectionSourceId?: string | null; date?: string | null; amount?: unknown }
+  >("bankTransactions");
   const updateConnection = useUpdateResource("bankConnections");
   const txCountByConnection = useMemo(() => {
     const m = new Map<string, number>();
@@ -254,6 +265,58 @@ export function AccountingPage() {
     }
     return m;
   }, [bankTransactions.data]);
+  const bankAccountOptions = useBankAccountOptions();
+  const can = useCanRequest();
+  const canSetPostsTo =
+    can("PUT", "/api/resources/bankConnections/x") &&
+    can("POST", "/api/resources/journalEntryAccounts");
+  const qc = useQueryClient();
+  const [savingAccountFor, setSavingAccountFor] = useState<string | null>(null);
+  const savePostsTo = async (c: BankConnectionRow, value: string) => {
+    setSavingAccountFor(c.sourceId);
+    try {
+      if (value === NEW_ACCOUNT)
+        await apiSend(
+          `/api/banking/connections/${encodeURIComponent(c.sourceId)}/ledger-account`,
+          "POST",
+        );
+      else
+        await updateConnection.mutateAsync({
+          sourceId: c.sourceId,
+          body: { accountSourceId: value || null },
+        });
+      await qc.invalidateQueries();
+      toast(`Updated where ${connectionLabel(c)} posts`, "success");
+    } catch (err) {
+      toast(apiErrorMessage(err, "Could not change the account"), "error");
+    } finally {
+      setSavingAccountFor(null);
+    }
+  };
+  /**
+   * A manually added account has no balance from a bank: it is its opening balance plus the
+   * transactions from the opening date on, in minor units (#757). Positive amounts are money out.
+   */
+  const manualBalance = (c: BankConnectionRow): string | null => {
+    const raw = (c.rawJson ?? {}) as {
+      openingBalance?: string | number;
+      openingBalanceDate?: string;
+    };
+    if (c.status !== "manual" || raw.openingBalance === undefined) return null;
+    const scale = moneyScale(c.currencyCode);
+    const owed = isCreditAccount(c.accountType, c.rawJson);
+    let minor = toMinorAt(Number(raw.openingBalance) || 0, scale);
+    for (const t of bankTransactions.data ?? []) {
+      const id =
+        t.bankConnectionSourceId ?? (t.rawJson?.bankConnectionSourceId as string | undefined);
+      if (id !== c.sourceId) continue;
+      if (raw.openingBalanceDate && String(t.date ?? "").slice(0, 10) < raw.openingBalanceDate)
+        continue;
+      const amount = toMinorAt(Number(t.amount) || 0, scale);
+      minor += owed ? amount : -amount;
+    }
+    return storedMoney(fromMinorAt(minor, scale), c.currencyCode);
+  };
   const openOpeningBalance = (c: BankConnectionRow) => {
     const raw = (c.rawJson ?? {}) as {
       openingBalance?: string | number;
@@ -263,22 +326,33 @@ export function AccountingPage() {
     setOpeningBalanceDate(raw.openingBalanceDate ?? today);
     setOpeningBalFor(c);
   };
-  const saveOpeningBalance = async () => {
+  const saveOpeningBalance = async (clear = false) => {
     if (!openingBalFor) return;
+    // An empty amount (or Remove) clears the opening balance and its opening entry (#757).
+    const empty = clear || openingBalance.trim() === "";
     const amount = Number(openingBalance);
-    if (!Number.isFinite(amount)) {
+    if (!empty && !Number.isFinite(amount)) {
       toast("Enter a valid opening balance", "error");
+      return;
+    }
+    if (!empty && openingBalanceDate > today) {
+      toast("The opening balance can't be dated in the future", "error");
       return;
     }
     try {
       await updateConnection.mutateAsync({
         sourceId: openingBalFor.sourceId,
-        body: {
-          openingBalance: storedMoney(amount, openingBalFor.currencyCode),
-          openingBalanceDate: openingBalanceDate || today,
-        },
+        body: empty
+          ? { openingBalance: null }
+          : {
+              openingBalance: storedMoney(amount, openingBalFor.currencyCode),
+              openingBalanceDate: openingBalanceDate || today,
+            },
       });
-      toast(`Opening balance saved for ${connectionLabel(openingBalFor)}`, "success");
+      toast(
+        `Opening balance ${empty ? "removed" : "saved"} for ${connectionLabel(openingBalFor)}`,
+        "success",
+      );
       setOpeningBalFor(null);
     } catch (err) {
       toast(err instanceof Error ? err.message : "Could not save the opening balance", "error");
@@ -449,8 +523,9 @@ export function AccountingPage() {
               <table className="tbl">
                 <thead>
                   <tr>
-                    <th style={{ width: "36%" }}>Your Bank Accounts</th>
-                    <th style={{ width: "26%" }}>Transactions</th>
+                    <th style={{ width: "32%" }}>Your Bank Accounts</th>
+                    <th style={{ width: "18%" }}>Transactions</th>
+                    {bankAccountOptions.bank.length > 0 && <th>Posts To</th>}
                     <th className="num">Bank Balance</th>
                     <th className="num">Opening Balance</th>
                   </tr>
@@ -464,6 +539,10 @@ export function AccountingPage() {
                     const cur = c.currencyCode || undefined;
                     const badge = statusBadge(c.status);
                     const txCount = txCountByConnection.get(c.sourceId) ?? 0;
+                    const postsTo =
+                      bankAccountOptions[
+                        isCreditAccount(c.accountType, c.rawJson) ? "credit" : "bank"
+                      ];
                     return (
                       <tr key={c.sourceId} style={{ cursor: "default" }}>
                         <td>
@@ -494,8 +573,38 @@ export function AccountingPage() {
                             {txCount} transaction{txCount === 1 ? "" : "s"}
                           </Link>
                         </td>
+                        {bankAccountOptions.bank.length > 0 && (
+                          <td style={{ verticalAlign: "middle" }}>
+                            <select
+                              className="select"
+                              aria-label={`Account ${connectionLabel(c)} posts to`}
+                              title="The account in your Chart of Accounts this bank account's matched transactions post to"
+                              style={{ maxWidth: 220 }}
+                              value={c.accountSourceId ?? ""}
+                              disabled={!canSetPostsTo || savingAccountFor === c.sourceId}
+                              onChange={(e) => void savePostsTo(c, e.target.value)}
+                            >
+                              {postsTo.map((o) => (
+                                <option key={o.value} value={o.value}>
+                                  {o.label}
+                                </option>
+                              ))}
+                              {c.accountSourceId &&
+                                !postsTo.some((o) => o.value === c.accountSourceId) && (
+                                  <option value={c.accountSourceId}>Another account</option>
+                                )}
+                              {!c.accountSourceId && (
+                                <option value={NEW_ACCOUNT}>Add an account for it</option>
+                              )}
+                            </select>
+                          </td>
+                        )}
                         <td className="num" style={{ verticalAlign: "middle", fontWeight: 600 }}>
-                          {c.balance != null && c.balance !== "" ? money(c.balance, cur) : "-"}
+                          {manualBalance(c) !== null
+                            ? money(manualBalance(c) as string, cur)
+                            : c.balance != null && c.balance !== ""
+                              ? money(c.balance, cur)
+                              : "-"}
                         </td>
                         <td className="num" style={{ verticalAlign: "middle" }}>
                           <button
@@ -723,11 +832,13 @@ export function AccountingPage() {
           >
             <h3 style={{ marginTop: 0 }}>Set Opening Balance — {connectionLabel(openingBalFor)}</h3>
             <div className="field" style={{ marginBottom: 14 }}>
-              <label>
+              <label htmlFor="opening-balance-amount">
                 Opening Balance Amount
                 {openingBalFor.currencyCode ? ` (${openingBalFor.currencyCode})` : ""}
               </label>
               <DecimalInput
+                currency={openingBalFor.currencyCode || defaultCurrency()}
+                id="opening-balance-amount"
                 allowNegative
                 className="input"
                 placeholder="0.00"
@@ -744,6 +855,18 @@ export function AccountingPage() {
               />
             </div>
             <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
+              {(openingBalFor.rawJson as { openingBalance?: unknown } | null)?.openingBalance !==
+              undefined ? (
+                <button
+                  type="button"
+                  className="btn"
+                  style={{ marginRight: "auto" }}
+                  disabled={updateConnection.isPending}
+                  onClick={() => void saveOpeningBalance(true)}
+                >
+                  Remove
+                </button>
+              ) : null}
               <button type="button" className="btn" onClick={() => setOpeningBalFor(null)}>
                 Cancel
               </button>
@@ -751,7 +874,7 @@ export function AccountingPage() {
                 type="button"
                 className="btn primary"
                 disabled={updateConnection.isPending}
-                onClick={saveOpeningBalance}
+                onClick={() => void saveOpeningBalance()}
               >
                 {updateConnection.isPending ? "Saving…" : "Save Opening Balance"}
               </button>
@@ -1391,6 +1514,7 @@ export function JournalEntriesPage() {
                     </td>
                     <td className="num">
                       <DecimalInput
+                        currency={entryCurrency}
                         className="input"
                         aria-label={`Line ${idx + 1} debit`}
                         style={{ width: "100%", textAlign: "right" }}
@@ -1405,6 +1529,7 @@ export function JournalEntriesPage() {
                     </td>
                     <td className="num">
                       <DecimalInput
+                        currency={entryCurrency}
                         className="input"
                         aria-label={`Line ${idx + 1} credit`}
                         style={{ width: "100%", textAlign: "right" }}

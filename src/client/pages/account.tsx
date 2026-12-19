@@ -4,15 +4,25 @@
  * answer an invitation). Everything else under Settings belongs to the business.
  */
 import { Link } from "@tanstack/react-router";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ProfileSection } from "./settings";
-import { errorMessage } from "../lib/api";
+import { apiSend, errorMessage } from "../lib/api";
 import { useBusinessActions, useMyBusinesses } from "../lib/businesses";
 
 export function AccountPage() {
   const businesses = useMyBusinesses();
   const actions = useBusinessActions();
   const [error, setError] = useState<string | null>(null);
+  const [verified, setVerified] = useState<string | null>(null);
+  // The link from "Confirm your email address" (needed to join another business).
+  useEffect(() => {
+    const token = new URLSearchParams(window.location.search).get("verify");
+    if (!token) return;
+    window.history.replaceState(null, "", "/account");
+    apiSend("/api/auth/verify-email", "POST", { token })
+      .then(() => setVerified("Your email address is confirmed. You can accept invitations now."))
+      .catch((err) => setError(errorMessage(err)));
+  }, []);
   const run = (fn: () => Promise<void>) => () => {
     setError(null);
     fn().catch((err) => setError(errorMessage(err)));
@@ -25,6 +35,11 @@ export function AccountPage() {
           Your sign-in, for every business you belong to.
         </p>
       </div>
+      {verified ? (
+        <div className="notice" role="status">
+          {verified}
+        </div>
+      ) : null}
       <ProfileSection />
       <section className="card" style={{ padding: 20, display: "grid", gap: 10 }}>
         <h2 style={{ margin: 0, fontSize: 16 }}>API tokens and connected apps</h2>

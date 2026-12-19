@@ -422,10 +422,8 @@ describe("public checkout links", () => {
       total: 0.1,
       currency: "USD",
     });
-    expect(checkoutLinkPricing(t, link({}), { amount: "1.005" })).toMatchObject({
-      base: 1.01,
-      total: 1.01,
-    });
+    // More decimals than the currency keeps are refused, not rounded (#717).
+    expect(() => checkoutLinkPricing(t, link({}), { amount: "1.005" })).toThrow(/2 decimal places/);
     expect(totalsFor([{ amount: "0.10" }, { amount: "0.20" }] as any, null, null)).toMatchObject({
       subtotal: "0.30",
       total: "0.30",

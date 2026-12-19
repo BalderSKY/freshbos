@@ -10,6 +10,7 @@ import { runReport } from "../repositories/reports";
 import {
   applyStripeBalanceTransaction,
   repairConvertedStripeFees,
+  repairFractionalFeeSplits,
   runStripeFeeStep,
   stripeFeesPendingAt,
 } from "./stripe-fees";
@@ -269,6 +270,67 @@ describe("Stripe processing fees (#447)", () => {
     expect(stripeConvertedFeeNote(o.rawJson, "JPY")).toBe(
       "Approximate: Stripe charged the fee in CAD, fee 52.08 CAD, net 856.22 CAD, converted at 1 JPY = 0.00891506 CAD.",
     );
+  });
+
+  it("splits a shared JPY or UGX charge's fee in whole units, the rest on one invoice (#765)", async () => {
+    const s = await setup();
+    s.addOrder({ sourceId: "stripe-sj-0", chargeId: "pi_sj", amount: "76000", currency: "JPY" });
+    s.addOrder({ sourceId: "stripe-sj-1", chargeId: "pi_sj", amount: "3343", currency: "JPY" });
+    s.addOrder({ sourceId: "stripe-su-0", chargeId: "pi_su", amount: "10000", currency: "UGX" });
+    s.addOrder({ sourceId: "stripe-su-1", chargeId: "pi_su", amount: "10001", currency: "UGX" });
+    s.addOrder({ sourceId: "stripe-su-2", chargeId: "pi_su", amount: "10002", currency: "UGX" });
+    fakeStripe({
+      // ¥709 fee charged in CAD: 632 cents at 0.891506.
+      pi_sj: {
+        id: "txn_sj",
+        currency: "cad",
+        amount: 70734,
+        fee: 632,
+        net: 70102,
+        exchange_rate: 0.891506,
+      },
+      // A 1,080 UGX fee, in Stripe's hundredths.
+      pi_su: { id: "txn_su", currency: "ugx", amount: 3000300, fee: 108000, net: 2892300 },
+    });
+    await runStripeFeeStep({ db: s.t.db, stripe: s.stripe });
+    const fees = (ids: string[]) => ids.map((id) => Number(s.order(id).feeAmount));
+    const jpy = fees(["stripe-sj-0", "stripe-sj-1"]);
+    const ugx = fees(["stripe-su-0", "stripe-su-1", "stripe-su-2"]);
+    for (const f of [...jpy, ...ugx]) expect(Number.isInteger(f)).toBe(true);
+    expect(jpy.reduce((a, b) => a + b, 0)).toBe(709);
+    expect(ugx.reduce((a, b) => a + b, 0)).toBe(1080);
+  });
+
+  it("splits again a shared yen fee an older version split into fractions, and its expenses (#765)", async () => {
+    const s = await setup();
+    s.addOrder({
+      sourceId: "stripe-old-0",
+      chargeId: "pi_old",
+      amount: "76000",
+      currency: "JPY",
+      fee: "679.13",
+      raw: { fee_expense_source_id: "exp-0" },
+    });
+    s.addOrder({
+      sourceId: "stripe-old-1",
+      chargeId: "pi_old",
+      amount: "3343",
+      currency: "JPY",
+      fee: "29.87",
+      raw: { fee_expense_source_id: "exp-1" },
+    });
+    const corrected: Array<[string, string, string]> = [];
+    expect(
+      repairFractionalFeeSplits(s.t.db, (id, amount, was) => corrected.push([id, amount, was])),
+    ).toBe(2);
+    const fees = ["stripe-old-0", "stripe-old-1"].map((id) => Number(s.order(id).feeAmount));
+    expect(fees).toEqual([680, 29]);
+    expect(corrected.map(([id, , was]) => [id, was])).toEqual([
+      ["exp-0", "679.13"],
+      ["exp-1", "29.87"],
+    ]);
+    // Once.
+    expect(repairFractionalFeeSplits(s.t.db, () => undefined)).toBe(0);
   });
 
   it("uses Stripe's integer amounts when there's no exchange rate (JPY on a CAD account)", async () => {

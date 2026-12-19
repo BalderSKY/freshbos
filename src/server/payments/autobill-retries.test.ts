@@ -813,7 +813,10 @@ describe("retrying failed automatic charges", () => {
       role: "manager",
     });
     expect(invited.status).toBe(201);
-    const token = new URL(invited.json.inviteUrl).searchParams.get("reset");
+    // The link was emailed, so it isn't in the answer: read it from the email.
+    expect(invited.json.inviteUrl).toBeUndefined();
+    const link = /\/login\?reset=([^&\s]+)/.exec(s.sends.at(-1)!.text)!;
+    const token = decodeURIComponent(link[1]!);
     s.t.setCookie("");
     expect(
       (

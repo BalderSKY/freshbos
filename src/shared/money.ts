@@ -338,6 +338,34 @@ export function formatUnitCost(value: MoneyInput): string {
 }
 
 /**
+ * An item's rate as stored text: a line's unit-cost precision (up to UNIT_COST_DECIMALS, like
+ * formatUnitCost), never fewer decimals than the currency's stored scale (moneyScale: "25.50",
+ * "1500.00" JPY, "1.500" KWD). An item saved from a line at 0.0055 keeps that exact rate (#688), and
+ * Import Items stores what it reads the same way (#763).
+ */
+export function storedItemRate(value: MoneyInput, currencyCode?: string | null): string {
+  const text = formatUnitCost(value);
+  const scale = moneyScale(currencyCode);
+  const [whole, frac = ""] = text.split(".");
+  return frac.length >= scale ? text : `${whole}.${frac.padEnd(scale, "0")}`;
+}
+
+/**
+ * Why a typed item rate can't be stored, or null when it can: the unit-cost precision (up to
+ * UNIT_COST_DECIMALS decimals, as on a document line), whole units for a whole-unit currency (JPY),
+ * and the usual maximum (moneyAmountProblem).
+ */
+export function itemRateProblem(value: MoneyInput, currencyCode?: string | null): string | null {
+  const scaled = parseScaled(value, 6);
+  if (scaled === null) return "Enter the amount as a number, like 125.50";
+  if (moneyDecimals(currencyCode) === 0) return moneyAmountProblem(value, currencyCode);
+  if (scaled % 10n ** BigInt(6 - UNIT_COST_DECIMALS) !== 0n)
+    return `Enter the rate with no more than ${UNIT_COST_DECIMALS} decimal places`;
+  const whole = scaled < 0n ? -scaled / 1_000_000n : scaled / 1_000_000n;
+  return moneyAmountProblem(whole.toString(), currencyCode);
+}
+
+/**
  * A line amount in minor units: qty × unit cost (unit cost at UNIT_COST_DECIMALS), rounded half away from
  * zero once, to the cent. The one rule every view and the server use.
  */

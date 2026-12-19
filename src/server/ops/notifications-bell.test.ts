@@ -11,6 +11,7 @@ import { configureEmailBinding } from "../services/email-service";
 import { writeSettingsSection } from "../settings-store";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
 import { readNotificationSettings } from "../notifications/notification-emails";
+import { recordVirtualTerminalPayment } from "../payments/virtual-terminal";
 
 let apps: Array<ReturnType<typeof createTestApp>> = [];
 afterEach(() => {
@@ -287,6 +288,143 @@ describe("notification bell", () => {
     const res = await t.request("POST", "/api/notifications/mark-read", { all: true });
     expect(res.json.unreadCount).toBe(0);
     expect((await bell(manager)).unreadCount).toBe(0);
+  });
+});
+
+describe("bell leftovers (#762)", () => {
+  it("names and links an employee's time entry and a password reset; drops empty items", async () => {
+    const { t, ownerCookie, bell } = await setup();
+    const employee = createTeamMemberRecord(
+      t.db,
+      { email: "sam@example.com", firstName: "Sam", lastName: "Lee", role: "employee" },
+      { status: "Active" },
+    );
+    t.db
+      .insert(schema.projects)
+      .values({ sourceId: "p-1", title: "Website", clientSourceId: "c-acme", rawJson: {} })
+      .run();
+    t.db
+      .insert(schema.timeEntries)
+      .values([
+        { sourceId: "te-1", projectSourceId: "p-1", duration: 5400, rawJson: {} },
+        { sourceId: "te-2", duration: 900, rawJson: {} },
+      ])
+      .run();
+    for (const id of ["te-1", "te-2"])
+      t.services.recordEvent("timeEntries.create", "local-api", {
+        userSourceId: employee.userSourceId,
+        resource: "timeEntries",
+        sourceId: id,
+      });
+    t.services.recordEvent("auth.password_reset", "auth-api", {
+      userSourceId: employee.userSourceId,
+    });
+    // Nothing to say about it and nowhere to link: not shown.
+    t.services.recordEvent("freshbooks.import.started", "test", {});
+    const items = (await bell(ownerCookie)).data;
+    const times = items.filter((i) => i.type === "timeEntries.create");
+    expect(times).toEqual([
+      expect.objectContaining({ message: "Sam Lee logged 15m.", linkUrl: "/time-tracking" }),
+      expect.objectContaining({
+        message: "Sam Lee logged 1h 30m on Website.",
+        linkUrl: "/projects/p-1",
+      }),
+    ]);
+    expect(items.find((i) => i.type === "auth.password_reset")).toMatchObject({
+      message: "Sam Lee reset their password.",
+      linkUrl: "/team-members",
+    });
+    expect(items.some((i) => i.type === "freshbooks.import.started")).toBe(false);
+    expect(items.filter((i) => i.linkUrl === "/")).toEqual([]);
+  });
+
+  it("doesn't count a signed-in team member opening the client link as a view", async () => {
+    const { t, ownerCookie, bell } = await setup();
+    const token = getOrCreatePublicToken(t.sqlite, "invoice", "inv-1");
+    t.setCookie(ownerCookie);
+    expect((await t.request("POST", `/api/public/invoices/${token}/viewed`)).status).toBe(200);
+    const inv = () =>
+      t.db
+        .select()
+        .from(schema.invoices)
+        .all()
+        .find((i) => i.sourceId === "inv-1")!;
+    expect(inv().displayStatus).not.toBe("viewed");
+    expect((await bell(ownerCookie)).data.some((i) => i.type === "invoice.viewed")).toBe(false);
+    // The estimate's link too.
+    t.db
+      .insert(schema.estimates)
+      .values({
+        sourceId: "est-1",
+        estimateNumber: "E-1",
+        clientSourceId: "c-acme",
+        status: "sent",
+        displayStatus: "sent",
+        rawJson: {},
+      })
+      .run();
+    const estToken = getOrCreatePublicToken(t.sqlite, "estimate", "est-1");
+    t.setCookie(ownerCookie);
+    expect((await t.request("POST", `/api/public/estimates/${estToken}/viewed`)).status).toBe(200);
+    expect(
+      t.db
+        .select()
+        .from(schema.estimates)
+        .all()
+        .find((e) => e.sourceId === "est-1")?.displayStatus,
+    ).toBe("sent");
+
+    // A client opening a paid invoice: it stays paid, and it's no news.
+    t.db
+      .update(schema.invoices)
+      .set({ status: "paid", v3Status: "paid", paymentStatus: "paid", displayStatus: "sent" })
+      .run();
+    t.setCookie("");
+    expect((await t.request("POST", `/api/public/invoices/${token}/viewed`)).status).toBe(200);
+    expect(inv().displayStatus).toBe("sent");
+    expect((await bell(ownerCookie)).data.some((i) => i.type === "invoice.viewed")).toBe(false);
+
+    // The client opening a sent invoice still counts.
+    t.db
+      .update(schema.invoices)
+      .set({ status: "sent", v3Status: "sent", paymentStatus: "partial" })
+      .run();
+    t.setCookie("");
+    expect((await t.request("POST", `/api/public/invoices/${token}/viewed`)).status).toBe(200);
+    expect(inv().displayStatus).toBe("viewed");
+    expect((await bell(ownerCookie)).data.some((i) => i.type === "invoice.viewed")).toBe(true);
+  });
+
+  it("doesn't tell staff about their own Charge Card payment, even from the webhook", async () => {
+    const { t, signInAs, bell } = await setup();
+    const manager = signInAs("manager");
+    const admin = createTeamMemberRecord(
+      t.db,
+      { email: "admin@example.com", firstName: "Admin", role: "admin" },
+      { status: "Active" },
+    );
+    const adminCookie = t.sessionCookie(admin.userSourceId);
+    const recorded = await recordVirtualTerminalPayment(
+      { db: t.db, sqlite: t.sqlite, recordEvent: t.services.recordEvent, stripe: null },
+      {
+        id: "pi_test_762",
+        status: "succeeded",
+        amount: 2000,
+        amount_received: 2000,
+        currency: "usd",
+        metadata: {
+          freshbos_kind: "virtual_terminal",
+          invoice_source_id: "inv-1",
+          charged_by: "Admin",
+          charged_by_user: admin.userSourceId,
+        },
+      },
+      null,
+      "stripe-webhook",
+    );
+    expect(recorded).toBe(true);
+    expect((await bell(adminCookie)).data.some((i) => i.type === "invoice.paid")).toBe(false);
+    expect((await bell(manager)).data.some((i) => i.type === "invoice.paid")).toBe(true);
   });
 });
 

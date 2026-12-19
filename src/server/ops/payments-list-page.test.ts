@@ -72,4 +72,51 @@ describe("Payments list on the server", () => {
       gatewayName: expect.any(String),
     });
   });
+
+  it("accepts Other payments and lists stored older payment types for the filter", async () => {
+    t = createTestApp();
+    await t.request("POST", "/api/setup", { business: TEST_BUSINESS, owner: TEST_OWNER });
+    const app = t;
+    const client = (
+      await app.request("POST", "/api/resources/clients", { organization: "Acme Inc." })
+    ).json.data;
+    const inv = (
+      await app.request("POST", "/api/resources/invoices", {
+        clientSourceId: client.sourceId,
+        status: "sent",
+        createDate: "2025-02-01",
+        lines: [{ name: "Work", qty: 1, unitCost: 500 }],
+      })
+    ).json.data;
+
+    const otherPay = await app.request("POST", "/api/resources/payments", {
+      invoiceSourceId: inv.sourceId,
+      amount: 100,
+      date: "2025-03-10",
+      type: "Other",
+      note: "Zelle",
+    });
+    expect(otherPay.status).toBe(201);
+    expect(otherPay.json.data).toMatchObject({ type: "Other", note: "Zelle" });
+
+    const visaPay = await app.request("POST", "/api/resources/payments", {
+      invoiceSourceId: inv.sourceId,
+      amount: 50,
+      date: "2025-03-11",
+      type: "VISA",
+    });
+    expect(visaPay.status).toBe(201);
+
+    const list = async (qs: string) =>
+      (await app.request("GET", `/api/payments/list?${qs}`)).json.data;
+    const filteredOther = await list("method=Other");
+    expect(filteredOther.total).toBe(1);
+    expect(filteredOther.rows[0]).toMatchObject({ type: "Other", note: "Zelle" });
+    // Stored methods come from all visible payments, so filtering by Other still offers VISA.
+    expect(filteredOther.methods).toEqual(["Other", "VISA"]);
+
+    const filteredVisa = await list("method=VISA");
+    expect(filteredVisa.total).toBe(1);
+    expect(filteredVisa.rows[0]).toMatchObject({ type: "VISA" });
+  });
 });

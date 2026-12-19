@@ -45,6 +45,8 @@
 //   FRESHBOS_REPOSITORY       your copy's GitHub repository, e.g. jane/freshbos, so the update banner links to its
 //                             Update Freshbos pull request (found from the build when unset)
 //   ADMIN_SEED_TOKEN          16+ chars; enables /api/admin/* (seeding a FreshBooks import). 404 when unset.
+//   BACKUP_TOKEN              16+ chars; works only for /api/admin/export (`pnpm run backup`), for scheduled
+//                             backups that shouldn't hold ADMIN_SEED_TOKEN. See docs/deploy-cloudflare.md
 //   SENTRY_DSN                optional error tracking with your own Sentry project (off when unset; no default).
 //                             SENTRY_SAMPLE_RATE (default 1) and SENTRY_TRACES_SAMPLE_RATE (default 0) tune it.
 //                             See docs/configuration.md, "Error tracking (Sentry)"

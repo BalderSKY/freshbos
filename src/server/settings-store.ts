@@ -7,6 +7,7 @@
  * clears the value. With SETTINGS_ENCRYPTION_KEY set, secrets are also encrypted at rest
  * (see security/secret-box.ts).
  */
+import { DEFAULT_INVOICE_DUE_DAYS, normalizePaymentTermsDays } from "../shared/invoice-terms";
 import { moneyFractionDigits } from "../shared/money";
 import { eq } from "drizzle-orm";
 import type { DatabaseClient } from "../db/client";
@@ -14,7 +15,7 @@ import { businessSettings, businesses } from "../db/schema";
 import { EMPTY_BUSINESS_PROFILE } from "../shared/business";
 import type { BusinessProfile } from "../shared/business";
 import { documentBrandFrom } from "../shared/document-style";
-import { normalizeDateFormat } from "../shared/field-date-format";
+import { formatBusinessDate, normalizeDateFormat } from "../shared/field-date-format";
 import { timeEntryFormat, timeWeekStart } from "../shared/time-entry-times";
 import {
   fiscalStartFromStored,
@@ -193,6 +194,8 @@ const DEFAULT_SETTINGS: Record<string, Section> = {
     defaultProjectServiceIds: [],
   },
   "recurring-templates": { autoApplyCredits: true },
+  // Settings → Invoices → Payment terms (#735): days from issue to due for new invoices.
+  invoices: { paymentTermsDays: 30 },
   accounting: { advancedAccounting: false, financialLockDate: "" },
   apps: { connectedApps: [] },
 };
@@ -579,6 +582,15 @@ export function logoUrlFor(logoFileSourceId: string | null | undefined): string 
   return logoFileSourceId ? "/api/public/logo" : "";
 }
 
+/**
+ * A date (YYYY-MM-DD, or a timestamp's date) in the business's date format, for messages the server
+ * writes (#761): "12/31/2020", "31/12/2020" or "2020-12-31".
+ */
+export function businessDate(db: DatabaseClient, value: string): string {
+  const profile = getBusinessProfile(db);
+  return formatBusinessDate(value, profile.locale || "en-US", profile.dateFormat);
+}
+
 export function getBusinessProfile(db: DatabaseClient): BusinessProfile {
   const all = readSettings(db) as Record<string, any>;
   const b = all.business ?? {};
@@ -612,6 +624,8 @@ export function getBusinessProfile(db: DatabaseClient): BusinessProfile {
       ? all["time-tracking"].defaultProjectServiceIds.map(String)
       : [],
     expenseAmountsIncludeTax: expenseAmountsIncludeTax(db),
+    paymentTermsDays:
+      normalizePaymentTermsDays(all.invoices?.paymentTermsDays) ?? DEFAULT_INVOICE_DUE_DAYS,
   };
 }
 
@@ -652,6 +666,7 @@ const PROFILE_TO_SETTINGS: Record<keyof BusinessProfile, [string, string] | null
   timeWeekStart: null,
   defaultProjectServiceIds: null,
   expenseAmountsIncludeTax: null,
+  paymentTermsDays: null,
 };
 
 export function updateBusinessProfile(

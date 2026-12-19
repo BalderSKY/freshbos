@@ -5,11 +5,11 @@ import { useDebouncedValue } from "../../lib/use-debounced-value";
 import type { ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { defaultCurrency, formatDate, money as formatMoney, unitPrice } from "../../lib/format";
-import { fetchBusinessProfile, useToday } from "../../lib/business";
+import { fetchBusinessProfile, useBusinessProfile, useToday } from "../../lib/business";
 import type { BusinessProfile } from "../../../shared/business";
 import { countryDisplayName } from "../../../shared/countries";
 import { addressLines } from "../../../shared/address";
-import { defaultInvoiceDueDate } from "../../../shared/invoice-terms";
+import { defaultInvoiceDueDate, normalizePaymentTermsDays } from "../../../shared/invoice-terms";
 import {
   DEFAULT_DOCUMENT_BRAND,
   documentFontStack,
@@ -151,6 +151,8 @@ export interface PaperClientInfo {
   /** The client's own late-payment reminders and late fee; null when they use Settings → Reminders. */
   lateReminders?: LateReminder[] | null;
   lateFee?: LateFee | null;
+  /** The client's own payment terms (days to pay); null when they use Settings → Invoices (#735). */
+  paymentTermsDays?: number | null;
 }
 
 export interface PaperCompanyInfo {
@@ -1237,12 +1239,45 @@ export function PaperDocumentEditor({
       setSubmittingNow(false);
     }
   };
-  // The same default terms as invoices generated from time (src/shared/invoice-terms.ts).
-  const defaultDueIso = useMemo(() => defaultInvoiceDueDate(todayIso), [todayIso]);
+  // Payment terms (#735): the business's (Settings → Invoices), or the chosen client's own.
+  const businessTermsDays = useBusinessProfile().paymentTermsDays;
+  const defaultDueIso = useMemo(
+    () => defaultInvoiceDueDate(todayIso, normalizePaymentTermsDays(businessTermsDays) ?? 30),
+    [todayIso, businessTermsDays],
+  );
 
   const [docType, setDocType] = useState<PaperDocumentType>(initialData?.type ?? type);
   // Empty means "assign the next number on save" (the server numbers new documents).
   const [documentNumber, setDocumentNumber] = useState(initialData?.documentNumber ?? "");
+  // A new invoice or estimate shows the number it will get (#717; FreshBooks prefills it), read once
+  // from the server's own numbering (#513). Left as is, the field still saves empty, so the server
+  // assigns the next number even if another document took this one in the meantime.
+  const [suggestedNumber, setSuggestedNumber] = useState("");
+  const [numberEdited, setNumberEdited] = useState(false);
+  const numberKind =
+    mode === "new" && !recurringTemplate && !initialData?.documentNumber
+      ? docType === "invoice"
+        ? "invoices"
+        : docType === "estimate" || docType === "proposal"
+          ? "estimates"
+          : null
+      : null;
+  useEffect(() => {
+    if (!numberKind) return;
+    let live = true;
+    apiGet<{ data?: { number?: string } }>(`/api/${numberKind}/next-number`)
+      .then((r) => {
+        if (live) setSuggestedNumber(String(r.data?.number ?? ""));
+      })
+      .catch(() => {
+        // No suggestion: the field stays empty and the server still numbers it on save.
+      });
+    return () => {
+      live = false;
+    };
+  }, [numberKind]);
+  const shownNumber =
+    numberEdited || !numberKind ? documentNumber : documentNumber || suggestedNumber;
   const [issueDate, setIssueDate] = useState(initialData?.issueDate ?? todayIso);
   const [dueDate, setDueDate] = useState(initialData?.dueDate ?? defaultDueIso);
   const [poNumber, setPoNumber] = useState(initialData?.poNumber ?? "");
@@ -1266,6 +1301,19 @@ export function PaperDocumentEditor({
       setCurrencyCode(seedClient.currencyCode);
   }, [seedClient]);
   const selectedClientId = selectedClient?.id;
+  // A new invoice's due date follows the payment terms (the client's, else the business's) and its
+  // issue date, until the due date is changed by hand (#735, FreshBooks' "Payment Due").
+  const dueTouched = useRef(Boolean(initialData?.dueDate));
+  const termsDays =
+    selectedClient?.paymentTermsDays ?? normalizePaymentTermsDays(businessTermsDays) ?? 30;
+  useEffect(() => {
+    if (dueTouched.current) return;
+    setDueDate(defaultInvoiceDueDate(isIsoDate(issueDate) ? issueDate : todayIso, termsDays));
+  }, [issueDate, termsDays, todayIso]);
+  const chooseDueDate = (value: string) => {
+    dueTouched.current = true;
+    setDueDate(value);
+  };
   // "Select a client" shown next to the client picker, tied to its button (WCAG 3.3.1).
   const [clientError, setClientError] = useState<string | null>(null);
   const addClientRef = useRef<HTMLButtonElement>(null);
@@ -2105,7 +2153,7 @@ export function PaperDocumentEditor({
                   value={dueDate}
                   aria-invalid={dueProblem ? true : undefined}
                   aria-describedby={dueProblem ? "paper-due-date-error" : undefined}
-                  onChange={(v) => setDueDate(v)}
+                  onChange={(v) => chooseDueDate(v)}
                 />
                 {dueProblem ? (
                   <div
@@ -2137,8 +2185,11 @@ export function PaperDocumentEditor({
                     boxSizing: "border-box",
                   }}
                   aria-label={labels.numberLabel}
-                  value={documentNumber}
-                  onChange={(e) => setDocumentNumber(e.target.value)}
+                  value={shownNumber}
+                  onChange={(e) => {
+                    setNumberEdited(true);
+                    setDocumentNumber(e.target.value);
+                  }}
                 />
               </div>
               <div style={{ marginTop: recurringTemplate ? 0 : 14 }}>
@@ -2474,6 +2525,7 @@ export function PaperDocumentEditor({
                         allowNegative
                         maxDecimals={UNIT_COST_DECIMALS}
                         aria-label="Rate"
+                        currency={currencyCode}
                         className="input"
                         style={{
                           textAlign: "right",
@@ -2742,7 +2794,7 @@ export function PaperDocumentEditor({
                         <select
                           className="select"
                           aria-label="Discount type"
-                          style={{ width: 54, height: 26, padding: "2px 4px", fontSize: 12 }}
+                          style={{ minWidth: 54, height: 26, padding: "2px 4px", fontSize: 12 }}
                           value={discountMode}
                           onChange={(e) => setDiscountMode(e.target.value as "percent" | "amount")}
                         >
@@ -2763,6 +2815,7 @@ export function PaperDocumentEditor({
                           <DecimalInput
                             className="input"
                             aria-label="Discount amount"
+                            currency={currencyCode}
                             style={{ width: 84, height: 26, padding: "2px 6px", fontSize: 12 }}
                             value={discountFlat}
                             onValueChange={(v) => {
@@ -2888,7 +2941,7 @@ export function PaperDocumentEditor({
                           <select
                             className="select"
                             aria-label="Deposit type"
-                            style={{ width: 54, height: 26, padding: "2px 4px", fontSize: 12 }}
+                            style={{ minWidth: 54, height: 26, padding: "2px 4px", fontSize: 12 }}
                             value={depositMode}
                             onChange={(e) => {
                               const next = switchDepositMode(
@@ -2925,6 +2978,7 @@ export function PaperDocumentEditor({
                             <DecimalInput
                               className="input"
                               aria-label="Deposit amount"
+                              currency={currencyCode}
                               style={{ width: 84, height: 26, padding: "2px 6px", fontSize: 12 }}
                               value={depositFlat}
                               onValueChange={(v) => {
@@ -3048,7 +3102,7 @@ export function PaperDocumentEditor({
                 <select
                   className="select"
                   aria-label="Installment type"
-                  style={{ width: 64, height: 28, fontSize: 12 }}
+                  style={{ minWidth: 64, height: 28, fontSize: 12 }}
                   value={schedule.mode}
                   onChange={(e) => setScheduleMode(e.target.value as "percent" | "amount")}
                 >
@@ -3091,6 +3145,7 @@ export function PaperDocumentEditor({
                           maxIntegerDigits={schedule.mode === "percent" ? 3 : 9}
                           className="input"
                           aria-label={`Installment ${i + 1} ${schedule.mode === "percent" ? "percent" : "amount"}`}
+                          currency={schedule.mode === "percent" ? undefined : currencyCode}
                           style={{ width: 96, height: 28, fontSize: 12 }}
                           value={inst.value}
                           onValueChange={(_, value) => updateInstallment(i, { value })}
@@ -3116,7 +3171,7 @@ export function PaperDocumentEditor({
                     {" "}
                     <button
                       type="button"
-                      onClick={() => setDueDate(lastInstallmentDate)}
+                      onClick={() => chooseDueDate(lastInstallmentDate)}
                       style={{
                         border: "none",
                         background: "transparent",
@@ -3334,7 +3389,7 @@ export function PaperDocumentEditor({
               <select
                 className="select"
                 aria-label="Partial payments"
-                style={{ height: 30, fontSize: 12, width: 104, flexShrink: 0 }}
+                style={{ height: 30, fontSize: 12, minWidth: 104, flexShrink: 0 }}
                 value={
                   allowPartialPayments === null ? "default" : allowPartialPayments ? "on" : "off"
                 }

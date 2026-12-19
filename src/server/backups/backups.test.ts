@@ -36,6 +36,7 @@ function fakePitr() {
   const pitr = {
     restored: [] as string[],
     getCurrentBookmark: vi.fn(async () => `0000${String(++n).padStart(4, "0")}-bookmark`),
+    getBookmarkForTime: vi.fn(async (at: number | Date) => `moment-${new Date(at).toISOString()}`),
     onNextSessionRestoreBookmark: vi.fn(async (bookmark: string) => {
       pitr.restored.push(bookmark);
       return `0000${String(++n).padStart(4, "0")}-undo`;
@@ -262,6 +263,121 @@ describe("Settings → Backups: restore points", () => {
   });
 });
 
+describe("Settings → Backups: restore to a moment", () => {
+  const hourAgo = () => new Date(Date.now() - 60 * 60 * 1000).toISOString();
+
+  it("restores the bookmark for the moment, and the restore can be undone", async () => {
+    const pitr = fakePitr();
+    usePitr(pitr);
+    const t = app();
+    await setUp(t);
+    const status = await t.request("GET", "/api/backups");
+    const earliest = Date.parse(status.json.momentWindow.earliest);
+    expect(Math.abs(Date.now() - earliest - 30 * 24 * 60 * 60 * 1000)).toBeLessThan(60_000);
+
+    const at = hourAgo();
+    const res = await t.request(
+      "POST",
+      "/api/backups/restore-moment",
+      { at, password: TEST_OWNER.password },
+      ip(),
+    );
+    expect(res.status, JSON.stringify(res.json)).toBe(200);
+    expect(res.json.moment).toBe(at);
+    expect(pitr.getBookmarkForTime).toHaveBeenCalledWith(Date.parse(at));
+    expect(pitr.onNextSessionRestoreBookmark).toHaveBeenCalledWith(`moment-${at}`);
+    // Bookmarks stay on the server.
+    expect(JSON.stringify(res.json)).not.toContain("moment-");
+    expect(t.backend.restarts).toBe(1);
+
+    const events = t.sqlite
+      .prepare(
+        "SELECT type, payload_json AS payload FROM app_events WHERE type = 'backup.restored_to_moment'",
+      )
+      .all() as Array<{ type: string; payload: string }>;
+    expect(events).toHaveLength(1);
+    expect(events[0]!.payload).toContain(at);
+
+    // "Undo the last restore" goes back to just before it.
+    const after = await t.request("GET", "/api/backups");
+    const undo = listRestorePoints(t.sqlite).find((p) => p.kind === "undo")!;
+    expect(after.json.undoPointId).toBe(undo.id);
+    expect(undo.bookmark).toBe(await pitr.onNextSessionRestoreBookmark.mock.results[0]!.value);
+    const undone = await t.request(
+      "POST",
+      "/api/backups/restore-points/restore",
+      { id: undo.id, password: TEST_OWNER.password },
+      ip(),
+    );
+    expect(undone.status).toBe(200);
+    expect(pitr.onNextSessionRestoreBookmark).toHaveBeenLastCalledWith(undo.bookmark);
+    expect(t.backend.restarts).toBe(2);
+  });
+
+  it("only accepts a moment in the last 30 days", async () => {
+    const pitr = fakePitr();
+    usePitr(pitr);
+    const t = app();
+    await setUp(t);
+    const tryAt = (at: string) =>
+      t.request("POST", "/api/backups/restore-moment", { at, password: TEST_OWNER.password }, ip());
+    expect((await tryAt(new Date(Date.now() + 60 * 60 * 1000).toISOString())).status).toBe(400);
+    expect(
+      (await tryAt(new Date(Date.now() - 31 * 24 * 60 * 60 * 1000).toISOString())).status,
+    ).toBe(410);
+    expect((await tryAt("yesterday")).status).toBe(400);
+    expect(pitr.getBookmarkForTime).not.toHaveBeenCalled();
+    expect(t.backend.restarts ?? 0).toBe(0);
+  });
+
+  it("needs the password, and changes nothing when it's wrong", async () => {
+    const pitr = fakePitr();
+    usePitr(pitr);
+    const t = app();
+    await setUp(t);
+    const res = await t.request(
+      "POST",
+      "/api/backups/restore-moment",
+      { at: hourAgo(), password: "not-the-password" },
+      ip(),
+    );
+    expect(res.status).toBe(403);
+    expect(res.json.reauth).toBe("password");
+    expect(pitr.onNextSessionRestoreBookmark).not.toHaveBeenCalled();
+    expect(t.backend.restarts ?? 0).toBe(0);
+  });
+
+  it("answers 501 without PITR (local development) and leaves the object running", async () => {
+    const t = app();
+    await setUp(t);
+    const res = await t.request(
+      "POST",
+      "/api/backups/restore-moment",
+      { at: hourAgo(), password: TEST_OWNER.password },
+      ip(),
+    );
+    expect(res.status).toBe(501);
+    expect(t.backend.restarts ?? 0).toBe(0);
+  });
+
+  it("answers 502 and changes nothing when Cloudflare can't find the moment", async () => {
+    const pitr = fakePitr();
+    pitr.getBookmarkForTime.mockRejectedValueOnce(new Error("timestamp out of range"));
+    usePitr(pitr);
+    const t = app();
+    await setUp(t);
+    const res = await t.request(
+      "POST",
+      "/api/backups/restore-moment",
+      { at: hourAgo(), password: TEST_OWNER.password },
+      ip(),
+    );
+    expect(res.status).toBe(502);
+    expect(pitr.onNextSessionRestoreBookmark).not.toHaveBeenCalled();
+    expect(t.backend.restarts ?? 0).toBe(0);
+  });
+});
+
 /** RFC 6238 TOTP, as an authenticator app computes it. */
 function totp(base32: string, at = Date.now()): string {
   const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
@@ -317,6 +433,12 @@ async function everyEndpoint(t: TestApp, auth: Record<string, unknown>) {
       "POST",
       "/api/backups/restore-points/restore",
       { id: 1, ...auth },
+      ip(),
+    ),
+    restoreMoment: await t.request(
+      "POST",
+      "/api/backups/restore-moment",
+      { at: new Date(Date.now() - 60 * 60 * 1000).toISOString(), ...auth },
       ip(),
     ),
   };

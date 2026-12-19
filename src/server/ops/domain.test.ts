@@ -1,5 +1,6 @@
+import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it } from "vite-plus/test";
-import { bankConnections, estimates, invoices } from "../../db/schema";
+import { bankConnections, bankReconciliations, estimates, invoices } from "../../db/schema";
 import { writeSettingsSection } from "../settings-store";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
 import { opCaller } from "./domain-test-helpers";
@@ -155,8 +156,6 @@ describe("generic resources API", () => {
     for (const body of [
       { openingBalance: "250.00", openingBalanceDate: "2026-02-30" },
       { openingBalance: "abc" },
-      { openingBalance: "" },
-      { openingBalance: null },
       { openingBalance: "1.005" },
     ]) {
       const refused = await call(
@@ -171,6 +170,50 @@ describe("generic resources API", () => {
       );
       expect(refused.status, JSON.stringify(body)).toBe(400);
     }
+  });
+
+  it("changes a bank account to a card only while it has no finished reconciliation", async () => {
+    const { t, call } = await setupOwner();
+    await call("POST", "/api/resources/bankConnections", "resources.create", {
+      resource: "bankConnections",
+      body: { sourceId: "bank-1", institutionName: "Example Bank", accountType: "checking" },
+    });
+    const put = (accountType: string) =>
+      call("PUT", "/api/resources/bankConnections/bank-1", "resources.update", {
+        resource: "bankConnections",
+        sourceId: "bank-1",
+        body: { accountType },
+      });
+    t.db
+      .insert(bankReconciliations)
+      .values({
+        sourceId: "rec-1",
+        bankConnectionSourceId: "bank-1",
+        statementEndDate: "2026-03-31",
+        currencyCode: "USD",
+        openingBalanceMinor: 0,
+        endingBalanceMinor: 0,
+        status: "in_progress",
+        createdAt: "2026-04-01T00:00:00.000Z",
+        updatedAt: "2026-04-01T00:00:00.000Z",
+      })
+      .run();
+    // One still in progress is only recalculated.
+    expect((await put("credit_card")).json.data.accountType).toBe("credit_card");
+    t.db.update(bankReconciliations).set({ status: "completed" }).run();
+    const refused = await put("checking");
+    expect(refused.status).toBe(409);
+    expect(refused.json.error).toMatch(/finished reconciliation/);
+    // The type it has, and another kind of card or loan, are still fine.
+    expect((await put("credit_card")).status).toBe(200);
+    expect((await put("line of credit")).status).toBe(200);
+    // Plaid's own type decides how the account is reconciled, whatever this one says.
+    t.db
+      .update(bankConnections)
+      .set({ rawJson: { provider: "plaid", plaidType: "depository" } })
+      .where(eq(bankConnections.sourceId, "bank-1"))
+      .run();
+    expect((await put("checking")).status).toBe(200);
   });
 
   it("only lets an account added by hand be manual or imported", async () => {

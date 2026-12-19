@@ -5,10 +5,13 @@ import {
   acceptDecimalText,
   decimalChange,
   decimalTextOf,
+  formatMoneyText,
   localeDecimalSeparator,
+  moneyEditText,
   parseDecimalText,
   tidyDecimalText,
   withDescription,
+  withoutTypedCurrency,
 } from "./decimal-input";
 
 const RATE = { allowNegative: true, maxDecimals: 4, maxIntegerDigits: 9 };
@@ -227,5 +230,106 @@ describe("withDescription", () => {
     expect(withDescription("hint refused err", "refused", false)).toBe("hint err");
     expect(withDescription(null, "refused", true)).toBe("refused");
     expect(withDescription("refused", "refused", false)).toBe("");
+  });
+});
+
+// Intl puts a no-break space (U+00A0 or U+202F) between some amounts and their currency.
+const spaces = (s: string) => s.replaceAll(/[\u00a0\u202f]/g, " ");
+
+describe("formatMoneyText (#663)", () => {
+  it("shows the amount in the field's currency with its decimals", () => {
+    expect(formatMoneyText("10", "USD", { locale: "en-US" })).toBe("$10.00");
+    expect(formatMoneyText("1234.5", "USD", { locale: "en-US" })).toBe("$1,234.50");
+    expect(formatMoneyText("-5", "USD", { locale: "en-US" })).toBe("-$5.00");
+    expect(formatMoneyText("0", "USD", { locale: "en-US" })).toBe("$0.00");
+  });
+
+  it("keeps extra decimals that were typed", () => {
+    expect(formatMoneyText("10.1234", "USD", { locale: "en-US", maxDecimals: 4 })).toBe("$10.1234");
+    expect(formatMoneyText("10.5", "USD", { locale: "en-US", maxDecimals: 4 })).toBe("$10.50");
+  });
+
+  it("writes the amount the way the locale does", () => {
+    expect(spaces(formatMoneyText("10,5", "EUR", { locale: "de-DE", decimalSeparator: "," }))).toBe(
+      "10,50 €",
+    );
+    expect(
+      spaces(formatMoneyText("1234,5", "EUR", { locale: "de-DE", decimalSeparator: "," })),
+    ).toBe("1.234,50 €");
+    expect(
+      spaces(formatMoneyText("1234,5", "EUR", { locale: "fr-FR", decimalSeparator: "," })),
+    ).toBe("1 234,50 €");
+    expect(formatMoneyText("10", "CAD", { locale: "en-CA" })).toBe("$10.00");
+  });
+
+  it("keeps the decimals of three-decimal and whole-unit currencies", () => {
+    expect(spaces(formatMoneyText("10", "KWD", { locale: "en-US", maxDecimals: 3 }))).toBe(
+      "KWD 10.000",
+    );
+    expect(formatMoneyText("1235", "JPY", { locale: "en-US", maxDecimals: 0 })).toBe("¥1,235");
+  });
+
+  it("can leave the symbol out when it is shown beside the field", () => {
+    expect(formatMoneyText("1234.5", "USD", { locale: "en-US", symbol: false })).toBe("1,234.50");
+  });
+
+  it("leaves empty text and text that isn't a number as they are", () => {
+    expect(formatMoneyText("", "USD", { locale: "en-US" })).toBe("");
+    expect(formatMoneyText("-", "USD", { locale: "en-US" })).toBe("-");
+  });
+});
+
+describe("moneyEditText (#663)", () => {
+  it("is the plain number with the currency's decimals", () => {
+    expect(moneyEditText("10", "USD")).toBe("10.00");
+    expect(moneyEditText("10.1234", "USD", 4)).toBe("10.1234");
+    expect(moneyEditText("1,234.5", "USD")).toBe("1234.50");
+    expect(moneyEditText("10", "KWD", 3)).toBe("10.000");
+    expect(moneyEditText("1235", "JPY", 0)).toBe("1235");
+    expect(moneyEditText("", "USD")).toBe("");
+  });
+
+  it("uses the locale's decimal separator", () => {
+    expect(moneyEditText("10", "EUR", 2, ",")).toBe("10,00");
+    expect(moneyEditText("1.234,5", "EUR", 2, ",")).toBe("1234,50");
+  });
+
+  it("reads back as the same number", () => {
+    expect(parseDecimalText(moneyEditText("10", "EUR", 2, ","), ",")).toBe(10);
+    expect(parseDecimalText(moneyEditText("12.5", "USD"))).toBe(12.5);
+  });
+});
+
+describe("a typed currency symbol (#663)", () => {
+  it("is dropped before or after the number", () => {
+    expect(withoutTypedCurrency("$10")).toBe("10");
+    expect(withoutTypedCurrency("-$5")).toBe("-5");
+    expect(withoutTypedCurrency("$-5")).toBe("-5");
+    expect(withoutTypedCurrency("10 €")).toBe("10");
+    expect(withoutTypedCurrency("CA$1")).toBe("1");
+    expect(withoutTypedCurrency("12.5")).toBe("12.5");
+  });
+
+  it("is taken while typing, never refused", () => {
+    expect(typed("$10", MONEY)).toEqual({ text: "10", blocked: null });
+    expect(typed("-$5", RATE)).toEqual({ text: "-5", blocked: null });
+    expect(typed("€12,5", { ...MONEY, decimalSeparator: "," })).toEqual({
+      text: "12,5",
+      blocked: null,
+    });
+    expect(typed("10€", MONEY)).toEqual({ text: "10", blocked: null });
+  });
+
+  it("is dropped when typed over a formatted amount", () => {
+    // The whole formatted amount replaced at once (select all, then paste or autofill).
+    expect(decimalChange("$10.00", "", MONEY)).toEqual({ text: "10.00" });
+    expect(decimalChange("KWD 10.000", "5", { maxDecimals: 3 })).toEqual({ text: "10.000" });
+    // A "$" typed in front of the plain number.
+    expect(decimalChange("$10.00", "10.00", MONEY)).toEqual({ text: "10.00" });
+  });
+
+  it("still refuses letters", () => {
+    expect(typed("$1x", MONEY).text).toBe("1");
+    expect(typed("$1x", MONEY).blocked).toBeTruthy();
   });
 });

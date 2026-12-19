@@ -99,6 +99,12 @@ async function connect(app: App, clientId: string, resource: string): Promise<st
   return tokens.json.access_token as string;
 }
 
+/** Business #1's id (from the directory). */
+async function acmeBusinessId(app: App): Promise<string> {
+  return (await app.request("GET", "/api/businesses")).json.data.find((b: any) => b.primary)
+    .businessId;
+}
+
 const toolsList = (app: App, path: string, token: string) =>
   raw(app, path, {
     method: "POST",
@@ -144,6 +150,16 @@ describe("an MCP connector per business", { timeout: 30_000 }, () => {
     expect((await metadata("/.well-known/oauth-protected-resource/api/mcp")).resource).toBe(
       `${ORIGIN}/api/mcp`,
     );
+    // No endpoint (#755): an unknown business, and business #1's own id (its endpoint is /api/mcp).
+    for (const id of ["biz_0000000000", acme.businessId ?? (await acmeBusinessId(acme))]) {
+      const none = await handleWellKnown(
+        new Request(`${ORIGIN}/.well-known/oauth-protected-resource/api/mcp/${id}`),
+      )!;
+      expect(none.status).toBe(404);
+    }
+    // A connected app shows when it was last used (#755).
+    const used = (await acme.request("GET", "/api/auth/connected-apps")).json.data[0];
+    expect(used.lastUsedAt).toBeTruthy();
     // AI Assistants shows each business its own address.
     expect((await globex.request("GET", "/api/auth/tokens")).json.mcpPath).toBe(globexPath);
 
@@ -154,5 +170,115 @@ describe("an MCP connector per business", { timeout: 30_000 }, () => {
     );
     expect((await toolsList(acme, "/api/mcp", acmeToken)).status).toBe(401);
     expect((await toolsList(acme, globexPath, globexToken)).status).toBe(200);
+  });
+
+  it("keeps a connector on its own business, whatever the request names", async () => {
+    const acme = createTestApp();
+    apps.push(acme);
+    await setUp(acme, TEST_OWNER.email, "Acme Inc.");
+    const globex = createSecondBusiness(acme);
+    apps.push(globex);
+    await setUp(globex, "owner@globex.example.com", "Globex Ltd.");
+    const globexId = globex.businessId!;
+    // Jane (Acme's owner) is also a member of Globex.
+    await globex.request("POST", "/api/team-members", {
+      firstName: "Jane",
+      email: TEST_OWNER.email,
+      role: "admin",
+    });
+    acme.verifySignInEmail(TEST_OWNER.email);
+    expect((await acme.request("POST", `/api/businesses/${globexId}/accept`, {})).status).toBe(200);
+    const clientId = await registerClaude(acme);
+    const token = await connect(acme, clientId, `${ORIGIN}/api/mcp`);
+
+    const profile = (path: string, headers: Record<string, string> = {}) =>
+      raw(acme, path, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+          ...headers,
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name: "get_business_profile", arguments: {} },
+        }),
+      });
+    const acmeOnly = (res: { status: number; json: any }) => {
+      expect(res.status).toBe(200);
+      const text = JSON.stringify(res.json);
+      expect(text).toContain("Acme Inc.");
+      expect(text).not.toContain("Globex");
+    };
+    acmeOnly(await profile("/api/mcp"));
+    acmeOnly(await profile("/api/mcp", { "X-Freshbos-Business": globexId }));
+    acmeOnly(await profile(`/api/mcp?business=${globexId}`));
+    acmeOnly(await profile("/api/mcp", { Cookie: `freshbos_business=${globexId}` }));
+    expect((await profile(`/api/mcp/${globexId}`)).status).toBe(401);
+    // Globex's Connected apps don't list Acme's connector, and can't disconnect it.
+    const globexApps = await acme.request("GET", "/api/auth/connected-apps", undefined, {
+      "x-freshbos-business": globexId,
+    });
+    expect(globexApps.json.data).toEqual([]);
+    const acmeApps = (await acme.request("GET", "/api/auth/connected-apps")).json.data;
+    expect(acmeApps).toHaveLength(1);
+    expect(
+      (
+        await acme.request("DELETE", `/api/auth/connected-apps/${acmeApps[0].id}`, undefined, {
+          "x-freshbos-business": globexId,
+        })
+      ).status,
+    ).toBe(404);
+    acmeOnly(await profile("/api/mcp"));
+  });
+
+  it("disconnects an app from one business only", async () => {
+    const acme = createTestApp();
+    apps.push(acme);
+    await setUp(acme, TEST_OWNER.email, "Acme Inc.");
+    const globex = createSecondBusiness(acme);
+    apps.push(globex);
+    await setUp(globex, "owner@globex.example.com", "Globex Ltd.");
+    const globexId = globex.businessId!;
+    await globex.request("POST", "/api/team-members", {
+      firstName: "Jane",
+      email: TEST_OWNER.email,
+      role: "admin",
+    });
+    acme.verifySignInEmail(TEST_OWNER.email);
+    expect((await acme.request("POST", `/api/businesses/${globexId}/accept`, {})).status).toBe(200);
+    // Jane connects the same app to both businesses.
+    const clientId = await registerClaude(acme);
+    const acmeToken = await connect(acme, clientId, `${ORIGIN}/api/mcp`);
+    const globexPath = `/api/mcp/${globexId}`;
+    const globexToken = await connect(acme, clientId, `${ORIGIN}${globexPath}`);
+    expect((await toolsList(acme, "/api/mcp", acmeToken)).status).toBe(200);
+    expect((await toolsList(acme, globexPath, globexToken)).status).toBe(200);
+    const inGlobex = { "x-freshbos-business": globexId };
+    const appsIn = async (headers: Record<string, string> = {}) =>
+      (await acme.request("GET", "/api/auth/connected-apps", undefined, headers)).json
+        .data as Array<{
+        id: string;
+      }>;
+    expect(await appsIn()).toHaveLength(1);
+    expect(await appsIn(inGlobex)).toHaveLength(1);
+
+    // Disconnected in Acme: Acme's token stops, Globex's keeps working.
+    const [app] = await appsIn();
+    expect((await acme.request("DELETE", `/api/auth/connected-apps/${app!.id}`)).status).toBe(200);
+    expect((await toolsList(acme, "/api/mcp", acmeToken)).status).toBe(401);
+    expect((await toolsList(acme, globexPath, globexToken)).status).toBe(200);
+    expect(await appsIn()).toHaveLength(0);
+    expect(await appsIn(inGlobex)).toHaveLength(1);
+
+    // Then in Globex too.
+    const [there] = await appsIn(inGlobex);
+    expect(
+      (await acme.request("DELETE", `/api/auth/connected-apps/${there!.id}`, undefined, inGlobex))
+        .status,
+    ).toBe(200);
+    expect((await toolsList(acme, globexPath, globexToken)).status).toBe(401);
   });
 });

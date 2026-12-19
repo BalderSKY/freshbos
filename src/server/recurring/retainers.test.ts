@@ -122,12 +122,12 @@ describe("drawdown math", () => {
   });
 
   it("bills hours past the included ones at the excess rate, to the cent", () => {
-    // 12h 20m against 10h: 2.3333 h excess x 150 = 350.00 (hours to 4 decimals, rounded once).
+    // 12h 20m against 10h: 2.333333 h excess x 150 = 350.00 (hours to 6 decimals, rounded once).
     expect(retainerUsage(10, 150, 12 * HOUR + 20 * 60)).toMatchObject({
-      usedHours: 12.3333,
+      usedHours: 12.333333,
       remainingHours: 0,
       excessSeconds: 2 * HOUR + 20 * 60,
-      excessHours: 2.3333,
+      excessHours: 2.333333,
       excessAmount: 350,
     });
   });

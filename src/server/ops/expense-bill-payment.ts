@@ -18,12 +18,15 @@ import { isSameVendor } from "../../shared/bill-vendor-match";
 import { checkApiEndpointPermission } from "../../shared/api-permissions";
 import { fromThousandths, storedMoney, toThousandths } from "../../shared/money";
 import { auditSnapshot, recordAudit } from "../audit/record-changes";
+import { replaceMatchedRecord } from "../repositories/bank-match-records";
 import { assertTransactionUnlocked, BooksLockedError } from "../repositories/lock-date";
+import { assertRecordDeletable } from "../repositories/reconciliation-lock";
 import {
   createTypedResource,
   deleteTypedResource,
   getResource,
   inTransaction,
+  withStoredAmounts,
 } from "../repositories/resources";
 import { matchBankTransaction } from "../services/reconciliation-service";
 import { getBusinessProfile } from "../settings-store";
@@ -159,14 +162,16 @@ export const markAsBillPayment = defineOp({
       inTransaction(ctx.db, () =>
         rows.map((row) => {
           const expenseSourceId = String(row.source_id);
-          const payment = createTypedResource(ctx.db, "billPayments", {
-            billSourceId,
-            amount: String(row.amount),
-            currencyCode: billCurrency,
-            date: String(row.date ?? "").slice(0, 10) || undefined,
-            type: "Other",
-            note: `From expense: ${label(row)}`,
-          }) as Record<string, unknown>;
+          const payment = withStoredAmounts(() =>
+            createTypedResource(ctx.db, "billPayments", {
+              billSourceId,
+              amount: String(row.amount),
+              currencyCode: billCurrency,
+              date: String(row.date ?? "").slice(0, 10) || undefined,
+              type: "Other",
+              note: `From expense: ${label(row)}`,
+            }),
+          ) as Record<string, unknown>;
           const paymentSourceId = String(payment.sourceId);
           // A bank transaction matched to the expense now matches its payment.
           const tx = ctx.db
@@ -179,6 +184,14 @@ export const markAsBillPayment = defineOp({
               type: "bill_payment",
               sourceId: paymentSourceId,
             });
+          else {
+            assertRecordDeletable(ctx.db, "expenses", expenseSourceId);
+            replaceMatchedRecord(
+              ctx.db,
+              { type: "expense", sourceId: expenseSourceId },
+              { type: "bill_payment", sourceId: paymentSourceId },
+            );
+          }
           const current = ctx.db
             .select({ v: expenses.visibilityState, raw: expenses.rawJson })
             .from(expenses)

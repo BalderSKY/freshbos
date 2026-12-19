@@ -119,6 +119,11 @@ describe("two businesses on one install", { timeout: 60_000 }, () => {
     expect(staffRoutes.length).toBeGreaterThan(150);
     const statuses = new Map<number, number>();
     for (const { method, path } of staffRoutes) {
+      // /api/mcp is business #1's endpoint whatever the request names (another business's is
+      // /api/mcp/<id>), so it answers Acme here.
+      if (path === "/api/mcp") continue;
+      // The business list answers from a business the person belongs to (#748).
+      if (path === "/api/businesses" && method === "GET") continue;
       const res = await acme.request(method, path, method === "GET" ? undefined : {}, {
         "x-freshbos-business": globexId,
         ...ip(),

@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { api, create, createClient, createInvoice, expect, test, uniq } from "./helpers";
+import { api, create, createClient, createInvoice, expect, test, today, uniq } from "./helpers";
 
 /**
  * Reports are business-wide, so these post in their own past year, where no other spec writes, and
@@ -110,7 +110,7 @@ test("the lock date blocks a backdated edit", async ({ page }) => {
   await page.getByRole("textbox", { name: /Amount \(USD\)/ }).fill("45");
   await page.getByRole("button", { name: "Save Expense" }).click();
   await expect(
-    page.getByText(`Your books are locked through ${LOCK_YEAR}-06-30`).first(),
+    page.getByText(`Your books are locked through 06/30/${LOCK_YEAR}`).first(), // #761
   ).toBeVisible();
   const { data: after } = await api(page, "GET", `/api/resources/expenses/${expense.sourceId}`);
   expect(after.amount).toBe("40.00");
@@ -118,4 +118,100 @@ test("the lock date blocks a backdated edit", async ({ page }) => {
   // A record after the lock date can still be added.
   await create(page, "expenses", { vendor, amount: 40, date: `${LOCK_YEAR}-07-01` });
   await clearLock(page);
+});
+
+test("a payout is matched to its payments less the fee", async ({ page }) => {
+  const bank = await create(page, "bankConnections", {
+    institutionName: "Example Bank",
+    accountName: uniq("Payout Checking"),
+  });
+  const payer = uniq("Example Buyer");
+  for (const amount of ["150.00", "100.00"])
+    await create(page, "otherIncome", { source: payer, category: "Other", date: today(), amount });
+  await create(page, "expenses", { vendor: payer, date: today(), amount: "10.00" });
+  await create(page, "bankTransactions", {
+    bankConnectionSourceId: bank.sourceId,
+    date: today(),
+    amount: -240,
+    merchant: "Example Payout",
+  });
+  const { reconciliation } = await api(page, "POST", "/api/banking/reconciliations", {
+    bankConnectionSourceId: bank.sourceId,
+    statementStartDate: today(-1),
+    statementEndDate: today(),
+    openingBalance: "0",
+    endingBalance: "240.00",
+  });
+
+  await page.goto(`/banking/reconcile/${reconciliation.sourceId}`);
+  await page
+    .getByRole("row", { name: /Example Payout/ })
+    .getByRole("button", { name: /Match/ })
+    .click();
+  await page.getByRole("button", { name: "Match several records…" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("searchbox", { name: "Search records" }).fill(payer);
+  const boxes = dialog.getByRole("checkbox");
+  await expect(boxes).toHaveCount(3);
+  const match = dialog.getByRole("button", { name: "Match", exact: true });
+  await boxes.nth(0).check();
+  await boxes.nth(1).check();
+  await expect(match).toBeDisabled();
+  await boxes.nth(2).check();
+  await expect(dialog).toContainText("3 chosen: $240.00 of $240.00");
+  await match.click();
+  await expect(page.getByRole("row", { name: /Example Payout/ })).toContainText("3 records");
+});
+
+test("a bank account gets an account of its own in the chart of accounts", async ({ page }) => {
+  const name = uniq("Own Checking");
+  const bank = await create(page, "bankConnections", {
+    institutionName: "Example Bank",
+    accountName: name,
+  });
+  const expense = await create(page, "expenses", {
+    vendor: uniq("Vendor"),
+    date: today(),
+    amount: 40,
+  });
+  const line = await create(page, "bankTransactions", {
+    bankConnectionSourceId: bank.sourceId,
+    date: today(),
+    amount: 40,
+    merchant: "Example Vendor",
+  });
+  await api(page, "POST", `/api/banking/transactions/${line.sourceId}/match`, {
+    type: "expense",
+    sourceId: expense.sourceId,
+  });
+
+  await page.goto("/accounting");
+  const postsTo = page.getByRole("row", { name: new RegExp(name) }).getByRole("combobox");
+  await postsTo.selectOption({ label: "Add an account for it" });
+  await expect(postsTo.locator("option:checked")).toContainText(name);
+
+  await page.goto(`/reports/trial-balance?asOf=${today()}`);
+  await expect(page.getByRole("row", { name: new RegExp(name) })).toContainText("$40.00");
+});
+
+test("a bank account's type can be changed to a credit card", async ({ page }) => {
+  const institutionName = uniq("Acme Card Bank");
+  const account = await create(page, "bankConnections", {
+    institutionName,
+    accountName: "Platinum",
+    accountType: "checking",
+  });
+  await page.goto("/banking");
+  await page.getByRole("button", { name: `Change type of ${institutionName} Platinum` }).click();
+  const dialog = page.getByRole("dialog", { name: "Change account type" });
+  await dialog.getByRole("combobox", { name: /Account type of/ }).selectOption("Credit Card");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByRole("main")).toContainText("Platinum · credit card");
+  const { data: after } = await api(
+    page,
+    "GET",
+    `/api/resources/bankConnections/${account.sourceId}`,
+  );
+  expect(after.accountType).toBe("credit_card");
 });

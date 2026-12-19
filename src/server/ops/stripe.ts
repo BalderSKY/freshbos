@@ -61,7 +61,7 @@ import {
 import { recordFeeExpenses } from "../payments/fee-expenses";
 import { stripeFeeFromCharge } from "../payments/stripe-fees";
 import { CARD_SETUP_KIND, markSetupIntentFailed, settleSetupIntent } from "../payments/card-setup";
-import { createTypedResource, inTransaction } from "../repositories/resources";
+import { createTypedResource, inTransaction, withStoredAmounts } from "../repositories/resources";
 import { recordStripeEventOnce } from "../services/auth-store";
 import { getBusinessProfile } from "../settings-store";
 import {
@@ -526,18 +526,20 @@ export async function recordCheckoutSession(
         },
       ];
       if (tipAmount > 0) lines.push({ name: "Tip", description: "", qty: 1, unitCost: tipAmount });
-      const invoice = createTypedResource(db, "invoices", {
-        clientSourceId,
-        organization: clientRow?.organization || fullName,
-        firstName: clientRow?.firstName || firstName || "",
-        lastName: clientRow?.lastName || rest.join(" "),
-        createDate: today,
-        dueDate: today,
-        currencyCode: currency,
-        status: "sent",
-        description: link.name || "Online payment",
-        lines,
-      }) as Record<string, unknown>;
+      const invoice = withStoredAmounts(() =>
+        createTypedResource(db, "invoices", {
+          clientSourceId,
+          organization: clientRow?.organization || fullName,
+          firstName: clientRow?.firstName || firstName || "",
+          lastName: clientRow?.lastName || rest.join(" "),
+          createDate: today,
+          dueDate: today,
+          currencyCode: currency,
+          status: "sent",
+          description: link.name || "Online payment",
+          lines,
+        }),
+      ) as Record<string, unknown>;
       const invoiceSourceId = String(invoice.sourceId);
       const audit = trackAutomaticChanges(db);
       audit.created("invoices", invoiceSourceId);

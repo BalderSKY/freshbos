@@ -37,6 +37,7 @@ export type RequestMeta = {
  * - "session": a signed-in, active team member whose role may use `request.method` + path
  *              (the RBAC table in checkApiEndpointPermission).
  * - "admin":   `Authorization: Bearer <ADMIN_SEED_TOKEN>`; 404 when no token is configured.
+ *              Ops marked `backupToken: true` (the export ops) also take `Bearer <BACKUP_TOKEN>`.
  */
 export type OpAccess = "public" | "session" | "admin";
 
@@ -71,6 +72,12 @@ export type OpContext = {
 
 export type OpDefinition<TInput, TOutput> = {
   access: OpAccess;
+  /**
+   * Admin ops only: `Authorization: Bearer <BACKUP_TOKEN>` works too. Only the read-only export
+   * ops (`pnpm run backup`) set this, so a scheduled backup job never holds a token that can
+   * restore over the database or set passwords.
+   */
+  backupToken?: boolean;
   /** Validates the input inside the DO (the trust boundary). Omit for ops without input. */
   input?: ZodType<TInput, any>;
   run: (ctx: OpContext, input: TInput) => TOutput | Promise<TOutput>;

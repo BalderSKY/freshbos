@@ -20,7 +20,7 @@ import { isAsOfReport, usesAccountingMethod } from "./reporting/report-modes";
 import { reportRangeError } from "../lib/report-search";
 import type { ReportCompare, ReportPaymentFor, ReportSearch } from "../lib/report-search";
 import { useToast } from "../components/toast";
-import { defaultLocale, formatDate, money } from "../lib/format";
+import { defaultLocale, formatDateText, money } from "../lib/format";
 import { useBusinessProfile, useToday } from "../lib/business";
 import { usePageTitle } from "../lib/page-title";
 import { NotFoundScreen } from "../components/route-status";
@@ -1332,7 +1332,7 @@ function ReportDetailView() {
     }
 
     // A date column (Issue Date, Due Date, Date): the business's date format (#692).
-    if (typeof cell === "string" && /^\d{4}-\d{2}-\d{2}$/.test(cell)) return formatDate(cell);
+    if (typeof cell === "string") return formatDateText(cell);
 
     return String(cell);
   };
@@ -1764,7 +1764,8 @@ function ReportDetailView() {
                           {row.icon === "cogs" && (
                             <FileText size={12} style={{ color: "#475569", flexShrink: 0 }} />
                           )}
-                          <span>{row.label}</span>
+                          {/* A General Ledger row's date, in the business's date format (#761). */}
+                          <span>{formatDateText(row.label)}</span>
                         </span>
                       </td>
 

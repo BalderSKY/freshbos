@@ -14,7 +14,7 @@
  */
 import { computeDocumentMath } from "./document-math";
 import type { DocumentMathLine } from "./document-math";
-import { moneyScale, parseMinor, percentOfMinor } from "./money";
+import { moneyAmountProblem, moneyScale, parseMinor, percentOfMinor } from "./money";
 
 export const MAX_REMINDERS = 3;
 export const MAX_REMINDER_DAYS = 365;
@@ -264,6 +264,21 @@ export function normalizeLateFee(input: unknown): LateFee | null {
     second_tax_name: text(fee.second_tax_name ?? fee.secondTaxName, 100) || null,
     second_tax_percent: decimal(fee.second_tax_percent ?? fee.secondTaxPercent, 100),
   };
+}
+
+/**
+ * Why a flat late fee can't be saved in `currency` (#804): more decimals than the currency keeps
+ * ("10.005" USD, "1.5" JPY), so it's refused rather than rounded when it's added to an invoice.
+ * Null for a percent fee, no fee, or a fee that fits.
+ */
+export function lateFeeProblem(input: unknown, currency?: string | null): string | null {
+  const fee = parseJson(input);
+  if (!isRecord(fee) || String(fee.type ?? "").toLowerCase() !== "flat") return null;
+  const value = fee.value;
+  if (typeof value !== "string" && typeof value !== "number") return null;
+  if (value === "" || !(Number(value) > 0)) return null;
+  const problem = moneyAmountProblem(value, currency);
+  return problem ? `Late fee: ${problem}` : null;
 }
 
 /** Settings → Reminders, filled in with defaults and validated. */

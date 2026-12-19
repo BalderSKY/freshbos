@@ -406,6 +406,7 @@ function TripModal({
               <div className="field">
                 <label htmlFor="trip-custom-rate">Rate per {f.customUnit}</label>
                 <DecimalInput
+                  currency={f.customCurrency}
                   id="trip-custom-rate"
                   className="input"
                   maxDecimals={4}

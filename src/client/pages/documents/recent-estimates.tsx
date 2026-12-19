@@ -2,6 +2,7 @@
 // estimate opens in the editor prefilled from it (src/client/pages/forms.tsx, EstimateFormPage).
 // Also the estimate list's Download PDF.
 import { useQuery } from "@tanstack/react-query";
+import { tabUrl } from "../../lib/tab-business";
 import { Modal } from "../../components/form-bits";
 import { Loading } from "../../components/ui";
 import { apiGet, clientNameMap } from "../../lib/api";
@@ -92,7 +93,7 @@ export function CreateFromRecentModal({
 /** Downloads an estimate's PDF (the same endpoint as the estimate's page). */
 export function downloadEstimatePdf(e: Pick<EstimateRow, "sourceId" | "estimateNumber">) {
   const a = document.createElement("a");
-  a.href = `/api/estimates/${encodeURIComponent(e.sourceId)}/pdf?download=1`;
+  a.href = tabUrl(`/api/estimates/${encodeURIComponent(e.sourceId)}/pdf?download=1`);
   a.download = `Estimate-${e.estimateNumber ?? e.sourceId}.pdf`;
   document.body.appendChild(a);
   a.click();

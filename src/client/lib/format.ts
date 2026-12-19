@@ -181,6 +181,14 @@ export function formatDateTime(value: string | null | undefined, locale?: string
   return `${formatDate(value, loc)}, ${time}`;
 }
 
+/**
+ * Text that is exactly a date (YYYY-MM-DD), like a report's date cell or a General Ledger row's
+ * label, in the business's date format (#692, #761); any other text as it is.
+ */
+export function formatDateText(value: string): string {
+  return /^\d{4}-\d{2}-\d{2}$/.test(value) ? formatDate(value) : value;
+}
+
 /** Same as formatDate (kept for callers that asked for the short numeric date). */
 export function formatDateShort(value: string | null | undefined): string {
   return formatDate(value);

@@ -58,6 +58,27 @@ function isStaffApi(url: URL): boolean {
   );
 }
 
+/**
+ * `url` naming the tab's business (`?business=`), for anything opened without the tab's header: a
+ * link, a download, a print window, an image. Without it the request would follow the cookie (the
+ * business switched to last in any tab), and record ids repeat between businesses (#747).
+ */
+export function tabUrl(url: string): string {
+  const business = tabBusiness();
+  if (!business || typeof window === "undefined") return url;
+  let parsed: URL;
+  try {
+    parsed = new URL(url, window.location.href);
+  } catch {
+    return url;
+  }
+  if (!isStaffApi(parsed) || parsed.searchParams.has("business")) return url;
+  parsed.searchParams.set("business", business);
+  return parsed.origin === window.location.origin
+    ? `${parsed.pathname}${parsed.search}${parsed.hash}`
+    : parsed.toString();
+}
+
 let installed = false;
 
 /**
@@ -77,19 +98,79 @@ export function installTabBusiness(): void {
   } catch {
     // No sessionStorage: requests follow the cookie.
   }
+  // Links, downloads and print windows opened anywhere in the app name the tab's business too.
+  const anchorClick = HTMLAnchorElement.prototype.click;
+  HTMLAnchorElement.prototype.click = function click(this: HTMLAnchorElement) {
+    const href = this.getAttribute("href");
+    if (href) this.setAttribute("href", tabUrl(href));
+    return anchorClick.call(this);
+  };
+  document.addEventListener(
+    "click",
+    (e) => {
+      const a = (e.target as Element | null)?.closest?.("a[href]");
+      const href = a?.getAttribute("href");
+      if (a && href) a.setAttribute("href", tabUrl(href));
+    },
+    true,
+  );
+  const open = window.open.bind(window);
+  window.open = (url?: string | URL, ...rest) =>
+    open(typeof url === "string" ? tabUrl(url) : url, ...rest);
   const original = window.fetch.bind(window);
-  window.fetch = (input: RequestInfo | URL, init?: RequestInit) => {
-    const business = tabBusiness();
-    if (!business) return original(input, init);
+  window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(
       typeof input === "string" ? input : input instanceof URL ? input.href : input.url,
       window.location.href,
     );
     if (!isStaffApi(url)) return original(input, init);
-    const headers = new Headers(
-      init?.headers ?? (input instanceof Request ? input.headers : undefined),
-    );
-    if (!headers.has("X-Freshbos-Business")) headers.set("X-Freshbos-Business", business);
-    return original(input, { ...init, headers });
+    const business = tabBusiness();
+    let response: Response;
+    if (!business) response = await original(input, init);
+    else {
+      const headers = new Headers(
+        init?.headers ?? (input instanceof Request ? input.headers : undefined),
+      );
+      if (!headers.has("X-Freshbos-Business")) headers.set("X-Freshbos-Business", business);
+      response = await original(input, { ...init, headers });
+    }
+    await followBusinessChange(response, business);
+    return response;
   };
 }
+
+/**
+ * The tab's business is gone, or the person no longer belongs to it (#748): the server answered
+ * from a business they do belong to (X-Freshbos-Business-Switched), or refused the tab's one. The
+ * tab forgets it and starts again on the business the server chose.
+ */
+async function followBusinessChange(response: Response, business: string | null): Promise<void> {
+  const switched = response.headers.get("X-Freshbos-Business-Switched");
+  if (switched !== null) {
+    if ((switched || null) === business) return;
+    moveTab(switched || null);
+    return;
+  }
+  if (!business || (response.status !== 403 && response.status !== 404)) return;
+  const body = (await response
+    .clone()
+    .json()
+    .catch(() => null)) as { error?: string; business?: string } | null;
+  if (body?.error === "Unknown business" || body?.business === "denied") moveTab(null);
+}
+
+/** Starts the tab again on `business` (null: whichever the server picks). Once per load. */
+function moveTab(business: string | null): void {
+  if (moving) return;
+  moving = true;
+  try {
+    if (business) window.sessionStorage.setItem(KEY, business);
+    else window.sessionStorage.removeItem(KEY);
+  } catch {
+    // ignore
+  }
+  if (!business) document.cookie = `${COOKIE}=; Path=/; SameSite=Lax; Max-Age=0`;
+  window.location.assign("/");
+}
+
+let moving = false;

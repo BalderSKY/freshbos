@@ -5,6 +5,7 @@
  * rate × qty and tax), notes and attached documents. A saved bill opens in the same form to edit it.
  */
 import { useMemo, useState } from "react";
+import { tabUrl } from "../lib/tab-business";
 import type { ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus, Trash2 } from "lucide-react";
@@ -18,6 +19,7 @@ import {
   useUpdateResource,
 } from "../lib/api";
 import type { GenericRow } from "../lib/api";
+import { FileButton } from "../components/inputs";
 import { useToast } from "../components/toast";
 import { useToday } from "../lib/business";
 import { money } from "../lib/format";
@@ -139,7 +141,9 @@ export function BillDocuments({
         {list.map((d) => (
           <li key={d.fileSourceId}>
             <a
-              href={`/api/bills/${encodeURIComponent(billSourceId)}/files/${encodeURIComponent(d.fileSourceId)}`}
+              href={tabUrl(
+                `/api/bills/${encodeURIComponent(billSourceId)}/files/${encodeURIComponent(d.fileSourceId)}`,
+              )}
               target="_blank"
               rel="noreferrer"
             >
@@ -265,7 +269,6 @@ export function useBillForm({
     setLines(lines.map((l) => (l.key === key ? { ...l, ...patch } : l)));
 
   const [fileId, setFileId] = useState<string | null>(null);
-  const [fileName, setFileName] = useState("");
   const [scanning, setScanning] = useState(false);
   const [scanNote, setScanNote] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -295,7 +298,6 @@ export function useBillForm({
   // receipt scanning's provider (Settings → AI) to fill in the form, and attached to the bill.
   async function pickFile(f: File | null) {
     setFileId(null);
-    setFileName(f?.name ?? "");
     setScanNote(null);
     if (!f) return;
     setScanning(true);
@@ -481,17 +483,15 @@ export function useBillForm({
   const fields = (
     <div className="bill-form">
       <div className="field">
-        <label htmlFor="bill-file">
+        <label htmlFor="bill-file" id="bill-file-label">
           {editing ? "Attach a document (PDF or photo)" : "Upload a bill (PDF or photo)"}
         </label>
-        <input
+        <FileButton
           id="bill-file"
-          type="file"
+          labelledBy="bill-file-label"
           accept={RECEIPT_ACCEPT}
-          className="input"
-          onChange={(e) => void pickFile(e.target.files?.[0] ?? null)}
+          onFile={(f) => void pickFile(f ?? null)}
         />
-        {fileName && !scanning && !scanNote ? <div className="field-hint">{fileName}</div> : null}
       </div>
       {scanning ? (
         <div className="notice" role="status">
@@ -612,6 +612,7 @@ export function useBillForm({
                 className="input num"
                 maxDecimals={UNIT_COST_DECIMALS}
                 aria-label={`Rate${n}`}
+                currency={cur}
                 placeholder={zeroText}
                 value={l.rate}
                 onValueChange={(_, text) => updateLine(l.key, { rate: text })}
@@ -672,6 +673,7 @@ export function useBillForm({
                 <DecimalInput
                   className="input num"
                   aria-label={`Tax amount${n}`}
+                  currency={cur}
                   placeholder={autoTax[0] ? formatCurrencyMinor(autoTax[0], cur) : zeroText}
                   value={l.taxAmount}
                   onValueChange={(_, text) => updateLine(l.key, { taxAmount: text })}
@@ -680,6 +682,7 @@ export function useBillForm({
                   <DecimalInput
                     className="input num"
                     aria-label={`Second tax amount${n}`}
+                    currency={cur}
                     placeholder={autoTax[1] ? formatCurrencyMinor(autoTax[1], cur) : zeroText}
                     value={l.taxAmount2}
                     onValueChange={(_, text) => updateLine(l.key, { taxAmount2: text })}

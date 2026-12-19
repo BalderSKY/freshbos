@@ -18,11 +18,14 @@
  * shared tax calculation in src/server/repositories/tax-lines.ts, the same one the
  * Sales Tax Summary uses.
  */
-import { eq, or, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, or, sql } from "drizzle-orm";
+import { inJsonArray } from "../../db/sql-lists";
 import type { DatabaseClient } from "../../db/client";
 import { isUncategorizedName, UNCATEGORIZED_LABEL } from "../../shared/uncategorized";
 import {
+  bankConnections,
   bankTransactionMatches,
+  bankTransactionMatchRecords,
   bankTransactions,
   billLines,
   billPayments,
@@ -32,6 +35,7 @@ import {
   journalEntryDetails,
   manualJournalEntries,
   otherIncomes,
+  payments,
   taxPayments,
 } from "../../db/schema";
 import { currencyDecimals, formatMinor, moneyScale } from "../../shared/money";
@@ -44,6 +48,7 @@ import {
 } from "../../shared/credits";
 import {
   createAccountMapper,
+  isCashAccountName,
   prepaymentsAsCashAt,
   loadCategoriesAt,
   loadTaxRules,
@@ -51,12 +56,14 @@ import {
   ROLE_MATCHERS,
 } from "./account-mapping";
 import type { AccountType, CategorySetting, Role, RoleAccount } from "./account-mapping";
+import { MULTIPLE_MATCH } from "./bank-match-records";
 import { billCostLines, billPaymentSettlement } from "./bill-tax";
 import { billPaymentLabels } from "./record-labels";
 import type { BillLineCategory } from "./bill-tax";
 import { loadBusinessTaxRecoverable } from "./business-info";
 import { groupTaxLines, loadExpenseTaxSplit, loadTaxLines } from "./tax-lines";
 import { loadReportRefunds } from "./report-refunds";
+import { isCreditAccount, openingBalanceMinor, openingBalanceOf } from "./opening-balance";
 import type { ReportRefundLine } from "./report-refunds";
 import type { TaxLine } from "./tax-lines";
 
@@ -1037,7 +1044,8 @@ export function loadLedgerLines(db: DatabaseClient, opts: DerivedLedgerOptions):
 
   // ---- Bank transactions marked as owner's equity or a loan (bank reconciliation) ----
   // Money in: Dr Cash / Cr Owner's Equity (or Loans Payable). Money out: the reverse. Transfers
-  // between the business's own accounts move cash to cash and post nothing.
+  // between the business's own accounts move cash to cash and post nothing here (below, they move
+  // between the accounts that have a ledger account of their own).
   // One join, not a lookup per match (a ledger over thousands of matches).
   for (const { m, tx } of db
     .select({ m: bankTransactionMatches, tx: bankTransactions })
@@ -1097,12 +1105,178 @@ export function loadLedgerLines(db: DatabaseClient, opts: DerivedLedgerOptions):
     post({ ...common, role, ...(moneyIn ? { credit: amount } : { debit: amount }) });
   }
 
+  // ---- Bank accounts and credit cards with a ledger account of their own ----
+  // Every record above posts to Cash, on its own date. Once the bank line is matched, the money moves
+  // from Cash to the bank account's (or card's) account, on the bank line's date, as FreshBooks moves
+  // a matched entry out of Petty Cash:
+  //   money out of the account, or a card charge: Dr Cash / Cr the account
+  //   money into the account, or a card payment:  Dr the account / Cr Cash
+  // So the account follows the bank, whatever date the record has, and Cash is left with what hasn't
+  // reached a bank account (a cheque not deposited yet). Both sides of a transfer post this way, so
+  // it nets to zero in Cash and lands in the two accounts, even when they are days apart. A record
+  // dated before its bank line (a card receipt of February 27 the card has on March 2) is in Cash
+  // until then, like any record not matched yet.
+  if (accounts.bankConnections.size > 0) {
+    const bankLines = db
+      .select({
+        sourceId: bankTransactions.sourceId,
+        connectionSourceId: bankTransactions.bankConnectionSourceId,
+        date: bankTransactions.date,
+        amount: bankTransactions.amount,
+        currencyCode: bankTransactions.currencyCode,
+        merchant: bankTransactions.merchant,
+        expenseSourceId: bankTransactions.matchedExpenseSourceId,
+        matchType: bankTransactionMatches.matchType,
+        matchSourceId: bankTransactionMatches.matchSourceId,
+      })
+      .from(bankTransactions)
+      .leftJoin(
+        bankTransactionMatches,
+        eq(bankTransactions.sourceId, bankTransactionMatches.bankTransactionSourceId),
+      )
+      .where(
+        and(
+          inJsonArray(bankTransactions.bankConnectionSourceId, [...accounts.bankConnections]),
+          or(
+            isNotNull(bankTransactions.matchedExpenseSourceId),
+            isNotNull(bankTransactionMatches.matchType),
+          ),
+        ),
+      )
+      .orderBy(bankTransactions.id)
+      .all();
+    // The other side of a transfer is in the list too when its account has one of its own.
+    const transfers = new Map(
+      bankLines.filter((tx) => tx.matchType === "transfer").map((tx) => [tx.sourceId, tx]),
+    );
+    // The part of a match to several records that is imported ones (positive = money out).
+    const importedMinor = new Map<string, number>();
+    const severalIds =
+      postedPayments.size > 0 || postedExpenses.size > 0
+        ? bankLines.filter((tx) => tx.matchType === MULTIPLE_MATCH).map((tx) => tx.sourceId)
+        : [];
+    if (severalIds.length > 0)
+      for (const r of db
+        .select({
+          tx: bankTransactionMatchRecords.bankTransactionSourceId,
+          type: bankTransactionMatchRecords.matchType,
+          sourceId: bankTransactionMatchRecords.matchSourceId,
+          paid: payments.amount,
+          spent: expenses.amount,
+        })
+        .from(bankTransactionMatchRecords)
+        .leftJoin(payments, eq(payments.sourceId, bankTransactionMatchRecords.matchSourceId))
+        .leftJoin(expenses, eq(expenses.sourceId, bankTransactionMatchRecords.matchSourceId))
+        .where(
+          and(
+            inJsonArray(bankTransactionMatchRecords.bankTransactionSourceId, severalIds),
+            inArray(bankTransactionMatchRecords.matchType, ["payment", "expense"]),
+          ),
+        )
+        .all()) {
+        const minor =
+          r.type === "payment"
+            ? postedPayments.has(r.sourceId) && -mills(num(r.paid))
+            : postedExpenses.has(r.sourceId) && mills(num(r.spent));
+        if (minor) importedMinor.set(r.tx, (importedMinor.get(r.tx) ?? 0) + minor);
+      }
+    for (const tx of bankLines) {
+      if (!tx.date) continue;
+      // An imported record keeps the bank account its own journal lines name.
+      if (tx.expenseSourceId && postedExpenses.has(tx.expenseSourceId)) continue;
+      if (tx.matchType === "payment" && postedPayments.has(tx.matchSourceId ?? "")) continue;
+      const date = tx.date.slice(0, 10);
+      const account = accounts.bank(tx.connectionSourceId, date);
+      const amountMinor = mills(num(tx.amount)) - (importedMinor.get(tx.sourceId) ?? 0);
+      if (!account || amountMinor === 0) continue;
+      const amount = fromMills(Math.abs(amountMinor));
+      const moneyOut = amountMinor > 0;
+      const card = account.accountType === "liability";
+      // A balance moved from one card to another on the same day: no cash is paid. On different days
+      // the money is in Cash in between, and the Cash Flow report shows it there too.
+      const other = card && transfers.get(tx.matchSourceId ?? "");
+      const cardToCard =
+        other &&
+        other.matchSourceId === tx.sourceId &&
+        other.date?.slice(0, 10) === date &&
+        accounts.bank(other.connectionSourceId, other.date?.slice(0, 10))?.accountType ===
+          "liability";
+      const common = {
+        entryId: `bankacct-${tx.sourceId}`,
+        date,
+        currencyCode: cur(tx.currencyCode),
+        description: `${account.subAccountName || account.accountName}${tx.merchant ? ` — ${tx.merchant}` : ""}`,
+        detailType: card && !cardToCard ? "card-transaction" : CASH_MOVE,
+      };
+      // A card purchase spends no cash until the card is paid, so it takes back the cash its record
+      // spent (a negative credit, shown as a debit: shownSides) instead of counting as money in. Only
+      // a transfer is cash paid to the card, or drawn from it.
+      const undoesRecord = card && tx.matchType !== "transfer";
+      post({
+        ...common,
+        role: "cash",
+        ...(undoesRecord
+          ? moneyOut
+            ? { credit: -amount }
+            : { debit: -amount }
+          : moneyOut
+            ? { debit: amount }
+            : { credit: amount }),
+      });
+      post({
+        ...common,
+        role: card ? "ap" : "cash",
+        account,
+        ...(moneyOut ? { credit: amount } : { debit: amount }),
+      });
+    }
+  }
+
+  // ---- Bank account opening balances (Accounting → Your Bank Accounts, #757) ----
+  // Money in the account: Dr Cash / Cr Opening Balance Equity on the opening date. A card or
+  // loan's balance owed is the reverse (its transactions post through Cash too).
+  for (const conn of db.select().from(bankConnections).all()) {
+    const opening = openingBalanceOf(conn.rawJson);
+    if (!opening) continue;
+    const currencyCode = cur(conn.currencyCode);
+    const minor = openingBalanceMinor(opening, currencyCode);
+    if (minor === 0) continue;
+    const owed = isCreditAccount(conn.accountType, conn.rawJson);
+    const amount = major(Math.abs(minor), currencyCode);
+    const moneyIn = owed ? minor < 0 : minor > 0;
+    const name = [conn.institutionName, conn.accountName].filter(Boolean).join(" — ");
+    const common = {
+      entryId: `opening-${conn.sourceId}`,
+      date: opening.date,
+      currencyCode,
+      description: `Opening balance${name ? ` — ${name}` : ""}`,
+      detailType: "opening-balance",
+    };
+    // In a bank account or card with a ledger account of its own, the balance opens there.
+    const account = accounts.bank(conn.sourceId, opening.date);
+    const where = account
+      ? { role: account.accountType === "liability" ? ("ap" as const) : ("cash" as const), account }
+      : { role: "cash" as const };
+    post({ ...common, ...where, ...(moneyIn ? { debit: amount } : { credit: amount }) });
+    post({
+      ...common,
+      role: "openingBalance",
+      ...(moneyIn ? { credit: amount } : { debit: amount }),
+    });
+  }
+
   return result.result();
 }
 
+/**
+ * Money moved between the business's cash accounts (a matched bank line, Cash to Checking). It is
+ * in the books of both, and left out of the Cash Flow report, because no cash came in or went out.
+ */
+export const CASH_MOVE = "cash-move";
+
 /** True when a ledger line is on a cash or bank account (an asset named like one). */
 export function isCashLine(line: Pick<LedgerLine, "accountType" | "accountName">): boolean {
-  return line.accountType === "asset" && ROLE_MATCHERS.cash.name.test(line.accountName);
+  return line.accountType === "asset" && isCashAccountName(line.accountName);
 }
 
 /** True when an expense ledger line is on a cost-of-goods-sold account. */

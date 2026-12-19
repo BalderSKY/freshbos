@@ -53,6 +53,7 @@ import {
 } from "../../shared/email-templates";
 import type { EmailTemplateId } from "../../shared/email-templates";
 import { portalUrlFor } from "../services/document-assets";
+import { portalPath } from "../business-context";
 import { clientDocumentLocale } from "../document-locale";
 import { APP_NAME } from "../../shared/app-info";
 import { localDateTimeISO } from "../../shared/business";
@@ -338,6 +339,8 @@ type Context = {
   signature: string;
   money: (amount: unknown, currency: unknown) => string;
   appLink: (path: string) => string | null;
+  /** The client portal of this business (`?business=` for a business other than #1, #751). */
+  portalLink: () => string | null;
   /** Active team members with an email address, each with their own switches. */
   members: Recipient[];
   /** Owner notifications as push messages, collected while the emails are built. */
@@ -421,6 +424,7 @@ function contextFor(deps: Deps, pushes: OwnerPush[], event: Context["event"] = n
     money: (amount, currency) =>
       formatMoney(Number(amount) || 0, text(currency) || profile.currency, profile.locale),
     appLink: (path) => (base ? `${base}${path}` : null),
+    portalLink: () => (base ? `${base}${portalPath(deps.sqlite)}` : null),
     members,
     pushes,
     event,
@@ -962,12 +966,23 @@ function overdueMessages(ctx: Context, p: Record<string, unknown>): QueuedEmail[
  * A client's online payment (Stripe Checkout) was declined (FreshBooks, #572): "[Client] has
  * attempted to process a payment of [amount] on invoice [number]. This payment was declined."
  */
+/**
+ * Stripe's decline text in plain words for the owner's email (#766): its developer wording ("This
+ * payment requires authentication. If the customer is off session, ask them to return to your
+ * application…") is replaced; anything else is kept.
+ */
+export function plainPaymentReason(message: string): string {
+  if (/requires authentication|authentication_required|off session/i.test(message))
+    return "The client's bank wants them to confirm this payment themselves, so it wasn't charged.";
+  return message;
+}
+
 function declinedMessages(ctx: Context, p: Record<string, unknown>): QueuedEmail[] {
   const found = alertDocument(ctx, "invoice", p.invoiceSourceId);
   if (!found) return [];
   const { doc, number, who, path } = found;
   const amount = ctx.money(p.amount, text(p.currencyCode) || doc.currencyCode);
-  const reason = text(p.message);
+  const reason = plainPaymentReason(text(p.message));
   const link = ctx.appLink(path);
   return toOwners(
     ctx,
@@ -1251,7 +1266,7 @@ function composeClientEmail(
     client_first_name: text(opts.client?.firstName) || (who === "Your client" ? "" : who),
     company_name: ctx.businessName,
     business_name: ctx.businessName,
-    account_link: ctx.appLink("/portal") ?? "",
+    account_link: ctx.portalLink() ?? "",
     ...opts.vars,
     signature: tpl.effectiveSignature || (custom ? "" : ctx.businessName),
   };
@@ -1342,7 +1357,11 @@ function refundMessages(ctx: Context, type: string, p: Record<string, unknown>):
       vars: {
         refund_amount: formatMoney(Number(p.amount) || 0, text(p.currencyCode), locale),
         refund_date: clientDate(ctx, text(refund?.date) || new Date().toISOString(), locale),
-        invoice_number: text(inv?.invoiceNumber) || text(p.invoiceNumber),
+        // One charge for several invoices refunded in Stripe's dashboard: all of them (#766).
+        invoice_number:
+          Array.isArray(p.sharedChargeInvoices) && p.sharedChargeInvoices.length > 1
+            ? p.sharedChargeInvoices.map(String).join(", ")
+            : text(inv?.invoiceNumber) || text(p.invoiceNumber),
         credit_number: "",
       },
     });
@@ -1583,7 +1602,7 @@ function projectCommentMessages(
       comment: [comment.body, names.length ? t("postFilesLine", { names: names.join(", ") }) : ""]
         .filter(Boolean)
         .join("\n\n"),
-      link: ctx.appLink("/portal") ?? "",
+      link: ctx.portalLink() ?? "",
     },
   });
   return [
@@ -1699,7 +1718,7 @@ function autoBillFailureMessages(
   const money = ctx.money(inv.outstanding ?? inv.amount, inv.currencyCode);
   const attempt = Number(p.attempt) || 1;
   const bank = p.method === "bank";
-  const reason = text(p.message);
+  const reason = plainPaymentReason(text(p.message));
   const retrying = type === "invoice.autobill_retrying";
   // A template that saves invoices as drafts: the client hasn't been sent the invoice, so they get
   // no pay link for it; the owner is told to send it (FreshBooks only bills invoices it sends).
@@ -1710,9 +1729,13 @@ function autoBillFailureMessages(
   // the client isn't told then.
   if (!retrying || draft) {
     const link = ctx.appLink(`/invoices/${inv.sourceId}`);
+    // Stripe didn't answer: the charge is being confirmed, and may well have gone through (#659).
+    const unknown = p.unknown === true;
     const push = {
       path: `/invoices/${inv.sourceId}`,
-      summary: `The automatic ${bank ? "debit" : "charge"} of ${money} didn't go through.`,
+      summary: unknown
+        ? `The automatic ${bank ? "debit" : "charge"} of ${money} is being confirmed with Stripe.`
+        : `The automatic ${bank ? "debit" : "charge"} of ${money} didn't go through.`,
     };
     out.push(
       ...toOwners(
@@ -1725,22 +1748,31 @@ function autoBillFailureMessages(
           entityType: "notification",
           entitySourceId: inv.sourceId,
           clientSourceId: inv.clientSourceId,
-          subject: `${who} has had an unsuccessful payment on invoice ${number}`,
+          subject: unknown
+            ? `The automatic payment on invoice ${number} is being confirmed`
+            : `${who} has had an unsuccessful payment on invoice ${number}`,
           body: ownerBody(
             ctx,
             owner,
-            [
-              `The automatic ${bank ? "debit" : "charge"} for invoice ${number} (${money}) didn't go through${retrying ? `. It will be tried again within 24 hours` : attempt > 1 ? `, and it won't be tried again automatically` : ""}.`,
-              "",
-              reason || "The saved card wasn't charged.",
-              "",
-              draft
-                ? "The invoice is still a draft, so the client wasn't emailed about it. Send them the invoice so they can pay it online, or use Retry payment on the invoice."
-                : p.attempted === true
-                  ? "The invoice is declined and still unpaid. The client can pay it with the invoice's link, or use Retry payment on the invoice."
-                  : "The invoice is still unpaid. The client can pay it with the invoice's link.",
-              ...(link ? ["", `View the invoice: ${link}`] : []),
-            ],
+            unknown
+              ? [
+                  `The automatic ${bank ? "debit" : "charge"} for invoice ${number} (${money}) is being confirmed with Stripe. Stripe didn't answer, so it's not known yet whether ${bank ? "the account was debited" : "the card was charged"}; it may well have gone through.`,
+                  "",
+                  "Freshbos checks with Stripe again shortly and records the payment if it went through. Until then the invoice's pay link is off and it isn't charged again. You can also check the payment in Stripe, then use Check with Stripe in Charge Card on the invoice.",
+                  ...(link ? ["", `View the invoice: ${link}`] : []),
+                ]
+              : [
+                  `The automatic ${bank ? "debit" : "charge"} for invoice ${number} (${money}) didn't go through${retrying ? `. It will be tried again within 24 hours` : attempt > 1 ? `, and it won't be tried again automatically` : ""}.`,
+                  "",
+                  reason || "The saved card wasn't charged.",
+                  "",
+                  draft
+                    ? "The invoice is still a draft, so the client wasn't emailed about it. Send them the invoice so they can pay it online, or use Retry payment on the invoice."
+                    : p.attempted === true
+                      ? "The invoice is declined and still unpaid. The client can pay it with the invoice's link, or use Retry payment on the invoice."
+                      : "The invoice is still unpaid. The client can pay it with the invoice's link.",
+                  ...(link ? ["", `View the invoice: ${link}`] : []),
+                ],
             PAYMENT_FAILED_SETTING,
           ),
         }),
@@ -1783,7 +1815,7 @@ function cardChargeFailureMessages(ctx: Context, p: Record<string, unknown>): Qu
   const bank = p.method === "bank";
   const card = text(p.card);
   const amount = ctx.money(text(p.amount) || inv.outstanding || inv.amount, inv.currencyCode);
-  const reason = text(p.message);
+  const reason = plainPaymentReason(text(p.message));
   const key = text(p.paymentIntentId) || inv.sourceId;
   const path = `/invoices/${inv.sourceId}`;
   const link = ctx.appLink(path);
@@ -1849,7 +1881,7 @@ function sharedChargeFailureMessages(
   const bank = p.method === "bank";
   const card = text(p.card);
   const amount = ctx.money(text(p.amount), first.currencyCode);
-  const reason = text(p.message);
+  const reason = plainPaymentReason(text(p.message));
   const key = text(p.paymentIntentId) || ids.join(",");
   const what = bank ? "debit" : "charge";
   const email = clientFailedPaymentEmail(ctx, first, client, {
@@ -1917,7 +1949,7 @@ function portalChargeDeclinedMessages(ctx: Context, p: Record<string, unknown>):
   const card = text(p.card);
   const what = p.method === "bank" ? "debit" : "charge";
   const amount = ctx.money(text(p.amount), first.currencyCode);
-  const reason = text(p.message);
+  const reason = plainPaymentReason(text(p.message));
   const key = text(p.paymentIntentId) || `${ids.join(",")}:${Date.now()}`;
   const path =
     many && first.clientSourceId
@@ -1996,7 +2028,7 @@ function clientFailedPaymentEmail(
     saved && cardLabel(saved) === f.card
       ? isBankMethodType(saved.methodType)
         ? saved.last4
-          ? t("cardEnding", { brand: t("bankAccount"), last4: saved.last4 })
+          ? t("bankAccountEnding", { last4: saved.last4 })
           : t("bankAccount")
         : t("cardEnding", {
             brand: saved.brand
@@ -2030,7 +2062,7 @@ function clientFailedPaymentEmail(
         : t("paymentFailedDeclined"),
       // Several invoices: the client account, where they're all listed to pay.
       link: f.many
-        ? (ctx.appLink("/portal") ?? "")
+        ? (ctx.portalLink() ?? "")
         : ctx.appLink("")
           ? shareLinkMarker("invoice", inv.sourceId)
           : "",
@@ -2280,7 +2312,7 @@ function sharedPaymentMessages(ctx: Context, p: Record<string, unknown>): Queued
         payment_date: clientDate(ctx, new Date().toISOString(), locale),
         amount_outstanding: formatMoney(Math.max(0, outstanding), text(currency), locale),
         // Several invoices: the client account, where they're all listed.
-        link: ctx.appLink("/portal") ?? "",
+        link: ctx.portalLink() ?? "",
       },
     });
     out.push({

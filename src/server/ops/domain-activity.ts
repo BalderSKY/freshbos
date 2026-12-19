@@ -15,6 +15,7 @@ import {
   payments,
   projects,
   retainers,
+  timeEntries,
 } from "../../db/schema";
 import { isAccountEmailType } from "../../shared/account-emails";
 import { resolveEmailTemplate } from "../../shared/email-templates";
@@ -30,7 +31,9 @@ import {
   assertVisible,
   canSeeSentEmail,
   clientFilterOf,
+  filterVisible,
   scopeOf,
+  visibleSentEmail,
 } from "./record-scope";
 import { isUnscoped } from "../services/record-scope";
 import {
@@ -67,13 +70,11 @@ export const listEmails = defineOp({
     const rows = listSentEmails(ctx.db, filters).filter((row) => canSeeSentEmail(ctx, row));
     // Client Access: emails to clients the member can't see are left out.
     const allow = clientFilterOf(ctx);
-    return {
-      data: allow
-        ? rows.filter((r) =>
-            allow((r as { clientSourceId?: string | null }).clientSourceId ?? null),
-          )
-        : rows,
-    };
+    const shown = allow
+      ? rows.filter((r) => allow((r as { clientSourceId?: string | null }).clientSourceId ?? null))
+      : rows;
+    // Members who see only the clients they work with see only those clients' emails.
+    return { data: filterVisible(ctx, "sentEmails", shown).map((r) => visibleSentEmail(ctx, r)) };
   },
 });
 
@@ -431,6 +432,15 @@ type NotificationItem = {
   createdAt: string;
 };
 
+/** A time entry's length in seconds as "1h 30m", "45m" or "2h". */
+function formatDuration(seconds: number | null | undefined): string {
+  const minutes = Math.max(0, Math.round((Number(seconds) || 0) / 60));
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  if (!h) return `${m}m`;
+  return m ? `${h}h ${m}m` : `${h}h`;
+}
+
 /** The first lines of a comment, for a notification. */
 function preview(body: unknown, max = 140): string {
   const flat = String(body ?? "")
@@ -447,6 +457,8 @@ function notificationBuilder(ctx: OpContext): (ev: AppEventRow) => NotificationI
   const build = buildNotification(ctx, profile);
   return (ev) => {
     const item = build(ev);
+    // Nothing to say and nowhere to go: not a notification (#762).
+    if (item.linkUrl === "/" && !item.message) return null;
     return !scoped || notificationVisible(ctx, item) ? item : null;
   };
 }
@@ -509,6 +521,11 @@ function buildNotification(
       return n ? `Estimate ${n}` : null;
     }
     return null;
+  };
+  // "Jane Doe": the team member an event names.
+  const memberNameOf = (id: unknown) => {
+    const member = typeof id === "string" && id ? getTeamMemberByUserId(db, id) : null;
+    return member ? member.fullName?.trim() || member.email || null : null;
   };
   const retainerTitle = (id: string | null) =>
     id
@@ -610,6 +627,12 @@ function buildNotification(
       if (ev.type === "payments.refunded") {
         title = `Payment ${p.full ? "refunded" : "partly refunded"}${label}`;
         message = `${p.amount ? money(p.amount, p.currencyCode) : "A payment"} was refunded${p.source === "stripe" ? " in Stripe" : p.source === "paypal" ? " in PayPal" : ""}${p.organization ? ` to ${p.organization}` : ""}.`;
+        // A dashboard refund of one charge for several invoices, put on this one (#766).
+        const shared = Array.isArray(p.sharedChargeInvoices)
+          ? p.sharedChargeInvoices.map(String)
+          : [];
+        if (shared.length > 1)
+          message += ` It was one charge for invoices ${shared.join(", ")}, and the refund was taken off invoice ${p.invoiceNumber ?? "this one"}. If it was for another, record it there instead.`;
       } else {
         title = `A Stripe refund couldn't be recorded${label}`;
         message = String(p.message ?? "");
@@ -622,12 +645,15 @@ function buildNotification(
       entityType = "invoice";
       entitySourceId = stringOrNull(p.invoiceSourceId);
       title = `Automatic payment failed, retrying${p.invoiceNumber ? ` for invoice ${p.invoiceNumber}` : ""}`;
-      message = `${p.organization ? `${p.organization}: ` : ""}${p.message ?? "The payment failed."} It will be tried again${typeof p.retryAt === "string" ? ` on ${p.retryAt.slice(0, 10)}` : " within 24 hours"}.`;
+      message = `${p.organization ? `${p.organization}: ` : ""}${p.message ?? "The payment failed."} It will be tried again${typeof p.retryAt === "string" ? ` on ${day(p.retryAt)}` : " within 24 hours"}.`;
       linkUrl = entitySourceId ? `/invoices/${entitySourceId}` : "/invoices";
     } else if (ev.type === "invoice.autobill_failed") {
       entityType = "invoice";
       entitySourceId = stringOrNull(p.invoiceSourceId);
-      title = `Automatic charge didn't go through${p.invoiceNumber ? ` for invoice ${p.invoiceNumber}` : ""}`;
+      title =
+        p.unknown === true
+          ? `Automatic charge being confirmed${p.invoiceNumber ? ` for invoice ${p.invoiceNumber}` : ""}`
+          : `Automatic charge didn't go through${p.invoiceNumber ? ` for invoice ${p.invoiceNumber}` : ""}`;
       message = `${p.organization ? `${p.organization}: ` : ""}${p.message ?? "The saved card wasn't charged."}`;
       linkUrl = entitySourceId ? `/invoices/${entitySourceId}` : "/invoices";
     } else if (ev.type === "invoice.card_charge_failed") {
@@ -958,6 +984,43 @@ function buildNotification(
       const number = invoiceOf(entitySourceId)?.number;
       title = `Invoice ${number ?? ""} created from a recurring template`.replaceAll(/\s+/g, " ");
       linkUrl = entitySourceId ? `/invoices/${entitySourceId}` : "/recurring-templates";
+    } else if (ev.type.startsWith("timeEntries.") && stringOrNull(p.sourceId)) {
+      // "Jane Doe logged 1h 30m on Website", linked to the project or Time Tracking (#762).
+      const entry = db
+        .select({
+          duration: timeEntries.duration,
+          projectSourceId: timeEntries.projectSourceId,
+          clientSourceId: timeEntries.clientSourceId,
+        })
+        .from(timeEntries)
+        .where(eq(timeEntries.sourceId, stringOrNull(p.sourceId)!))
+        .get();
+      const projectId = entry?.projectSourceId ?? null;
+      const projectTitle = projectId
+        ? db
+            .select({ t: projects.title })
+            .from(projects)
+            .where(eq(projects.sourceId, projectId))
+            .get()?.t
+        : null;
+      const who = memberNameOf(p.userSourceId) ?? "A team member";
+      const where = projectTitle || clientNameOf(entry?.clientSourceId ?? null);
+      // The title says what happened ("Time entry updated"): the message says who, and where.
+      message =
+        ev.type === "timeEntries.create" && entry
+          ? `${who} logged ${formatDuration(entry.duration)}${where ? ` on ${where}` : ""}.`
+          : `${who}${where ? `: ${where}` : ""}`;
+      if (projectId) {
+        entityType = "project";
+        entitySourceId = projectId;
+        linkUrl = `/projects/${projectId}`;
+      } else linkUrl = "/time-tracking";
+    } else if (ev.type.startsWith("auth.") && typeof p.userSourceId === "string") {
+      // "Jane Doe reset their password" (#762): who, and Team Members, never a bare "/".
+      const who = memberNameOf(p.userSourceId);
+      if (ev.type === "auth.password_reset") message = who ? `${who} reset their password.` : "";
+      else if (who) message = who;
+      linkUrl = "/team-members";
     } else if (ev.type === "emails.send" || ev.type === "invoices.send_by_email") {
       entityType = stringOrNull(p.entityType) ?? "invoice";
       entitySourceId = stringOrNull(p.sourceId);
@@ -994,6 +1057,10 @@ function buildNotification(
         } else if (page) linkUrl = page.path;
       }
     }
+
+    // Settings changed by another admin: Settings, not the dashboard.
+    if (linkUrl === "/" && /^(settings|business_profile|team_members)\./.test(ev.type))
+      linkUrl = ev.type.startsWith("team_members.") ? "/team-members" : "/settings";
 
     // An English (UK) account says Quote for Estimate (#514, #583), in the app's own words only.
     if (quotes && (entityType === "estimate" || /estimate/i.test(ev.type))) {

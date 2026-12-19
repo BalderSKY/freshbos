@@ -107,4 +107,17 @@ describe("Settings → Business → Date Format (#586)", () => {
     await t!.request("PUT", "/api/settings/business", { name: "Acme Inc." });
     expect((await profile()).dateFormat).toBe("");
   });
+
+  it("writes the lock date in the refusal message in the chosen format (#761)", async () => {
+    await setup();
+    await t!.request("PUT", "/api/settings/accounting", { financialLockDate: "2020-12-31" });
+    await t!.request("PUT", "/api/settings/business", { dateFormat: "dd/mm/yyyy" });
+    const res = await t!.request("POST", "/api/expenses", {
+      vendor: "Paper Co",
+      amount: 12,
+      date: "2020-06-01",
+    });
+    expect(res.status).toBe(409);
+    expect(res.json.error).toContain("Your books are locked through 31/12/2020,");
+  });
 });

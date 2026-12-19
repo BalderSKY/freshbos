@@ -17,11 +17,12 @@
  *    - no project:       service, team member, task, business default
  * 4. No rate anywhere: 0 (a rate is never invented).
  *
- * An entry's value is its hours (seconds / 3600, kept to 4 decimals, the invoice line quantity)
- * times the rate, rounded once to the cent: the same amount its invoice line gets.
+ * An entry's value is its hours (seconds / 3600, kept to 6 decimals, the invoice line quantity)
+ * times the rate, rounded once to the cent: the same amount its invoice line gets. Six decimals
+ * (QTY_DECIMALS) price a minute at $50/h as $0.83 (0.016667 h), where 4 decimals gave $0.84 (#763).
  */
 
-import { lineAmountMinor } from "./money";
+import { lineAmountMinor, QTY_DECIMALS } from "./money";
 
 export type BillingMethod = "project_rate" | "service_rate" | "team_member_rate" | "business_rate";
 export type RateSource =
@@ -124,13 +125,23 @@ export function rateForEntry(inputs: RateInputs): EntryRate {
   return { rate: 0, source: "none" };
 }
 
-/** Hours for an invoice line: seconds / 3600 to 4 decimals (sub-second precision). */
+const HOURS_SCALE = 10 ** QTY_DECIMALS;
+
+/**
+ * Hours for an invoice line: seconds / 3600 to the 6 decimals a line quantity keeps (a second is
+ * 0.000278 h), so a short entry isn't priced up: 1 minute is 0.016667 h, not 0.0167 h (#763).
+ */
 export function entryHours(seconds: number): number {
   const s = Number.isFinite(seconds) ? Math.max(0, seconds) : 0;
-  return Math.round((s / 3600) * 10000) / 10000;
+  return Math.round((s / 3600) * HOURS_SCALE) / HOURS_SCALE;
 }
 
-/** Money value of `seconds` at `rate`: hours (4 decimals) x rate, rounded once to the cent. */
+/** Sum of entry hours, kept to the same 6 decimals (no floating-point drift). */
+export function addHours(a: number, b: number): number {
+  return Math.round((a + b) * HOURS_SCALE) / HOURS_SCALE;
+}
+
+/** Money value of `seconds` at `rate`: hours (6 decimals) x rate, rounded once to the cent. */
 export function timeEntryValue(seconds: number, rate: number): number {
   if (!(rate > 0)) return 0;
   // Exactly an invoice line's amount (src/shared/document-math.ts): qty x unit cost, rounded once to the cent.

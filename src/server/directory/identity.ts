@@ -18,7 +18,11 @@ import type { DatabaseClient, SqliteDatabase } from "../../db/d1-adapter";
 import { users } from "../../db/schema";
 import { APP_NAME } from "../../shared/app-info";
 import { sha256Hex } from "../security/passwords";
-import { getPrimaryBusiness, touchLastLogin } from "../services/auth-service";
+import {
+  getPrimaryBusiness,
+  getTeamMemberByUserId,
+  touchLastLogin,
+} from "../services/auth-service";
 import type { AppServices } from "../app-context";
 import type { SerializedRequest, SerializedResponse } from "../auth/handler";
 import { getMeta } from "../services/auth-store";
@@ -70,6 +74,7 @@ export function identityProfile(db: DatabaseClient, userId: string): IdentityPro
   return {
     name: [row?.firstName, row?.lastName].filter(Boolean).join(" ").trim(),
     email: row?.email ?? "",
+    roleLabel: row ? (getTeamMemberByUserId(db, userId)?.roleLabel ?? null) : null,
   };
 }
 
@@ -329,13 +334,21 @@ export function createIdentity(deps: Deps) {
     async revokeApiToken(userId: string, id: string) {
       return dir.revokeApiToken(await businessId(), userId, id);
     },
+    async cutAccess(userId: string) {
+      return dir.cutAccess(await businessId(), userId);
+    },
     async revokeApiTokens(userId: string) {
       return dir.revokeApiTokens(await businessId(), userId);
     },
-    listConnectedApps: (userId: string) => dir.listConnectedApps(userId),
-    disconnectConsent: (userId: string, consentId: string) =>
-      dir.disconnectConsent(userId, consentId),
-    disconnectAllApps: (userId: string) => dir.disconnectAllApps(userId),
+    async listConnectedApps(userId: string) {
+      return dir.listConnectedApps(await businessId(), userId);
+    },
+    async disconnectConsent(userId: string, consentId: string) {
+      return dir.disconnectConsent(await businessId(), userId, consentId);
+    },
+    async disconnectAllApps(userId: string) {
+      return dir.disconnectAllApps(await businessId(), userId);
+    },
     async removeMember(userId: string) {
       return dir.removeMember(await businessId(), userId);
     },
@@ -349,6 +362,9 @@ export function createIdentity(deps: Deps) {
     async inviteMember(userId: string, roleLabel: string | null) {
       return dir.inviteMember(await businessId(), userId, roleLabel);
     },
+    async setMembershipRole(userId: string, roleLabel: string | null) {
+      return dir.setMembershipRole(await businessId(), userId, roleLabel);
+    },
     async acceptInvitation(userId: string) {
       return dir.acceptInvitation(await businessId(), userId);
     },
@@ -359,18 +375,33 @@ export function createIdentity(deps: Deps) {
       return dir.touchMembership(await businessId(), userId, roleLabel);
     },
     whoIs: (meta: CredentialMeta) => dir.whoIs(meta),
+    isEmailVerified: (userId: string) => dir.isEmailVerified(userId),
+    startEmailVerification: (userId: string) => dir.startEmailVerification(userId),
+    confirmEmailVerification: (token: string) => dir.confirmEmailVerification(token),
+    loginEmailOf: (userId: string) => dir.loginEmailOf(userId),
+    async hasEstablishedLogin(userId: string) {
+      return dir.hasEstablishedLogin(await businessId(), userId);
+    },
     profileOf: (userId: string) => dir.profileOf(userId),
     updateProfile: (userId: string, profile: Parameters<DirectoryClient["updateProfile"]>[1]) =>
       dir.updateProfile(userId, profile),
     async otherBusinessesOf(userId: string) {
       return dir.otherBusinessesOf(userId, await businessId());
     },
-    signInAnywhere: (email: string, password: string, request: RequestInfo) =>
-      dir.signInAnywhere(email, password, request),
+    signInAnywhere: (
+      email: string,
+      password: string,
+      request: RequestInfo,
+      excludeBusinessId: string | null = null,
+    ) => dir.signInAnywhere(email, password, request, excludeBusinessId),
     /** A new business, with `userId` (an owner here) as its first member. */
     async createBusiness(userId: string, name: string) {
       const created = await dir.createBusiness(name);
-      await dir.ensureMember(created.businessId, userId, profile(userId));
+      // Its owner there, whatever their role here.
+      await dir.ensureMember(created.businessId, userId, {
+        ...profile(userId),
+        roleLabel: "Owner",
+      });
       return created;
     },
     async mirrorForBackup() {

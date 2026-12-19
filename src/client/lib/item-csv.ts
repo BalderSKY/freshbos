@@ -6,7 +6,7 @@
  * any bad row imports nothing, so fixing the file and importing again never duplicates rows.
  */
 import { isKnownCurrency } from "../../shared/currencies";
-import { moneyAmountProblem, parseLocalizedAmount, storedMoney } from "../../shared/money";
+import { itemRateProblem, parseLocalizedAmount, storedItemRate } from "../../shared/money";
 
 type ItemField = "name" | "description" | "sku" | "stock" | "rate" | "currency";
 
@@ -40,7 +40,10 @@ export type ImportedItem = {
   sku: string;
   /** Tracked stock, or null when the row leaves Stock blank (inventory not tracked). */
   stock: string | null;
-  /** Unit cost at the currency's decimals ("1234.50"; "1500" for JPY). */
+  /**
+   * Unit cost as an item stores it (storedItemRate): up to 4 decimals, at least the currency's
+   * stored scale ("1234.50", "0.0055", "1500.00" for JPY, which every amount stores in cents).
+   */
   rate: string;
   currency: string;
 };
@@ -60,7 +63,13 @@ export type ItemImportPlan = {
  */
 export function planItemImport(
   rows: Array<Record<string, string>>,
-  opts: { existingNames?: Iterable<string>; defaultCurrency: string; locale?: string },
+  opts: {
+    existingNames?: Iterable<string>;
+    defaultCurrency: string;
+    locale?: string;
+    /** The file line each row starts on (parseCsvRecords); else rows are counted from line 2. */
+    lines?: readonly number[];
+  },
 ): ItemImportPlan {
   const headers = Object.keys(rows[0] ?? {});
   const columnOf = new Map<ItemField, string>();
@@ -81,7 +90,7 @@ export function planItemImport(
   const items: ImportedItem[] = [];
   let duplicates = 0;
   rows.forEach((r, idx) => {
-    const line = idx + 2; // the header is line 1
+    const line = opts.lines?.[idx] ?? idx + 2; // the header is line 1
     if (Object.values(r).every((v) => v.trim() === "")) return;
     const name = get(r, "name");
     const currency = (get(r, "currency") || opts.defaultCurrency).toUpperCase();
@@ -97,7 +106,8 @@ export function planItemImport(
       if (parsed === null) rowProblems.push(`rate "${rateText}" is not a number`);
       else if (parsed.startsWith("-")) rowProblems.push(`rate "${rateText}" can't be negative`);
       else {
-        const problem = isKnownCurrency(currency) ? moneyAmountProblem(parsed, currency) : null;
+        // Up to 4 decimals, as an item saved from an invoice line keeps (#688, #763).
+        const problem = isKnownCurrency(currency) ? itemRateProblem(parsed, currency) : null;
         if (problem) rowProblems.push(`rate "${rateText}": ${problem}`);
         else rate = parsed;
       }
@@ -123,7 +133,7 @@ export function planItemImport(
       description: get(r, "description"),
       sku: get(r, "sku"),
       stock,
-      rate: storedMoney(rate, currency),
+      rate: storedItemRate(rate, currency),
       currency,
     });
   });

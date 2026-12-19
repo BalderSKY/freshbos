@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { emailGreetingName, resourceListUrl } from "./api";
+import { emailGreetingName, resourceListUrl, resourcesChangedBy } from "./api";
 import { mapClientRowToPaperClient } from "../pages/forms";
 import { defaultDocumentEmail } from "../../shared/document-i18n";
 
@@ -45,5 +45,12 @@ describe("emailGreetingName (send dialog greeting)", () => {
       recipientName: emailGreetingName(client),
     });
     expect(email.message.startsWith("Hi Jane,")).toBe(true);
+  });
+});
+
+describe("resourcesChangedBy", () => {
+  it("refreshes projects when time is logged, so the project header updates (#763)", () => {
+    expect(resourcesChangedBy("timeEntries")).toEqual(["timeEntries", "projects"]);
+    expect(resourcesChangedBy("services")).toEqual(["services"]);
   });
 });

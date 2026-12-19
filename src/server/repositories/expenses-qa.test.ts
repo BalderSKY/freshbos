@@ -308,7 +308,11 @@ describe("expense validation", () => {
     );
     expect(() =>
       createTypedResource(db, "expenses", { vendor: "X", amount: "99999999999999" }),
-    ).toThrow(/too large/);
+    ).toThrow(/too large|at most/);
+    // More decimals than the currency keeps are refused, not rounded (#717).
+    expect(() => createTypedResource(db, "expenses", { vendor: "X", amount: "77.777" })).toThrow(
+      /2 decimal places/,
+    );
     expect(() =>
       createTypedResource(db, "expenses", { vendor: "X", amount: 5, categorySourceId: "9999" }),
     ).toThrow(/category not found/i);

@@ -188,6 +188,8 @@ function recordVirtualTerminalPaymentOnce(
       // method in the portal, which the owner is told about as any online payment (#697).
       ...(meta.client_portal === "1" ? { portal: true } : { virtualTerminal: true }),
       ...(saved ? { savedMethod: true } : {}),
+      // The staff member who charged it: not news to them in their bell (#762).
+      ...(meta.charged_by_user ? { userSourceId: String(meta.charged_by_user) } : {}),
     });
     return { recorded: true, replaced, clientSourceId: inv.clientSourceId };
   });

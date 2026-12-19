@@ -26,7 +26,7 @@ import { EmailNotConfiguredError, isEmailConfigured, sendEmail } from "../servic
 import { getBusinessProfile, isValidTimezone } from "../settings-store";
 import { buildSessionPayload, emailLinkBase, INACTIVE_STATUSES, toSessionUser } from "./session";
 import { accessItems, markAccessReview } from "./access-review";
-import { nonPrimaryBusinessId } from "../business-context";
+import { businessLinkParam, nonPrimaryBusinessId } from "../business-context";
 import { BUSINESS_COOKIE } from "../business-id";
 import type { PersonalProfile } from "../directory/service";
 import { defineOp, OpError } from "./types";
@@ -129,15 +129,12 @@ export const login = defineOp({
     }
 
     const identity = ctx.services.identity;
-    const member = findLoginMember(db, identifier);
-    if (!member) {
-      // Someone of another business on this install (#290): one login, so sign them in and open the
-      // business they used last. Otherwise the slow hash runs anyway, so a missing account takes as
-      // long as a wrong password.
-      const elsewhere = identifier.includes("@")
-        ? await identity.signInAnywhere(identifier, password, requestInfo(ctx))
-        : (await identity.verifyPassword("__none__", password), null);
-      if (!elsewhere?.ok || !elsewhere.businessId) throw new OpError(401, GENERIC_LOGIN_ERROR);
+    /** Signed in, for a business other than this one: the browser opens that one. */
+    const openElsewhere = (elsewhere: {
+      cookies: string[];
+      businessId: string | null;
+      twoFactorRequired: boolean;
+    }) => {
       resetDurableRateLimit(sqlite, `login-id:${identifier.toLowerCase()}`);
       for (const cookie of elsewhere.cookies) ctx.appendHeader("Set-Cookie", cookie);
       ctx.appendHeader(
@@ -149,18 +146,42 @@ export const login = defineOp({
         authenticated: false,
         twoFactorRequired: elsewhere.twoFactorRequired,
         /** Open this business: the person isn't a member of the one the request reached. */
-        switchBusiness: elsewhere.businessId,
+        switchBusiness: elsewhere.businessId!,
       };
+    };
+    const member = findLoginMember(db, identifier);
+    if (!member) {
+      // Someone of another business on this install (#290): one login, so sign them in and open the
+      // business they used last. Otherwise the slow hash runs anyway, so a missing account takes as
+      // long as a wrong password.
+      const elsewhere = identifier.includes("@")
+        ? await identity.signInAnywhere(identifier, password, requestInfo(ctx))
+        : (await identity.verifyPassword("__none__", password), null);
+      if (elsewhere?.retryAfterSeconds) throw tooManySignIns(elsewhere.retryAfterSeconds);
+      if (!elsewhere?.ok || !elsewhere.businessId) throw new OpError(401, GENERIC_LOGIN_ERROR);
+      return openElsewhere(elsewhere);
     }
     if (INACTIVE_STATUSES.has(member.status)) {
       if (!(await identity.verifyPassword(member.userSourceId, password)))
         throw new OpError(401, GENERIC_LOGIN_ERROR);
+      // Left (or removed from) this business but still in another (#748): open that one.
+      const loginEmail = await identity.loginEmailOf(member.userSourceId);
+      const elsewhere = loginEmail
+        ? await identity.signInAnywhere(
+            loginEmail,
+            password,
+            requestInfo(ctx),
+            await identity.businessId(),
+          )
+        : null;
+      if (elsewhere?.ok && elsewhere.businessId) return openElsewhere(elsewhere);
       throw new OpError(403, "This account is disabled. Ask an owner to reactivate it.");
     }
 
     // Better Auth's email/password sign-in in the directory (two-factor included); its cookies are
     // passed on. No password on file fails like a wrong one.
     const result = await identity.signIn(member.userSourceId, password, requestInfo(ctx));
+    if (result.retryAfterSeconds) throw tooManySignIns(result.retryAfterSeconds);
     if (!result.ok) throw new OpError(401, GENERIC_LOGIN_ERROR);
     for (const cookie of result.cookies) ctx.appendHeader("Set-Cookie", cookie);
     resetDurableRateLimit(sqlite, `login-id:${identifier.toLowerCase()}`);
@@ -182,6 +203,16 @@ export const login = defineOp({
     };
   },
 });
+
+/**
+ * Better Auth's own sign-in limiter said no (#754): a 429 like ours, never "invalid password" (the
+ * password may be right, e.g. one just set by a reset).
+ */
+function tooManySignIns(retryAfterSeconds: number): OpError {
+  const when =
+    retryAfterSeconds <= 60 ? "Try again in a moment." : retryAfterText(retryAfterSeconds * 1000);
+  return new OpError(429, `Too many sign-in attempts. ${when}`, { retryAfterSeconds });
+}
 
 /** `/<businessId>` after /api/mcp for a business other than #1. */
 function mcpSuffix(ctx: OpContext): string {
@@ -206,6 +237,8 @@ export function applyPersonalProfile(
   if (profile.phone !== member.phone) updates.phone = profile.phone;
   if (profile.timezone && profile.timezone !== current.timezone)
     updates.timezone = profile.timezone;
+  if (profile.language !== null && profile.language !== current.language)
+    updates.language = profile.language;
   const email = profile.email.trim().toLowerCase();
   if (email && email !== member.email.toLowerCase()) updates.email = email;
   if (!Object.keys(updates).length) return false;
@@ -220,13 +253,25 @@ export function applyPersonalProfile(
   return true;
 }
 
-/** POST /api/auth/profile/sync: this business takes the person's profile from the directory. */
+/**
+ * This business takes the signed-in person's profile from the directory (after a My Account save,
+ * src/routes/api/auth/profile.ts). Also where they're only invited, or their member record isn't
+ * active (#753): it is their own record, so the copy here never drifts.
+ */
 export const syncProfile = defineOp({
-  access: "session",
+  access: "public",
   run: async (ctx) => {
-    const auth = ctx.session!;
-    const profile = await ctx.services.identity.profileOf(auth.userSourceId);
-    const changed = profile ? applyPersonalProfile(ctx, auth.member, profile) : false;
+    const who = await ctx.services.identity.whoIs({
+      url: ctx.request.url,
+      forwardedProto: ctx.request.forwardedProto,
+      authorization: ctx.request.authorization,
+      cookie: ctx.request.cookie,
+    });
+    if (!who) throw new OpError(401, "unauthorized");
+    const member = getTeamMemberByUserId(ctx.db, who.userId);
+    if (!member) return { ok: true as const, changed: false };
+    const profile = await ctx.services.identity.profileOf(who.userId);
+    const changed = profile ? applyPersonalProfile(ctx, member, profile) : false;
     return { ok: true as const, changed };
   },
 });
@@ -306,14 +351,17 @@ export const forgotPassword = defineOp({
     if (!member || INACTIVE_STATUSES.has(member.status) || !member.email) return generic;
 
     const { token } = await ctx.services.identity.createUserToken(member.userSourceId, "reset");
-    const url = `${base}/login?reset=${encodeURIComponent(token)}`;
+    const url = `${base}/login?reset=${encodeURIComponent(token)}${businessLinkParam(sqlite)}`;
     const businessName = getBusinessProfile(db).name;
     // Sent after the response, so a request for a real account answers as fast as one for an
     // unknown address (no timing difference to probe for accounts).
     const body = `Hi ${member.firstName || "there"},\n\nSomeone asked to reset the password for your ${APP_NAME} account${
       businessName ? ` at ${businessName}` : ""
     }. Use this link to choose a new password:\n\n${url}\n\nThe link works once and expires in 30 minutes. If you didn't ask for this, you can ignore this email.\n\n${APP_NAME}`;
-    const toEmail = member.email;
+    // Always to the address the person signs in with, never one a business set for them.
+    const loginEmail = await ctx.services.identity.loginEmailOf(member.userSourceId);
+    if (loginEmail?.endsWith("@users.invalid")) return generic;
+    const toEmail = loginEmail ?? member.email;
     runAfterResponse(ctx.services, "Password reset email", () =>
       sendEmail(db, {
         entityType: "auth_password_reset",
@@ -347,6 +395,8 @@ export const checkResetToken = defineOp({
       purpose: found.purpose,
       email: member?.email ?? "",
       firstName: member?.firstName ?? "",
+      /** The business the link is for (#749): the invite page names it. */
+      business: member ? getBusinessProfile(ctx.db).name : "",
     };
   },
 });
@@ -373,13 +423,24 @@ export const resetPassword = defineOp({
     const policy = validatePasswordPolicy(input.password ?? input.newPassword);
     if (!input.token) throw new OpError(400, "Token is required");
     if (!policy.ok) throw new OpError(400, policy.error);
-    if (!(await identity.peekUserToken(input.token))) throw new OpError(400, INVALID_LINK);
-
+    const peeked = await identity.peekUserToken(input.token);
+    if (!peeked) throw new OpError(400, INVALID_LINK);
+    // An invite link never sets the password of a login that already has one of its own.
+    if (peeked.purpose === "invite" && (await identity.hasCredential(peeked.userSourceId)))
+      throw new OpError(400, INVALID_LINK);
+    // Checked before the link is used up (#749): a request that reached a business the person
+    // isn't in (a link without its `&business=`) leaves the link working.
+    const found = getTeamMemberByUserId(db, peeked.userSourceId);
+    if (!found)
+      throw new OpError(
+        404,
+        "This link is for another business. Open it again from the email, without changing it.",
+      );
+    if (INACTIVE_STATUSES.has(found.status)) throw new OpError(403, "This account is disabled.");
     const consumed = await identity.consumeUserToken(input.token);
-    if (!consumed) throw new OpError(400, INVALID_LINK);
-    const member = getTeamMemberByUserId(db, consumed.userSourceId);
-    if (!member || INACTIVE_STATUSES.has(member.status))
-      throw new OpError(403, "This account is disabled.");
+    if (!consumed || consumed.userSourceId !== found.userSourceId)
+      throw new OpError(400, INVALID_LINK);
+    const member = found;
     await identity.setPassword(member.userSourceId, policy.password, { revokeSessions: true });
     markHasPassword(sqlite, member.userSourceId);
     if (consumed.purpose === "invite") activateInvitedMember(db, member.userSourceId);
@@ -437,6 +498,51 @@ async function afterPasswordReset(ctx: OpContext, member: TeamMemberRecord): Pro
 // ---------------------------------------------------------------------------
 // Signed-in user: change password, edit own profile
 // ---------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------
+// Verifying the sign-in email (joining another business needs it)
+// ---------------------------------------------------------------------------
+
+/** POST /api/auth/verify-email/send: emails a link to the signed-in person's sign-in address. */
+export const sendEmailVerification = defineOp({
+  access: "session",
+  run: async (ctx) => {
+    const auth = ctx.session!;
+    if (await ctx.services.identity.isEmailVerified(auth.userSourceId))
+      return { ok: true as const, verified: true };
+    if (
+      !durableRateLimit(ctx.sqlite, `verify-email:${auth.userSourceId}`, 5, 60 * 60 * 1000).allowed
+    )
+      throw new OpError(429, "Too many verification emails. Try again later.");
+    if (!isEmailConfigured(ctx.db)) throw new EmailNotConfiguredError(ctx.db);
+    const base = emailLinkBase(ctx.env, ctx.request, true);
+    const started = await ctx.services.identity.startEmailVerification(auth.userSourceId);
+    if (!base || !started) throw new OpError(400, "There's no sign-in email to confirm.");
+    await sendEmail(ctx.db, {
+      entityType: "auth_email_verification",
+      entitySourceId: auth.userSourceId,
+      toEmail: started.email,
+      subject: `Confirm your ${APP_NAME} email address`,
+      body: `Hi ${auth.member.firstName || "there"},\n\nConfirm that you sign in to ${APP_NAME} with this address:\n\n${base}/account?verify=${encodeURIComponent(started.token)}\n\nThe link works once and expires in an hour. If you didn't ask for this, you can ignore this email.\n\n${APP_NAME}`,
+      attachPdf: false,
+    });
+    return { ok: true as const, verified: false, sentTo: maskEmail(started.email) };
+  },
+});
+
+export const ConfirmEmailInput = z.object({ token: z.string().trim().min(1).max(200) });
+
+/** POST /api/auth/verify-email { token }: the link from that email. */
+export const confirmEmailVerification = defineOp({
+  access: "public",
+  input: ConfirmEmailInput,
+  run: async (ctx, { token }) => {
+    const done = await ctx.services.identity.confirmEmailVerification(token);
+    if (!done) throw new OpError(400, INVALID_LINK);
+    ctx.services.recordEvent("auth.email_verified", "auth-api", { userSourceId: done.userId });
+    return { ok: true as const, verified: true };
+  },
+});
 
 export const ChangePasswordInput = z.object({
   currentPassword: z.unknown().optional(),
@@ -593,7 +699,9 @@ export const updateProfile = defineOp({
       lastName: updated.lastName,
       email: updated.email,
       phone: updated.phone,
-      timezone: (toSessionUser(ctx.services, updated).timezone as string) ?? "",
+      timezone: toSessionUser(ctx.services, updated).timezone ?? "",
+      // The language is the person's too; their job title stays a role in each business.
+      language: toSessionUser(ctx.services, updated).language ?? "",
     });
     if (!saved.ok) console.warn("Profile not saved for the other businesses:", saved.error);
     ctx.services.recordEvent("auth.profile.update", "auth-api", {

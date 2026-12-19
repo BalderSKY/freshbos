@@ -32,7 +32,8 @@ describe("BulkAddPaymentsModal", () => {
       expect(html).toContain(label);
     expect(html).toContain('aria-label="Amount for Invoice 0000001"');
     expect(html).toContain('value="600.00"');
-    expect(html).toContain('value="1000.00"');
+    // Formatted when it isn't focused (#663): the symbol is beside the field.
+    expect(html).toContain('value="1,000.00"');
     expect(html).toContain("Send client a payment notification email");
     expect(html).toContain("Record 2 payment(s)");
   });

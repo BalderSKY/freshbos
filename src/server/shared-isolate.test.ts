@@ -177,6 +177,7 @@ describe("two businesses in one isolate", { timeout: 30_000 }, () => {
     const pitr = {
       getCurrentBookmark: vi.fn(async () => "0000aaaa-acme"),
       onNextSessionRestoreBookmark: vi.fn(async () => "0000bbbb-acme-undo"),
+      getBookmarkForTime: vi.fn(async () => "0000cccc-acme-moment"),
     };
     configurePitr(a.t.sqlite, pitr);
     expect((await a.t.request("GET", "/api/backups")).json.pitrAvailable).toBe(true);
@@ -192,6 +193,15 @@ describe("two businesses in one isolate", { timeout: 30_000 }, () => {
       password: TEST_OWNER.password,
     });
     expect(restore.status).not.toBe(200);
+    // Nor does restoring Globex to a moment.
+    const moment = await b.t.request(
+      "POST",
+      "/api/backups/restore-moment",
+      { at: new Date(Date.now() - 60 * 60 * 1000).toISOString(), password: TEST_OWNER.password },
+      ip(),
+    );
+    expect(moment.status).toBe(501);
+    expect(pitr.getBookmarkForTime).not.toHaveBeenCalled();
     expect(pitr.onNextSessionRestoreBookmark).not.toHaveBeenCalled();
   });
 

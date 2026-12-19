@@ -29,6 +29,7 @@ import { TeamMemberError } from "../services/auth-service";
 import { EmailNotConfiguredError, isEmailConfigured, sendEmail } from "../services/email-service";
 import { pauseRecurringExpensesOf, stopRecurringExpensesOf } from "../recurring/recurring-expenses";
 import { getBusinessProfile } from "../settings-store";
+import { businessLinkParam } from "../business-context";
 import { emailLinkBase, INACTIVE_STATUSES } from "./session";
 import {
   applyProfileRatesToProjects,
@@ -205,9 +206,14 @@ async function sendInvite(
   member: TeamMemberRecord,
   personalMessage = "",
 ) {
+  // Someone who already has a login of their own (a password, or another business) is never sent a
+  // set-password link by a business: only the invitation in their switcher, which they accept
+  // signed in as themselves.
+  if (await ctx.services.identity.hasEstablishedLogin(member.userSourceId))
+    return sendJoinNotice(ctx, inviter, member, personalMessage);
   const { token } = await ctx.services.identity.createUserToken(member.userSourceId, "invite");
   const base = emailLinkBase(ctx.env, ctx.request, true)!;
-  const inviteUrl = `${base}/login?reset=${encodeURIComponent(token)}&invite=1`;
+  const inviteUrl = `${base}/login?reset=${encodeURIComponent(token)}&invite=1${businessLinkParam(ctx.sqlite)}`;
   let emailSent = false;
   let emailError: string | null = null;
   if (isEmailConfigured(ctx.db)) {
@@ -230,7 +236,9 @@ async function sendInvite(
   } else {
     emailError = new EmailNotConfiguredError(ctx.db).message;
   }
-  return { inviteUrl, emailSent, emailError };
+  // In production the link is shown to the inviter only when it couldn't be emailed (a development
+  // server, which only logs email, shows it always).
+  return { ...(emailSent && ctx.env.production ? {} : { inviteUrl }), emailSent, emailError };
 }
 
 /**
@@ -267,7 +275,12 @@ async function sendJoinNotice(
   } else {
     emailError = new EmailNotConfiguredError(ctx.db).message;
   }
-  return { inviteUrl: signInUrl, emailSent, emailError, existingAccount: true };
+  return {
+    ...(emailSent ? {} : { inviteUrl: signInUrl }),
+    emailSent,
+    emailError,
+    existingAccount: true,
+  };
 }
 
 /** The inviter's own note for the invite email (FreshBooks: "Add a personal message"). */
@@ -434,18 +447,56 @@ export const sendPasswordReset = defineOp({
     }
     if (!isEmailConfigured(ctx.db)) throw new EmailNotConfiguredError(ctx.db);
     const base = emailLinkBase(ctx.env, ctx.request, true)!;
+    const loginEmail = await ctx.services.identity.loginEmailOf(member.userSourceId);
+    if (loginEmail?.endsWith("@users.invalid"))
+      throw new OpError(400, "This person has no sign-in email of their own to send a reset to.");
     const { token } = await ctx.services.identity.createUserToken(member.userSourceId, "reset");
     await sendEmail(ctx.db, {
       entityType: "auth_password_reset",
       entitySourceId: member.userSourceId,
-      toEmail: member.email,
+      // Always to the address the person signs in with, never one a business set for them.
+      toEmail: loginEmail ?? member.email,
       subject: `Reset your ${APP_NAME} password`,
-      body: `Hi ${member.firstName || "there"},\n\n${auth.member.fullName} sent you a link to set a new ${APP_NAME} password:\n\n${base}/login?reset=${encodeURIComponent(token)}\n\nThe link works once and expires in 30 minutes.\n\n${APP_NAME}`,
+      body: `Hi ${member.firstName || "there"},\n\n${auth.member.fullName} sent you a link to set a new ${APP_NAME} password:\n\n${base}/login?reset=${encodeURIComponent(token)}${businessLinkParam(ctx.sqlite)}\n\nThe link works once and expires in 30 minutes.\n\n${APP_NAME}`,
       attachPdf: false,
     });
     return { ok: true as const, emailSent: true };
   },
 });
+
+/**
+ * A person's name and sign-in email: the same in every business, changed only in My Account (#729,
+ * #753). Phone and address stay editable here, like the rest of the team record.
+ */
+const PERSONAL_FIELDS = ["firstName", "lastName", "email"] as const;
+
+/**
+ * Once someone has a login of their own (a password, or another business), their name and email are theirs (FreshBooks: only
+ * the team member edits them, from My Account). A team edit that changes them is refused, so no
+ * business's copy drifts from the others; the same values (a form saved as it was) pass.
+ */
+async function refusePersonalChanges(
+  ctx: OpContext,
+  auth: AuthInfo,
+  member: TeamMemberRecord,
+  body: Record<string, unknown>,
+): Promise<void> {
+  const changed = PERSONAL_FIELDS.filter((field) => {
+    if (body[field] === undefined) return false;
+    const next = String(body[field] ?? "").trim();
+    const current = String(member[field] ?? "").trim();
+    return field === "email" ? next.toLowerCase() !== current.toLowerCase() : next !== current;
+  });
+  if (!changed.length || !(await ctx.services.identity.hasEstablishedLogin(member.userSourceId)))
+    return;
+  throw new OpError(
+    400,
+    member.userSourceId === auth.userSourceId
+      ? "Change your name and email in My Account."
+      : `${member.fullName || "This member"} changes their name and email in My Account.`,
+    { fields: changed },
+  );
+}
 
 /** PUT /api/team-members/:sourceId: edit a member (role, status, details). Disabling signs them out. */
 export const update = defineOp({
@@ -461,16 +512,28 @@ export const update = defineOp({
     const member = findMember(ctx, sourceId);
     const denied = authorizeTeamMemberChange(ctx.db, auth.member, member, body);
     if (denied) throw new OpError(403, denied);
+    // A login's sign-in email is the person's own: they change it in My Account (#729).
+    const newEmail = typeof body.email === "string" ? body.email.trim().toLowerCase() : null;
+    if (
+      newEmail !== null &&
+      newEmail !== member.email.toLowerCase() &&
+      (await ctx.services.identity.hasEstablishedLogin(member.userSourceId))
+    )
+      throw new OpError(
+        400,
+        "This person signs in with their own email. They can change it in My Account.",
+      );
+    await refusePersonalChanges(ctx, auth, member, body);
     const updated = asBadRequest(() =>
       updateTeamMemberRecord(ctx.db, member.userSourceId, body, { ceiling: ceilingFor(auth) }),
     );
     syncProjectRates(ctx, member, updated, body);
-    // A suspended or archived member loses every way in: sessions and personal access tokens.
-    // (Tokens are not restored on reactivation; the member creates new ones.)
-    if (INACTIVE_STATUSES.has(updated.status)) {
-      await ctx.services.identity.revokeSessions(updated.userSourceId);
-      await ctx.services.identity.revokeApiTokens(updated.userSourceId);
-    }
+    await syncMembershipRole(ctx, updated);
+    // A suspended, archived or deleted member loses every way into this business: its personal
+    // access tokens and connected apps, and their requests here are refused. Their sign-in stays
+    // for their other businesses (#814). (Tokens are not restored on reactivation.)
+    if (INACTIVE_STATUSES.has(updated.status))
+      await ctx.services.identity.cutAccess(updated.userSourceId);
     // Deleted means gone from the team: their recurring expenses are deleted, like FreshBooks.
     // Archiving can be undone, so it only pauses them (#315). A suspension keeps their schedule.
     if (updated.status === "Deleted") stopMemberRecurringExpenses(ctx, updated);
@@ -507,7 +570,7 @@ export const update = defineOp({
 export const updatePermissions = defineOp({
   access: "session",
   input: MemberBodyInput,
-  run: (ctx, { sourceId, body }) => {
+  run: async (ctx, { sourceId, body }) => {
     const auth = requireCapability(
       ctx,
       "canEditTeamRoles",
@@ -531,6 +594,7 @@ export const updatePermissions = defineOp({
     const updated = asBadRequest(() =>
       updateTeamMemberRecord(ctx.db, member.userSourceId, change, { ceiling: ceilingFor(auth) }),
     );
+    await syncMembershipRole(ctx, updated);
     ctx.services.recordEvent("team_members.permissions.update", "team-api", {
       userSourceId: auth.userSourceId,
       memberSourceId: updated.sourceId,
@@ -544,6 +608,16 @@ export const updatePermissions = defineOp({
     return { ok: true as const, data: updated, permissions: updated.permissions };
   },
 });
+
+/**
+ * The role the directory keeps with the person's membership (the switcher, and who may create a
+ * business: an Owner of at least one), updated with the change. A suspended, archived or deleted
+ * member has none: they can't act as this business's owner.
+ */
+async function syncMembershipRole(ctx: OpContext, after: TeamMemberRecord): Promise<void> {
+  const label = INACTIVE_STATUSES.has(after.status) ? null : after.roleLabel;
+  await ctx.services.identity.setMembershipRole(after.userSourceId, label);
+}
 
 /**
  * A member deleted from the team: their recurring expenses are deleted, as FreshBooks does. The

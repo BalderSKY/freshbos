@@ -729,7 +729,8 @@ describe("the webhook for a portal payment", () => {
     expect(client.text).toContain("Thank you for your payment of $350.50 for invoices A1, A2");
     expect(client.text).toContain("Invoice #A1: $100.00");
     expect(client.text).toContain("Invoice #A2: $250.50");
-    expect(client.text).toContain("The invoice is now paid in full.");
+    expect(client.text).toContain("These invoices are now paid in full.");
+    expect(client.text).toContain("View your invoices:");
     // The bell still has each invoice's payment, and nothing else for the charge.
     s.t.setCookie(s.staffCookie);
     const bell = (await s.t.request("GET", "/api/notifications")).json.data as Array<{
@@ -852,6 +853,16 @@ describe("the webhook for a portal payment", () => {
     expect((await refunded()).status).toBe(200);
     expect(s.paymentsOf("a1")[0].amount).toBe("0.00");
     expect(s.paymentsOf("a2")[0].amount).toBe("200.50");
+    // The owner and the client are told every invoice the charge paid, not only the one it was
+    // put on (#766).
+    const refundedEvents = s.t.db
+      .select()
+      .from(schema.appEvents)
+      .all()
+      .filter((e) => e.type === "payments.refunded");
+    expect(refundedEvents.length).toBeGreaterThan(0);
+    for (const e of refundedEvents)
+      expect((e.payloadJson as Record<string, unknown>).sharedChargeInvoices).toEqual(["A1", "A2"]);
     // Delivered again: nothing moves.
     expect((await refunded()).status).toBe(200);
     expect(s.paymentsOf("a1")[0].amount).toBe("0.00");

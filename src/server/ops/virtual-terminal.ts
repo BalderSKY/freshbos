@@ -19,7 +19,11 @@ import { stripeCurrencyProblem } from "../payments/stripe-currencies";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { clients, invoices } from "../../db/schema";
-import { cardAmountProblem, stripeCardCharge } from "../../shared/gateway-amounts";
+import {
+  cardAmountProblem,
+  stripeCardCharge,
+  stripeMinimumChargeMinor,
+} from "../../shared/gateway-amounts";
 import { currencyMinor, formatCurrencyMinor, moneyAmountProblem } from "../../shared/money";
 import { isRecord, stringOrNull } from "../app-helpers";
 import {
@@ -238,6 +242,8 @@ async function createCharge(ctx: OpContext, input: z.infer<typeof ChargeInput>) 
         freshbos_kind: VIRTUAL_TERMINAL_KIND,
         invoice_source_id: inv.sourceId,
         charged_by: chargedBy(auth),
+        // Who charged it: they aren't told about their own payment, even when the webhook records it (#762).
+        charged_by_user: auth.userSourceId,
         ...(save ? { save_card: "1" } : {}),
       },
     });
@@ -298,6 +304,15 @@ function chargeAmountMinor(
   // "contact the business" (#545).
   const step = cardAmountProblem(amountMinor, outstandingMinor, currency, "stripe", "staff");
   if (step) throw new OpError(step.status, step.message, { code: step.code });
+  // Stripe's smallest charge in the currency, as on the pay page (#764): $0.49 is refused here, not
+  // by Stripe after the card is entered.
+  const minimumMinor = stripeMinimumChargeMinor(inv.currencyCode || currency);
+  if (amountMinor < minimumMinor)
+    throw new OpError(
+      400,
+      `Stripe can't charge less than ${formatCurrencyMinor(minimumMinor, inv.currencyCode || currency)} ${currency}. Record the payment instead.`,
+      { code: "amount_too_small" },
+    );
   const chargeMinor = stripeCardCharge(amountMinor, 0, currency).chargeMinor;
   return { amountMinor, chargeText: formatCurrencyMinor(chargeMinor, currency) };
 }
@@ -495,6 +510,7 @@ export async function chargeSavedMethod(
     method,
     amount: amountText,
     paymentIntentId: prior && sameRequest ? prior.paymentIntentId : null,
+    customerId: card.customerId,
   };
   // Claimed before any await (#597, #619): from here nothing else can start a charge on the invoice,
   // and Stripe's webhook, which can arrive before its answer, finds it pending.
@@ -544,13 +560,20 @@ export async function chargeSavedMethod(
           request_id: requestId,
           // The client paid in the portal, not staff: the owner hears about it (#697).
           ...(actor.source === "client-portal" ? { client_portal: "1" } : {}),
+          // The staff member who charged it is not told about their own payment (#762).
+          ...(typeof actor.fields.userSourceId === "string"
+            ? { charged_by_user: actor.fields.userSourceId }
+            : {}),
         },
       });
     // A lost answer isn't a decline: asking again with the same key returns the first charge.
     const result = await charge();
     if (result.outcome === "failed" && result.code === "network_error") {
       // Still unknown: it stays pending (no pay link, no second charge) until Stripe's webhook says,
-      // or the alarm asks Stripe about it (../payments/saved-charge-reconcile.ts).
+      // or the alarm asks Stripe about it (../payments/saved-charge-reconcile.ts). Stripe said it
+      // was still making it: it's never cleared for not being found.
+      if (result.stripeHasIt)
+        updateOwnCardCharge(ctx.db, inv.sourceId, requestId, { stripeHasIt: true });
       await ctx.services.scheduleAlarm?.(Date.now() + SAVED_CHARGE_FIRST_CHECK_MS);
       throw new OpError(
         502,

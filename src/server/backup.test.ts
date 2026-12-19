@@ -5,6 +5,7 @@ import {
   IncompleteBackupError,
   parseBackupSql,
   restoreBackup,
+  sortTablesForRestore,
 } from "../scripts/lib/backup-file";
 import type { ParsedBackup, Row } from "../scripts/lib/backup-file";
 import { appTables, exportTablePage, listExportTables, MAX_SQL_STATEMENT_BYTES } from "./ops/admin";
@@ -101,6 +102,15 @@ function syntheticPdf(size: number): Uint8Array {
 }
 
 describe("backup export and restore", () => {
+  it("loads a bank transaction's match before the records it is made of", () => {
+    const tables = ["bank_transaction_match_records", "bank_transaction_matches", "clients"];
+    expect(sortTablesForRestore(tables.map((name) => ({ name }))).map((t) => t.name)).toEqual([
+      "bank_transaction_matches",
+      "bank_transaction_match_records",
+      "clients",
+    ]);
+  });
+
   it("exports every table through the admin endpoints and restores it into a fresh database", async () => {
     const source = app();
     await setUp(source);
@@ -399,5 +409,72 @@ describe("backup export and restore", () => {
     expect(
       t.sqlite.prepare("SELECT name FROM sqlite_master WHERE name = 'seed_check'").get(),
     ).toBeUndefined();
+  });
+});
+
+describe("BACKUP_TOKEN", () => {
+  const BACKUP = "a-very-long-backup-only-token";
+  const backupAuth = { Authorization: `Bearer ${BACKUP}` };
+
+  it("exports with the backup token, which matches the admin export", async () => {
+    const t = app({ backupToken: BACKUP });
+    await setUp(t);
+    const list = await t.request("GET", "/api/admin/export", undefined, backupAuth);
+    expect(list.status).toBe(200);
+    const page = await t.request(
+      "POST",
+      "/api/admin/export",
+      { table: "clients", limit: 10 },
+      backupAuth,
+    );
+    expect(page.status).toBe(200);
+    const admin = await t.request("GET", "/api/admin/export", undefined, auth);
+    expect(admin.status).toBe(200);
+    expect((list.json as { tables: unknown }).tables).toEqual(
+      (admin.json as { tables: unknown }).tables,
+    );
+  });
+
+  it("works on its own, without ADMIN_SEED_TOKEN", async () => {
+    const t = app({ adminToken: null, backupToken: BACKUP });
+    await setUp(t);
+    expect((await t.request("GET", "/api/admin/export", undefined, backupAuth)).status).toBe(200);
+    // The other admin endpoints still don't exist.
+    expect((await t.request("GET", "/api/admin/status", undefined, backupAuth)).status).toBe(404);
+  });
+
+  it("can't restore, seed, set passwords or read status", async () => {
+    const t = app({ backupToken: BACKUP });
+    await setUp(t);
+    const refused = [
+      await t.request("GET", "/api/admin/status", undefined, backupAuth),
+      await t.request("POST", "/api/admin/restore", { step: "abort" }, backupAuth),
+      await t.request("POST", "/api/admin/seed-sql", { statements: ["SELECT 1"] }, backupAuth),
+      await t.request(
+        "POST",
+        "/api/admin/set-password",
+        { identifier: TEST_OWNER.email, password: "another-long-password-1" },
+        backupAuth,
+      ),
+    ];
+    expect(refused.map((r) => r.status)).toEqual([401, 401, 401, 401]);
+    // The owner's password is unchanged.
+    const login = await t.request("POST", "/api/auth/login", {
+      identifier: TEST_OWNER.email,
+      password: TEST_OWNER.password,
+    });
+    expect(login.status).toBe(200);
+  });
+
+  it("refuses a wrong token, and the export doesn't exist with neither token", async () => {
+    const t = app({ backupToken: BACKUP });
+    await setUp(t);
+    const wrong = { Authorization: `Bearer ${BACKUP}x` };
+    expect((await t.request("GET", "/api/admin/export", undefined, wrong)).status).toBe(401);
+    const bare = app({ adminToken: null });
+    await setUp(bare);
+    expect((await bare.request("GET", "/api/admin/export", undefined, backupAuth)).status).toBe(
+      404,
+    );
   });
 });

@@ -143,6 +143,7 @@ describe("auth endpoints", () => {
       purpose: "invite",
       email: "sam@example.com",
       firstName: "Sam",
+      business: expect.any(String),
     });
     const badPeek = await t!.request("GET", "/api/auth/reset-password?token=nope");
     expect(badPeek.status).toBe(400);

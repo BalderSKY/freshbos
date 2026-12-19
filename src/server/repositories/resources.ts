@@ -12,6 +12,7 @@ import {
 } from "../../shared/currencies";
 import { and, asc, desc, eq, getTableName, isNull, ne, sql } from "drizzle-orm";
 import type { SQL, SQLWrapper } from "drizzle-orm";
+import { transactionsMatchedTo, unmatchFromOthers } from "./bank-match-records";
 import { assertRecordDeletable, assertRecordUpdatable } from "./reconciliation-lock";
 import { assertDocumentNumberFree, nextDocumentNumber } from "./document-numbers";
 import {
@@ -115,10 +116,13 @@ import {
   normalizeHourlyRate,
   normalizeUnitCost,
   parseMinor,
+  parseScaled,
   percentOfMinor,
   roundMoney,
+  storedItemRate,
   storedMoney,
   toThousandths,
+  UNIT_COST_DECIMALS,
 } from "../../shared/money";
 import {
   compoundTaxLookup,
@@ -155,7 +159,11 @@ import {
   billTaxMinor,
   pickBillTax,
 } from "./bill-tax";
-import { assertDateUnlocked, assertTransactionUnlocked } from "./lock-date";
+import {
+  assertBankMatchUnlocked,
+  assertDateUnlocked,
+  assertTransactionUnlocked,
+} from "./lock-date";
 import { setExpenseReceipt, syncInlineImageLinks } from "./files";
 import { teamNames } from "./team-names";
 import { readdressClientDrafts, readdressForClient } from "./document-client";
@@ -163,6 +171,7 @@ import {
   flatProjectBilling,
   flatProjectsWithoutTime,
   inTimeInvoiceRange,
+  noRateAdvice,
   projectServiceAmounts,
   timeInvoiceRange,
   timeRateResolver,
@@ -210,7 +219,12 @@ import {
   receivableBalance,
   summarizeReceivables,
 } from "../../shared/receivables";
-import { defaultInvoiceDueDate } from "../../shared/invoice-terms";
+import {
+  CLIENT_PAYMENT_TERMS_KEY,
+  defaultInvoiceDueDate,
+  normalizePaymentTermsDays,
+} from "../../shared/invoice-terms";
+import { paymentTermsDaysFor, termsDueDate } from "./payment-terms";
 import { perDatabase } from "../runtime/per-database";
 
 export type ResourceName =
@@ -492,6 +506,8 @@ function depositFromBody(
 ): Deposit | undefined {
   if (body.depositPercent === undefined && body.depositAmount === undefined) return undefined;
   const percent = Math.min(100, Math.max(0, num(body.depositPercent)));
+  // A flat deposit with more decimals than the currency keeps is refused, not rounded (#717).
+  if (!(percent > 0)) assertCentsAmount(body.depositAmount, currency);
   // A flat deposit is at most the total (FreshBooks can't ask for more than the invoice either).
   const amount =
     percent > 0
@@ -666,7 +682,7 @@ function paymentScheduleFromBody(
   if (value === null || value === false || value === "") return null;
   const schedule = normalizePaymentSchedule(value);
   if (!schedule) return null;
-  const error = validatePaymentSchedule(schedule, baseMinor, currency);
+  const error = validatePaymentSchedule(schedule, baseMinor, currency, !storedAmounts);
   if (error) throw httpError(400, error);
   return schedulePayload(schedule, currency);
 }
@@ -686,17 +702,61 @@ function depositColumns(
 }
 
 /**
+ * Writes made from amounts already stored or worked out (a recurring invoice or expense, a retainer
+ * period, a late fee line, a rerounding, an approved receipt draft) aren't refused for having more
+ * decimals than a field keeps: they are rounded as before. The refusal is for typed amounts (#717).
+ */
+let storedAmounts = 0;
+export function withStoredAmounts<T>(fn: () => T): T {
+  storedAmounts++;
+  try {
+    const result = fn();
+    // Synchronous only: nothing else may run while the flag is set.
+    if (result instanceof Promise) throw new Error("withStoredAmounts takes synchronous work");
+    return result;
+  } finally {
+    storedAmounts--;
+  }
+}
+
+/**
  * A typed total or fee (not a unit cost): refused with 400 when it has more than 2 decimals, like
  * payment amounts (src/shared/money.ts moneyAmountProblem), so what is stored is what was typed.
  * Money objects ({ amount, code }) are checked by their amount; empty values are left to callers.
  */
 function assertCentsAmount(value: unknown, currency?: string | null): void {
+  if (storedAmounts) return;
   const v = isRecord(value) ? value.amount : value;
   if (v === undefined || v === null || v === "") return;
   if (typeof v !== "string" && typeof v !== "number") return;
   const code = currency ?? (isRecord(value) ? str(value.code) : null);
   const problem = moneyAmountProblem(v, code);
   if (problem) throw httpError(400, problem);
+}
+
+/** fmt2 for an amount or rate from a request: more decimals than the currency keeps is a 400 (#717). */
+function checkedFmt2(value: unknown, currency?: string | null): string {
+  assertCentsAmount(value, currency);
+  return fmt2(value, currency);
+}
+
+/**
+ * A unit cost or rate from a request (a line's rate, an item's rate): refused with 400 when it has
+ * more than UNIT_COST_DECIMALS decimals, so what is stored is what was typed (#717). Text that isn't
+ * a number is left to the caller's own check.
+ */
+function assertUnitCost(value: unknown, label = "Rate"): void {
+  if (storedAmounts) return;
+  const v = isRecord(value) ? value.amount : value;
+  if (v === undefined || v === null || v === "") return;
+  if (typeof v !== "string" && typeof v !== "number") return;
+  const scaled = parseScaled(v, 6);
+  if (scaled === null) return;
+  if (scaled % 10n ** BigInt(6 - UNIT_COST_DECIMALS) !== 0n)
+    throw httpError(
+      400,
+      `${label}: enter the rate with no more than ${UNIT_COST_DECIMALS} decimal places`,
+    );
 }
 
 /** An amount as stored text: 2 decimals, or with a currency its own (moneyScale: "10.005" KWD). */
@@ -712,11 +772,28 @@ function fmt2(value: unknown, currency?: string | null): string {
  * 1234.565 fills that exact rate on the next document (#688).
  */
 function itemRate(value: unknown, currency?: string | null): string {
+  assertUnitCost(value);
   const raw = isRecord(value) ? value.amount : value;
-  const text = formatUnitCost(typeof raw === "number" || typeof raw === "string" ? raw : 0);
-  const scale = currency ? moneyScale(currency) : 2;
-  const [whole, frac = ""] = text.split(".");
-  return frac.length >= scale ? text : `${whole}.${frac.padEnd(scale, "0")}`;
+  return storedItemRate(typeof raw === "number" || typeof raw === "string" ? raw : 0, currency);
+}
+
+/**
+ * A client's own payment terms from a write (#735): `paymentTermsDays` 0–365, or null / "" to use
+ * the business's (Settings → Invoices). Nothing when the write doesn't send it.
+ */
+function clientTermsRaw(body: Record<string, unknown>): Record<string, number | null> {
+  const key = "paymentTermsDays" in body ? "paymentTermsDays" : "payment_terms_days";
+  if (!(key in body)) return {};
+  const value = body[key];
+  if (value === null || (typeof value === "string" && !value.trim()))
+    return { [CLIENT_PAYMENT_TERMS_KEY]: null };
+  const days = normalizePaymentTermsDays(value);
+  if (days === null)
+    throw httpError(
+      400,
+      "Payment terms must be a whole number of days from 0 (due on receipt) to 365",
+    );
+  return { [CLIENT_PAYMENT_TERMS_KEY]: days };
 }
 
 /**
@@ -798,6 +875,7 @@ function otherIncomeTaxesFromBody(
     const amount = Number(isRecord(rawAmount) ? rawAmount.amount : rawAmount);
     if (!Number.isFinite(amount) || amount < 0)
       throw httpError(400, "A tax amount must be zero or more");
+    assertCentsAmount(rawAmount, currency);
     if (minorOf(amount, currency) === 0) continue;
     const rate = str(t.percent ?? t.rate ?? t.taxPercent);
     if (rate !== null && !(Number.isFinite(Number(rate)) && Number(rate) >= 0))
@@ -956,6 +1034,25 @@ function projectClientOf(db: DatabaseClient, projectSourceId: string | null): st
     .where(eq(projects.sourceId, projectSourceId))
     .get();
   return row?.clientSourceId ?? null;
+}
+
+/**
+ * Refuses (400) an expense for one client on another client's project (#660): the project's
+ * invoices couldn't bill it, and a move of the project would take it from its client. Time on a
+ * project is always for the project's client too. An internal project (no client) takes any.
+ */
+function assertExpenseProjectClient(
+  db: DatabaseClient,
+  projectSourceId: string | null,
+  clientSourceId: string | null,
+): void {
+  if (!projectSourceId || !clientSourceId) return;
+  const projectClient = projectClientOf(db, projectSourceId);
+  if (projectClient && projectClient !== clientSourceId)
+    throw httpError(
+      400,
+      "That project belongs to another client. Choose the project's client, or one of this client's projects.",
+    );
 }
 
 /**
@@ -1365,7 +1462,12 @@ function formatInvoiceRow(
       : Math.max(0, round2(amountNum - paidNum, cur));
 
   const v3Status = inv.v3Status || inv.status || "draft";
-  const displayStatus = inv.displayStatus || (v3Status === "draft" ? "draft" : "sent");
+  // A deleted invoice reads "deleted", as its status does (#763). The stored display status (and
+  // v3Status) keep what it had, so a restore brings that back.
+  const displayStatus =
+    Number(inv.visibilityState ?? 0) === 1
+      ? "deleted"
+      : inv.displayStatus || (v3Status === "draft" ? "draft" : "sent");
   const paymentStatus =
     inv.paymentStatus ||
     (outstandingNum <= 0 && amountNum > 0 ? "paid" : paidNum > 0 ? "partial" : "unpaid");
@@ -3927,12 +4029,18 @@ type NormalizedLineItem = {
   taskSourceId: string | null;
   /** A late fee line (see isLateFeeLine): not discounted, and left out of a percentage deposit. */
   lateFee: boolean;
+  /** A flat-rate project's price ("full") or the rest of it ("rest"), from generate_invoice (#660). */
+  flatRate: "full" | "rest" | null;
 };
 
 /**
  * A line sent without the late fee mark (an older client, or the API) keeps it when it is still the
  * late fee line it was: same position, same name. So a translated "Frais de retard" stays a late fee.
  */
+function flatRateMark(v: unknown): "full" | "rest" | null {
+  return v === "full" || v === "rest" ? v : null;
+}
+
 function keepLateFeeMarks(next: unknown[], previous: unknown): unknown[] {
   const old = Array.isArray(previous) ? (previous as unknown[]) : [];
   return next.map((l, i) => {
@@ -4027,6 +4135,12 @@ function computeDocumentLinesAndTotals(
   const parsedLines = rawLines
     .map((l, idx) => {
       const qty = num(l.qty ?? l.quantity ?? 1);
+      // A rate typed with more than 4 decimals is refused, not rounded (#717); stored lines aren't checked.
+      if (refuseNegativeTotal)
+        assertUnitCost(
+          l.unitCost ?? l.unit_cost ?? l.unitCostAmount ?? l.rate,
+          `Line ${idx + 1} rate`,
+        );
       // Unit cost keeps up to 4 decimals; the line amount is qty × unit cost rounded once to the cent.
       const unitCost = normalizeUnitCost(
         num(l.unitCost ?? l.unit_cost ?? l.unitCostAmount ?? l.rate ?? 0),
@@ -4060,6 +4174,7 @@ function computeDocumentLinesAndTotals(
           l.taskSourceId ?? (l.taskno && Number(l.taskno) > 0 ? l.taskno : l.taskid),
         ),
         lateFee: isLateFeeLine(l),
+        flatRate: flatRateMark(l.flatRate ?? l.flat_rate ?? lineRaw.flat_rate),
       };
     })
     .filter((l) => l.name || l.description || l.lineSubtotal !== 0 || l.unitCost !== 0);
@@ -4088,11 +4203,14 @@ function computeDocumentLinesAndTotals(
       itemSourceId: null,
       taskSourceId: null,
       lateFee: false,
+      flatRate: null,
     });
   }
 
   // Money rules (line rounding, discount allocation, per-line tax) live in shared/document-math so the
   // editor's preview and the stored document always agree to the cent.
+  // A discount amount with more decimals than the currency keeps is refused, not rounded (#717).
+  if (refuseNegativeTotal) assertCentsAmount(body.discountTotal ?? body.discount_total, currency);
   const explicitDiscount =
     body.discountTotal !== undefined || body.discount_total !== undefined
       ? Math.abs(num(body.discountTotal ?? body.discount_total))
@@ -4790,6 +4908,17 @@ export function recomputeClientBalances(db: DatabaseClient, clientSourceId: stri
   return getResource(db, "clients", clientSourceId);
 }
 
+/**
+ * An invoice line that billed a flat-rate project's full price: marked `flat_rate: "full"` by
+ * generate_invoice (#660), or, on lines from before the mark, its "Flat-rate project" description
+ * (not "the rest of", which billed part of it).
+ */
+function isFullFlatRateLine(raw: Record<string, unknown>): boolean {
+  if (raw.flat_rate !== undefined) return raw.flat_rate === "full";
+  const d = typeof raw.description === "string" ? raw.description : "";
+  return /^Flat-rate project(\s*\(|$)/.test(d);
+}
+
 export function recomputeProjectTotals(db: DatabaseClient, projectSourceId: string) {
   const proj = db.select().from(projects).where(eq(projects.sourceId, projectSourceId)).get();
   if (!proj) return null;
@@ -4833,6 +4962,9 @@ export function recomputeProjectTotals(db: DatabaseClient, projectSourceId: stri
   // currency (flatProjectBilling, #660).
   let billedMinor = 0;
   const billedByCurrency = new Map<string, number>();
+  // Flat-rate lines that billed the full price, per currency: in another currency than the client's,
+  // only these make the project billed in full; hourly billing there never does (#660).
+  const flatFullByCurrency = new Map<string, number>();
   const baseCode = loadReportBusinessInfo(db).baseCurrency.toUpperCase();
   const addBilled = (minor: number, currencyCode: string | null) => {
     billedMinor += minor;
@@ -4844,7 +4976,13 @@ export function recomputeProjectTotals(db: DatabaseClient, projectSourceId: stri
     const raw = isRecord(l.raw) ? l.raw : {};
     const amountMinor = toThousandths(l.amount);
     if (raw.project_id !== undefined && raw.project_id !== null && String(raw.project_id) !== "") {
-      if (String(raw.project_id) === projectSourceId) addBilled(amountMinor, l.currencyCode);
+      if (String(raw.project_id) === projectSourceId) {
+        addBilled(amountMinor, l.currencyCode);
+        if (isFullFlatRateLine(raw)) {
+          const code = (l.currencyCode || baseCode).toUpperCase();
+          flatFullByCurrency.set(code, (flatFullByCurrency.get(code) ?? 0) + amountMinor);
+        }
+      }
       continue;
     }
     const ids = lineTimeEntryIds(l.entries);
@@ -4895,6 +5033,11 @@ export function recomputeProjectTotals(db: DatabaseClient, projectSourceId: stri
   raw.billed_by_currency = Object.fromEntries(
     Array.from(billedByCurrency)
       .filter(([, minor]) => minor !== 0)
+      .map(([code, minor]) => [code, fromThousandths(minor)]),
+  );
+  raw.billed_flat_full_by_currency = Object.fromEntries(
+    Array.from(flatFullByCurrency)
+      .filter(([, minor]) => minor > 0)
       .map(([code, minor]) => [code, fromThousandths(minor)]),
   );
 
@@ -5321,6 +5464,7 @@ function deleteBillPayments(db: DatabaseClient, billSourceId: string) {
       .set({ visibilityState: 1, rawJson: { ...raw, deleted_with_bill: true } })
       .where(eq(billPayments.sourceId, p.sourceId))
       .run();
+    unmatchDeletedRecord(db, "bill_payment", p.sourceId);
   }
 }
 
@@ -5349,6 +5493,7 @@ function restoreBillPayments(db: DatabaseClient, billSourceId: string) {
       .set({ visibilityState: 0, rawJson: raw })
       .where(eq(billPayments.sourceId, p.sourceId))
       .run();
+    rematchRestoredRecord(db, "bill_payment", p.sourceId);
   }
 }
 
@@ -6074,6 +6219,7 @@ const MAX_RECORD_AMOUNT = 1_000_000_000;
 /** A money amount from a request, refused when negative, too large (or zero, unless allowed). */
 /** A unit rate (zero allowed), kept to UNIT_COST_DECIMALS rather than rounded to the cent. */
 function checkedRate(value: unknown, label: string): number {
+  assertUnitCost(value, label);
   const n = normalizeUnitCost(num(value));
   if (!Number.isFinite(n) || n < 0) throw httpError(400, `${label} can't be negative`);
   if (n >= MAX_RECORD_AMOUNT) throw httpError(400, `${label} is too large`);
@@ -6086,6 +6232,12 @@ function checkedAmount(
   opts: { allowZero?: boolean } = {},
   currency?: string | null,
 ): number {
+  // More decimals than the currency keeps are refused, not rounded away (#717).
+  const raw = isRecord(value) ? value.amount : value;
+  if (!storedAmounts && (typeof raw === "string" || typeof raw === "number")) {
+    const problem = raw === "" ? null : moneyAmountProblem(raw, currency);
+    if (problem) throw httpError(400, `${label}: ${problem}`);
+  }
   // Rounded to the currency's decimals: 3 for KWD and the other three-decimal currencies (#481).
   const n = round2(num(value), currency);
   if (n < 0) throw httpError(400, `${label} can't be negative`);
@@ -6505,6 +6657,18 @@ function writeManualJournalEntry(db: DatabaseClient, sourceId: string, body: Bod
       >)
     : [];
 
+  // A debit or credit with more decimals than the currency keeps is refused, not rounded (#717).
+  rawLines.forEach((l, idx) => {
+    if (storedAmounts) return;
+    for (const v of [
+      l.debit ?? l.debitAmount ?? l.debit_amount,
+      l.credit ?? l.creditAmount ?? l.credit_amount,
+    ]) {
+      if (typeof v !== "string" && typeof v !== "number") continue;
+      const problem = v === "" ? null : moneyAmountProblem(v, currency);
+      if (problem) throw httpError(400, `Line ${idx + 1}: ${problem}`);
+    }
+  });
   const parsedLines = rawLines.map((l) => ({
     accountSourceId: str(l.accountSourceId ?? l.account_source_id ?? l.accountid ?? l.accountId),
     subAccountSourceId: str(
@@ -6877,6 +7041,7 @@ function createTypedResourceImpl(
         credit_balance: zeroBal,
         draft_balance: [],
         grand_total_balance: zeroBal,
+        ...clientTermsRaw(body),
       };
 
       db.insert(clients)
@@ -6918,7 +7083,7 @@ function createTypedResourceImpl(
           grandTotalBalanceJson: zeroBal,
           // The client's own reminders and late fee, when set; otherwise Settings → Reminders applies.
           lateRemindersJson: remindersFromBody(body) ?? [],
-          lateFeeJson: lateFeeFromBody(body) ?? null,
+          lateFeeJson: lateFeeFromBody(body, storedAmounts ? false : currency) ?? null,
           signupDate: nowFb,
           currencyCode: currency,
           visibilityState: 0,
@@ -6963,7 +7128,14 @@ function createTypedResourceImpl(
       if (givenInvoiceNumber) assertDocumentNumberFree(db, "invoices", givenInvoiceNumber);
       const invoiceNumber = givenInvoiceNumber ?? nextInvoiceNumber(db);
       const createDate = str(body.createDate ?? body.create_date) ?? today;
-      const dueDate = str(body.dueDate ?? body.due_date) ?? createDate;
+      // No due date sent: FreshBooks' due_offset_days when given, else the client's payment terms or
+      // the business's (Settings → Invoices, #735).
+      const dueOffset = normalizePaymentTermsDays(body.dueOffsetDays ?? body.due_offset_days);
+      const dueDate =
+        str(body.dueDate ?? body.due_date) ??
+        (dueOffset !== null
+          ? defaultInvoiceDueDate(createDate, dueOffset)
+          : termsDueDate(db, clientSourceId, createDate));
       // Checked against a date of issue that was sent: one left to default to today isn't a choice.
       if (present(body.createDate ?? body.create_date))
         assertDueNotBeforeIssue(createDate, dueDate);
@@ -7013,6 +7185,7 @@ function createTypedResourceImpl(
         // The catalog item the line sells (stock moves with it: src/server/repositories/inventory.ts).
         ...(l.itemSourceId ? { itemid: l.itemSourceId } : {}),
         ...(l.lateFee ? { late_fee: true } : {}),
+        ...(l.flatRate ? { flat_rate: l.flatRate } : {}),
         updated: nowFb,
       }));
 
@@ -7045,7 +7218,7 @@ function createTypedResourceImpl(
       // Reminders and late fee: what the request sets, else the client's own, else Settings → Reminders.
       const lateDefaults = lateSettingsForNewInvoice(db, clientSourceId);
       const givenReminders = remindersFromBody(body);
-      const givenLateFee = lateFeeFromBody(body);
+      const givenLateFee = lateFeeFromBody(body, storedAmounts ? false : currency);
       const lateReminders =
         givenReminders === undefined ? lateDefaults.lateReminders : givenReminders;
       const lateFee = givenLateFee === undefined ? lateDefaults.lateFee : givenLateFee;
@@ -7658,6 +7831,11 @@ function createTypedResourceImpl(
       );
       // A row from Import from File (CSV) shows "Imported from File" as its source.
       const fromBulkImport = Boolean(body.fromBulkImport ?? body.from_bulk_import ?? false);
+      assertExpenseProjectClient(
+        db,
+        str(body.projectSourceId ?? body.projectid),
+        str(body.clientSourceId ?? body.clientid),
+      );
 
       // Tax entry mode: by default the entered amount already includes tax (the total
       // paid) and tax is backed out of it. Send taxInclusive: false (or set the business
@@ -7906,7 +8084,8 @@ function createTypedResourceImpl(
       const fixedPriceIn =
         body.fixedPriceAmount ?? body.fixed_price ?? body.fixedPrice ?? body.flatRate;
       const currency = projectCurrency(db, clientSourceId);
-      const fixedPriceAmount = fixedPriceIn !== undefined ? fmt2(fixedPriceIn, currency) : null;
+      const fixedPriceAmount =
+        fixedPriceIn !== undefined ? checkedFmt2(fixedPriceIn, currency) : null;
       // Flat rate only when asked for (or when only a fixed price is given); otherwise hourly.
       const projectType =
         normalizeProjectType(str(body.projectType ?? body.project_type)) ??
@@ -7920,7 +8099,7 @@ function createTypedResourceImpl(
       const budget = projectBudgetSeconds(body);
       const rateAmount =
         body.rateAmount !== undefined || body.rate !== undefined
-          ? fmt2(body.rateAmount ?? body.rate, currency)
+          ? checkedFmt2(body.rateAmount ?? body.rate, currency)
           : null;
       const projectSettings = checkedProjectSettings(db, body);
       const rawJson = {
@@ -7986,7 +8165,7 @@ function createTypedResourceImpl(
       const name = str(body.name ?? body.title) ?? "Service";
       const billable = Boolean(body.billable ?? true);
       const currency = str(body.currencyCode ?? body.currency_code) ?? baseCurrency;
-      const rateVal = fmt2(body.rate ?? body.amount ?? 0, currency);
+      const rateVal = checkedFmt2(body.rate ?? body.amount ?? 0, currency);
       const rawJson = {
         id: numId,
         business_id: businessSourceId,
@@ -8023,7 +8202,7 @@ function createTypedResourceImpl(
     case "serviceRates": {
       const serviceSourceId = str(body.serviceSourceId ?? body.service_id ?? body.sourceId) ?? "1";
       const currency = str(body.currencyCode ?? body.currency_code) ?? baseCurrency;
-      const rateVal = fmt2(body.rate ?? body.amount ?? 0, currency);
+      const rateVal = checkedFmt2(body.rate ?? body.amount ?? 0, currency);
       db.delete(serviceRates).where(eq(serviceRates.serviceSourceId, serviceSourceId)).run();
       db.insert(serviceRates)
         .values({
@@ -8050,7 +8229,7 @@ function createTypedResourceImpl(
       const description = str(body.description ?? body.tdesc) ?? "";
       const billable = Boolean(body.billable ?? true);
       const currency = str(body.currencyCode) ?? baseCurrency;
-      const rateVal = fmt2(body.rateAmount ?? body.rate ?? body.amount ?? 0, currency);
+      const rateVal = checkedFmt2(body.rateAmount ?? body.rate ?? body.amount ?? 0, currency);
       const rawJson = {
         id: numId,
         taskid: numId,
@@ -8481,7 +8660,7 @@ function createTypedResourceImpl(
       const sourceId = nextNumericSourceId(db, checkoutLinks);
       const name = str(body.name ?? body.title) ?? "Checkout Link";
       const currency = str(body.currencyCode ?? body.currency_code) ?? baseCurrency;
-      const amountVal = fmt2(body.amount ?? 0, currency);
+      const amountVal = checkedFmt2(body.amount ?? 0, currency);
       // Default slugs carry 16+ random characters so they cannot be guessed (public lookups
       // ignore custom slugs shorter than 16 characters and use the share token instead).
       const slug =
@@ -8560,9 +8739,14 @@ function createTypedResourceImpl(
         terms: str(body.terms),
         lines: math.lines,
         vis_state: 0,
-        ...(body.dueOffsetDays !== undefined
-          ? { due_offset_days: Math.min(365, Math.max(0, Math.round(num(body.dueOffsetDays)))) }
-          : {}),
+        // Without one sent, the client's payment terms or the business's (#735).
+        due_offset_days:
+          (body.dueOffsetDays ?? body.due_offset_days) !== undefined
+            ? Math.min(
+                365,
+                Math.max(0, Math.round(num(body.dueOffsetDays ?? body.due_offset_days))),
+              )
+            : paymentTermsDaysFor(db, clientSourceId),
         // Invoices from this template take online payments unless this is false (recurring.ts).
         ...onlinePaymentsRaw(body),
         ...templateOptionsRaw(body),
@@ -8636,7 +8820,7 @@ function createTypedResourceImpl(
           hoursBudget: str(body.hoursBudget ?? body.hours_budget ?? body.monthlyHours),
           rateAmount:
             str(body.rateAmount ?? body.rate_amount ?? body.excessRate) !== null
-              ? fmt2(body.rateAmount ?? body.rate_amount ?? body.excessRate, currency)
+              ? checkedFmt2(body.rateAmount ?? body.rate_amount ?? body.excessRate, currency)
               : null,
           amount: amountVal,
           currencyCode: currency,
@@ -8983,11 +9167,15 @@ function updateTypedResourceImpl(
 
       // The client's own reminders and late fee (null clears them: Settings → Reminders applies).
       const clientReminders = remindersFromBody(body);
-      const clientLateFee = lateFeeFromBody(body);
+      const clientLateFee = lateFeeFromBody(
+        body,
+        storedAmounts ? false : (currencyCode ?? baseCurrency),
+      );
       const nextRaw = {
         ...prevRaw,
         ...(clientReminders !== undefined ? { late_reminders: clientReminders ?? [] } : {}),
         ...(clientLateFee !== undefined ? { late_fee: clientLateFee } : {}),
+        ...clientTermsRaw(body),
         organization: organization ?? "",
         fname: firstName ?? "",
         lname: lastName ?? "",
@@ -9147,6 +9335,8 @@ function updateTypedResourceImpl(
           keptSchedule,
           toMinor(depositBase, moneyScale(currency)),
           currency,
+          // The schedule kept as stored: its amounts are checked only for adding up.
+          false,
         );
         if (error) throw httpError(400, `${error} Update the payment schedule too.`);
       }
@@ -9170,7 +9360,7 @@ function updateTypedResourceImpl(
         );
       // This invoice's reminders and late fee ("Settings for this invoice"), when the request sets them.
       const nextReminders = remindersFromBody(body);
-      const nextLateFee = lateFeeFromBody(body);
+      const nextLateFee = lateFeeFromBody(body, storedAmounts ? false : currency);
       const nextRaw: Record<string, unknown> = {
         ...prevRaw,
         ...depositRaw(deposit),
@@ -9288,6 +9478,7 @@ function updateTypedResourceImpl(
           // The catalog item the line sells (stock moves with it: src/server/repositories/inventory.ts).
           ...(l.itemSourceId ? { itemid: l.itemSourceId } : {}),
           ...(l.lateFee ? { late_fee: true } : {}),
+          ...(l.flatRate ? { flat_rate: l.flatRate } : {}),
           updated: nowFb,
         }));
         nextRaw.lines = rawLines;
@@ -9863,6 +10054,13 @@ function updateTypedResourceImpl(
       const projectSourceId = has("projectSourceId", "projectid")
         ? str(body.projectSourceId ?? body.projectid)
         : (existing.projectSourceId as string | null);
+      // Only when the client or project changes: an expense an earlier project move left with its
+      // client (another currency) can still be edited.
+      if (
+        clientSourceId !== (existing.clientSourceId ?? null) ||
+        projectSourceId !== (existing.projectSourceId ?? null)
+      )
+        assertExpenseProjectClient(db, projectSourceId, clientSourceId);
       const invoiceSourceId = has("invoiceSourceId", "invoiceid")
         ? str(body.invoiceSourceId ?? body.invoiceid)
         : (existing.invoiceSourceId as string | null);
@@ -10291,11 +10489,11 @@ function updateTypedResourceImpl(
       const currency = projectCurrency(db, clientSourceId);
       const fixedPriceAmount =
         fixedPriceIn !== undefined
-          ? fmt2(fixedPriceIn, currency)
+          ? checkedFmt2(fixedPriceIn, currency)
           : (existing.fixedPriceAmount as string | null);
       const rateAmount =
         (body.rateAmount ?? body.rate) !== undefined
-          ? fmt2(body.rateAmount ?? body.rate, currency)
+          ? checkedFmt2(body.rateAmount ?? body.rate, currency)
           : (existing.rateAmount as string | null);
       const dueDate =
         (body.dueDate ?? body.due_date) !== undefined
@@ -10449,7 +10647,7 @@ function updateTypedResourceImpl(
         .run();
       if (body.rate !== undefined || body.amount !== undefined) {
         const currency = str(body.currencyCode ?? body.currency_code) ?? baseCurrency;
-        const rateVal = fmt2(body.rate ?? body.amount, currency);
+        const rateVal = checkedFmt2(body.rate ?? body.amount, currency);
         db.delete(serviceRates).where(eq(serviceRates.serviceSourceId, sourceId)).run();
         db.insert(serviceRates)
           .values({
@@ -10484,7 +10682,7 @@ function updateTypedResourceImpl(
       const taskCurrency = str(body.currencyCode) ?? str(prevRate.code) ?? baseCurrency;
       const rateAmount =
         (body.rateAmount ?? body.rate ?? body.amount) !== undefined
-          ? fmt2(body.rateAmount ?? body.rate ?? body.amount, taskCurrency)
+          ? checkedFmt2(body.rateAmount ?? body.rate ?? body.amount, taskCurrency)
           : (existing.rateAmount as string | null);
       const visibilityState =
         (body.visibilityState ?? body.vis_state) !== undefined
@@ -11221,7 +11419,7 @@ function updateTypedResourceImpl(
           : (existing.description as string | null);
       const amount =
         body.amount !== undefined
-          ? fmt2(
+          ? checkedFmt2(
               body.amount,
               str(body.currencyCode ?? body.currency_code) ??
                 str(existing.currencyCode) ??
@@ -11377,7 +11575,7 @@ function updateTypedResourceImpl(
         existing.hoursBudget,
       );
       const rateIn = pick(["rateAmount", "rate_amount", "excessRate"], existing.rateAmount);
-      const rateAmount = rateIn !== null ? fmt2(rateIn, retainerCurrency) : null;
+      const rateAmount = rateIn !== null ? checkedFmt2(rateIn, retainerCurrency) : null;
       const description = pick(["description"], existing.description);
       const currencyCode = pick(["currencyCode", "currency_code"], existing.currencyCode);
       const nextRaw = {
@@ -11613,12 +11811,14 @@ function updateTypedResourceImpl(
  * and so restoring the expense matches it back.
  */
 function unmatchDeletedExpense(db: DatabaseClient, expenseSourceId: string) {
+  unmatchFromOthers(db, "expense", expenseSourceId);
   const txs = db
     .select()
     .from(bankTransactions)
     .where(eq(bankTransactions.matchedExpenseSourceId, expenseSourceId))
     .all();
   for (const tx of txs) {
+    assertBankMatchUnlocked(db, tx);
     const raw = isRecord(tx.rawJson) ? tx.rawJson : {};
     db.update(bankTransactions)
       .set({
@@ -11632,11 +11832,12 @@ function unmatchDeletedExpense(db: DatabaseClient, expenseSourceId: string) {
 }
 
 /**
- * A deleted payment or other income no longer accounts for the bank line matched to it: the line
+ * A deleted payment, other income or bill payment no longer accounts for the bank line matched to it: the line
  * goes back to unmatched, so Banking offers "Add as income" or a new match again (#362). (A line in
  * a finished reconciliation refuses the delete before this, in assertRecordDeletable.)
  */
 function unmatchDeletedRecord(db: DatabaseClient, matchType: string, sourceId: string) {
+  unmatchFromOthers(db, matchType, sourceId);
   const matched = db
     .select({ id: bankTransactionMatches.bankTransactionSourceId })
     .from(bankTransactionMatches)
@@ -11648,6 +11849,7 @@ function unmatchDeletedRecord(db: DatabaseClient, matchType: string, sourceId: s
     )
     .all();
   for (const m of matched) {
+    assertTransactionUnlocked(db, "bankTransactions", m.id);
     db.delete(bankTransactionMatches)
       .where(eq(bankTransactionMatches.bankTransactionSourceId, m.id))
       .run();
@@ -11669,7 +11871,7 @@ function unmatchDeletedRecord(db: DatabaseClient, matchType: string, sourceId: s
 }
 
 /**
- * Restoring a deleted payment or other income matches it back to the bank line it was matched to
+ * Restoring a deleted payment, other income or bill payment matches it back to the bank line it was matched to
  * when it was deleted, as restoring an expense does, if that line is still unmatched (#437).
  */
 function rematchRestoredRecord(db: DatabaseClient, matchType: string, sourceId: string) {
@@ -11694,6 +11896,7 @@ function rematchRestoredRecord(db: DatabaseClient, matchType: string, sourceId: 
       .get();
     // Matched to something else since: leave it alone.
     if (other) continue;
+    assertBankMatchUnlocked(db, tx);
     db.insert(bankTransactionMatches)
       .values({
         bankTransactionSourceId: tx.sourceId,
@@ -11743,6 +11946,7 @@ function rematchRestoredExpense(db: DatabaseClient, expenseSourceId: string) {
       .where(eq(bankTransactionMatches.bankTransactionSourceId, tx.sourceId))
       .get();
     if (other) continue;
+    assertBankMatchUnlocked(db, tx);
     const raw = isRecord(tx.rawJson) ? { ...tx.rawJson } : {};
     delete raw.deletedExpenseSourceId;
     db.update(bankTransactions)
@@ -11951,6 +12155,7 @@ function deleteTypedResourceImpl(db: DatabaseClient, resource: ResourceName, sou
         .set({ visibilityState: 1 })
         .where(eq(billPayments.sourceId, sourceId))
         .run();
+      unmatchDeletedRecord(db, "bill_payment", sourceId);
       // The bill is owed again: paid, outstanding and status follow the payments it has left.
       if (existing?.billSourceId) recomputeBillPaid(db, String(existing.billSourceId));
       return res;
@@ -12096,7 +12301,7 @@ type ActionResult = { ok: boolean; error?: string; [key: string]: unknown };
 
 /**
  * generate_invoice on time entries or a project: bills unbilled, billable, logged time with the shared
- * rate rule (src/shared/time-rates.ts), one line per entry (hours to 4 decimals x rate), and each
+ * rate rule (src/shared/time-rates.ts), one line per entry (hours to 6 decimals x rate), and each
  * flat-rate project once at its fixed price (the line lists that project's time). `preview: true`
  * returns the lines without creating anything.
  * Body: timeEntryIds | clientSourceId | projectSourceId, rate (overrides hourly rates), rebill (bill a
@@ -12243,7 +12448,10 @@ function generateInvoiceFromTime(
   if (unrated.length > 0 && !skipUnrated) {
     return {
       ok: false,
-      error: `No hourly rate is set for ${unrated.length} time ${unrated.length === 1 ? "entry" : "entries"}. Set a rate on the project, service or team member, or a default hourly rate in Settings.`,
+      error: `No hourly rate is set for ${unrated.length} time ${unrated.length === 1 ? "entry" : "entries"}. ${noRateAdvice(
+        unrated.map((te) => rates.currencyOf(te)),
+        rates.baseCurrency,
+      )}`,
     };
   }
 
@@ -12272,6 +12480,7 @@ function generateInvoiceFromTime(
     modernTimeEntries: string[];
     projectSourceId: string | null;
     rateSource: string;
+    flatRate?: "full" | "rest";
   };
   const lines: GenLine[] = [];
   const alreadyBilled: Array<{
@@ -12334,6 +12543,7 @@ function generateInvoiceFromTime(
         .map((te) => te.sourceId),
       projectSourceId: pid,
       rateSource: "flat",
+      flatRate: partly ? "rest" : "full",
     });
   }
   // Detailed: a line per entry. Grouped: a line per project and service (or task). Simple: a line per
@@ -12390,6 +12600,14 @@ function generateInvoiceFromTime(
         // The other lines the invoice would get (a project's or client's billable expenses).
         extraLines,
         unratedCount: skipUnrated ? unrated.length : 0,
+        ...(skipUnrated && unrated.length
+          ? {
+              unratedAdvice: noRateAdvice(
+                unrated.map((te) => rates.currencyOf(te)),
+                rates.baseCurrency,
+              ),
+            }
+          : {}),
         // Flat-rate projects with no price, left out of an unbilled line with their time.
         unpricedProjects: unpriced,
       },
@@ -12454,8 +12672,8 @@ function generateInvoiceFromTime(
       str(body.description) ??
       (projectTitles.length ? projectTitles.join(", ") : "Billable time and expenses"),
     createDate: today,
-    // The same default terms as "New invoice" (net 30), unless the request sets a due date.
-    dueDate: str(body.dueDate ?? body.due_date) ?? defaultInvoiceDueDate(today),
+    // The client's payment terms, else the business's (#735), unless the request sets a due date.
+    dueDate: str(body.dueDate ?? body.due_date) ?? termsDueDate(db, clientSourceId, today),
     status: "draft",
     lines: [...genLines.map(({ amount: _a, rateSource: _r, ...l }) => l), ...extraLines],
   }) as Record<string, unknown>;
@@ -12505,7 +12723,11 @@ export function unbilledTimeLinesForClient(
   const unrated = Number(preview.unratedCount ?? 0);
   if (unrated > 0)
     skipped.push(
-      `${unrated} time ${unrated === 1 ? "entry was" : "entries were"} left off: no hourly rate is set. Set a rate on the project, service or team member, or a default hourly rate in Settings.`,
+      `${unrated} time ${unrated === 1 ? "entry was" : "entries were"} left off: no hourly rate is set. ${
+        typeof preview.unratedAdvice === "string"
+          ? preview.unratedAdvice
+          : "Set a rate on the project, service or team member, or a default hourly rate in Settings."
+      }`,
     );
   return {
     lines: (preview.lines as Array<Record<string, unknown>>).map(
@@ -12566,8 +12788,9 @@ function moveProjectToClient(
     .from(expenses)
     .where(eq(expenses.projectSourceId, projectSourceId))
     .all()
-    // Every unbilled expense on the project, also ones an earlier move left with an earlier client
-    // because of their currency: one in the new client's currency comes along (#660).
+    // The project's unbilled expenses, also ones an earlier move left with an earlier client (marked
+    // `left_on_project_move`): one in the new client's currency comes along (#660). An expense
+    // recorded for another client than the project's stays with that client.
     .filter(
       (e) =>
         !e.invoiceSourceId &&
@@ -12588,9 +12811,12 @@ function moveProjectToClient(
   const kept: KeptWithPreviousClient["expenses"] = [];
   for (const e of unbilledExpenses) {
     const code = (e.currencyCode || base).toUpperCase();
+    const raw = isRecord(e.rawJson) ? { ...e.rawJson } : {};
     const fromOld = (e.clientSourceId ?? null) === fromClient;
-    // An earlier client's expense in another currency than the new client's stays where it is.
-    if (!fromOld && (!toCurrency || code !== toCurrency)) continue;
+    const leftBefore = raw.left_on_project_move === true;
+    // Recorded for another client, or left with an earlier client in another currency than the
+    // new client's: it stays where it is.
+    if (!fromOld && (!leftBefore || !toCurrency || code !== toCurrency)) continue;
     if (toInternal || (fromClient && toCurrency && code !== toCurrency)) {
       kept.push({
         sourceId: e.sourceId,
@@ -12598,9 +12824,14 @@ function moveProjectToClient(
         currencyCode: code,
         reason: toInternal ? "internal" : "currency",
       });
+      if (!leftBefore)
+        db.update(expenses)
+          .set({ rawJson: { ...raw, left_on_project_move: true } })
+          .where(eq(expenses.sourceId, e.sourceId))
+          .run();
       continue;
     }
-    const raw = isRecord(e.rawJson) ? { ...e.rawJson } : {};
+    delete raw.left_on_project_move;
     raw.clientid = toClient ? Number(toClient) || 0 : 0;
     db.update(expenses)
       .set({ clientSourceId: toClient, rawJson: raw })
@@ -13384,9 +13615,9 @@ function executeSyncResourceAction(
           ...discountCopied(est),
           ...depositCopied(est.rawJson),
           estimateSourceId: est.sourceId,
-          // The same default terms as "New invoice" (net 30), not due the day it's made (#690).
+          // The client's payment terms, else the business's (#690, #735).
           createDate: today,
-          dueDate: defaultInvoiceDueDate(today),
+          dueDate: termsDueDate(db, est.clientSourceId, today),
           presentation: est.presentationJson,
           ...documentStyleFields(isRecord(est.rawJson) ? est.rawJson : {}),
           lines: linesCopied(est.lines),
@@ -13480,7 +13711,8 @@ function executeSyncResourceAction(
           // The payment schedule, its dates moved as far as the issue date moved.
           ...scheduleCopied(orig.rawJson, orig.createDate, today),
           createDate: today,
-          dueDate: today,
+          // Due on the client's payment terms from today, like a new invoice (#735).
+          dueDate: termsDueDate(db, str(orig.clientSourceId), today),
           status: "draft",
           lines: linesCopied(orig.lines),
         }) as Record<string, unknown>;
@@ -13599,6 +13831,7 @@ function executeSyncResourceAction(
             rematchRestoredExpense(db, sourceId);
           if (targetVis === 0 && Number(existing.visibilityState ?? 0) === 1) {
             if (resource === "payments") rematchRestoredRecord(db, "payment", sourceId);
+            if (resource === "billPayments") rematchRestoredRecord(db, "bill_payment", sourceId);
             if (resource === "otherIncome" || resource === "otherIncomes")
               rematchRestoredRecord(db, "other_income", sourceId);
           }
@@ -13849,23 +14082,16 @@ function executeSyncResourceAction(
       raw.refunds = refunds.filter((r) => r.id !== refundId);
       db.update(creditNotes).set({ rawJson: raw }).where(eq(creditNotes.sourceId, sourceId)).run();
       // A bank line matched to this refund (Reconcile) is unmatched again, to be accounted for anew.
-      const matchedTx = db
-        .select({ id: bankTransactionMatches.bankTransactionSourceId })
-        .from(bankTransactionMatches)
-        .where(
-          and(
-            eq(bankTransactionMatches.matchType, "credit_refund"),
-            eq(bankTransactionMatches.matchSourceId, `${cn.sourceId}:${target.id}`),
-          ),
-        )
-        .all();
-      for (const m of matchedTx) {
+      unmatchFromOthers(db, "credit_refund", `${cn.sourceId}:${target.id}`);
+      const matchedTx = transactionsMatchedTo(db, "credit_refund", `${cn.sourceId}:${target.id}`);
+      for (const id of matchedTx) {
+        assertTransactionUnlocked(db, "bankTransactions", id);
         db.delete(bankTransactionMatches)
-          .where(eq(bankTransactionMatches.bankTransactionSourceId, m.id))
+          .where(eq(bankTransactionMatches.bankTransactionSourceId, id))
           .run();
         db.update(bankTransactions)
           .set({ status: "unmatched" })
-          .where(eq(bankTransactions.sourceId, m.id))
+          .where(eq(bankTransactions.sourceId, id))
           .run();
       }
       return { ok: true, data: recomputeCreditNoteBalance(db, sourceId) };

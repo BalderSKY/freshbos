@@ -43,10 +43,14 @@ import {
   recordHistory,
 } from "../audit/record-changes";
 import { isUnscoped, SCOPED_RESOURCES } from "../services/record-scope";
+import { isCreditAccount } from "../../shared/bank-account-kind";
+import { checkedBankAccountMapping } from "../repositories/account-mapping";
 import {
+  assertBankMatchUnlocked,
   assertDateUnlocked,
   assertTransactionUnlocked,
   bankTransactionPosts,
+  isBankTransactionMatched,
 } from "../repositories/lock-date";
 import { copyPreviousWeek } from "../repositories/time-copy";
 import { addTypedLinesToItems } from "../repositories/typed-line-items";
@@ -56,9 +60,9 @@ import {
   assertBankTransactionUnlocked,
   forgetBankTransaction,
 } from "../repositories/reconciliation-lock";
+import { assertAccountTypeChangeable } from "../services/reconciliation-service";
 import {
   BLOCKED_GENERIC_RESOURCES,
-  checkApiEndpointPermission,
   isValidEmail,
   updateTeamMemberRecord,
 } from "../services/auth-service";
@@ -72,8 +76,10 @@ import {
   runRetainersStep,
 } from "../recurring/retainers";
 import { recordLockedSkips } from "../recurring/locked-skips";
+import { transactionsMatchedTo } from "../repositories/bank-match-records";
 import type { LockedSkip } from "../recurring/locked-skips";
 import { getBusinessProfile } from "../settings-store";
+import { nextOpeningBalanceRaw } from "../repositories/opening-balance";
 import { loadDocumentAttachments } from "./document-attachments";
 import { assertFileAllowed } from "./domain-files";
 import { createDocumentNote } from "./document-notes";
@@ -87,6 +93,7 @@ import {
   scopeOf,
   scopeWriteBody,
   assertTimeEntryMember,
+  visibleSentEmail,
 } from "./record-scope";
 import {
   checkProjectManager,
@@ -106,6 +113,7 @@ import {
   isRecord,
   JsonObject,
   PathId,
+  requirePermission,
   stringOrNull,
   stripProtectedKeys,
 } from "./domain-shared";
@@ -186,6 +194,16 @@ export const ListResourcesInput = z.object({
   offset: pageNumber,
 });
 
+/**
+ * Rows as this member may read them: clients without their balances for members without Invoices
+ * (#681), sent emails without links to documents they can't see.
+ */
+function shownRows<T>(ctx: OpContext, resource: string, data: T): T {
+  if (resource !== "sentEmails") return scopeClientBalances(ctx, resource, data);
+  if (Array.isArray(data)) return data.map((r) => visibleSentEmail(ctx, r)) as T;
+  return visibleSentEmail(ctx, data);
+}
+
 export const list = defineOp({
   access: "session",
   input: ListResourcesInput,
@@ -203,15 +221,11 @@ export const list = defineOp({
         { ...filters, limit, offset },
         seesEveryRecord(ctx, name) ? undefined : listPageScope(ctx, name),
       );
-      if (page) return { data: scopeClientBalances(ctx, name, page) };
+      if (page) return { data: shownRows(ctx, name, page) };
     }
     // Otherwise scope before paging, so a page holds only rows the member may see.
     const all = () =>
-      scopeClientBalances(
-        ctx,
-        name,
-        filterVisible(ctx, name, listResources(ctx.db, name, q, filters)),
-      );
+      shownRows(ctx, name, filterVisible(ctx, name, listResources(ctx.db, name, q, filters)));
     if (limit === undefined && !offset) return { data: all() };
     const rows = pagedList(ctx, JSON.stringify([name, q ?? "", filters]), all);
     if (!Array.isArray(rows)) return { data: rows };
@@ -287,14 +301,14 @@ export const get = defineOp({
     if (!data) throw new OpError(404, "Not found");
     assertVisible(ctx, name, data);
     // Members without Invoices don't see a client's balances (#681).
-    const shown = scopeClientBalances(ctx, name, data);
+    const shown = shownRows(ctx, name, data);
     const raw =
       (shown as Record<string, unknown>).rawJson ??
       getRawSourceRecord(db, name, sourceId)?.rawJson ??
       null;
     return {
       data: shown,
-      raw: scopeClientBalances(ctx, name, { rawJson: raw }).rawJson,
+      raw: shownRows(ctx, name, { rawJson: raw }).rawJson,
       // Sent back as `expectedVersion` by edit forms (src/shared/record-version.ts).
       version: recordVersion(data),
     };
@@ -357,6 +371,13 @@ function createBankConnection(
     currencyCode,
   );
   const status = manualAccountStatus(body.status, "manual");
+  const ledgerAccount = body.accountSourceId ?? body.account_source_id;
+  if (ledgerAccount) requirePermission(ctx, "POST", "/api/resources/journalEntryAccounts");
+  const accountSourceId = checkedBankAccountMapping(
+    ctx.db,
+    ledgerAccount,
+    isCreditAccount(accountType),
+  );
   const rawJson = {
     source_id: sourceId,
     institution_name: institutionName,
@@ -378,6 +399,7 @@ function createBankConnection(
       currencyCode,
       balance,
       status,
+      accountSourceId,
       lastSyncedAt: null,
       rawJson,
     })
@@ -424,6 +446,9 @@ function createBankTransaction(
   const matchedExpenseSourceId = stringOrNull(
     body.matchedExpenseSourceId ?? body.matched_expense_source_id,
   );
+  if (matchedExpenseSourceId) assertExpenseUnmatched(ctx.db, matchedExpenseSourceId, sourceId);
+  // In an account with its own ledger account a match posts on the transaction's date.
+  if (matchedExpenseSourceId) assertBankMatchUnlocked(ctx.db, { bankConnectionSourceId, date });
   ctx.db
     .insert(bankTransactions)
     .values({
@@ -612,7 +637,7 @@ async function createResource(ctx: OpContext, input: z.infer<typeof CreateResour
   const defaultCurrency = getBusinessProfile(ctx.db).currency;
   let data: unknown;
   if (resource === "bankConnections") {
-    data = createBankConnection(ctx, body, defaultCurrency);
+    data = await asClientError(() => createBankConnection(ctx, body, defaultCurrency));
   } else if (resource === "bankTransactions") {
     data = createBankTransaction(ctx, body, defaultCurrency);
   } else if (isTypedResource(resource)) {
@@ -708,6 +733,12 @@ export const update = defineOp({
   },
 });
 
+/** An expense accounts for one bank transaction. */
+function assertExpenseUnmatched(db: DatabaseClient, expenseSourceId: string, txSourceId: string) {
+  if (transactionsMatchedTo(db, "expense", expenseSourceId).some((id) => id !== txSourceId))
+    throw new OpError(409, "That expense is already matched to another bank transaction");
+}
+
 async function updateResource(ctx: OpContext, input: z.infer<typeof UpdateResourceInput>) {
   const { db } = ctx;
   const resource = writableResource(input.resource);
@@ -755,21 +786,45 @@ async function updateResource(ctx: OpContext, input: z.infer<typeof UpdateResour
     const currencyCode = stringOrNull(
       body.currencyCode ?? body.currency_code ?? existingRecord.currencyCode,
     );
-    // Set on the Accounting page; it has no column of its own.
-    const openingBalance: Record<string, string> = {};
-    if (body.openingBalance !== undefined) {
-      const amount = body.openingBalance;
-      const problem =
-        typeof amount === "number" || (typeof amount === "string" && amount.trim())
-          ? moneyAmountProblem(amount, currencyCode)
-          : "Enter the opening balance as a number, like 125.50";
-      if (problem) throw new OpError(400, problem);
-      openingBalance.openingBalance = storedMoney(amount as string | number, currencyCode);
-    }
-    if (body.openingBalanceDate !== undefined) {
-      if (!isRealIsoDate(body.openingBalanceDate))
-        throw new OpError(400, "openingBalanceDate must be a date (YYYY-MM-DD)");
-      openingBalance.openingBalanceDate = body.openingBalanceDate;
+    const accountType = stringOrNull(
+      body.accountType ?? body.account_type ?? existingRecord.accountType,
+    );
+    assertAccountTypeChangeable(
+      db,
+      {
+        sourceId,
+        accountType: stringOrNull(existingRecord.accountType),
+        rawJson: currentRaw,
+      },
+      accountType,
+    );
+    // Set on the Accounting page; it has no column of its own. It posts an opening entry (#757).
+    const nextRaw = nextOpeningBalanceRaw(
+      db,
+      currentRaw as Record<string, unknown>,
+      body,
+      currencyCode,
+      (message) => new OpError(400, message),
+    );
+    // The ledger account its transactions post to moves balances in the books, so it takes the
+    // permission the chart of accounts does.
+    let accountSourceId = stringOrNull(existingRecord.accountSourceId);
+    const ledgerAccount =
+      body.accountSourceId !== undefined ? body.accountSourceId : body.account_source_id;
+    const credit = isCreditAccount(accountType, currentRaw);
+    // A bank account that becomes a card (or the other way round) needs an account of its new kind.
+    const kept = ledgerAccount === undefined || stringOrNull(ledgerAccount) === accountSourceId;
+    if (
+      kept &&
+      accountSourceId &&
+      credit !== isCreditAccount(stringOrNull(existingRecord.accountType), currentRaw)
+    )
+      throw new OpError(409, "Choose another Posts To account before you change the account type.");
+    if (!kept) {
+      requirePermission(ctx, "POST", "/api/resources/journalEntryAccounts");
+      accountSourceId = await asClientError(() =>
+        checkedBankAccountMapping(db, ledgerAccount, credit),
+      );
     }
     db.update(bankConnections)
       .set({
@@ -782,16 +837,15 @@ async function updateResource(ctx: OpContext, input: z.infer<typeof UpdateResour
         accountMask: stringOrNull(
           body.accountMask ?? body.account_mask ?? existingRecord.accountMask,
         ),
-        accountType: stringOrNull(
-          body.accountType ?? body.account_type ?? existingRecord.accountType,
-        ),
+        accountType,
         currencyCode,
         balance:
           body.balance !== undefined
             ? storedMoney(Number(body.balance) || 0, currencyCode)
             : stringOrNull(existingRecord.balance),
         status,
-        rawJson: { ...currentRaw, ...openingBalance, locallyUpdated: true },
+        accountSourceId,
+        rawJson: { ...nextRaw, locallyUpdated: true },
       })
       .where(eq(bankConnections.sourceId, sourceId))
       .run();
@@ -806,7 +860,20 @@ async function updateResource(ctx: OpContext, input: z.infer<typeof UpdateResour
     const newExpenseMatch = stringOrNull(body.matchedExpenseSourceId);
     if (!newExpenseMatch && bankTransactionPosts(db, sourceId))
       assertDateUnlocked(db, stringOrNull(body.date), "bank transaction");
+    // In an account with its own ledger account any match posts, on both the old and the new date.
+    const wasMatched = isBankTransactionMatched(db, sourceId);
+    if (newExpenseMatch || wasMatched)
+      for (const date of [
+        wasMatched ? existingRecord.date : null,
+        body.date ?? existingRecord.date,
+      ])
+        assertBankMatchUnlocked(db, {
+          bankConnectionSourceId: stringOrNull(existingRecord.bankConnectionSourceId),
+          date: stringOrNull(date),
+        });
     // An expense match replaces any other match (payment, transfer, ...).
+    if (newExpenseMatch && newExpenseMatch !== existingRecord.matchedExpenseSourceId)
+      assertExpenseUnmatched(db, newExpenseMatch, sourceId);
     if (newExpenseMatch)
       db.delete(bankTransactionMatches)
         .where(eq(bankTransactionMatches.bankTransactionSourceId, sourceId))
@@ -944,17 +1011,6 @@ async function updateResource(ctx: OpContext, input: z.infer<typeof UpdateResour
     fields: Object.keys(body),
   });
   return { ok: true as const, data: getResource(db, resource, sourceId) };
-}
-
-/**
- * Role check for something an op does beyond what its URL says: the URL's own permission was
- * checked before the op ran, but some writes touch another record type or are a delete in disguise.
- */
-function requirePermission(ctx: OpContext, method: string, path: string): void {
-  const perms = ctx.session?.member.permissions;
-  if (!perms) throw new OpError(401, "unauthorized");
-  const check = checkApiEndpointPermission(method, path, perms);
-  if (!check.allowed) throw new OpError(403, check.reason || "Access denied for your role");
 }
 
 /** An update that sets the deleted state (1) is a delete: same permission and guards as DELETE. */

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { parseCsv } from "./csv";
+import { parseCsv, parseCsvRecords } from "./csv";
 import { planItemImport, unknownItemCsvHeaders } from "./item-csv";
 
 const plan = (csv: string, existingNames: string[] = []) =>
@@ -74,5 +74,25 @@ describe("planItemImport (#685)", () => {
     ]);
     expect(p.items.map((i) => i.name)).toEqual(["Acme New"]);
     expect(p.duplicates).toBe(3);
+  });
+
+  it("names the file's line, after a multi-line quoted field or a blank line (#763)", () => {
+    const { rows, lines } = parseCsvRecords(
+      'Name,Description,Rate\nAcme One,"line one\nline two",1\n\nAcme Bad,,abc\n',
+    );
+    const p = planItemImport(rows, { lines, defaultCurrency: "USD", locale: "en-US" });
+    expect(lines).toEqual([2, 5]);
+    expect(p.problems).toEqual(['Line 5: rate "abc" is not a number']);
+  });
+
+  it("keeps a rate to 4 decimals, as an item saved from a line does (#763)", () => {
+    const p = plan("Name,Rate,Currency\nAcme Bolt,0.0055,USD\nAcme Nut,12.12345,USD\n");
+    expect(p.problems).toEqual([
+      'Line 3: rate "12.12345": Enter the rate with no more than 4 decimal places',
+    ]);
+    expect(plan("Name,Rate\nAcme Bolt,0.0055\n").items[0].rate).toBe("0.0055");
+    // Stored like every amount: a whole-unit currency's rate is kept in cents.
+    expect(plan("Name,Rate,Currency\nAcme Yen,1500,JPY\n").items[0].rate).toBe("1500.00");
+    expect(plan("Name,Rate,Currency\nAcme Dinar,1.5,KWD\n").items[0].rate).toBe("1.500");
   });
 });

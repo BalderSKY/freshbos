@@ -42,6 +42,7 @@ Before the Durable Object runs a new version's migrations, it saves a restore po
 - Cloudflare keeps 30 days of history, so older restore points can't be restored.
 - They cover the database only. Files in R2 aren't touched by migrations, and aren't rolled back.
 - Point-in-time recovery isn't available in local development, so no restore points are saved there.
+- **Restore to a moment** (same page) goes back to any date and time in the last 30 days, not only to a saved point. See [Backups](deploy-cloudflare.md#backups).
 
 **Going back to an older version takes two steps, in this order:**
 
@@ -52,7 +53,7 @@ The other way round, the newer version still running would see the older databas
 
 ### Sign-in data and restore points
 
-Sign-in data lives in its own Durable Object, the directory: people, passwords, two-factor, sessions, personal access tokens and connected apps. The update that added the directory copies this data there on its first start, keeping every id, so nobody is signed out. Restore points cover the books only, so restoring one doesn't change anyone's password or sign out connected apps. Restoring a backup file brings back the members' passwords, two-factor and access tokens from the file, and signs them out.
+Sign-in data lives in its own Durable Object, the directory: people, passwords, two-factor, sessions, personal access tokens and connected apps. The update that added the directory copies this data there on its first start, keeping every id, so nobody is signed out. Restore points (and restoring to a moment) cover the books only, so restoring one doesn't change anyone's password or sign out connected apps. Restoring a backup file brings back the members' passwords, two-factor and access tokens from the file, and signs them out.
 
 Rolling back past that update works: the business database still has its sign-in tables as they were before the update. Anyone who changed their password since then uses their old password again, and anyone who signed in since then signs in again.
 

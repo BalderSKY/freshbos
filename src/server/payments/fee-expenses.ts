@@ -8,20 +8,28 @@
  *
  * Each online payment gets one expense once its fee is known, kept on the order as
  * `fee_expense_source_id`: a repeated event adds nothing, and an expense the owner deletes isn't
- * added again. A refund leaves it, as the gateways don't give the fee back.
+ * added again. A refund leaves it, as the gateways don't give the fee back. A fee too small to show
+ * in its currency (it rounds to zero) gets no expense: it is marked `fee_expense_skipped`, so it isn't
+ * tried again on every run.
  */
 import { and, eq, gt, gte, like, or, sql } from "drizzle-orm";
 import type { DatabaseClient } from "../../db/client";
-import { expenseCategories, onlinePaymentOrders } from "../../db/schema";
+import { expenseCategories, expenses, onlinePaymentOrders } from "../../db/schema";
 import { todayISO } from "../../shared/business";
+import { currencyMinor, roundMinorToCurrency } from "../../shared/money";
 import { isRecord } from "../app-helpers";
 import { trackAutomaticChanges } from "../audit/record-changes";
 import { addDays } from "../recurring/recurring";
 import { loadReportBusinessInfo } from "../repositories/business-info";
 import { financialLockDate } from "../repositories/lock-date";
-import { createTypedResource, inTransaction } from "../repositories/resources";
+import {
+  createTypedResource,
+  inTransaction,
+  updateTypedResource,
+  withStoredAmounts,
+} from "../repositories/resources";
 import { readSettings } from "../settings-store";
-import { repairConvertedStripeFees } from "./stripe-fees";
+import { repairConvertedStripeFees, repairFractionalFeeSplits } from "./stripe-fees";
 
 /** Expenses added per run; the rest wait for the next alarm, right after. */
 export const FEE_EXPENSE_BATCH = 200;
@@ -72,11 +80,41 @@ function feeCategory(db: DatabaseClient): string {
  * next payment tries again.
  */
 export function recordFeeExpenses(db: DatabaseClient, recordEvent?: RecordEvent): number {
+  return recordFeeBatch(db, recordEvent).added;
+}
+
+/** A fee that rounds to nothing in its currency: no expense can hold it. */
+function roundsToZero(fee: string | null, currencyCode: string | null): boolean {
+  return roundMinorToCurrency(currencyMinor(fee, currencyCode), currencyCode) === 0;
+}
+
+/** One batch: how many expenses were added, and how many payments it went through. */
+function recordFeeBatch(
+  db: DatabaseClient,
+  recordEvent?: RecordEvent,
+): { added: number; seen: number } {
+  const none = { added: 0, seen: 0 };
   try {
     const from = feeExpensesFrom(db);
-    if (!from) return 0;
+    if (!from) return none;
     // Fees converted with an older rule are corrected before they go in the books.
     repairConvertedStripeFees(db);
+    // A shared charge's fee split into fractions of a yen or shilling (#765), and its expenses.
+    repairFractionalFeeSplits(db, (expenseSourceId, amount, was) => {
+      const expense = db
+        .select({ amount: expenses.amount, currencyCode: expenses.currencyCode })
+        .from(expenses)
+        .where(eq(expenses.sourceId, expenseSourceId))
+        .get();
+      // Only one still at the old figure: an expense the owner changed is theirs.
+      if (
+        !expense ||
+        currencyMinor(expense.amount ?? 0, expense.currencyCode) !==
+          currencyMinor(was, expense.currencyCode)
+      )
+        return;
+      withStoredAmounts(() => updateTypedResource(db, "expenses", expenseSourceId, { amount }));
+    });
     const lock = financialLockDate(db);
     // Stripe's fee can arrive after the period was locked: it goes on the first open day. When that
     // day is still to come, it waits for it (or for the books to be unlocked).
@@ -99,29 +137,44 @@ export function recordFeeExpenses(db: DatabaseClient, recordEvent?: RecordEvent)
           ),
           gt(sql`CAST(${onlinePaymentOrders.feeAmount} AS REAL)`, 0),
           sql`json_extract(${onlinePaymentOrders.rawJson}, '$.fee_expense_source_id') IS NULL`,
+          sql`json_extract(${onlinePaymentOrders.rawJson}, '$.fee_expense_skipped') IS NULL`,
         ),
       )
       .orderBy(onlinePaymentOrders.id)
       .limit(FEE_EXPENSE_BATCH)
       .all();
-    if (orders.length === 0) return 0;
+    if (orders.length === 0) return none;
     const categorySourceId = feeCategory(db);
     const audit = trackAutomaticChanges(db);
     let added = 0;
     for (const order of orders) {
+      if (roundsToZero(order.feeAmount, order.currencyCode)) {
+        db.update(onlinePaymentOrders)
+          .set({
+            rawJson: {
+              ...(isRecord(order.rawJson) ? order.rawJson : {}),
+              fee_expense_skipped: "rounds to zero",
+            },
+          })
+          .where(eq(onlinePaymentOrders.id, order.id))
+          .run();
+        continue;
+      }
       const paid = (order.transactionDate ?? "").slice(0, 10);
       try {
         // Each on its own: one fee that can't be recorded doesn't hold back the others.
         const expenseSourceId = inTransaction(db, () => {
-          const expense = createTypedResource(db, "expenses", {
-            vendor: order.gateway,
-            categorySourceId,
-            date: firstOpenDay && paid < firstOpenDay ? firstOpenDay : paid,
-            amount: order.feeAmount,
-            currencyCode: order.currencyCode,
-            taxInclusive: true,
-            notes: `${order.gateway} processing fee${order.chargeId ? ` (${order.chargeId})` : ""}`,
-          }) as { sourceId: string };
+          const expense = withStoredAmounts(() =>
+            createTypedResource(db, "expenses", {
+              vendor: order.gateway,
+              categorySourceId,
+              date: firstOpenDay && paid < firstOpenDay ? firstOpenDay : paid,
+              amount: order.feeAmount,
+              currencyCode: order.currencyCode,
+              taxInclusive: true,
+              notes: `${order.gateway} processing fee${order.chargeId ? ` (${order.chargeId})` : ""}`,
+            }),
+          ) as { sourceId: string };
           db.update(onlinePaymentOrders)
             .set({
               rawJson: {
@@ -140,14 +193,16 @@ export function recordFeeExpenses(db: DatabaseClient, recordEvent?: RecordEvent)
       }
     }
     audit.record(recordEvent, "Processing fees", "payments");
-    return added;
+    return { added, seen: orders.length };
   } catch (err) {
     console.error("[Freshbos] Recording processing fees as expenses failed", err);
-    return 0;
+    return none;
   }
 }
 
 /** Alarm step: the next batch. Returns when to run again (epoch ms), or null when none are left. */
 export function runFeeExpensesStep(db: DatabaseClient, recordEvent?: RecordEvent): number | null {
-  return recordFeeExpenses(db, recordEvent) < FEE_EXPENSE_BATCH ? null : Date.now() + BATCH_GAP_MS;
+  return recordFeeBatch(db, recordEvent).seen < FEE_EXPENSE_BATCH
+    ? null
+    : Date.now() + BATCH_GAP_MS;
 }

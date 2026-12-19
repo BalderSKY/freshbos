@@ -468,25 +468,30 @@ describe("personal messages per reminder (Settings → Reminders)", () => {
 });
 
 describe("sending reminders", () => {
-  it("sends a batch per alarm run when many are due, and the rest in the next runs", async () => {
-    const s = setup();
-    const due = addIsoDays(s.today, -1);
-    const count = REMINDER_INVOICES_PER_RUN + 5;
-    for (let i = 0; i < count; i += 1) s.invoice({ dueDate: due, lateReminders: [ON(1)] });
-    // Invoices with nothing switched on are never looked at.
-    s.invoice({ dueDate: due });
+  // Many reminders: slow while the whole suite runs in parallel.
+  it(
+    "sends a batch per alarm run when many are due, and the rest in the next runs",
+    { timeout: 30_000 },
+    async () => {
+      const s = setup();
+      const due = addIsoDays(s.today, -1);
+      const count = REMINDER_INVOICES_PER_RUN + 5;
+      for (let i = 0; i < count; i += 1) s.invoice({ dueDate: due, lateReminders: [ON(1)] });
+      // Invoices with nothing switched on are never looked at.
+      s.invoice({ dueDate: due });
 
-    const next = await s.step(s.today);
-    expect(s.sends).toHaveLength(REMINDER_INVOICES_PER_RUN);
-    expect(next).not.toBeNull();
-    expect(next!).toBeLessThanOrEqual(Date.now() + 2_000);
+      const next = await s.step(s.today);
+      expect(s.sends).toHaveLength(REMINDER_INVOICES_PER_RUN);
+      expect(next).not.toBeNull();
+      expect(next!).toBeLessThanOrEqual(Date.now() + 2_000);
 
-    await s.step(s.today);
-    expect(s.sends).toHaveLength(count);
-    await s.step(s.today);
-    expect(s.sends).toHaveLength(count);
-    expect(s.runs().filter((r) => r.status === "sent")).toHaveLength(count);
-  });
+      await s.step(s.today);
+      expect(s.sends).toHaveLength(count);
+      await s.step(s.today);
+      expect(s.sends).toHaveLength(count);
+      expect(s.runs().filter((r) => r.status === "sent")).toHaveLength(count);
+    },
+  );
 
   it("sends each reminder once, on its day, never twice across alarm runs", async () => {
     const s = setup();

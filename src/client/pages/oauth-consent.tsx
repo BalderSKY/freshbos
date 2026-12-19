@@ -13,6 +13,8 @@ import { AlertTriangle, Link2 } from "lucide-react";
 import { APP_NAME } from "../../shared/app-info";
 import { apiGet, apiSend, errorMessage } from "../lib/api";
 import { useSession } from "../lib/session";
+import { useMyBusinesses } from "../lib/businesses";
+import type { MyBusiness } from "../lib/businesses";
 import { AuthLayout, FormError } from "./login";
 
 const READ = "mcp:read";
@@ -38,6 +40,24 @@ function isLoopback(uri: string): boolean {
   }
 }
 
+/**
+ * The business an app asks to connect to (#755): its MCP endpoint is the request's `resource`
+ * (RFC 8707), `/api/mcp` for the first business or `/api/mcp/<id>`. No resource: the first one.
+ */
+export function consentBusiness(resource: string | null, list: MyBusiness[]): MyBusiness | null {
+  let id: string | null = null;
+  if (resource) {
+    try {
+      id = /^\/api\/mcp\/(biz_[a-f0-9]{10})\/?$/.exec(new URL(resource).pathname)?.[1] ?? null;
+    } catch {
+      return null;
+    }
+  }
+  // Only a business the person belongs to (not one they're just invited to).
+  const active = list.filter((b) => b.status === "active");
+  return (id ? active.find((b) => b.businessId === id) : active.find((b) => b.primary)) ?? null;
+}
+
 export function OAuthConsentPage() {
   const search = typeof window === "undefined" ? "" : window.location.search;
   const query = useMemo(() => new URLSearchParams(search), [search]);
@@ -47,6 +67,8 @@ export function OAuthConsentPage() {
   // A client that names no MCP scope gets both, as if it asked for what the server offers.
   const writeRequested = requested.includes(WRITE) || !requested.includes(READ);
   const { state: session } = useSession();
+  const businesses = useMyBusinesses(Boolean(session?.user));
+  const business = consentBusiness(query.get("resource"), businesses.data?.data ?? []);
 
   const client = useQuery({
     queryKey: ["oauth-public-client", clientId],
@@ -120,6 +142,20 @@ export function OAuthConsentPage() {
     );
   }
 
+  // The app asks for a business the person doesn't belong to: nothing to approve here.
+  if (session?.user && businesses.data && !business) {
+    return (
+      <AuthLayout>
+        <h1 className="auth-title">Can't connect this app</h1>
+        <FormError message="This app asked for a business you don't belong to on this site." />
+        <p className="muted" style={{ fontSize: 13.5 }}>
+          Check the connector's address: each business has its own MCP endpoint, shown under
+          Settings → AI Assistants &amp; MCP in that business.
+        </p>
+      </AuthLayout>
+    );
+  }
+
   const name = client.data.client_name || hostOf(clientId) || "An app";
   const publishedBy = clientId.startsWith("https://") ? hostOf(clientId) : null;
   const native = !/^https?:/.test(redirectUri);
@@ -134,6 +170,12 @@ export function OAuthConsentPage() {
       </h1>
       <p style={{ margin: "0 0 12px", fontSize: 14 }}>
         <strong>{name}</strong> wants to use your {APP_NAME} books
+        {business ? (
+          <>
+            {" "}
+            for <strong>{business.name}</strong>
+          </>
+        ) : null}
         {member ? (
           <>
             {" "}

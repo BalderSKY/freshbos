@@ -287,6 +287,10 @@ export type AutoBillState = {
   /** Which charge this is: 1 for the first, 2 for the first retry, ... */
   attempt?: number;
   retryAt?: string | null;
+  /** The Stripe customer charged: where the charge is looked for when its answer was lost (#659). */
+  customerId?: string | null;
+  /** Stripe said it was still making the charge (409): never cleared because it isn't found. */
+  stripeHasIt?: boolean;
   at: string;
 };
 
@@ -315,6 +319,10 @@ export type CardChargeState = {
   method: "card" | "bank";
   amount: string;
   message?: string;
+  /** The Stripe customer charged: where the charge is looked for when its answer was lost (#659). */
+  customerId?: string | null;
+  /** Stripe said it was still making the charge (409): never cleared because it isn't found. */
+  stripeHasIt?: boolean;
   at: string;
 };
 
@@ -646,7 +654,7 @@ export async function autoBillInvoice(
   if (savedChargePending(inv) || paypalCaptureUnknown(inv))
     return { status: "skipped", reason: "already-charging" };
   const invoiceDraft = opts.invoiceDraft ?? isDraftInvoice(inv);
-  const notify = (message: string, card: string | null) =>
+  const notify = (message: string, card: string | null, extra: Record<string, unknown> = {}) =>
     opts.recordEvent?.("invoice.autobill_failed", "recurring", {
       invoiceSourceId,
       invoiceNumber: inv.invoiceNumber,
@@ -655,6 +663,7 @@ export async function autoBillInvoice(
       attempt,
       message,
       invoiceDraft,
+      ...extra,
     });
 
   // Online payments turned off for this invoice (its settings panel): no card is charged for it either.
@@ -719,6 +728,8 @@ export async function autoBillInvoice(
     attempt,
     paymentIntentId: null,
     message: undefined,
+    customerId: card.customerId,
+    stripeHasIt: false,
   });
   const charge = () =>
     chargeSavedCardPatiently(stripe, {
@@ -748,8 +759,11 @@ export async function autoBillInvoice(
     // Stripe; payment_intent.succeeded or payment_failed settles it when it arrives. Never retried
     // automatically, so it can't be charged twice.
     const message =
-      "Stripe couldn't be reached, so it's not known yet whether the card was charged. Check the payment in Stripe before asking the client to pay.";
-    notify(`${label}: ${message}`, label);
+      "Stripe didn't answer, so it's not known yet whether the card was charged. Freshbos is confirming it with Stripe; the invoice's pay link is off until then.";
+    if (result.stripeHasIt)
+      setAutoBillState(db, invoiceSourceId, { status: "pending", stripeHasIt: true });
+    // Being confirmed, not declined (#659): the owner's email says so, and the client isn't emailed.
+    notify(`${label}: ${message}`, label, { unknown: true });
     return { status: "failed", message, card: label };
   }
   if (result.outcome === "started") {

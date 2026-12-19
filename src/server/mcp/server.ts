@@ -426,7 +426,7 @@ const TOOLS: ToolDef[] = [
         data: {
           type: "object",
           description:
-            "Invoice fields (e.g. clientSourceId, invoiceNumber, createDate, dueDate, currencyCode, notes, terms, lines: [{ name, description, qty, unitCost, taxName1, taxAmount1 }])",
+            "Invoice fields (e.g. clientSourceId, invoiceNumber, createDate, dueDate (defaults to the client's payment terms, else Settings → Invoices), currencyCode, notes, terms, lines: [{ name, description, qty, unitCost, taxName1, taxAmount1 }])",
         },
       },
       required: ["data"],

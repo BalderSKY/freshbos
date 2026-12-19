@@ -45,6 +45,12 @@ import {
   focusFirstInvalid,
 } from "../components/form-bits";
 import { isValidEmail } from "./settings/options";
+import {
+  clientPaymentTermsDays,
+  normalizePaymentTermsDays,
+  paymentTermsLabel,
+} from "../../shared/invoice-terms";
+import { PaymentTermsField } from "../components/payment-terms-field";
 import { DecimalInput } from "../components/decimal-input";
 import { DatePicker, MoneyInput, Select, Toggle } from "../components/inputs";
 import type { Option } from "../components/inputs";
@@ -55,6 +61,7 @@ import { isNotesOnlyPayment, owedBeforePayment, paymentEditBody } from "../lib/p
 import type { EditablePayment } from "../lib/payment-edit";
 import type { PaymentPrefill } from "./documents/payment-prefill";
 import { useCurrentUser } from "./ops/shared";
+import { projectManagerId } from "./ops/projects";
 import { ServicesChecklist } from "./ops/project-services-picker";
 import { projectServiceIds } from "./ops/project-services";
 import { BILLING_METHODS, normalizeBillingMethod } from "../../shared/time-rates";
@@ -342,6 +349,7 @@ export function mapClientRowToPaperClient(
     vatName,
     language,
     currencyCode: clientRow?.currencyCode || (cRaw.currency_code as string) || undefined,
+    paymentTermsDays: clientRow ? clientPaymentTermsDays(cRaw) : null,
     lateReminders: clientRow ? normalizeReminders(clientRow.lateRemindersJson) : null,
     lateFee: clientRow ? normalizeLateFee(clientRow.lateFeeJson) : null,
   };
@@ -803,8 +811,9 @@ export function InvoiceFormPage() {
   const today = useToday();
   // FreshBooks' "Make Recurring": saving makes a recurring template from this invoice instead.
   const [makeRecurring, setMakeRecurring] = useState(false);
+  const businessTermsDays = useBusinessProfile().paymentTermsDays;
   const [recurring, setRecurring] = useState<TemplateSettingsValues>(() =>
-    templateSettingsFrom(null, today),
+    templateSettingsFrom(null, today, businessTermsDays),
   );
   const saveRecurring = useSaveRecurringTemplate();
   const [recurringClientId, setRecurringClientId] = useState<string | undefined>();
@@ -1342,6 +1351,7 @@ export function templateEditorData(
 function RecurringTemplateEditor({ templateId }: { templateId?: string }) {
   const navigate = useNavigate();
   const today = useToday();
+  const business = useBusinessProfile();
   const search = useSearch({ strict: false }) as Record<string, unknown>;
   const fromInvoiceId =
     !templateId && typeof search.fromInvoice === "string" ? search.fromInvoice : undefined;
@@ -1368,7 +1378,12 @@ function RecurringTemplateEditor({ templateId }: { templateId?: string }) {
   const [clientId, setClientId] = useState<string | undefined>();
   const [onlinePayments, setOnlinePayments] = useState(true);
   const [settings, setSettings] = useState<TemplateSettingsValues | null>(null);
-  const effectiveSettings = settings ?? templateSettingsFrom(tpl, today);
+  // A new template is due on its client's payment terms, else the business's (#735).
+  const businessTermsDays = business.paymentTermsDays;
+  const termsDays =
+    paperClients.find((c) => c.id === (clientId ?? preselectedClientId))?.paymentTermsDays ??
+    businessTermsDays;
+  const effectiveSettings = settings ?? templateSettingsFrom(tpl, today, termsDays);
 
   if ((templateId && template.isLoading) || (fromInvoiceId && fromInvoice.isLoading))
     return <Loading />;
@@ -1963,6 +1978,8 @@ export type ClientValues = {
   /** The client's own reminders and late fee; null = Settings → Reminders (src/server/reminders). */
   lateReminders: LateReminder[] | null;
   lateFee: LateFee | null;
+  /** The client's own payment terms in days; "" uses Settings → Invoices (#735). */
+  paymentTermsDays: string;
   /** Sent only when changed: saving a client's reminders also updates their unpaid invoices. */
   lateTouched: { reminders: boolean; fee: boolean };
 };
@@ -1999,10 +2016,11 @@ const emptyClient: ClientValues = {
   note: "",
   lateReminders: null,
   lateFee: null,
+  paymentTermsDays: "",
   lateTouched: { reminders: false, fee: false },
 };
 
-export type ClientFormErrors = { name?: string; email?: string };
+export type ClientFormErrors = { name?: string; email?: string; paymentTermsDays?: string };
 
 /**
  * What's wrong with the client form before it's saved: it needs a name (a person or a company, as
@@ -2014,6 +2032,9 @@ export function clientFormErrors(v: ClientValues): ClientFormErrors {
     errors.name = "Enter the client's name or company name.";
   if (v.email.trim() && !isValidEmail(v.email))
     errors.email = "Enter a valid email address, like jane@example.com.";
+  if (v.paymentTermsDays.trim() && normalizePaymentTermsDays(v.paymentTermsDays) === null)
+    errors.paymentTermsDays =
+      "Payment terms must be a whole number of days from 0 (due on receipt) to 365.";
   return errors;
 }
 
@@ -2033,6 +2054,7 @@ function ClientForm({
   const toast = useToast();
   const [f, setF] = useState<ClientValues>(initial);
   const [errors, setErrors] = useState<ClientFormErrors>({});
+  const businessTermsDays = useBusinessProfile().paymentTermsDays;
   const set =
     <K extends keyof ClientValues>(k: K) =>
     (v: ClientValues[K]) =>
@@ -2070,7 +2092,7 @@ function ClientForm({
       onSave={guardSave(toast, () => {
         const found = clientFormErrors(f);
         setErrors(found);
-        const first = found.name ?? found.email;
+        const first = found.name ?? found.email ?? found.paymentTermsDays;
         if (first) {
           focusFirstInvalid();
           throw new FieldProblem(first);
@@ -2325,6 +2347,14 @@ function ClientForm({
             />
           </Field>
 
+          <Field label="Payment terms" error={errors.paymentTermsDays}>
+            <PaymentTermsField
+              value={f.paymentTermsDays}
+              onChange={set("paymentTermsDays")}
+              defaultLabel={`Business default (${paymentTermsLabel(businessTermsDays)})`}
+            />
+          </Field>
+
           <div
             style={{
               borderTop: "1px solid var(--border)",
@@ -2384,6 +2414,8 @@ function clientValuesToPayload(v: ClientValues): Record<string, unknown> {
     currencyCode: v.currencyCode,
     currency_code: v.currencyCode,
     language: v.language,
+    // "" uses the business's terms (Settings → Invoices, #735).
+    paymentTermsDays: v.paymentTermsDays.trim() === "" ? null : Number(v.paymentTermsDays),
     p_street: v.p_street,
     p_street2: v.p_street2,
     p_city: v.p_city,
@@ -2614,6 +2646,7 @@ export function ClientEditPage() {
     mobilePhone: String(raw.mob_phone ?? ""),
     currencyCode: c.currencyCode ?? String(raw.currency_code ?? defaultCurrency()),
     language: c.language || String(raw.language ?? "") || "en",
+    paymentTermsDays: String(clientPaymentTermsDays(raw) ?? ""),
     p_street: String(raw.p_street ?? ""),
     p_street2: String(raw.p_street2 ?? ""),
     p_city: String(raw.p_city ?? ""),
@@ -4545,6 +4578,9 @@ export function needsPositiveFlatPrice(
 export function ProjectEditPage() {
   const { projectId } = useParams({ from: "/projects/$projectId/edit" });
   const navigate = useNavigate();
+  // Project settings are for roles that see every project, and the project's own manager (#758).
+  const canAddProjects = useCanRequest()("POST", "/api/resources/projects");
+  const currentUserId = useCurrentUser().id;
   const toast = useToast();
   const [nameError, checkName] = useFieldError();
   const [flatRateError, checkFlatRate] = useFieldError();
@@ -4645,8 +4681,17 @@ export function ProjectEditPage() {
         backLabel="Back to projects"
       />
     );
-  const set = (k: keyof typeof f) => (v: string) => setF((s) => ({ ...s, [k]: v }));
   const back = () => navigate({ to: "/projects/$projectId", params: (p) => ({ ...p, projectId }) });
+  if (!canAddProjects && !(currentUserId && projectManagerId(data.data) === currentUserId))
+    return (
+      <NotFoundState title="You can't edit this project" onBack={back} backLabel="Back to project">
+        <p className="muted">
+          Your role can view this project and track time on it. An owner, admin or manager (or the
+          project's manager) changes its settings.
+        </p>
+      </NotFoundState>
+    );
+  const set = (k: keyof typeof f) => (v: string) => setF((s) => ({ ...s, [k]: v }));
   // Client Access is being turned on (it was off, or the project moves to another client).
   const invitesNow =
     Boolean(f.client_id) && clientAccess && (!loaded.clientAccess || f.client_id !== loaded.client);
@@ -5054,6 +5099,29 @@ export function paymentMethodOptions(current?: string | null): Option[] {
   return current && !PAYMENT_METHODS.some((m) => m.value === current)
     ? [...PAYMENT_METHODS, { value: current, label: current }]
     : PAYMENT_METHODS;
+}
+
+/**
+ * Options for the Payments list's Payment Method filter: the manual types, plus any other stored
+ * payment types in the books (older FreshBooks card types like VISA, applied Credit, Stripe, or
+ * imported methods) and the active filter value. Case-insensitive deduplication matches
+ * filterPaymentList.
+ */
+export function paymentMethodFilterOptions(
+  stored: ReadonlyArray<string | null | undefined> = [],
+  active?: string | null,
+): Option[] {
+  const out: Option[] = [...PAYMENT_METHODS];
+  const seen = new Set(out.map((m) => m.value.toLowerCase()));
+  for (const raw of [...stored, active]) {
+    const value = (raw ?? "").trim();
+    if (!value) continue;
+    const key = value.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ value, label: value });
+  }
+  return out;
 }
 
 /** Returns an error message for an invalid payment amount, or null. Overpayment needs confirmation. */
@@ -5626,7 +5694,11 @@ export function PaymentModal({
       ) : null}
       {notesOnly ? null : (
         <Field label="Payment Method">
-          <Select value={type} options={paymentMethodOptions(type)} onChange={setType} />
+          <Select
+            value={type}
+            options={paymentMethodOptions(payment?.type || type)}
+            onChange={setType}
+          />
         </Field>
       )}
       <TextField

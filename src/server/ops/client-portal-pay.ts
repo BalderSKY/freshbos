@@ -160,8 +160,9 @@ export function allocate(
       const error =
         requested === null
           ? "Enter the amount to pay."
-          : // Whole units in JPY or UGX: a fraction is refused, not rounded when charged. KWD keeps 3.
-            (moneyDecimals(currency) !== 2 ? moneyAmountProblem(item.amount, currency) : null) ||
+          : // Whole units in JPY or UGX: a fraction is refused, not rounded when charged. KWD keeps 3,
+            // and 10.005 USD is refused, not charged as 10.01 (#717).
+            moneyAmountProblem(item.amount, currency) ||
             chosenAmountError(choices, Number(requested));
       if (error)
         throw new OpError(400, `Invoice ${inv.invoiceNumber ?? ""}: ${error}`, {

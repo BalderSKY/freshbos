@@ -195,6 +195,24 @@ describe("Payments Collected shows a refund on the refund's date (#700)", () => 
     );
   });
 
+  it("writes the refunded payment's and income's dates in the business's date format (#761)", async () => {
+    const s = await setup();
+    await s.t.request("PUT", "/api/settings/business", { dateFormat: "dd/mm/yyyy" });
+    const d = await s.refundInStripe(11000, 0);
+    const res = await s.t.request(
+      "GET",
+      `/api/reports/payments-collected?start=${s.paidOn}&end=${d}&currency=USD`,
+    );
+    const notes = (res.json as ReportJson).rows
+      .flatMap((r) => r.cells)
+      .filter((c): c is string => typeof c === "string" && c.startsWith("Refund of"));
+    const [y, m, day] = s.paidOn.split("-");
+    expect(notes.sort()).toEqual([
+      `Refund of Tips received ${day}/${m}/${y}`,
+      `Refund of the ${day}/${m}/${y} payment`,
+    ]);
+  });
+
   it("leaves a refunded payment edited by hand since as it is now", async () => {
     const s = await setup();
     await s.refundInStripe(3000, 0);

@@ -3,6 +3,7 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CLIENT_REQUEST_ID_KEY, EXPECTED_VERSION_KEY } from "../../shared/record-version";
 import { useCanRead } from "./can";
+import { assertNoRefusedAmount } from "./refused-amount";
 
 export type Raw = Record<string, unknown>;
 
@@ -57,6 +58,8 @@ export async function apiGet<T>(path: string): Promise<T> {
 }
 
 export async function apiSend<T>(path: string, method: string, body?: unknown): Promise<T> {
+  // Nothing is saved while a number field in the same form refuses its text (#717).
+  if (method.toUpperCase() !== "GET") assertNoRefusedAmount();
   const res = await ensureOk(
     await fetch(path, {
       method,
@@ -413,10 +416,17 @@ const LINKED_RESOURCES: Record<string, string[]> = {
   payments: ["invoices", "creditNotes", "clients"],
   invoices: ["creditNotes", "clients"],
   creditNotes: ["clients"],
+  // A project's header and list show its logged and unbilled time and amount (#763).
+  timeEntries: ["projects"],
 };
 
+/** The resources whose lists and records go stale when `resource` is written. */
+export function resourcesChangedBy(resource: string): string[] {
+  return [resource, ...(LINKED_RESOURCES[resource] ?? [])];
+}
+
 function invalidateResource(qc: ReturnType<typeof useQueryClient>, resource: string) {
-  for (const r of [resource, ...(LINKED_RESOURCES[resource] ?? [])]) {
+  for (const r of resourcesChangedBy(resource)) {
     qc.invalidateQueries({ queryKey: ["resources", r] });
     qc.invalidateQueries({ queryKey: ["resource", r] });
   }

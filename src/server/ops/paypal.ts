@@ -21,6 +21,8 @@
  *   back from is captured when the invoice is next opened, or by the Durable Object alarm, so a
  *   webhook that isn't subscribed (or never arrives) can't leave money approved and not taken.
  */
+import { sessionOf } from "./domain-shared";
+import { assertVisible } from "./record-scope";
 import { settleTypedCharge } from "../payments/virtual-terminal";
 import { trackAutomaticChanges } from "../audit/record-changes";
 import { eq, sql } from "drizzle-orm";
@@ -907,3 +909,60 @@ async function refundEvent(
     return { ok: true as const, ignored: true };
   }
 }
+
+export const PayPalHoldInput = z.object({ sourceId: z.string().min(1).max(200) });
+
+function requireOwnerOrAdmin(ctx: OpContext) {
+  const role = sessionOf(ctx).member.role;
+  if (role !== "owner" && role !== "admin")
+    throw new OpError(403, "Only owners and admins can release a PayPal hold");
+}
+
+function heldOrder(ctx: OpContext, sourceId: string) {
+  const inv = loadInvoice(ctx, sourceId);
+  if (!inv || inv.visibilityState === 1) throw new OpError(404, "Invoice not found");
+  assertVisible(ctx, "invoices", inv);
+  const note = currentOrder(inv);
+  return { inv, note: note?.capturing === true && !note.settled ? note : null };
+}
+
+/**
+ * GET /api/invoices/:sourceId/charge/paypal-hold: whether a PayPal capture whose answer was lost
+ * holds the invoice (#659), and whether PayPal is still set up to confirm it.
+ */
+export const paypalHold = defineOp({
+  access: "session",
+  input: PayPalHoldInput,
+  run: (ctx, { sourceId }) => {
+    requireOwnerOrAdmin(ctx);
+    const { note } = heldOrder(ctx, sourceId);
+    return {
+      ok: true as const,
+      data: note
+        ? { held: true, orderId: note.id, paypalConfigured: Boolean(getPayPalConfig(ctx)) }
+        : { held: false, orderId: null, paypalConfigured: Boolean(getPayPalConfig(ctx)) },
+    };
+  },
+});
+
+/**
+ * POST /api/invoices/:sourceId/charge/paypal-hold: the owner releases the hold after checking the
+ * order in PayPal themselves (#659): needed when PayPal's credentials were removed, so the reconcile
+ * step can't ask PayPal. A capture that did go through must then be recorded by hand.
+ */
+export const releasePayPalHold = defineOp({
+  access: "session",
+  input: PayPalHoldInput,
+  run: (ctx, { sourceId }) => {
+    requireOwnerOrAdmin(ctx);
+    const { inv, note } = heldOrder(ctx, sourceId);
+    if (!note) return { ok: true as const, released: false };
+    updateOrderNote(ctx, inv.sourceId, note.id, { capturing: false, settled: true });
+    ctx.services.recordEvent("paypal.hold_released", "domain-api", {
+      userSourceId: sessionOf(ctx).userSourceId,
+      invoiceSourceId: inv.sourceId,
+      orderId: note.id,
+    });
+    return { ok: true as const, released: true };
+  },
+});

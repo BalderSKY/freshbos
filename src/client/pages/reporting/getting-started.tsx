@@ -40,7 +40,7 @@ export function GettingStartedCard({ state }: { state: GettingStartedState }) {
     {
       done: state.hasExpenses,
       title: "Record an expense",
-      body: "Track spending by category so Profit and Loss and tax reports are complete.",
+      body: "Track spending by category (or record a bill) so Profit and Loss and tax reports are complete.",
       to: "/expenses/new",
       cta: "Record an expense",
     },

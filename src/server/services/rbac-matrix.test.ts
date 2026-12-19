@@ -101,7 +101,7 @@ const MATRIX: Array<[string, string, string]> = [
   ["GET", "/api/settings", "owner admin"],
   ["PUT", "/api/settings/emails", "owner admin"],
   ["PUT", "/api/business-profile", "owner admin"],
-  ["POST", "/api/businesses", "owner admin"],
+  ["POST", "/api/businesses", ALL],
 
   // Reports.
   ["GET", "/api/reports/profit-loss", "owner admin manager accountant"],

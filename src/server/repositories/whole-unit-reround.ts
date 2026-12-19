@@ -15,7 +15,7 @@ import type { DatabaseClient } from "../../db/client";
 import { invoices } from "../../db/schema";
 import { CURRENCY_CODES, currencyInfo } from "../../shared/currencies";
 import { isDateLocked } from "./lock-date";
-import { updateTypedResource } from "./resources";
+import { updateTypedResource, withStoredAmounts } from "./resources";
 
 const WHOLE_UNIT_CODES = CURRENCY_CODES.filter((c) => currencyInfo(c)?.decimals === 0);
 
@@ -45,10 +45,12 @@ export function reroundOpenWholeUnitInvoices(db: DatabaseClient): string[] {
     try {
       // Sending the saved discount back re-works the lines, discount and taxes in the invoice's
       // currency (the update path's whole-unit rounding), and its balance with them.
-      updateTypedResource(db, "invoices", inv.sourceId, {
-        discountValue: inv.discountValue ?? "0",
-        discountTotal: inv.discountTotal ?? "0",
-      });
+      withStoredAmounts(() =>
+        updateTypedResource(db, "invoices", inv.sourceId, {
+          discountValue: inv.discountValue ?? "0",
+          discountTotal: inv.discountTotal ?? "0",
+        }),
+      );
       changed.push(inv.sourceId);
     } catch (err) {
       console.warn(

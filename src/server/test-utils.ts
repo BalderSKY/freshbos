@@ -50,6 +50,8 @@ export function createTestApp(
   envOverrides: Partial<RuntimeEnv> = {},
   options: {
     adminToken?: string | null;
+    /** BACKUP_TOKEN: only the export ops accept it. */
+    backupToken?: string | null;
     /** Fake outbound HTTP for integrations that run in the Durable Object (FreshBooks import). */
     fetch?: AppDeps["fetch"];
     /** Records alarm requests (the Durable Object would call ctx.storage.setAlarm). */
@@ -137,7 +139,13 @@ export function createTestApp(
   const vars: Record<string, string> = env.production ? {} : { ENVIRONMENT: "development" };
   if (env.appUrl) vars.APP_URL = env.appUrl;
   if (env.allowedOrigins.length) vars.ALLOWED_ORIGINS = env.allowedOrigins.join(",");
-  const backend: StartBackend = { services, adminToken: options.adminToken ?? null, vars, world };
+  const backend: StartBackend = {
+    services,
+    adminToken: options.adminToken ?? null,
+    backupToken: options.backupToken ?? null,
+    vars,
+    world,
+  };
   world.backends.set(doName, backend);
   /** `app.request(url, init)` for raw requests (non-JSON bodies, binary responses). */
   const app = {
@@ -204,6 +212,18 @@ export function createTestApp(
     return `${SESSION_COOKIE_NAME}=${encodeURIComponent(signed)}`;
   }
 
+  /**
+   * Confirms `email` as its login's sign-in address, as the emailed link does (joining another
+   * business with an existing login needs it).
+   */
+  function verifySignInEmail(email: string): void {
+    const user = directory.service.findUserByEmail(email);
+    if (!user) throw new Error(`No login for ${email}`);
+    const started = directory.service.startEmailVerification(user.userId);
+    if (!started || !directory.service.confirmEmailVerification(started.token))
+      throw new Error(`Couldn't confirm ${email}`);
+  }
+
   return {
     app,
     /** What the fake Durable Object serves: set `recovery`, `hold`; read `restarts`. */
@@ -216,6 +236,7 @@ export function createTestApp(
     world,
     businessId: options.businessId ?? null,
     sessionCookie,
+    verifySignInEmail,
     storage,
     request,
     setCookie(value: string) {

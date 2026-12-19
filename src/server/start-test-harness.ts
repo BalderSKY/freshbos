@@ -41,6 +41,7 @@ type RouteEntry = { segments: string[]; file: string };
 export type StartBackend = {
   services: AppServices;
   adminToken?: string | null;
+  backupToken?: string | null;
   /** Worker vars as strings (APP_URL, ENVIRONMENT, ALLOWED_ORIGINS, ...), read by the route helpers. */
   vars: Record<string, string>;
   /** Worker bindings the routes read from `env` (e.g. a fake FILES R2 bucket). */
@@ -115,7 +116,11 @@ const databaseNamespace = {
         if (backend().recovery) return recoveryOpResult();
         checkRpcSize(input);
         const result = await executeOp(
-          { services: backend().services, adminToken: backend().adminToken ?? null },
+          {
+            services: backend().services,
+            adminToken: backend().adminToken ?? null,
+            backupToken: backend().backupToken ?? null,
+          },
           op,
           rpcCopy(input),
           rpcCopy(meta),

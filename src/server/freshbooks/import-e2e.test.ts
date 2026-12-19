@@ -13,6 +13,10 @@ import { createFakeFreshBooks } from "./fake-freshbooks";
 import type { FakeFreshBooksOptions } from "./fake-freshbooks";
 import { refreshAfterFreshBooksDeletions } from "./deleted-records";
 import { MAX_ATTEMPTS, runImportStep } from "./import-job";
+import { runProfile } from "../recurring/recurring";
+import { runRecurringExpense } from "../recurring/recurring-expenses";
+import * as schema from "../../db/schema";
+import { eq } from "drizzle-orm";
 import type { ImportJobView } from "./import-job";
 
 const CLIENT_ID = "fb-client-id-e2e";
@@ -390,6 +394,67 @@ describe("FreshBooks import end to end", () => {
     expect({ rows: snapshot(), usd: books(app, "USD"), eur: books(app, "EUR") }).toEqual(before);
   });
 
+  it("imports amounts and rates with more decimals than a typed one may have, as stored, and runs their templates (#717)", async () => {
+    const { app, fb, run } = await setup({ perPage: 50 });
+    const data = fb.state.data;
+    // FreshBooks keeps more precision than Freshbos lets anyone type: these must import as they are.
+    data.items[0]!.unit_cost = { ...data.items[0]!.unit_cost, amount: "12.34567" };
+    data.expenses[0]!.amount = { ...data.expenses[0]!.amount, amount: "77.777" };
+    const profileLine = data.invoiceProfiles[0]!.lines[0]!;
+    profileLine.unit_cost = { ...(profileLine.unit_cost as object), amount: "10.12345" };
+    data.expenseProfiles[0]!.amount = { ...data.expenseProfiles[0]!.amount, amount: "25.005" };
+
+    const done = await run();
+    expect(done.status, JSON.stringify(done.errors)).toBe("completed");
+    // Only the fake's missing journal entry report is skipped; no record is refused.
+    expect(done.errors.filter((e) => !/manual_journal_entry_report/.test(e.message))).toEqual([]);
+    const get = (sql: string) => app.sqlite.prepare(sql).get() as Record<string, unknown>;
+    expect(
+      get(`SELECT unit_cost_amount AS v FROM items WHERE source_id = '${data.items[0]!.id}'`).v,
+    ).toBe("12.34567");
+    expect(
+      get(`SELECT amount AS v FROM expenses WHERE source_id = '${data.expenses[0]!.id}'`).v,
+    ).toBe("77.777");
+    expect(
+      String(get(`SELECT lines_json AS v FROM recurring_profiles WHERE source_id = '41001'`).v),
+    ).toContain("10.12345");
+    expect(
+      String(get(`SELECT template_json AS v FROM recurring_expenses WHERE source_id = '92001'`).v),
+    ).toContain("25.005");
+    const q = (sql: string) => app.sqlite.prepare(sql).get() as Record<string, unknown> | undefined;
+    expect(
+      q(`SELECT unit_cost_amount AS v FROM items WHERE source_id = '${data.items[0]!.id}'`),
+    ).toBeTruthy();
+    expect(
+      q(`SELECT amount AS v FROM expenses WHERE source_id = '${data.expenses[0]!.id}'`),
+    ).toBeTruthy();
+
+    // The imported templates still issue: what they copy is stored, not typed.
+    const deps = { db: app.db, sqlite: app.sqlite };
+    const profile = app.db
+      .select()
+      .from(schema.recurringProfiles)
+      .where(eq(schema.recurringProfiles.sourceId, "41001"))
+      .get()!;
+    const issued = await runProfile(deps, profile, { today: "2027-01-01" });
+    expect(issued.length).toBeGreaterThan(0);
+    expect(
+      issued.every((r) => !("error" in r) || !r.error),
+      JSON.stringify(issued),
+    ).toBe(true);
+    const expenseTemplate = app.db
+      .select()
+      .from(schema.recurringExpenses)
+      .where(eq(schema.recurringExpenses.sourceId, "92001"))
+      .get()!;
+    const runs = runRecurringExpense(deps, expenseTemplate, { today: "2027-01-01" });
+    expect(runs.length).toBeGreaterThan(0);
+    expect(
+      runs.every((r) => r.expenseSourceId),
+      JSON.stringify(runs),
+    ).toBe(true);
+  });
+
   it("never changes the books on or before the lock date, and says what it left out", async () => {
     const { app, fb, run } = await setup({ perPage: 50 });
     expect((await run()).status).toBe("completed");
@@ -508,6 +573,37 @@ describe("FreshBooks import end to end", () => {
     expectReconciled(app, "USD");
   });
 
+  it("leaves an expense with the bank transaction it was matched to here with others", async () => {
+    const { app, run } = await setup({ perPage: 50 });
+    expect((await run()).status).toBe("completed");
+    const bankLine = () =>
+      app.sqlite
+        .prepare(
+          "SELECT status, matched_expense_source_id AS expense FROM bank_transactions WHERE source_id = '88001'",
+        )
+        .get();
+    expect(bankLine()).toEqual({ status: "imported", expense: "91008" });
+
+    // 91008 is now one of several records of another transaction, and 88001 another expense's.
+    app.sqlite.exec("UPDATE bank_transactions SET matched_expense_source_id = '91007'");
+    app.sqlite.exec(
+      "INSERT INTO bank_transactions (source_id, amount, raw_json) VALUES ('tx-1', '100.00', '{}')",
+    );
+    app.sqlite.exec(
+      "INSERT INTO bank_transaction_matches (bank_transaction_source_id, match_type, created_at) VALUES ('tx-1', 'multiple', '2025-06-01')",
+    );
+    app.sqlite.exec(
+      "INSERT INTO bank_transaction_match_records (match_type, match_source_id, bank_transaction_source_id) VALUES ('expense', '91008', 'tx-1')",
+    );
+    expect((await run("refresh")).status).toBe("completed");
+    expect(bankLine()).toEqual({ status: "imported", expense: "91007" });
+
+    // A transaction imported for the first time isn't matched to it either.
+    app.sqlite.exec("DELETE FROM bank_transactions WHERE source_id = '88001'");
+    expect((await run("refresh")).status).toBe("completed");
+    expect(bankLine()).toEqual({ status: "unmatched", expense: null });
+  });
+
   it("marks records deleted in FreshBooks as deleted on a re-run, unless locked or used here", async () => {
     const { app, fb, run } = await setup({ perPage: 50 });
     const first = await run();
@@ -546,6 +642,13 @@ describe("FreshBooks import end to end", () => {
     fb.deleteRecord("invoices", 73013); // open period, unpaid
     fb.deleteRecord("payments", 81006); // 2025-03-20: in the closed period
     fb.deleteRecord("invoices", 73012); // has the payment recorded in Freshbos
+    fb.deleteRecord("otherIncomes", 1501); // one of several records of a bank transaction
+    app.sqlite.exec(
+      "INSERT INTO bank_transaction_matches (bank_transaction_source_id, match_type, created_at) VALUES ('tx-1', 'multiple', '2025-06-01')",
+    );
+    app.sqlite.exec(
+      "INSERT INTO bank_transaction_match_records (match_type, match_source_id, bank_transaction_source_id) VALUES ('other_income', '1501', 'tx-1')",
+    );
 
     // A merge re-run (keep existing records) still picks up the deletions.
     const rerun = await run("merge");
@@ -559,6 +662,7 @@ describe("FreshBooks import end to end", () => {
       expect.objectContaining({ reason: "locked", ids: ["81006"] }),
     ]);
     expect(res("invoices").inUse).toBe(1);
+    expect(res("otherIncomes").inUse).toBe(1);
     expect(res("invoices").notImported).toEqual([
       expect.objectContaining({ reason: "in_use", ids: ["73012"] }),
     ]);

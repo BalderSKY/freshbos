@@ -7,6 +7,7 @@ import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 import * as schema from "../db/schema";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "./test-utils";
+import { runReport } from "./repositories/reports";
 
 let app: ReturnType<typeof createTestApp>;
 beforeEach(async () => {
@@ -420,6 +421,178 @@ describe("flat-rate projects on the dashboard and across currencies (#660)", () 
     });
     expect(inv.data.clientSourceId).toBe(initech.sourceId);
     expect(inv.data.amount).toBe("50.00");
+  });
+});
+
+describe("#660 second re-test", () => {
+  async function client(organization: string, currencyCode: string) {
+    return api("POST", "resources/clients", { organization, currencyCode });
+  }
+
+  it("hourly billing in another currency never makes a flat-rate project billed in full", async () => {
+    const yen = await client("Acme Inc.", "JPY");
+    const usd = await client("Globex", "USD");
+    const p = await api("POST", "resources/projects", {
+      title: "Website",
+      clientSourceId: yen.sourceId,
+      rate: 5000,
+    });
+    await api("POST", "resources/timeEntries", {
+      projectSourceId: p.sourceId,
+      startedAt: "2026-04-01T09:00:00Z",
+      duration: 7200,
+    });
+    const inv = await call("POST", `resources/projects/${p.sourceId}/actions/generate_invoice`, {});
+    expect(Number(inv.data.amount)).toBe(10000);
+    await api("PUT", `resources/projects/${p.sourceId}`, {
+      clientSourceId: usd.sourceId,
+      projectType: "fixed_price",
+      fixedPrice: 1000,
+    });
+    const preview = await call(
+      "POST",
+      `resources/projects/${p.sourceId}/actions/generate_invoice`,
+      { preview: true },
+    );
+    expect(preview.preview.currencyCode).toBe("USD");
+    expect(preview.preview.total).toBe(1000);
+    expect(JSON.stringify(preview.preview.lines)).toContain(
+      "JPY billed before in another currency, not subtracted",
+    );
+    const card = await api("GET", "dashboard/unbilled-time?currency=USD");
+    expect(card.unbilledTime.billableAmount).toBe(1000);
+  });
+
+  it("a flat-rate line for the full price in another currency still counts as billed in full", async () => {
+    const yen = await client("Acme Inc.", "JPY");
+    const usd = await client("Globex", "USD");
+    const p = await api("POST", "resources/projects", {
+      title: "Logo",
+      clientSourceId: yen.sourceId,
+      projectType: "fixed_price",
+      fixedPrice: 150000,
+    });
+    expect(
+      (await call("POST", `resources/projects/${p.sourceId}/actions/generate_invoice`, {})).ok,
+    ).toBe(true);
+    await api("PUT", `resources/projects/${p.sourceId}`, {
+      clientSourceId: usd.sourceId,
+      fixedPrice: 1000,
+    });
+    const again = await app.request(
+      "POST",
+      `/api/resources/projects/${p.sourceId}/actions/generate_invoice`,
+      {},
+    );
+    expect(again.json.code).toBe("already_billed");
+    expect(again.json.alreadyBilled[0].currencyCode).toBe("JPY");
+  });
+
+  it("refuses an expense for another client than its project's (API and MCP's create_expense)", async () => {
+    const acme = await client("Acme Inc.", "USD");
+    const globex = await client("Globex", "USD");
+    const p = await api("POST", "resources/projects", {
+      title: "Website",
+      clientSourceId: acme.sourceId,
+      rate: 100,
+    });
+    const body = {
+      vendor: "Example Supplies",
+      date: "2026-04-02",
+      amount: 50,
+      projectSourceId: p.sourceId,
+      clientSourceId: globex.sourceId,
+      billable: true,
+    };
+    for (const path of ["/api/expenses", "/api/resources/expenses"]) {
+      const r = await app.request("POST", path, body);
+      expect(r.status, path).toBe(400);
+      expect(r.json.error).toMatch(/belongs to another client/);
+    }
+    // The project's own client, or no client, is fine; so is an internal project.
+    const ok = await api("POST", "expenses", { ...body, clientSourceId: acme.sourceId });
+    const bad = await app.request("PUT", `/api/expenses/${ok.sourceId}`, {
+      clientSourceId: globex.sourceId,
+    });
+    expect(bad.status).toBe(400);
+    const internal = await api("POST", "resources/projects", { title: "Admin" });
+    await api("POST", "expenses", { ...body, projectSourceId: internal.sourceId });
+  });
+
+  it("an expense recorded for another client stays with it when the project moves", async () => {
+    const acme = await client("Acme Inc.", "USD");
+    const globex = await client("Globex", "USD");
+    const initech = await client("Initech", "USD");
+    const p = await api("POST", "resources/projects", {
+      title: "Website",
+      clientSourceId: acme.sourceId,
+      rate: 100,
+    });
+    // Recorded before the check (or imported): Initech's expense on Acme's project.
+    const e = await api("POST", "expenses", {
+      vendor: "Example Supplies",
+      date: "2026-04-02",
+      amount: 50,
+      clientSourceId: initech.sourceId,
+      billable: true,
+    });
+    app.db
+      .update(schema.expenses)
+      .set({ projectSourceId: p.sourceId })
+      .where(eq(schema.expenses.sourceId, e.sourceId))
+      .run();
+    await api("PUT", `resources/projects/${p.sourceId}`, { clientSourceId: globex.sourceId });
+    const row = app.db
+      .select({ c: schema.expenses.clientSourceId })
+      .from(schema.expenses)
+      .where(eq(schema.expenses.sourceId, e.sourceId))
+      .get();
+    expect(row?.c).toBe(initech.sourceId);
+    // Editing it (not its client or project) still works.
+    await api("PUT", `expenses/${e.sourceId}`, { notes: "Printer paper" });
+  });
+
+  it("a bill on file completes the getting-started card's expense step", async () => {
+    expect((await api("GET", "dashboard/widgets")).empty).toBe(true);
+    const v = await api("POST", "resources/billVendors", {
+      name: "Example Landlord",
+      currencyCode: "USD",
+    });
+    await api("POST", "resources/bills", {
+      vendorSourceId: v.sourceId,
+      bill_number: "RENT-1",
+      issue_date: "2026-11-01",
+      due_date: "2026-11-30",
+      currencyCode: "USD",
+      lines: [{ category: "Rent", amount: "1000.00" }],
+    });
+    expect((await api("GET", "dashboard/widgets")).empty).toBe(false);
+  });
+
+  it("the JPY Expense Report footnote is in whole yen", async () => {
+    await api("POST", "resources/expenses", {
+      vendor: "Paper Co.",
+      date: "2026-03-10",
+      amount: 1000,
+      currencyCode: "JPY",
+      taxName1: "Consumption Tax",
+      taxPercent1: "10",
+      taxInclusive: true,
+    });
+    await api("POST", "resources/expenses", {
+      vendor: "Paper Co.",
+      date: "2026-03-11",
+      amount: 500,
+      currencyCode: "JPY",
+    });
+    const r = runReport(app.db, "expense-report", {
+      start: "2026-01-01",
+      end: "2026-12-31",
+      currency: "JPY",
+    });
+    const notes = (r.footnotes ?? []).join(" ");
+    expect(notes).toContain("91 JPY of that is recoverable sales tax");
+    expect(notes).toContain("(1409 JPY)");
   });
 });
 

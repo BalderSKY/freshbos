@@ -2,10 +2,11 @@
  * Back up a running Freshbos Worker (or `vp dev`): every database table, plus a script that
  * downloads the uploaded files from R2.
  *
- *   ADMIN_SEED_TOKEN=... pnpm run backup [--url https://books.example.com] [--dest ./backups]
+ *   BACKUP_TOKEN=... pnpm run backup [--url https://books.example.com] [--dest ./backups]
  *
- * Needs the ADMIN_SEED_TOKEN secret on the Worker (the /api/admin/* endpoints don't exist without
- * it). The URL defaults to APP_URL, then http://localhost:5173. Writes
+ * Needs the BACKUP_TOKEN or ADMIN_SEED_TOKEN secret on the Worker, and the same value in the
+ * environment. BACKUP_TOKEN only reads the database (/api/admin/export), so it is the one to give a
+ * scheduled job; when both are set, BACKUP_TOKEN is used. The URL defaults to APP_URL, then http://localhost:5173. Writes
  * `<dest>/freshbos-<timestamp>/`:
  *   - database.sql       every table's rows (sign-in sessions and one-time tokens are left out)
  *   - manifest.json      table row counts and the time of the export
@@ -38,12 +39,18 @@ async function bucketName(): Promise<string> {
   }
 }
 
-async function main() {
-  const token = process.env.ADMIN_SEED_TOKEN?.trim();
+/** BACKUP_TOKEN (export only) when set, otherwise ADMIN_SEED_TOKEN. */
+function backupTokenFromEnv(env: Record<string, string | undefined>): string {
+  const token = env.BACKUP_TOKEN?.trim() || env.ADMIN_SEED_TOKEN?.trim();
   if (!token)
     throw new Error(
-      "Set ADMIN_SEED_TOKEN to the admin token configured on the Worker (cf workers secrets / .dev.vars).",
+      "Set BACKUP_TOKEN (or ADMIN_SEED_TOKEN) to the token configured on the Worker (cf workers secrets / .dev.vars).",
     );
+  return token;
+}
+
+async function main() {
+  const token = backupTokenFromEnv(process.env);
   const base = (arg("url") ?? process.env.APP_URL ?? "http://localhost:5173").replace(/\/+$/, "");
   const destRoot = path.resolve(arg("dest") ?? process.env.FRESHBOS_BACKUP_DIR ?? "./backups");
   const headers = {

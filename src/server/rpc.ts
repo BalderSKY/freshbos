@@ -19,9 +19,9 @@ import { safeEqual } from "./security/passwords";
 import { routePattern } from "../shared/error-scrub";
 import { tagErrors } from "./observability/sentry";
 import { BodyTooLargeError, readLimitedText } from "./request-body";
-import { businessTarget } from "./business-routing";
+import { businessTarget, personsBusiness } from "./business-routing";
 import type { BusinessTarget } from "./business-routing";
-import { CLEAR_BUSINESS_COOKIE } from "./business-id";
+import { BUSINESS_COOKIE, CLEAR_BUSINESS_COOKIE, NOT_MEMBER_HEADER } from "./business-id";
 import { PRIMARY_DO_NAME } from "./directory/identity";
 
 /** Default JSON body limit; uploads use `UPLOAD_BODY_LIMIT`. */
@@ -61,7 +61,15 @@ export async function requestStub(request: Request): Promise<{
 }
 
 /** Ops that must answer whatever business a tab names (#693). */
-const ALWAYS_REACHABLE = new Set<string>(["auth.session", "auth.logout", "auth.login"]);
+const ALWAYS_REACHABLE = new Set<string>([
+  "auth.session",
+  "auth.logout",
+  "auth.login",
+  "business.list",
+]);
+
+/** Tells the tab which business it was moved to ("" for business #1), see tab-business.ts. */
+export const BUSINESS_SWITCHED_HEADER = "X-Freshbos-Business-Switched";
 
 const primaryTarget = (): BusinessTarget => ({ businessId: null, doName: PRIMARY_DO_NAME });
 
@@ -77,6 +85,34 @@ async function callAt<K extends OpName>(
     doName: target.doName,
   });
   return result as OpResult<OpOutput<K>>;
+}
+
+/**
+ * Runs the op in a business the signed-in person belongs to (the one they used last, else
+ * business #1), remembering it in the cookie and telling the tab (BUSINESS_SWITCHED_HEADER).
+ */
+async function fallBack<K extends OpName>(
+  request: Request,
+  exclude: string | null,
+  op: K,
+  input?: OpInput<K>,
+): Promise<OpResult<OpOutput<K>>> {
+  const target = (await personsBusiness(request, exclude).catch(() => null)) ?? primaryTarget();
+  const result = await callAt(request, target, op, input);
+  const id = target.doName === PRIMARY_DO_NAME ? null : target.businessId;
+  return {
+    ...result,
+    headers: [
+      ...result.headers,
+      [
+        "Set-Cookie",
+        id
+          ? `${BUSINESS_COOKIE}=${id}; Path=/; SameSite=Lax; Max-Age=31536000`
+          : CLEAR_BUSINESS_COOKIE,
+      ],
+      [BUSINESS_SWITCHED_HEADER, id ?? ""],
+    ],
+  };
 }
 
 /** The result, with the stale remembered business (`freshbos_business` cookie) cleared. */
@@ -110,18 +146,18 @@ export async function callOp<K extends OpName>(
   input?: OpInput<K>,
 ): Promise<OpResult<OpOutput<K>>> {
   const target = await businessTarget(request);
-  if (!target) {
-    // Signing in, checking the session and signing out always work (#693): a tab naming a business
-    // that's gone falls back to business #1 for these, so nobody is stuck.
-    if (!ALWAYS_REACHABLE.has(op)) return UNKNOWN_BUSINESS;
-    return withClearedCookie(await callAt(request, primaryTarget(), op, input));
-  }
+  const reachable = ALWAYS_REACHABLE.has(op);
+  // Signing in, checking the session, signing out and the business list always work (#693, #748):
+  // a tab or cookie naming a business that's gone moves to one the person belongs to.
+  if (!target) return reachable ? fallBack(request, null, op, input) : UNKNOWN_BUSINESS;
+  if (target.staleCookie) return fallBack(request, null, op, input);
   const result = await callAt(request, target, op, input);
-  if (target.staleCookie) return withClearedCookie(result);
-  // The remembered business is one the person no longer belongs to: forget it and use business #1.
-  const denied = !result.ok && result.status === 403 && result.details?.business === "denied";
-  if (denied && (target.source === "cookie" || ALWAYS_REACHABLE.has(op)))
-    return withClearedCookie(await callAt(request, primaryTarget(), op, input));
+  // A business the person no longer belongs to: forget it and use one they do.
+  const denied =
+    (!result.ok && result.status === 403 && result.details?.business === "denied") ||
+    result.headers.some(([name]) => name === NOT_MEMBER_HEADER);
+  if (denied && (target.source === "cookie" || reachable))
+    return fallBack(request, target.businessId, op, input);
   return result as OpResult<OpOutput<K>>;
 }
 

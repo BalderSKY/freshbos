@@ -67,7 +67,7 @@ import { clientDocumentLocale } from "../document-locale";
 import { deletedClientIds, zonedMorning } from "../recurring/recurring";
 import { businessToday, loadReportBusinessInfo } from "../repositories/business-info";
 import { assertTransactionUnlocked } from "../repositories/lock-date";
-import { getResource, updateTypedResource } from "../repositories/resources";
+import { getResource, updateTypedResource, withStoredAmounts } from "../repositories/resources";
 import { getBusinessProfile, readSettings } from "../settings-store";
 import { getOrCreatePublicToken } from "../services/auth-store";
 import { sendEmail } from "../services/email-service";
@@ -602,24 +602,26 @@ function applyLateFee(
   // In the client's language, with amounts in their formatting, like the rest of the invoice.
   const { language, locale } = clientDocumentLocale(db, inv.clientSourceId);
   const t = documentTranslator(language);
-  updateTypedResource(db, "invoices", inv.sourceId, {
-    lines: [
-      ...lines,
-      {
-        name: t("lateFeeName"),
-        description: lateFeeDescription(fee, amounts, currency, language, locale),
-        qty: 1,
-        unitCost: amount,
-        taxName1: tax1 ? (fee.first_tax_name ?? "Tax") : null,
-        taxPercent1: tax1 ? fee.first_tax_percent : 0,
-        taxName2: tax2 ? (fee.second_tax_name ?? "Tax") : null,
-        taxPercent2: tax2 ? fee.second_tax_percent : 0,
-        compoundedTax: tax2 && fee.compounded_taxes,
-        // Known as the late fee by this mark, not by its (translated) name.
-        lateFee: true,
-      },
-    ],
-  });
+  withStoredAmounts(() =>
+    updateTypedResource(db, "invoices", inv.sourceId, {
+      lines: [
+        ...lines,
+        {
+          name: t("lateFeeName"),
+          description: lateFeeDescription(fee, amounts, currency, language, locale),
+          qty: 1,
+          unitCost: amount,
+          taxName1: tax1 ? (fee.first_tax_name ?? "Tax") : null,
+          taxPercent1: tax1 ? fee.first_tax_percent : 0,
+          taxName2: tax2 ? (fee.second_tax_name ?? "Tax") : null,
+          taxPercent2: tax2 ? fee.second_tax_percent : 0,
+          compoundedTax: tax2 && fee.compounded_taxes,
+          // Known as the late fee by this mark, not by its (translated) name.
+          lateFee: true,
+        },
+      ],
+    }),
+  );
   // For the invoice history.
   const after = db.select().from(invoices).where(eq(invoices.sourceId, inv.sourceId)).get();
   const afterRaw = (after?.rawJson ?? raw) as Record<string, unknown>;

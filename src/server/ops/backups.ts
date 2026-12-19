@@ -8,7 +8,9 @@
  *   (`requireFreshAuth`), rate limited. A download or an upload gets a short-lived grant from that
  *   check (`backups.authorize`), used by the requests that page through it.
  *
- * Restore points use Cloudflare's point-in-time recovery (src/server/backups/restore-points.ts).
+ * Restore points, and restoring to any moment in the last 30 days, use Cloudflare's point-in-time
+ * recovery (src/server/backups/restore-points.ts). They roll back this business's database only,
+ * never the login directory.
  * The download is the same database.sql as /api/admin/export and `pnpm run backup`; the upload
  * runs the same staged restore as /api/admin/restore (src/server/ops/admin-restore.ts). Files in
  * R2 aren't in it. Every download and restore is written to the activity log.
@@ -17,7 +19,9 @@ import { z } from "zod";
 import { APP_NAME, REPO_URL } from "../../shared/app-info";
 import { APP_VERSION } from "../../shared/version";
 import {
+  bookmarkForTime,
   createRestorePoint,
+  PITR_WINDOW_MS,
   getRestorePoint,
   isRestorable,
   listRestorePoints,
@@ -156,6 +160,8 @@ export const status = defineOp({
     return {
       ok: true as const,
       pitrAvailable: pitrConfigured(ctx.sqlite),
+      /** "Restore to a moment": the earliest time Cloudflare still has (30 days back), and now. */
+      momentWindow: { earliest: new Date(Date.now() - PITR_WINDOW_MS).toISOString() },
       restorePoints: points.map(pointForClient),
       /** The newest point is an undo point: "Undo the last restore" restores it. */
       undoPointId: newest?.kind === "undo" && isRestorable(newest) ? newest.id : null,
@@ -288,6 +294,49 @@ export const restorePoint = defineOp({
     } catch (err) {
       if (err instanceof PitrUnavailableError) throw new OpError(501, err.message);
       console.error(`[${APP_NAME}] Restoring a restore point failed`, err);
+      throw new OpError(502, "Cloudflare couldn't set up the restore. Nothing was changed.");
+    }
+  },
+});
+
+/** A moment can't be closer to the 30-day edge than this: the request takes time to arrive. */
+const MOMENT_EDGE_MS = 5 * 60 * 1000;
+
+export const RestoreMomentInput = FreshAuthInput.extend({
+  /** The moment to go back to (ISO 8601 with a time zone, e.g. from `Date.toISOString()`). */
+  at: z.string().datetime({ offset: true }),
+});
+
+/**
+ * POST /api/backups/restore-moment `{ at, password, code? }`: restores this business's database
+ * to how it was at `at`, any time in the last 30 days (Cloudflare's `getBookmarkForTime`). Same
+ * checks as a restore point; the restore can be undone with "Undo the last restore". The route
+ * restarts the object (src/routes/api/backups/restore-moment.ts).
+ */
+export const restoreMoment = defineOp({
+  access: "session",
+  input: RestoreMomentInput,
+  run: async (ctx, input): Promise<{ ok: true; carry: RestoreCarry; moment: string }> => {
+    const { userSourceId } = await requireFreshAuth(ctx, input);
+    const at = new Date(input.at);
+    const now = Date.now();
+    if (at.getTime() > now) throw new OpError(400, "Pick a moment in the past.");
+    if (now - at.getTime() > PITR_WINDOW_MS - MOMENT_EDGE_MS)
+      throw new OpError(
+        410,
+        "That's more than 30 days ago, the longest Cloudflare keeps. Pick a later moment.",
+      );
+    try {
+      const target = await bookmarkForTime(ctx.sqlite, at);
+      const carry = await scheduleRestore(ctx.sqlite, target, {
+        appVersion: APP_VERSION,
+        by: userSourceId,
+        reason: "moment",
+      });
+      return { ok: true as const, carry, moment: target.createdAt };
+    } catch (err) {
+      if (err instanceof PitrUnavailableError) throw new OpError(501, err.message);
+      console.error(`[${APP_NAME}] Restoring to a moment failed`, err);
       throw new OpError(502, "Cloudflare couldn't set up the restore. Nothing was changed.");
     }
   },

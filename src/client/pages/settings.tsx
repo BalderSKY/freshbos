@@ -1,4 +1,5 @@
 import { StripeSavedCardsLink } from "./settings/stripe-saved-cards";
+import { tabUrl } from "../lib/tab-business";
 import { EMAIL_PROVIDER_NAMES } from "../../shared/email-providers";
 import {
   DATE_FORMAT_CHOICES,
@@ -34,7 +35,14 @@ import {
 } from "../lib/api";
 import { Loading } from "../components/ui";
 import { DecimalField, Field, Modal, TextField, focusFirstInvalid } from "../components/form-bits";
-import { DatePicker, Select, Toggle } from "../components/inputs";
+import { DatePicker, MoneyInput, Select, Toggle } from "../components/inputs";
+import { checkedHourlyRate } from "../../shared/money";
+import { PaymentTermsField } from "../components/payment-terms-field";
+import {
+  MAX_PAYMENT_TERMS_DAYS,
+  normalizePaymentTermsDays,
+  paymentTermsLabel,
+} from "../../shared/invoice-terms";
 import { useToast } from "../components/toast";
 import { PaperDocumentSheet } from "../components/kit";
 import { NotificationSettings } from "./notification-settings";
@@ -68,7 +76,7 @@ import {
 } from "../../shared/email-templates";
 import type { EmailTemplateId } from "../../shared/email-templates";
 import { localeOptions } from "../lib/locale-options";
-import { defaultLocale } from "../lib/format";
+import { defaultLocale, formatDate } from "../lib/format";
 import { useSession } from "../lib/session";
 import { useAccountMappingOptions } from "./reporting/chart-of-accounts";
 import { ServicesChecklist } from "./ops/project-services-picker";
@@ -359,6 +367,31 @@ const SECTIONS: SettingsSectionMeta[] = [
     ),
   },
   {
+    id: "invoices",
+    title: "Invoices",
+    desc: "Payment terms: when new invoices are due",
+    icon: (
+      <svg width="36" height="36" viewBox="0 0 36 36" fill="none" aria-hidden="true">
+        <rect
+          x="8"
+          y="5"
+          width="20"
+          height="26"
+          rx="2.5"
+          fill="var(--accent-soft)"
+          stroke="var(--accent)"
+          strokeWidth="1.8"
+        />
+        <path
+          d="M13 13h10M13 18h10M13 23h6"
+          stroke="var(--accent)"
+          strokeWidth="2"
+          strokeLinecap="round"
+        />
+      </svg>
+    ),
+  },
+  {
     id: "recurring-templates",
     title: "Recurring Templates",
     desc: "Apply client credit to new recurring invoices automatically",
@@ -615,6 +648,7 @@ const EDITABLE_SECTIONS = new Set([
   "payment-options",
   "time-tracking",
   "recurring-templates",
+  "invoices",
   "accounting",
 ]);
 
@@ -699,6 +733,7 @@ function useNormalizedSettings() {
       const po = raw["payment-options"] ?? {};
       const tt = raw["time-tracking"] ?? {};
       const rt = raw["recurring-templates"] ?? {};
+      const inv = raw.invoices ?? {};
       const acc = raw.accounting ?? {};
 
       return {
@@ -825,9 +860,16 @@ function useNormalizedSettings() {
           defaultProjectServiceIds: Array.isArray(tt.defaultProjectServiceIds)
             ? tt.defaultProjectServiceIds.map(String)
             : [],
+          // Kept in business settings, in the base currency (#795).
+          defaultHourlyRate:
+            Number(tt.defaultHourlyRate) > 0 ? String(Number(tt.defaultHourlyRate)) : "",
+          defaultHourlyRateCurrency: s(tt.defaultHourlyRateCurrency),
         },
         "recurring-templates": {
           autoApplyCredits: rt.autoApplyCredits !== false,
+        },
+        invoices: {
+          paymentTermsDays: String(normalizePaymentTermsDays(inv.paymentTermsDays) ?? 30),
         },
         accounting: {
           financialLockDate: s(acc.financialLockDate).slice(0, 10),
@@ -961,14 +1003,21 @@ export function SettingsPage() {
           settings["time-tracking"].roundTo === "none"
             ? "Exact time"
             : `Rounded up to ${settings["time-tracking"].roundTo} min`,
-        ].join(" · ");
+          settings["time-tracking"].defaultHourlyRate
+            ? `Default rate ${settings["time-tracking"].defaultHourlyRate} ${settings["time-tracking"].defaultHourlyRateCurrency}/hr`
+            : "",
+        ]
+          .filter(Boolean)
+          .join(" · ");
+      case "invoices":
+        return `Payment terms: ${paymentTermsLabel(Number(settings.invoices.paymentTermsDays))}`;
       case "recurring-templates":
         return settings["recurring-templates"].autoApplyCredits
           ? "Client credit applied automatically"
           : "Client credit not applied";
       case "accounting":
         return settings.accounting.financialLockDate
-          ? `Books locked through ${settings.accounting.financialLockDate}`
+          ? `Books locked through ${formatDate(settings.accounting.financialLockDate)}`
           : "Books not locked";
       default:
         return "";
@@ -1334,6 +1383,11 @@ export function SettingsDetailPage() {
   const editable = EDITABLE_SECTIONS.has(section);
   const set = (k: string) => (v: unknown) => setForm((f) => ({ ...f, [k]: v }));
   const str = (k: string) => (form[k] === null || form[k] === undefined ? "" : String(form[k]));
+  const loadedDefaultRate = String(
+    (allSettings as unknown as Record<string, Record<string, unknown>> | undefined)?.[
+      "time-tracking"
+    ]?.defaultHourlyRate ?? "",
+  );
   const bool = (k: string) => Boolean(form[k]);
 
   const fieldError = (k: string) => (invalid?.field === k ? invalid.message : null);
@@ -1349,6 +1403,16 @@ export function SettingsDetailPage() {
     for (const k of emailFields[section] ?? []) {
       const v = str(k).trim();
       if (v && !isValidEmail(v)) return at(k, `"${v}" is not a valid email address`);
+    }
+    if (section === "invoices" && normalizePaymentTermsDays(str("paymentTermsDays")) === null)
+      return at(
+        "paymentTermsDays",
+        `Payment terms must be a whole number of days from 0 (due on receipt) to ${MAX_PAYMENT_TERMS_DAYS}`,
+      );
+    // A rate as loaded is saved as it is (an imported one may have more decimals).
+    if (section === "time-tracking" && str("defaultHourlyRate") !== loadedDefaultRate) {
+      const checked = checkedHourlyRate(str("defaultHourlyRate"), "the default hourly rate");
+      if ("error" in checked) return at("defaultHourlyRate", checked.error);
     }
     if (section === "brand" && !isValidHex(str("accentColor")))
       return at("accentColor", "Accent color must be a hex value like #0075dd");
@@ -1429,6 +1493,8 @@ export function SettingsDetailPage() {
       delete payload.logoId;
       delete payload.logoUrl;
     }
+    if (section === "invoices")
+      payload.paymentTermsDays = normalizePaymentTermsDays(payload.paymentTermsDays);
     if (section === "emails" && payload.smtpPort !== undefined && payload.smtpPort !== "") {
       payload.smtpPort = Number(payload.smtpPort);
     }
@@ -1580,7 +1646,7 @@ export function SettingsDetailPage() {
       setForm((f) => ({
         ...f,
         logoId: id,
-        logoUrl: `/api/files/${encodeURIComponent(id)}/content`,
+        logoUrl: tabUrl(`/api/files/${encodeURIComponent(id)}/content`),
         showLogo: true,
       }));
       toast(`Logo updated`, "success");
@@ -2924,6 +2990,25 @@ export function SettingsDetailPage() {
               </Field>
             </div>
             {sectionHeading(
+              "Default Hourly Rate",
+              "The rate for billable time with no project, service, task or team member rate: the last one tried before time shows as having no rate.",
+            )}
+            <div className="form-grid" style={{ marginBottom: 20 }}>
+              <Field
+                label={`Default hourly rate (${str("defaultHourlyRateCurrency") || "base currency"} per hour, optional)`}
+                full
+                error={fieldError("defaultHourlyRate")}
+                hint={`In your base currency, ${str("defaultHourlyRateCurrency") || "the business's currency"}: it values only time billed in it. Rates aren't converted, so time for clients billed in another currency needs a rate in that currency on its project, service or Team Rates. Leave blank for none.`}
+              >
+                <MoneyInput
+                  value={str("defaultHourlyRate")}
+                  onChange={set("defaultHourlyRate")}
+                  currency={str("defaultHourlyRateCurrency") || undefined}
+                  ariaLabel="Default hourly rate"
+                />
+              </Field>
+            </div>
+            {sectionHeading(
               "Project Services",
               "The services a new project starts with. You can still add or remove services on each project.",
             )}
@@ -2941,6 +3026,28 @@ export function SettingsDetailPage() {
                 onChange={set("defaultProjectServiceIds")}
               />
             </div>
+          </div>
+        );
+
+      case "invoices":
+        return (
+          <div>
+            {sectionHeading(
+              "Payment Terms",
+              "When a new invoice is due: New Invoice, Convert to Invoice, invoices generated from time, new recurring templates, and the API. A client can have their own terms (Edit Client → Payment terms).",
+            )}
+            <div className="form-grid">
+              <Field label="Payment terms" full error={fieldError("paymentTermsDays")}>
+                <PaymentTermsField
+                  value={str("paymentTermsDays")}
+                  onChange={set("paymentTermsDays")}
+                />
+              </Field>
+            </div>
+            <p style={{ fontSize: 12.5, color: "#556b82", margin: "12px 0 0" }}>
+              Existing invoices keep their due dates. You can still change the due date on any
+              invoice.
+            </p>
           </div>
         );
 

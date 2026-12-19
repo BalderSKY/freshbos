@@ -4,6 +4,7 @@ import {
   DOCUMENT_LANGUAGES,
   DOCUMENT_LANGUAGE_NAMES,
   DOCUMENT_STRINGS,
+  defaultClientEmail,
   defaultDocumentEmail,
   documentEmailAmount,
   documentTranslator,
@@ -260,5 +261,32 @@ describe("proposalSectionTitle", () => {
     expect(
       proposalSectionTitle({ title: "Overview", type: "overview" }, documentTranslator("en")),
     ).toBe("Overview");
+  });
+});
+
+describe("Receipt for one payment of several invoices (#766)", () => {
+  it("is plural to the end, in every language", () => {
+    for (const language of DOCUMENT_LANGUAGES) {
+      const many = defaultClientEmail({
+        language,
+        kind: "payment_receipt",
+        paidInFull: true,
+        manyInvoices: true,
+      });
+      const one = defaultClientEmail({ language, kind: "payment_receipt", paidInFull: true });
+      const t = DOCUMENT_STRINGS[language];
+      expect(many.body).toContain(t.receiptPaidInFullMany);
+      expect(many.body).toContain(t.receiptViewMany.replace("{link}", "{{link}}"));
+      expect(one.body).toContain(t.receiptPaidInFull);
+    }
+    const en = defaultClientEmail({
+      language: "en",
+      kind: "payment_receipt",
+      paidInFull: true,
+      manyInvoices: true,
+    });
+    expect(en.body).toContain("These invoices are now paid in full.");
+    expect(en.body).toContain("View your invoices: {{link}}");
+    expect(en.body).not.toContain("The invoice is now paid in full.");
   });
 });
