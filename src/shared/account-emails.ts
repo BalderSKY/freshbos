@@ -54,3 +54,52 @@ export function storedEmailBody(entityType: string | null | undefined, body: str
     ? redactSecretLinks(body)
     : body.replaceAll(SIGN_IN_LINK, LINK_REMOVED);
 }
+
+type ModuleFlags = Partial<Record<string, boolean>>;
+
+/**
+ * Whether a member with these modules may see a sent email of this type in Sent Emails: the module
+ * of the document it belongs to (estimates and agreements: Estimates; payments: Payments or
+ * Invoices; bills: Bills; everything else a client is sent, such as invoices, credit notes,
+ * statements and reminders: Invoices). Account emails are for owners only (see canSeeSentEmail).
+ */
+export function sentEmailModuleAllows(
+  entityType: string | null | undefined,
+  modules: ModuleFlags,
+): boolean {
+  const type = (entityType ?? "").toLowerCase();
+  if (type === "estimate" || type === "agreement") return modules.estimates === true;
+  if (type === "payment" || type === "refund" || type === "receipt")
+    return modules.payments === true || modules.invoices === true;
+  if (type === "bill") return modules.bills === true;
+  return modules.invoices === true;
+}
+
+/**
+ * Links that open a client document without signing in, with the module needed to see that
+ * document: `/view/invoice/…` and `/checkout/…` (Invoices), `/view/estimate/…`, `/sign/…` and
+ * `/portal/agreements/…` (Estimates).
+ */
+const DOCUMENT_LINKS: Array<[RegExp, string]> = [
+  [/(?:https?:\/\/[^\s<>"')\]]+?)?\/(?:view\/invoice|checkout)\/[^\s<>"')\]]+/gi, "invoices"],
+  [
+    /(?:https?:\/\/[^\s<>"')\]]+?)?\/(?:view\/estimate|sign|portal\/agreements)\/[^\s<>"')\]]+/gi,
+    "estimates",
+  ],
+  // Any other public document view.
+  [
+    /(?:https?:\/\/[^\s<>"')\]]+?)?\/view\/(?!invoice\/|estimate\/)[a-z_-]+\/[^\s<>"')\]]+/gi,
+    "invoices",
+  ],
+];
+
+/**
+ * A sent email's body as a member with these modules may read it: links that open a document they
+ * can't see without signing in are replaced by LINK_REMOVED.
+ */
+export function redactDocumentLinks(body: string, modules: ModuleFlags): string {
+  let out = body;
+  for (const [pattern, module] of DOCUMENT_LINKS)
+    if (modules[module] !== true) out = out.replaceAll(pattern, LINK_REMOVED);
+  return out;
+}

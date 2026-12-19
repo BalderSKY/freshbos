@@ -198,8 +198,9 @@ function useClientsPage(params: ClientListParams, table: ListServerQuery | null)
 }
 
 /** One page of the Sent Emails tab (the first page until the tab is opened, for its count). */
-function useClientEmailsPage(table: ListServerQuery | null) {
+function useClientEmailsPage(table: ListServerQuery | null, enabled = true) {
   return useQuery({
+    enabled,
     queryKey: ["resources", "sentEmails", "clients-page", table],
     queryFn: () =>
       apiGet<{ data: { rows: Array<SentEmailListRow & { body: string }>; total: number } }>(
@@ -296,6 +297,7 @@ export function ClientsPage() {
   const deleteClient = useDeleteResource("clients");
   // Employees see the clients they work with, read-only.
   const canAddClient = useCanRequest()("POST", "/api/resources/clients");
+  const seesSentEmails = useCanRequest()("GET", "/api/emails");
   const canMerge = useCanMergeClients();
   const [mergePair, setMergePair] = useState<[string, string] | null>(null);
 
@@ -340,7 +342,7 @@ export function ClientsPage() {
   const listParams: ClientListParams = { ...appliedAdv, kpiCurrency };
   const clientsPage = useClientsPage(listParams, tableQuery);
   const pageData = clientsPage.data;
-  const emailsPage = useClientEmailsPage(emailQuery);
+  const emailsPage = useClientEmailsPage(emailQuery, seesSentEmails);
   // Active invoices per client seen so far (the delete warning).
   const invoiceCounts = useRef(new Map<string, number>());
   useEffect(() => {
@@ -793,13 +795,22 @@ export function ClientsPage() {
       <FolderSubTabs
         tabs={[
           { value: "clients", label: "Clients" },
-          { value: "emails", label: "Sent Emails", count: emailsPage.data?.total ?? 0 },
+          // Sent Emails need the module of the emailed documents (Invoices or Estimates).
+          ...(seesSentEmails
+            ? [
+                {
+                  value: "emails" as const,
+                  label: "Sent Emails",
+                  count: emailsPage.data?.total ?? 0,
+                },
+              ]
+            : []),
         ]}
         value={tab}
         onChange={setTab}
       />
 
-      {tab === "emails" ? (
+      {tab === "emails" && seesSentEmails ? (
         <DataTable<SentEmailItem>
           title="Sent Emails"
           rows={sentEmails}
