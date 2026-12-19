@@ -135,10 +135,7 @@ test("Save stops on a refused rate and focuses it", async ({ page, context }) =>
   const client = await createClient(page);
   await page.goto("/invoices/new");
   await pickClient(page, client.organization);
-  await page
-    .getByRole("combobox", { name: "Item name (e.g. Consulting services)" })
-    .first()
-    .fill(uniq("Audit work"));
+  await page.getByRole("combobox", { name: "Item name" }).first().fill(uniq("Audit work"));
   const rate = page.getByRole("textbox", { name: "Rate" }).first();
   await page.evaluate(() => navigator.clipboard.writeText("10.12345"));
   await rate.focus();
