@@ -9,7 +9,7 @@ export function ServicesChecklist({
   services,
   value,
   onChange,
-  emptyLabel = "None selected: every service is offered",
+  emptyLabel = "None selected",
 }: {
   emptyLabel?: string;
   legend: string;
@@ -77,7 +77,12 @@ export function ServicesChecklist({
             <button type="button" className="btn sm" onClick={() => setAll(true)}>
               Select All
             </button>
-            <button type="button" className="btn sm" onClick={() => setAll(false)}>
+            <button
+              type="button"
+              className="btn sm"
+              disabled={!shown.some((s) => picked.has(String(s.sourceId)))}
+              onClick={() => setAll(false)}
+            >
               Clear
             </button>
             <span className="muted" style={{ fontSize: 12.5 }} aria-live="polite">

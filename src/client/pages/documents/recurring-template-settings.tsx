@@ -217,7 +217,7 @@ export function RecurringTemplateSettings({
                 <input
                   id={`${id}-subject`}
                   className="input"
-                  placeholder="The invoice email's subject (Settings → Email)"
+                  placeholder="Default (Settings → Email)"
                   value={value.email.subject}
                   onChange={(e) => setEmail({ subject: e.target.value })}
                 />

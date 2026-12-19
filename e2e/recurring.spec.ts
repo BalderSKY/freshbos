@@ -5,9 +5,7 @@ test("recurring template: create, pause and resume", async ({ page }) => {
 
   await page.goto("/recurring-templates/new");
   await pickClient(page, client.organization);
-  await page
-    .getByRole("combobox", { name: "Item name (e.g. Consulting services)" })
-    .fill("Monthly retainer");
+  await page.getByRole("combobox", { name: "Item name" }).fill("Monthly retainer");
   await page.getByRole("textbox", { name: "Rate" }).fill("750");
   await page.getByRole("radio", { name: "Save it as a draft for me to review and send" }).check();
   await expect(page.getByRole("main")).toContainText("$750.00");

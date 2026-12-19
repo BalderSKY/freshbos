@@ -44,7 +44,7 @@ test("invoice with lines, discount and a compound tax totals to the cent", async
   await page.goto("/invoices/new");
   await pickClient(page, client.organization);
 
-  const names = page.getByRole("combobox", { name: "Item name (e.g. Consulting services)" });
+  const names = page.getByRole("combobox", { name: "Item name" });
   const rates = page.getByRole("textbox", { name: "Rate" });
   const qtys = page.getByRole("textbox", { name: "Qty" });
   await names.nth(0).fill("Design work");
@@ -95,7 +95,7 @@ test("reorder lines with the keyboard; typed lines become items", async ({ page 
   const second = uniq("Brand workshop");
   await page.goto("/invoices/new");
   await pickClient(page, client.organization);
-  const names = page.getByRole("combobox", { name: "Item name (e.g. Consulting services)" });
+  const names = page.getByRole("combobox", { name: "Item name" });
   const rates = page.getByRole("textbox", { name: "Rate" });
   await names.nth(0).fill(first);
   await rates.nth(0).fill("100");

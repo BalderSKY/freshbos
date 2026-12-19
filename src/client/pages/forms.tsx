@@ -2,7 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { LinkedAgreements } from "../components/linked-agreements";
 import type { ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useNavigate, useParams, useSearch } from "@tanstack/react-router";
+import { Link, useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import { CameraCaptureButton } from "../components/camera-capture";
 import { FileText, Paperclip, Plus, Trash2, Upload, UserPlus } from "lucide-react";
 import {
@@ -2458,7 +2458,21 @@ function ClientLatePaymentSettings({
         </select>
         {f.lateReminders === null ? (
           <div style={{ fontSize: 11.5, color: "var(--text-muted)" }}>
-            Settings → Reminders: {summarizeReminders(defaults.data?.reminders)}
+            Default: {summarizeReminders(defaults.data?.reminders)}.
+            {can("PUT", "/api/settings/reminders") ? (
+              <>
+                {" "}
+                Change it in{" "}
+                <Link
+                  to="/settings/$section"
+                  params={{ section: "reminders" }}
+                  style={{ color: "var(--accent)", fontWeight: 600 }}
+                >
+                  Settings → Reminders
+                </Link>
+                .
+              </>
+            ) : null}
           </div>
         ) : null}
         {f.lateReminders !== null ? (
@@ -2500,7 +2514,21 @@ function ClientLatePaymentSettings({
         </select>
         {f.lateFee === null ? (
           <div style={{ fontSize: 11.5, color: "var(--text-muted)" }}>
-            Settings → Reminders: {summarizeLateFee(defaults.data?.lateFee, f.currencyCode)}
+            Default: {summarizeLateFee(defaults.data?.lateFee, f.currencyCode)}.
+            {can("PUT", "/api/settings/reminders") ? (
+              <>
+                {" "}
+                Change it in{" "}
+                <Link
+                  to="/settings/$section"
+                  params={{ section: "reminders" }}
+                  style={{ color: "var(--accent)", fontWeight: 600 }}
+                >
+                  Settings → Reminders
+                </Link>
+                .
+              </>
+            ) : null}
           </div>
         ) : null}
         {f.lateFee !== null ? (
@@ -4216,6 +4244,7 @@ export function ProjectFormPage() {
   const navigate = useNavigate();
   const toast = useToast();
   const [nameError, checkName] = useFieldError();
+  const [flatRateError, checkFlatRate] = useFieldError();
   const create = useCreateResource("projects");
 
   const initialProjectType = useMemo(() => {
@@ -4273,6 +4302,10 @@ export function ProjectFormPage() {
       onSave={guardSave(toast, async () => {
         checkName(Boolean(f.title.trim()), "Enter a project name.");
         const flat = f.project_type === "fixed_price";
+        checkFlatRate(
+          !flat || (Number.isFinite(Number(f.fixed_price)) && Number(f.fixed_price) > 0),
+          "Enter a flat rate amount greater than zero.",
+        );
         const res = await create.mutateAsync({
           title: f.title.trim(),
           description: f.description,
@@ -4321,11 +4354,14 @@ export function ProjectFormPage() {
               { value: "fixed_price", label: "Flat Rate Project" },
               { value: "hourly_rate", label: "Hourly Project" },
             ]}
-            onChange={(v) => set("project_type", v)}
+            onChange={(v) => {
+              set("project_type", v);
+              if (v !== "fixed_price") checkFlatRate(true, "");
+            }}
           />
         </Field>
         {f.project_type === "fixed_price" ? (
-          <Field label={`Flat Rate Amount (${defaultCurrency()})`}>
+          <Field label={`Flat Rate Amount (${defaultCurrency()})`} required error={flatRateError}>
             <MoneyInput
               currency={defaultCurrency()}
               value={f.fixed_price}
@@ -4369,12 +4405,14 @@ export function ProjectFormPage() {
         <Field label="End / Due Date">
           <DatePicker value={f.due_date} onChange={(v) => set("due_date", v)} />
         </Field>
-        <TextField
-          label="Project Scope & Description"
-          value={f.description}
-          onChange={(v) => set("description", v)}
-          full
-        />
+        <Field label="Project Scope & Description" full>
+          <textarea
+            className="input"
+            rows={3}
+            value={f.description}
+            onChange={(e) => set("description", e.target.value)}
+          />
+        </Field>
         <ServicesChecklist
           legend="Services"
           hint="The services time on this project is logged to. With none selected, every service is offered."
@@ -4492,11 +4530,24 @@ function RateCurrencyNote({
   );
 }
 
+/** On Edit Project, require a positive flat price only when switching to flat or editing the price. */
+export function needsPositiveFlatPrice(
+  projectType: string,
+  fixedPrice: string,
+  loaded: { type: string; fixedPrice: string },
+): boolean {
+  return (
+    projectType === "fixed_price" &&
+    (loaded.type !== "fixed_price" || Number(fixedPrice || 0) !== Number(loaded.fixedPrice || 0))
+  );
+}
+
 export function ProjectEditPage() {
   const { projectId } = useParams({ from: "/projects/$projectId/edit" });
   const navigate = useNavigate();
   const toast = useToast();
   const [nameError, checkName] = useFieldError();
+  const [flatRateError, checkFlatRate] = useFieldError();
   const { data, isLoading, error } = useResource<GenericRow>("projects", projectId);
   const update = useUpdateResource("projects");
   const [f, setF] = useState({
@@ -4612,11 +4663,19 @@ export function ProjectEditPage() {
       onCancel={back}
       onSave={guardSave(toast, async () => {
         checkName(Boolean(f.title.trim()), "Enter a project name.");
+        const flat = f.project_type === "fixed_price";
+        const checkPrice = needsPositiveFlatPrice(f.project_type, f.fixed_price, {
+          type: loaded.type,
+          fixedPrice: loadedRates.fixed_price,
+        });
+        checkFlatRate(
+          !checkPrice || (Number.isFinite(Number(f.fixed_price)) && Number(f.fixed_price) > 0),
+          "Enter a flat rate amount greater than zero.",
+        );
         if (rateNeedsCurrency && !keepRate)
           throw new Error(
             `The new client is billed in ${newCurrency}. Enter the ${f.project_type === "fixed_price" ? "flat rate" : "project rate"} in ${newCurrency}, or tick "Keep ${f[priceField]} as ${newCurrency}".`,
           );
-        const flat = f.project_type === "fixed_price";
         const res = await update.mutateAsync({
           sourceId: projectId,
           body: {
@@ -4688,7 +4747,10 @@ export function ProjectEditPage() {
               { value: "fixed_price", label: "Flat Rate" },
               { value: "hourly_rate", label: "Hourly" },
             ]}
-            onChange={set("project_type")}
+            onChange={(v) => {
+              set("project_type")(v);
+              if (v !== "fixed_price") checkFlatRate(true, "");
+            }}
           />
           {loaded.type === "fixed_price" && f.project_type === "hourly_rate" ? (
             <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>
@@ -4698,7 +4760,7 @@ export function ProjectEditPage() {
           ) : null}
         </Field>
         {f.project_type === "fixed_price" ? (
-          <Field label="Flat Rate Amount">
+          <Field label="Flat Rate Amount" required error={flatRateError}>
             <MoneyInput
               currency={newCurrency}
               value={f.fixed_price}
@@ -4756,7 +4818,14 @@ export function ProjectEditPage() {
         <Field label="Due Date">
           <DatePicker value={f.due_date} onChange={set("due_date")} />
         </Field>
-        <TextField label="Description" value={f.description} onChange={set("description")} full />
+        <Field label="Description" full>
+          <textarea
+            className="input"
+            rows={3}
+            value={f.description}
+            onChange={(e) => set("description")(e.target.value)}
+          />
+        </Field>
         <ServicesChecklist
           legend="Services"
           hint="The services time on this project is logged to. With none selected, every service is offered."

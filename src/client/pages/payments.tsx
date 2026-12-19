@@ -1016,11 +1016,6 @@ export function PaymentsPage() {
     <>
       <PageHeader
         title="Payments"
-        back={
-          <button type="button" className="back-link" onClick={() => navigate({ to: "/payments" })}>
-            <ChevronLeft size={15} /> Payments
-          </button>
-        }
         actions={
           <Dropdown label="More Actions">
             <button

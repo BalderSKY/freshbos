@@ -118,10 +118,7 @@ test("a failed invoice save keeps the unsaved-changes prompt (follow-up on #540)
   const seen = answerConfirms(page, () => false);
   await page.goto("/invoices/new");
   await pickClient(page, client.organization);
-  await page
-    .getByRole("combobox", { name: "Item name (e.g. Consulting services)" })
-    .first()
-    .fill("Design work");
+  await page.getByRole("combobox", { name: "Item name" }).first().fill("Design work");
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect(page.getByText(/Couldn't save the invoice/)).toBeVisible();
   await page.getByRole("button", { name: "Cancel" }).click();
@@ -136,7 +133,7 @@ test("cancelling Send on Edit Invoice keeps the unsaved-changes prompt; sending 
   const invoice = await createInvoice(page, client.sourceId, 240, { status: "draft" });
   const seen = answerConfirms(page, () => false);
   await page.goto(`/invoices/${invoice.sourceId}/edit`);
-  const name = page.getByRole("combobox", { name: "Item name (e.g. Consulting services)" }).first();
+  const name = page.getByRole("combobox", { name: "Item name" }).first();
   await name.click();
   await name.press("End");
   await name.pressSequentially(" and design");
@@ -171,10 +168,7 @@ test("a failed recurring template save keeps the unsaved-changes prompt", async 
   const seen = answerConfirms(page, () => false);
   await page.goto("/recurring-templates/new");
   await pickClient(page, client.organization);
-  await page
-    .getByRole("combobox", { name: "Item name (e.g. Consulting services)" })
-    .first()
-    .fill("Monthly retainer");
+  await page.getByRole("combobox", { name: "Item name" }).first().fill("Monthly retainer");
   await page.getByRole("button", { name: "Save Recurring Template" }).click();
   await expect(page.getByText(/Couldn't save the template/)).toBeVisible();
   await page.getByRole("button", { name: "Cancel" }).click();

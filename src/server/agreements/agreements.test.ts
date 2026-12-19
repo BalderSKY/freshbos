@@ -754,6 +754,24 @@ describe("agreement QA fixes (R5)", () => {
       .data as Array<Record<string, any>>;
     expect(forAccountant.some((n) => String(n.type).startsWith("agreements."))).toBe(false);
   });
+
+  it("refuses to send an agreement with no text or only blank markup", async () => {
+    for (const bodyHtml of [
+      "",
+      "   ",
+      "<p><br></p>",
+      "<p>&nbsp;</p>",
+      "<p>{{client.address}}</p>",
+    ]) {
+      const a = await draft({
+        bodyHtml,
+        signers: [{ name: "Sam Client", email: "sam@example.com" }],
+      });
+      const res = await as(owner).request("POST", `/api/agreements/${a.sourceId}/send`, {});
+      expect(res.status, `bodyHtml=${JSON.stringify(bodyHtml)}`).toBe(400);
+      expect(res.json.error).toBe("Write the agreement first.");
+    }
+  });
 });
 
 describe("agreement permissions", () => {
