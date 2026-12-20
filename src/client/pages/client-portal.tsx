@@ -7,9 +7,10 @@ import {
   formatCurrencyMinor,
   fromThousandths,
   moneyDecimals,
+  settleAmountText,
   toThousandths,
 } from "../../shared/money";
-import { stripeCardCharge, stripeChargeStepMinor } from "../../shared/gateway-amounts";
+import { cardAmountProblem, stripeCardCharge } from "../../shared/gateway-amounts";
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { todayISO } from "../../shared/business";
@@ -792,8 +793,10 @@ function InvoiceTable({
   const canPay = payableRows.length > 0;
   // Every invoice can be selected to download; payable ones can also be paid together.
   const canSelect = rows.length > 0;
-  // token -> amount to pay
-  const [selected, setSelected] = useState<Record<string, string>>({});
+  const [selected, setSelected] = useState<Record<string, { amount: string; refused?: boolean }>>(
+    {},
+  );
+  const [amountVersion, setAmountVersion] = useState(0);
   const payment = usePaymentAction();
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -809,7 +812,7 @@ function InvoiceTable({
       toThousandths(
         formatCurrencyMinor(
           stripeCardCharge(
-            currencyMinor(selected[r.token] || "0", r.currencyCode),
+            currencyMinor(selected[r.token].amount || "0", r.currencyCode),
             0,
             r.currencyCode,
           ).chargeMinor,
@@ -821,46 +824,53 @@ function InvoiceTable({
   const selectedRows = rows.filter((r) => r.token in selected);
   const allSelected = canSelect && selectedRows.length === rows.length;
 
+  const fullAmount = (inv: PortalInvoice) =>
+    inv.payment?.allowPartial
+      ? settleAmountText(inv.outstanding, inv.currencyCode)
+      : inv.outstanding;
   const toggle = (inv: PortalInvoice, on: boolean) => {
     setError(null);
     setNotice(null);
     setSelected((prev) => {
       const next = { ...prev };
-      if (on) next[inv.token] = inv.outstanding;
+      if (on) next[inv.token] = { amount: fullAmount(inv) };
       else delete next[inv.token];
       return next;
     });
   };
+  // An update that lands after the invoice was unchecked doesn't select it again.
   const setAmount = (token: string, amount: string) =>
-    setSelected((prev) => ({ ...prev, [token]: amount }));
-
-  const invalid = (inv: PortalInvoice): boolean => {
-    const amount = toMinor(selected[inv.token] || "0");
-    const outstanding = toMinor(inv.outstanding);
-    if (amount === outstanding && amount > 0) return false;
-    if (inv.payment?.depositDue && amount === toMinor(inv.payment.depositDue)) return false;
-    if (inv.payment?.installmentDue && amount === toMinor(inv.payment.installmentDue)) return false;
-    // A partial card payment is in the steps Stripe charges (KWD 0.010).
-    if (
-      currencyMinor(selected[inv.token] || "0", inv.currencyCode) %
-        stripeChargeStepMinor(inv.currencyCode) !==
-      0
-    )
-      return true;
-    return !(
-      inv.payment?.allowPartial &&
-      amount >= toMinor(inv.payment.minimum) &&
-      amount > 0 &&
-      amount <= outstanding
+    setSelected((prev) =>
+      token in prev ? { ...prev, [token]: { ...prev[token], amount } } : prev,
     );
+
+  const amountProblem = (inv: PortalInvoice) => {
+    const value = selected[inv.token].amount;
+    const amount = toMinor(value);
+    const outstanding = toMinor(inv.outstanding);
+    if (amount === outstanding && amount > 0) return null;
+    if (inv.payment?.depositDue && amount === toMinor(inv.payment.depositDue)) return null;
+    if (inv.payment?.installmentDue && amount === toMinor(inv.payment.installmentDue)) return null;
+    if (!inv.payment?.allowPartial) return t("invalidPayAmount");
+    if (amount <= 0 || amount < toMinor(inv.payment.minimum) || amount > outstanding)
+      return t("enterAmountBetween", {
+        min: money(inv.payment.minimum, inv.currencyCode, locale),
+        max: money(inv.outstanding, inv.currencyCode, locale),
+      });
+    return cardAmountProblem(
+      currencyMinor(value, inv.currencyCode),
+      currencyMinor(inv.outstanding, inv.currencyCode),
+      inv.currencyCode,
+    )?.message;
   };
+  const invalid = chosen.some((inv) => selected[inv.token].refused || amountProblem(inv));
 
   const pay = async () => {
     if (!payment.begin("checkout")) return;
     setError(null);
     try {
       const res = await publicPost<{ url?: string }>("/api/portal/checkout", {
-        invoices: chosen.map((r) => ({ token: r.token, amount: selected[r.token] })),
+        invoices: chosen.map((r) => ({ token: r.token, amount: selected[r.token].amount })),
       });
       if (res.ok && res.data.url) {
         window.location.assign(res.data.url);
@@ -876,7 +886,7 @@ function InvoiceTable({
   // The account holder's saved card or bank account pays the selection in one charge (#553, #604),
   // when the server says it can pay these (theirs, payable, a currency the method takes; one
   // currency, so asking about the first is enough).
-  const savedTarget = chosen.length > 0 && !mixed && !chosen.some(invalid) ? chosen[0] : null;
+  const savedTarget = chosen.length > 0 && !mixed && !invalid ? chosen[0] : null;
   const savedTakes = useSavedMethod(Boolean(savedTarget), savedTarget?.token, savedVersion);
 
   const payWithSaved = async () => {
@@ -884,7 +894,7 @@ function InvoiceTable({
     setError(null);
     setNotice(null);
     const outcome = await payWithSavedMethod(t, savedTakes, {
-      invoices: chosen.map((r) => ({ token: r.token, amount: selected[r.token] })),
+      invoices: chosen.map((r) => ({ token: r.token, amount: selected[r.token].amount })),
       formatAmount: (amount) => money(amount, savedTarget.currencyCode, locale),
     });
     payment.finish();
@@ -906,18 +916,38 @@ function InvoiceTable({
 
   const amountControl = (inv: PortalInvoice) => {
     if (!(inv.token in selected) || !inv.payment) return null;
-    const value = selected[inv.token];
+    const { amount: value, refused } = selected[inv.token];
     if (inv.payment.allowPartial) {
+      const problem = refused ? null : amountProblem(inv);
+      const errorId = `amount-error-${inv.token}`;
       return (
-        <DecimalInput
-          currency={inv.currencyCode}
-          className="input"
-          aria-label={`${t("amountToPay")} (${inv.invoiceNumber})`}
-          maxDecimals={moneyDecimals(inv.currencyCode)}
-          value={value}
-          onValueChange={(_, text) => setAmount(inv.token, text)}
-          style={{ width: 120, marginTop: 4, textAlign: "right" }}
-        />
+        <>
+          <DecimalInput
+            key={amountVersion}
+            currency={inv.currencyCode}
+            className="input"
+            aria-label={`${t("amountToPay")} (${inv.invoiceNumber})`}
+            aria-invalid={problem ? true : undefined}
+            aria-describedby={problem ? errorId : undefined}
+            maxDecimals={moneyDecimals(inv.currencyCode)}
+            value={value}
+            onRefusedChange={(message) => {
+              if (!!message !== !!refused)
+                setSelected((prev) =>
+                  inv.token in prev
+                    ? { ...prev, [inv.token]: { ...prev[inv.token], refused: !!message } }
+                    : prev,
+                );
+            }}
+            onValueChange={(_, text) => setAmount(inv.token, text)}
+            style={{ width: 120, marginTop: 4, textAlign: "right" }}
+          />
+          {problem ? (
+            <span className="decimal-refused" id={errorId} role="alert">
+              {problem}
+            </span>
+          ) : null}
+        </>
       );
     }
     const choice = inv.payment.installmentDue
@@ -966,14 +996,16 @@ function InvoiceTable({
                   <button
                     type="button"
                     className="btn primary"
-                    disabled={!!payment.pending || mixed || chosen.some(invalid)}
+                    disabled={!!payment.pending || mixed || invalid}
                     onClick={pay}
                   >
                     {payment.pending === "checkout"
                       ? t("openingCheckout")
-                      : t("payAmount", {
-                          amount: mixed ? "" : money(fromMinor(totalMinor), currencies[0], locale),
-                        })}
+                      : invalid || mixed
+                        ? t("payNoAmount")
+                        : t("payAmount", {
+                            amount: money(fromMinor(totalMinor), currencies[0], locale),
+                          })}
                   </button>
                   {savedTarget && savedTakes ? (
                     <button
@@ -1020,9 +1052,11 @@ function InvoiceTable({
                   checked={allSelected}
                   onChange={(e) => {
                     setError(null);
+                    // Reset retained text too, even when 75.550 and 75.55 compare equal.
+                    if (e.target.checked) setAmountVersion((v) => v + 1);
                     setSelected(
                       e.target.checked
-                        ? Object.fromEntries(rows.map((r) => [r.token, r.outstanding]))
+                        ? Object.fromEntries(rows.map((r) => [r.token, { amount: fullAmount(r) }]))
                         : {},
                     );
                   }}

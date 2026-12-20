@@ -65,6 +65,10 @@ import {
 } from "./documents/saved-method-pay";
 import { storedDocumentTotals } from "./documents/totals";
 import { DecimalInput } from "../components/decimal-input";
+import { Field } from "../components/form-bits";
+
+/** Decimals in a field's text, read as is: 75.555 is never charged as 75.56, nor as the balance (#701). */
+const typedDecimals = (text: string) => /\.(\d*)$/.exec(text.trim())?.[1]?.length ?? 0;
 
 /** Subtotal, discount, taxes and total for PaperDocumentSheet from the stored line rows and document. */
 function storedSheetTotals(lines: unknown, doc: Raw, business?: unknown) {
@@ -533,8 +537,6 @@ export function PublicInvoicePortalPage() {
       ? selectedInstallmentsDue(openInstallments, ticked, outstanding)
       : num(installment.due);
   const chosenTip = allowTips && tipAmount.trim() ? Number(tipAmount) : 0;
-  // Each field's text, read as is: 75.555 is never charged as 75.56, nor as the balance (#701).
-  const typedDecimals = (text: string) => /\.(\d*)$/.exec(text.trim())?.[1]?.length ?? 0;
   const tipToAdd = Number.isFinite(chosenTip) && chosenTip > 0 ? chosenTip : 0;
   // A card is charged in the steps Stripe takes (KWD 0.010s), PayPal in whole HUF and TWD: a partial
   // amount is typed in them, and each button shows what is charged, the tip taking the rounding
@@ -598,7 +600,7 @@ export function PublicInvoicePortalPage() {
       : chosenTip > MAX_TIP
         ? t("enterTipUpTo", { max: fmtMoney(MAX_TIP, currency) })
         : "";
-  const amountProblem =
+  const amountError =
     amountTextBad ||
     !Number.isFinite(chosenAmount) ||
     chosenAmount < minimum - 1e-9 ||
@@ -609,7 +611,8 @@ export function PublicInvoicePortalPage() {
           min: fmtMoney(minimum, currency),
           max: fmtMoney(maxPayable, currency),
         })
-      : tipProblem;
+      : "";
+  const amountProblem = amountError || tipProblem;
   const cardChargeNote = str(
     byCard ? payload.paymentOptions?.cardChargeNote : payload.paymentOptions?.paypalChargeNote,
   );
@@ -965,11 +968,10 @@ export function PublicInvoicePortalPage() {
         {canPayOnline && !autoBillCard && (allowPartial || allowTips) ? (
           <div
             className="card pad"
-            style={{ display: "flex", flexWrap: "wrap", gap: 16, alignItems: "flex-end" }}
+            style={{ display: "flex", flexWrap: "wrap", gap: 16, alignItems: "flex-start" }}
           >
             {allowPartial ? (
-              <label style={{ display: "grid", gap: 4, fontSize: 13 }}>
-                <span style={{ fontWeight: 600 }}>{t("amountToPay")}</span>
+              <Field label={t("amountToPay")} error={amountRefused ? null : amountError}>
                 <DecimalInput
                   className="input"
                   style={{ width: 160 }}
@@ -981,11 +983,10 @@ export function PublicInvoicePortalPage() {
                   onRefusedChange={setAmountRefused}
                   onValueChange={(_, text) => setPayAmount(text)}
                 />
-              </label>
+              </Field>
             ) : null}
             {allowTips ? (
-              <label style={{ display: "grid", gap: 4, fontSize: 13 }}>
-                <span style={{ fontWeight: 600 }}>{t("addTip")}</span>
+              <Field label={t("addTip")} error={tipRefused ? null : tipProblem}>
                 <DecimalInput
                   className="input"
                   style={{ width: 160 }}
@@ -997,21 +998,20 @@ export function PublicInvoicePortalPage() {
                   currency={currency}
                   onValueChange={(_, text) => setTipAmount(text)}
                 />
-              </label>
+              </Field>
             ) : null}
-            <div style={{ fontSize: 12.5, color: "var(--text-muted)", flexBasis: "100%" }}>
-              {amountProblem ||
-                (allowPartial
-                  ? wholePartOnline
-                    ? t("payWholePartNote", {
-                        amount: fmtMoney(payableWhole, currency),
-                        // Written out: a yen amount is formatted without decimals ("¥1").
-                        fraction:
-                          `${formatCurrencyMinor(fractionMinor, currency)} ${currency ?? ""}`.trim(),
-                      })
-                    : t("payFullOrPart", { amount: fmtMoney(outstanding, currency) })
-                  : "")}
-            </div>
+            {allowPartial ? (
+              <div style={{ fontSize: 12.5, color: "var(--text-muted)", flexBasis: "100%" }}>
+                {wholePartOnline
+                  ? t("payWholePartNote", {
+                      amount: fmtMoney(payableWhole, currency),
+                      // Written out: a yen amount is formatted without decimals ("¥1").
+                      fraction:
+                        `${formatCurrencyMinor(fractionMinor, currency)} ${currency ?? ""}`.trim(),
+                    })
+                  : t("payFullOrPart", { amount: fmtMoney(outstanding, currency) })}
+              </div>
+            ) : null}
           </div>
         ) : null}
         {(canPayOnline || balanceBlocked) && !wholePartOnline && !autoBillCard && cardChargeNote ? (
@@ -1422,6 +1422,7 @@ export function PublicCheckoutPage() {
   const [state, setState] = useState<"idle" | "unavailable" | "error">("idle");
   const [error, setError] = useState("");
   const [tip, setTip] = useState("");
+  const [tipRefused, setTipRefused] = useState<string | null>(null);
   const payment = usePaymentAction();
 
   if (!slug) return <PortalMessage title="Checkout link not found" />;
@@ -1448,8 +1449,16 @@ export function PublicCheckoutPage() {
   const taxRate = tax ? num(tax.amount ?? tax.rate) : 0;
   const taxName = tax ? str(tax.name) : "";
   const tipValue = link.allowTips && tip.trim() ? Number(tip) : 0;
-  const tipTooLarge = tipValue > MAX_TIP;
-  const tipOk = Number.isFinite(tipValue) && tipValue >= 0 && !tipTooLarge;
+  // As on the invoice page: refused text or extra decimals hold Continue, never a rounded tip.
+  const tipTextBad =
+    link.allowTips && (Boolean(tipRefused) || typedDecimals(tip) > moneyDecimals(currency));
+  const tipProblem =
+    tipTextBad || !Number.isFinite(tipValue) || tipValue < 0
+      ? "Enter a tip of 0 or more."
+      : tipValue > MAX_TIP
+        ? `Enter a tip up to ${money(MAX_TIP, currency)}.`
+        : "";
+  const tipOk = !tipProblem;
   // The server's own sums (in the currency's decimals), so the page shows what Stripe is asked for.
   const sums = checkoutLinkTotalsMinor(price, taxRate, tipOk ? tipValue : 0, currency);
   const taxAmount = checkoutMinorNumber(sums.taxMinor, currency);
@@ -1601,8 +1610,7 @@ export function PublicCheckoutPage() {
               />
             </div>
             {link.allowTips ? (
-              <div className="field">
-                <label htmlFor="co-tip">Add a tip (optional)</label>
+              <Field label="Add a tip (optional)" error={tipRefused ? null : tipProblem}>
                 <DecimalInput
                   id="co-tip"
                   currency={currency}
@@ -1610,16 +1618,10 @@ export function PublicCheckoutPage() {
                   maxDecimals={moneyDecimals(currency)}
                   placeholder={moneyText(0, currency)}
                   value={tip}
+                  onRefusedChange={setTipRefused}
                   onValueChange={(_, text) => setTip(text)}
                 />
-                {!tipOk ? (
-                  <div style={{ color: "var(--danger-text)", fontSize: 12.5 }}>
-                    {tipTooLarge
-                      ? `Enter a tip up to ${money(MAX_TIP, currency)}.`
-                      : "Enter a tip of 0 or more."}
-                  </div>
-                ) : null}
-              </div>
+              </Field>
             ) : null}
             {state === "error" ? (
               <div
@@ -1637,7 +1639,9 @@ export function PublicCheckoutPage() {
             >
               {payment.pending
                 ? "Opening secure checkout…"
-                : `Continue to payment · ${money(total, currency)}`}
+                : tipOk
+                  ? `Continue to payment · ${money(total, currency)}`
+                  : "Continue to payment"}
             </button>
             <p className="muted" style={{ fontSize: 12, marginBottom: 0, textAlign: "center" }}>
               You'll enter your payment details on a secure page hosted by our payment provider.
