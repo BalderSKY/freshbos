@@ -911,7 +911,7 @@ async function updateResource(ctx: OpContext, input: z.infer<typeof UpdateResour
     const breakPair =
       !newExpenseMatch &&
       (amount !== existingRecord.amount ||
-        currencyCode !== existingRecord.currencyCode ||
+        currencyCode?.toUpperCase() !== stringOrNull(existingRecord.currencyCode)?.toUpperCase() ||
         date !== existingRecord.date ||
         body.status === "unmatched") &&
       transferCounterpart(db, sourceId);

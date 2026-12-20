@@ -88,6 +88,8 @@ it.each(["PUT", "DELETE"])("%s on one side releases the other", async (method) =
 it("keeps a pair on a note edit but releases it when its amount changes", async () => {
   await api("PUT", "resources/bankTransactions/out", { description: "Savings" });
   expect((await page()).status).toBe("matched");
+  await api("PUT", "resources/bankTransactions/out", { currencyCode: "usd" });
+  expect((await page()).status).toBe("matched");
   await api("PUT", "resources/bankTransactions/out", { amount: 501 });
   expect((await page()).status).toBe("unmatched");
   expect(app.db.select().from(bankTransactionMatches).all()).toHaveLength(0);
