@@ -854,11 +854,16 @@ async function startInvoiceCheckout(
   // A Checkout made before auto-bill was turned on (or off) doesn't match: make a new one.
   const priorSavesCard = isRecord(raw.stripe_checkout) && raw.stripe_checkout.save_card === true;
   // The same total can split differently between the invoice and a tip: only the same split is reused.
+  // A client-portal Checkout for this one invoice (no tip there) records its amount as text.
+  const stored = isRecord(raw.stripe_checkout) ? raw.stripe_checkout : null;
   const priorSplitMatches =
-    isRecord(raw.stripe_checkout) &&
-    raw.stripe_checkout.portal !== true &&
-    raw.stripe_checkout.amount_minor === amountMinor &&
-    raw.stripe_checkout.tip_minor === tipMinor;
+    stored !== null &&
+    (stored.portal === true
+      ? stored.count === 1 &&
+        tipMinor === 0 &&
+        stored.amount ===
+          formatCurrencyMinor(amountMinor, inv.currencyCode || getBusinessProfile(db).currency)
+      : stored.amount_minor === amountMinor && stored.tip_minor === tipMinor);
   try {
     // A Charge Card PaymentIntent staff left open for a typed card is canceled first, so it can't be
     // paid as well as this Checkout (#558). Staff's card that went through first is recorded now.

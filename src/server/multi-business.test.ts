@@ -388,6 +388,7 @@ describe("two businesses on one install", { timeout: 60_000 }, () => {
     expect(
       (
         await globex.request("PUT", "/api/settings/payments", {
+          password: TEST_OWNER.password,
           stripe: true,
           stripeSecretKey: "sk_test_globex",
           stripeWebhookSecret: "whsec_globex",

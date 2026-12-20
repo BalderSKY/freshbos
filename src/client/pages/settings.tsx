@@ -10,7 +10,7 @@ import { UnsavedChangesGuard, useUnsavedChanges } from "../components/unsaved-ch
 import type { EmailProvider } from "../../shared/email-providers";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { LockedSettingsNote } from "../components/locked-settings-note";
-import type { ReactNode } from "react";
+import type { FormEvent, ReactNode } from "react";
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -26,6 +26,7 @@ import {
 } from "lucide-react";
 import { useToday } from "../lib/business";
 import {
+  ApiError,
   apiGet,
   useCreateResource,
   useDeleteResource,
@@ -1315,6 +1316,14 @@ export function SettingsDetailPage() {
   const { data: allSettings, isLoading, isError } = useNormalizedSettings();
   const { data: sessionUser } = useSessionUser();
   const save = useSaveSettings(section);
+  // Payment gateway keys decide where clients' payments go: only the owner changes them, with
+  // their password again (src/server/ops/settings.ts).
+  const sessionState = useSession().state;
+  const canEditGatewayKeys = sessionState?.permissions.role === "owner";
+  const [gatewayConfirm, setGatewayConfirm] = useState<{
+    payload: Record<string, unknown>;
+    needsCode: boolean;
+  } | null>(null);
 
   const [form, setForm] = useState<Record<string, unknown>>({});
   // The setting a failed save was about: its message shows on (and is tied to) that field.
@@ -1512,19 +1521,28 @@ export function SettingsDetailPage() {
     }
     try {
       await save.mutateAsync(payload);
-      loadedSectionRef.current = null; // re-sync the form (and secret flags) from the saved server state
-      await qc.invalidateQueries({ queryKey: ["settings"] });
-      await qc.invalidateQueries({ queryKey: ["business-profile"] });
-      await qc.invalidateQueries({ queryKey: ["auth-session"] });
-      // Saving can add expenses for fees already paid: lists and reports are read again.
-      if (feeExpensesOn) void qc.invalidateQueries();
-      setFeeExpensesToggle(null);
-      toast(`${meta?.title ?? "Settings"} saved`, "success");
+      await afterSaved();
       return true;
     } catch (e) {
+      // A gateway key changed: the owner confirms with their password (and two-factor code).
+      const body = e instanceof ApiError ? (e.body as Record<string, unknown> | null) : null;
+      if (section === "payments" && body?.reauth) {
+        setGatewayConfirm({ payload, needsCode: Boolean(body.twoFactorRequired) });
+        return false;
+      }
       toast(`Couldn't save settings: ${errMsg(e)}`, "error");
       return false;
     }
+  };
+  const afterSaved = async () => {
+    loadedSectionRef.current = null; // re-sync the form (and secret flags) from the saved server state
+    await qc.invalidateQueries({ queryKey: ["settings"] });
+    await qc.invalidateQueries({ queryKey: ["business-profile"] });
+    await qc.invalidateQueries({ queryKey: ["auth-session"] });
+    // Saving can add expenses for fees already paid: lists and reports are read again.
+    if (feeExpensesOn) void qc.invalidateQueries();
+    setFeeExpensesToggle(null);
+    toast(`${meta?.title ?? "Settings"} saved`, "success");
   };
 
   /* ---- Tax Modal Handlers ---- */
@@ -2661,6 +2679,23 @@ export function SettingsDetailPage() {
             : stripeWebhookPath;
         return (
           <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
+            {canEditGatewayKeys ? null : (
+              <div className="notice" role="status">
+                Only the account owner can change the Stripe and PayPal keys, since they decide
+                where clients' payments go. You can turn payment methods on or off.
+              </div>
+            )}
+            {gatewayConfirm ? (
+              <GatewayKeysConfirm
+                needsCode={gatewayConfirm.needsCode}
+                onClose={() => setGatewayConfirm(null)}
+                onConfirm={async (auth) => {
+                  await save.mutateAsync({ ...gatewayConfirm.payload, ...auth });
+                  setGatewayConfirm(null);
+                  await afterSaved();
+                }}
+              />
+            ) : null}
             <div
               style={{
                 border: "1px solid var(--border)",
@@ -2738,24 +2773,26 @@ export function SettingsDetailPage() {
               </div>
             ) : null}
 
-            <div className="form-grid">
-              <SecretField
-                label="Stripe Secret Key"
-                value={form.stripeSecretKey as string | null | undefined}
-                isSet={bool("stripeSecretKeySet")}
-                onChange={set("stripeSecretKey")}
-                error={fieldError("stripeSecretKey")}
-                placeholder="sk_… or rk_… (live or test)"
-              />
-              <SecretField
-                label="Webhook Signing Secret"
-                value={form.stripeWebhookSecret as string | null | undefined}
-                isSet={bool("stripeWebhookSecretSet")}
-                onChange={set("stripeWebhookSecret")}
-                error={fieldError("stripeWebhookSecret")}
-                placeholder="whsec_…"
-              />
-            </div>
+            <fieldset disabled={!canEditGatewayKeys} style={{ display: "contents" }}>
+              <div className="form-grid">
+                <SecretField
+                  label="Stripe Secret Key"
+                  value={form.stripeSecretKey as string | null | undefined}
+                  isSet={bool("stripeSecretKeySet")}
+                  onChange={set("stripeSecretKey")}
+                  error={fieldError("stripeSecretKey")}
+                  placeholder="sk_… or rk_… (live or test)"
+                />
+                <SecretField
+                  label="Webhook Signing Secret"
+                  value={form.stripeWebhookSecret as string | null | undefined}
+                  isSet={bool("stripeWebhookSecretSet")}
+                  onChange={set("stripeWebhookSecret")}
+                  error={fieldError("stripeWebhookSecret")}
+                  placeholder="whsec_…"
+                />
+              </div>
+            </fieldset>
             <div
               style={{ fontSize: 12.5, color: "var(--text-muted)", marginTop: -8, lineHeight: 1.5 }}
             >
@@ -2772,20 +2809,22 @@ export function SettingsDetailPage() {
               <code>refund.updated</code>.
             </div>
 
-            <div className="form-grid">
-              {publishableFromEnv ? (
-                <Field label="Stripe Publishable Key (for Charge card)">
-                  <input className="input" value={publishableFromEnv} readOnly disabled />
-                </Field>
-              ) : (
-                <TextField
-                  label="Stripe Publishable Key (for Charge card)"
-                  value={str("stripePublishableKey")}
-                  onChange={set("stripePublishableKey")}
-                  placeholder="pk_live_… or pk_test_…"
-                />
-              )}
-            </div>
+            <fieldset disabled={!canEditGatewayKeys} style={{ display: "contents" }}>
+              <div className="form-grid">
+                {publishableFromEnv ? (
+                  <Field label="Stripe Publishable Key (for Charge card)">
+                    <input className="input" value={publishableFromEnv} readOnly disabled />
+                  </Field>
+                ) : (
+                  <TextField
+                    label="Stripe Publishable Key (for Charge card)"
+                    value={str("stripePublishableKey")}
+                    onChange={set("stripePublishableKey")}
+                    placeholder="pk_live_… or pk_test_…"
+                  />
+                )}
+              </div>
+            </fieldset>
             <div
               style={{ fontSize: 12.5, color: "var(--text-muted)", marginTop: -8, lineHeight: 1.5 }}
             >
@@ -2873,36 +2912,38 @@ export function SettingsDetailPage() {
                 ariaLabel="Enable PayPal payments"
               />
             </div>
-            <div className="form-grid">
-              <TextField
-                label="PayPal Client ID"
-                value={str("paypalClientId")}
-                onChange={set("paypalClientId")}
-                placeholder="From your app in the PayPal Developer Dashboard"
-              />
-              <SecretField
-                label="PayPal Secret"
-                value={form.paypalClientSecret as string | null | undefined}
-                isSet={bool("paypalClientSecretSet")}
-                onChange={set("paypalClientSecret")}
-              />
-              <TextField
-                label="PayPal Webhook ID"
-                value={str("paypalWebhookId")}
-                onChange={set("paypalWebhookId")}
-                placeholder="e.g. 1AB23456CD789012E"
-              />
-              <Field label="PayPal Environment">
-                <Select
-                  value={bool("paypalSandbox") ? "sandbox" : "live"}
-                  options={[
-                    { value: "live", label: "Live" },
-                    { value: "sandbox", label: "Sandbox (test payments)" },
-                  ]}
-                  onChange={(v) => set("paypalSandbox")(v === "sandbox")}
+            <fieldset disabled={!canEditGatewayKeys} style={{ display: "contents" }}>
+              <div className="form-grid">
+                <TextField
+                  label="PayPal Client ID"
+                  value={str("paypalClientId")}
+                  onChange={set("paypalClientId")}
+                  placeholder="From your app in the PayPal Developer Dashboard"
                 />
-              </Field>
-            </div>
+                <SecretField
+                  label="PayPal Secret"
+                  value={form.paypalClientSecret as string | null | undefined}
+                  isSet={bool("paypalClientSecretSet")}
+                  onChange={set("paypalClientSecret")}
+                />
+                <TextField
+                  label="PayPal Webhook ID"
+                  value={str("paypalWebhookId")}
+                  onChange={set("paypalWebhookId")}
+                  placeholder="e.g. 1AB23456CD789012E"
+                />
+                <Field label="PayPal Environment">
+                  <Select
+                    value={bool("paypalSandbox") ? "sandbox" : "live"}
+                    options={[
+                      { value: "live", label: "Live" },
+                      { value: "sandbox", label: "Sandbox (test payments)" },
+                    ]}
+                    onChange={(v) => set("paypalSandbox")(v === "sandbox")}
+                  />
+                </Field>
+              </div>
+            </fieldset>
             <div
               style={{ fontSize: 12.5, color: "var(--text-muted)", marginTop: -8, lineHeight: 1.5 }}
             >
@@ -3652,6 +3693,95 @@ export function ProfileSection() {
  * ========================================================================== */
 
 /** Write-only secret input. Shows "saved" state without ever receiving the value. null = will be cleared on save. */
+/** The owner's password (and two-factor code) to save new payment gateway keys. */
+function GatewayKeysConfirm({
+  needsCode: initialNeedsCode,
+  onClose,
+  onConfirm,
+}: {
+  needsCode: boolean;
+  onClose: () => void;
+  onConfirm: (auth: { password: string; code?: string }) => Promise<void>;
+}) {
+  const [password, setPassword] = useState("");
+  const [code, setCode] = useState("");
+  const [needsCode, setNeedsCode] = useState(initialNeedsCode);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      await onConfirm({ password, ...(needsCode && code.trim() ? { code: code.trim() } : {}) });
+    } catch (err) {
+      const body = err instanceof ApiError ? (err.body as Record<string, unknown> | null) : null;
+      if (body?.twoFactorRequired) setNeedsCode(true);
+      setError(errMsg(err));
+      setBusy(false);
+    }
+  };
+  return (
+    <Modal
+      title="Confirm payment keys"
+      onClose={busy ? () => {} : onClose}
+      footer={
+        <>
+          <button type="button" className="btn" onClick={onClose} disabled={busy}>
+            Cancel
+          </button>
+          <button
+            type="submit"
+            form="gateway-keys-confirm"
+            className="btn primary"
+            disabled={busy || !password || (needsCode && !code.trim())}
+          >
+            {busy ? "Saving…" : "Save"}
+          </button>
+        </>
+      }
+    >
+      <form
+        id="gateway-keys-confirm"
+        onSubmit={submit}
+        style={{ display: "grid", gap: 12, fontSize: 13.5, lineHeight: 1.5 }}
+      >
+        <p style={{ margin: 0 }}>
+          These keys decide where your clients' payments go. Confirm it's you to save them.
+        </p>
+        <label style={{ display: "grid", gap: 4 }}>
+          <span>Your password</span>
+          <input
+            className="input"
+            type="password"
+            autoComplete="current-password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            disabled={busy}
+          />
+        </label>
+        {needsCode ? (
+          <label style={{ display: "grid", gap: 4 }}>
+            <span>Code from your authenticator app, or a backup code</span>
+            <input
+              className="input"
+              autoComplete="one-time-code"
+              value={code}
+              onChange={(e) => setCode(e.target.value)}
+              disabled={busy}
+            />
+          </label>
+        ) : null}
+        {error ? (
+          <div className="notice warn" role="alert">
+            {error}
+          </div>
+        ) : null}
+      </form>
+    </Modal>
+  );
+}
+
 function SecretField({
   label,
   value,

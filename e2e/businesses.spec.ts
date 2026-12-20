@@ -1,7 +1,7 @@
 import { createHmac } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { clientBrowser, MOCK_STRIPE, NO_MOCK_STRIPE } from "./stripe-helpers";
-import { expect, test, uniq } from "./helpers";
+import { expect, OWNER, test, uniq } from "./helpers";
 import {
   apiIn,
   createBusiness,
@@ -572,6 +572,8 @@ test("checkout links keep their business through both Stripe returns", async ({
   const beta = await createBusiness(page, uniq("Studio"));
   const secret = "whsec_beta_test";
   await apiIn(page, beta, "PUT", "/api/settings/payments", {
+    // Gateway keys are the owner's to change, with their password.
+    password: OWNER.password,
     stripe: true,
     stripeSecretKey: "sk_test_beta",
     stripeWebhookSecret: secret,
