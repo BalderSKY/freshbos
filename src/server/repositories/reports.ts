@@ -82,13 +82,7 @@ import {
 import { docShareMinor, stepSignedPartsMinor, stepTaxPartsMinor } from "./cash-allocation";
 import type { CashDocument, CashStep } from "./cash-allocation";
 import { getBusinessProfile } from "../settings-store";
-import {
-  AUDIT_RESOURCE_LABELS,
-  AUDIT_ACTION_LABELS,
-  describeAudit,
-  describeEventPayload,
-  readAudit,
-} from "../../shared/audit-changes";
+import { describeAudit, describeEventPayload, readAudit } from "../../shared/audit-changes";
 import { isRecord } from "../app-helpers";
 import { loadReportRefunds } from "./report-refunds";
 import {
@@ -163,6 +157,17 @@ import {
   retainerPeriodsWithUsage,
 } from "./retainer-usage";
 import { weekRange } from "../../shared/report-presets";
+import {
+  AUDIT_CHANGE_LABELS,
+  AUDIT_CHANGE_TYPES,
+  AUDIT_ENTRY_LABELS,
+  AUDIT_ENTRY_TYPES,
+  auditChangeType,
+  auditEntryOptions,
+  auditEntryType,
+} from "../../shared/audit-filters";
+import type { AuditChangeType, AuditEntryType } from "../../shared/audit-filters";
+import type { ModuleKey } from "../../shared/roles";
 
 export type ReportColumn = {
   key: string;
@@ -170,6 +175,8 @@ export type ReportColumn = {
   num?: boolean;
   /** A number of hours: shown as "1.50h", exported as the number (#975). */
   hours?: boolean;
+  /** Each cell shows as a coloured pill (the Audit Log's Change Type, #976). */
+  pill?: boolean;
   align?: "left" | "right" | "center";
 };
 
@@ -237,6 +244,8 @@ export type Report = {
   projects?: Array<{ value: string; label: string }>;
   /** Time Entry Details: whether Customize Report offers the rate and cost columns (#975). */
   rateColumns?: boolean;
+  /** Audit Log: the Entry Types its filter offers, those the member may see (#976). */
+  auditEntryTypes?: Array<{ value: string; label: string }>;
   generatedAt: string;
   /**
    * Retainer Summary (#973): the clients with a retainer and every period of their retainers (the
@@ -310,6 +319,14 @@ export type Params = {
   timeStatus?: string;
   /** Customize Report: extra columns to show, comma-separated (Time Entry Details: rate, cost-rate, cost). */
   columns?: string;
+  /** Audit Log: one team member's changes (their user id), or "me" for Your Changes (#976). */
+  user?: string;
+  /** Audit Log: create, delete, edit, settings, status or undelete (#976). */
+  changeType?: string;
+  /** Audit Log: one entry type (invoice, expense, bank-account, setting…, #976). */
+  entryType?: string;
+  /** Audit Log: one record, by its number (an invoice's number) or id (#976). */
+  entryNumber?: string;
 };
 
 /**
@@ -1688,6 +1705,13 @@ export type ReportOptions = {
   ownExpenses?: { ownerIds: ReadonlySet<string> } | null;
   /** Members who may see the team's billable and cost rates (owners and admins, #935). */
   seesRates?: boolean;
+  /** The member running the report (the Audit Log's Your Changes, #976). */
+  currentUserSourceId?: string;
+  /**
+   * The member's modules: the Audit Log lists only events of records they may open (an expense's
+   * events need Expenses, a bank account's Banking…, #976). Unset: every event.
+   */
+  modules?: Partial<Record<ModuleKey, boolean>> | null;
 };
 
 export function runReport(
@@ -8022,6 +8046,38 @@ function buildReport(
       // Read newest first, a page at a time: only the events shown are parsed (years of a busy
       // business's audit trail is tens of thousands of events); the rest are only counted.
       const recordFilterEarly = auditRecordFilter(params.record);
+      // FreshBooks' filters (#976): User (or Your Changes), Client, Change Type, Entry Type and
+      // Entry Number. Events of an entry type whose module the member lacks are never listed.
+      const auditTeam = teamMemberIndex(db);
+      const userParam = (params.user ?? "").trim();
+      const onlyUser =
+        userParam === "me" ? (options.currentUserSourceId ?? "\u0000") : userParam || null;
+      const onlyClients = new Set(
+        (params.clients ?? "")
+          .split(",")
+          .map((x) => x.trim())
+          .filter(Boolean),
+      );
+      const onlyChange =
+        AUDIT_CHANGE_TYPES.find((c) => c.value === params.changeType)?.value ?? null;
+      const onlyEntry = AUDIT_ENTRY_TYPES.find((e) => e.value === params.entryType)?.value ?? null;
+      const entryNumber = (params.entryNumber ?? "").trim().toLowerCase();
+      const hiddenModules = options.modules
+        ? new Set(
+            AUDIT_ENTRY_TYPES.filter((e) => e.module && !options.modules![e.module]).map(
+              (e) => e.value as string,
+            ),
+          )
+        : null;
+      const filtered = Boolean(
+        onlyUser ||
+        onlyClients.size ||
+        onlyChange ||
+        onlyEntry ||
+        entryNumber ||
+        hiddenModules?.size,
+      );
+      const records = auditRecordLookup(db);
       // A later page (cursor paging): only events older than where the last page ended.
       const cursor = decodeAuditCursor(params.cursor);
       const afterCursor = (at: number, key: string) =>
@@ -8083,9 +8139,37 @@ function buildReport(
         /** Orders items of the same moment (newest first), and marks where a page ends. */
         key: string;
         action: string;
-        entity: string;
+        changeType: AuditChangeType;
+        entryType: AuditEntryType;
+        /** The record's number (an invoice's number), else its id; "" for no record. */
+        entryNumber: string;
+        href?: string;
         actor: string;
         details: string;
+      };
+      /** The record an event is about, and whether the filters keep it. */
+      const describeEntry = (
+        entryType: AuditEntryType,
+        sourceId: string,
+        changes: Array<{ field: string; from: unknown; to: unknown }> = [],
+        resource = "",
+      ) => records.find(entryType, sourceId, changes, resource);
+      const keep = (item: {
+        entryType: AuditEntryType;
+        changeType: AuditChangeType;
+        entryNumber: string;
+        clientId: string;
+        userId: string | null;
+      }) => {
+        if (hiddenModules?.has(item.entryType)) return false;
+        if (onlyEntry && item.entryType !== onlyEntry) return false;
+        if (onlyChange && item.changeType !== onlyChange) return false;
+        if (onlyClients.size && !onlyClients.has(item.clientId)) return false;
+        // The number shown: a document's own number, else the record's id.
+        if (entryNumber && item.entryNumber.toLowerCase() !== entryNumber) return false;
+        if (onlyUser && auditTeam.memberIdOf(item.userId) !== auditTeam.memberIdOf(onlyUser))
+          return false;
+        return true;
       };
       const items: AuditItem[] = [];
       // In the business's timezone, like the record history (#171), and only the chosen period.
@@ -8114,7 +8198,7 @@ function buildReport(
       for (let offset = 0; ; offset += AUDIT_EVENT_PAGE) {
         const page = eventPage(offset);
         if (page.length === 0) break;
-        if (eventItems >= AUDIT_LOG_MAX_ROWS && !recordFilter) {
+        if (eventItems >= AUDIT_LOG_MAX_ROWS && !recordFilter && !filtered) {
           // The rest are older than every event shown: only counted, by their time.
           uncounted += countAuditEventsFrom(offset);
           break;
@@ -8132,21 +8216,49 @@ function buildReport(
                 forRecord(recordFilter.resource, p.sourceId);
             if (!matches) continue;
           }
+          const payload = isRecord(ev.payloadJson) ? ev.payloadJson : {};
+          const userId = typeof payload.userSourceId === "string" ? payload.userSourceId : null;
           if (audit) {
-            const label = AUDIT_RESOURCE_LABELS[audit.resource] ?? audit.resource;
+            const entryType = auditEntryType(audit.resource);
+            const changeType = auditChangeType(ev.type, audit);
+            const entry = describeEntry(
+              entryType,
+              String(audit.sourceId),
+              audit.changes,
+              audit.resource,
+            );
+            if (!keep({ entryType, changeType, ...entry, userId })) continue;
             push(ev.receivedAt ?? "", eventKey(ev.id), {
               action: ev.type,
-              entity: `${label} #${audit.sourceId} (${AUDIT_ACTION_LABELS[audit.action]})`,
+              changeType,
+              entryType,
+              entryNumber: entry.entryNumber,
+              href: entry.href,
               actor,
               details: describeAudit(audit),
             });
             continue;
           }
+          const entryType = auditEntryType(ev.type);
+          const changeType = auditChangeType(ev.type);
+          const sourceId =
+            payload.sourceId !== undefined && payload.sourceId !== null
+              ? String(payload.sourceId)
+              : "";
+          const entry = describeEntry(entryType, sourceId);
+          // An event about a client's record says which client (a payment's clientSourceId…).
+          const clientId =
+            entry.clientId ||
+            (typeof payload.clientSourceId === "string" ? payload.clientSourceId : "");
+          if (!keep({ entryType, changeType, ...entry, clientId, userId })) continue;
           // Readable "Field: before → after" (or "Label: value") instead of the raw payload.
           const details = describeEventPayload(ev.payloadJson);
           push(ev.receivedAt ?? "", eventKey(ev.id), {
             action: ev.type,
-            entity: ev.source,
+            changeType,
+            entryType,
+            entryNumber: entry.entryNumber,
+            href: entry.href,
             actor,
             details,
           });
@@ -8169,9 +8281,33 @@ function buildReport(
           const code = String(amtObj.code ?? l.currency_code ?? est.currencyCode ?? baseCurrency);
           const amt = n(amtObj.amount);
           const fbUser = l.acting_userid != null ? String(l.acting_userid) : "";
+          const event = String(l.event ?? "Updated");
+          const changeType: AuditChangeType = /creat/i.test(event)
+            ? "create"
+            : /delet/i.test(event)
+              ? "delete"
+              : /restor|undelet/i.test(event)
+                ? "undelete"
+                : /edit|updat/i.test(event)
+                  ? "edit"
+                  : "status";
+          const entry = describeEntry("estimate", est.sourceId);
+          // FreshBooks' own users aren't team members here: only "All" shows their changes.
+          if (
+            !keep({
+              entryType: "estimate",
+              changeType,
+              ...entry,
+              userId: onlyUser ? "\u0000" : null,
+            })
+          )
+            continue;
           push(String(l.created_at ?? est.updatedAt ?? ""), `s:${est.sourceId}:${index}`, {
-            action: `Estimate ${String(l.event ?? "Updated")}`,
-            entity: `Estimate #${est.estimateNumber ?? est.sourceId} (${est.organization || "Client"})`,
+            action: `Estimate ${event}`,
+            changeType,
+            entryType: "estimate",
+            entryNumber: entry.entryNumber,
+            href: entry.href,
             actor: fbUser ? (names.get(fbUser) ?? `FreshBooks user #${fbUser}`) : "System",
             details: `Status: ${String(l.display_status ?? est.status)} · ${storedMoney(amt, code)} ${code}`,
           });
@@ -8183,8 +8319,17 @@ function buildReport(
       const shown = items.slice(0, AUDIT_LOG_MAX_ROWS);
       const rows: ReportRow[] = shown.map((it) => ({
         label: localDateTimeISO(new Date(it.at), auditTimeZone),
-        cells: [it.action, it.entity, it.actor, it.details],
+        cells: [
+          AUDIT_CHANGE_LABELS[it.changeType],
+          AUDIT_ENTRY_LABELS[it.entryType],
+          it.entryNumber || "—",
+          it.actor,
+          it.details,
+          it.action,
+        ],
         kind: "line",
+        // The Entry Number opens the record (cell 2).
+        ...(it.href ? { cellHrefs: [null, null, it.href, null, null, null] } : {}),
       }));
       // Events before this page (earlier pages), on it, and after it.
       const before = cursor?.n ?? 0;
@@ -8207,12 +8352,17 @@ function buildReport(
         ...(nextCursor ? { nextCursor } : {}),
         columns: [
           { key: "time", label: "Timestamp" },
-          { key: "action", label: "Event / Action" },
-          { key: "entity", label: "Document / Resource" },
+          { key: "changeType", label: "Change Type", pill: true },
+          { key: "entryType", label: "Entry Type" },
+          { key: "entryNumber", label: "Entry Number" },
           { key: "actor", label: "User" },
           { key: "details", label: "Details" },
+          { key: "action", label: "Event" },
         ],
         rows,
+        // The User filter: Your Changes, or one team member.
+        teamMembers: auditTeam.options(null),
+        auditEntryTypes: auditEntryOptions(options.modules ?? null),
       };
     }
 
@@ -8288,6 +8438,175 @@ function teamMemberIndex(db: DatabaseClient) {
       .map((m) => ({ value: m.userSourceId, label: memberLabel(m), status: m.status }))
       .sort((a, b) => a.label.localeCompare(b.label));
   return { members, memberOf, memberIdOf, memberLabel, memberName, options };
+}
+
+/**
+ * The Audit Log's view of the record an event is about (#976): its number (an invoice's number,
+ * else its id), its client (for the Client filter) and its page. A line's events are its
+ * document's. Each table is read once, the first time it's asked for.
+ */
+function auditRecordLookup(db: DatabaseClient) {
+  type Info = { number: string; clientId: string };
+  const cache = new Map<string, Map<string, Info>>();
+  const projectClient = lazyValue(
+    () =>
+      new Map(
+        db
+          .select({ id: projects.sourceId, c: projects.clientSourceId })
+          .from(projects)
+          .all()
+          .map((p) => [p.id, p.c ?? ""]),
+      ),
+  );
+  const load = (entryType: AuditEntryType): Map<string, Info> => {
+    const hit = cache.get(entryType);
+    if (hit) return hit;
+    const rows: Array<[string, Info]> = (() => {
+      switch (entryType) {
+        case "invoice":
+          return db
+            .select({
+              id: invoices.sourceId,
+              n: invoices.invoiceNumber,
+              c: invoices.clientSourceId,
+            })
+            .from(invoices)
+            .all()
+            .map((r) => [r.id, { number: r.n ?? "", clientId: r.c ?? "" }]);
+        case "estimate":
+          return db
+            .select({
+              id: estimates.sourceId,
+              n: estimates.estimateNumber,
+              c: estimates.clientSourceId,
+            })
+            .from(estimates)
+            .all()
+            .map((r) => [r.id, { number: r.n ?? "", clientId: r.c ?? "" }]);
+        case "credit":
+          return db
+            .select({
+              id: creditNotes.sourceId,
+              n: creditNotes.creditNumber,
+              c: creditNotes.clientSourceId,
+            })
+            .from(creditNotes)
+            .all()
+            .map((r) => [r.id, { number: r.n ?? "", clientId: r.c ?? "" }]);
+        case "bill":
+          return db
+            .select({ id: bills.sourceId, n: bills.billNumber })
+            .from(bills)
+            .all()
+            .map((r) => [r.id, { number: r.n ?? "", clientId: "" }]);
+        case "payment":
+          return db
+            .select({ id: payments.sourceId, c: payments.clientSourceId })
+            .from(payments)
+            .all()
+            .map((r) => [r.id, { number: "", clientId: r.c ?? "" }]);
+        case "expense":
+          return db
+            .select({ id: expenses.sourceId, c: expenses.clientSourceId })
+            .from(expenses)
+            .all()
+            .map((r) => [r.id, { number: "", clientId: r.c ?? "" }]);
+        case "recurring":
+          return db
+            .select({ id: recurringProfiles.sourceId, c: recurringProfiles.clientSourceId })
+            .from(recurringProfiles)
+            .all()
+            .map((r) => [r.id, { number: "", clientId: r.c ?? "" }]);
+        case "retainer":
+          return db
+            .select({ id: retainers.sourceId, c: retainers.clientSourceId })
+            .from(retainers)
+            .all()
+            .map((r) => [r.id, { number: "", clientId: r.c ?? "" }]);
+        case "other-income":
+          return db
+            .select({ id: otherIncomes.sourceId, c: otherIncomes.clientSourceId })
+            .from(otherIncomes)
+            .all()
+            .map((r) => [r.id, { number: "", clientId: r.c ?? "" }]);
+        case "time-entry":
+          return db
+            .select({
+              id: timeEntries.sourceId,
+              c: timeEntries.clientSourceId,
+              p: timeEntries.projectSourceId,
+            })
+            .from(timeEntries)
+            .all()
+            .map((r) => [
+              r.id,
+              { number: "", clientId: r.c || (r.p ? (projectClient().get(r.p) ?? "") : "") },
+            ]);
+        case "project":
+          return Array.from(projectClient().entries()).map(([id, c]) => [
+            id,
+            { number: "", clientId: c },
+          ]);
+        case "client":
+          return db
+            .select({ id: clients.sourceId })
+            .from(clients)
+            .all()
+            .map((r) => [r.id, { number: "", clientId: r.id }]);
+        default:
+          return [];
+      }
+    })();
+    const map = new Map(rows);
+    cache.set(entryType, map);
+    return map;
+  };
+  /** A line's document: the parent id field its audit carries. */
+  const LINE_PARENT: Record<string, string> = {
+    invoiceLines: "invoiceSourceId",
+    estimateLines: "estimateSourceId",
+    creditNoteLines: "creditNoteSourceId",
+    billLines: "billSourceId",
+    expenseTaxes: "expenseSourceId",
+  };
+  const PAGES: Partial<Record<AuditEntryType, string>> = {
+    invoice: "/invoices/",
+    estimate: "/estimates/",
+    expense: "/expenses/",
+    project: "/projects/",
+    client: "/clients/",
+  };
+  return {
+    find(
+      entryType: AuditEntryType,
+      rawId: string,
+      changes: Array<{ field: string; from: unknown; to: unknown }> = [],
+      resource = "",
+    ): { entryNumber: string; clientId: string; sourceId: string; href?: string } {
+      let sourceId = rawId;
+      const parentField = LINE_PARENT[resource];
+      if (parentField) {
+        const c = changes.find((x) => x.field === parentField);
+        const parent = c ? (c.to ?? c.from) : null;
+        if (parent !== null && parent !== undefined && parent !== "") sourceId = String(parent);
+      }
+      if (!sourceId) return { entryNumber: "", clientId: "", sourceId: "" };
+      const info = load(entryType).get(sourceId);
+      const page = PAGES[entryType];
+      return {
+        entryNumber: info?.number || sourceId,
+        clientId: info?.clientId ?? "",
+        sourceId,
+        ...(info && page ? { href: `${page}${sourceId}` } : {}),
+      };
+    },
+  };
+}
+
+/** A value worked out the first time it's asked for. */
+function lazyValue<T>(make: () => T): () => T {
+  let value: { v: T } | null = null;
+  return () => (value ??= { v: make() }).v;
 }
 
 /** Most rows the audit log shows at once; the subtitle says when a period holds more. */

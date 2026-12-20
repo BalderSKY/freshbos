@@ -51,7 +51,19 @@ type ReportColumn = {
   num?: boolean;
   /** A number of hours, shown as "1.50h" (#975). */
   hours?: boolean;
+  /** Each cell shows as a coloured pill (the Audit Log's Change Type, #976). */
+  pill?: boolean;
   align?: "left" | "right" | "center";
+};
+
+/** The Audit Log's Change Type pills (#976), coloured as FreshBooks does. */
+const PILL_COLOURS: Record<string, string> = {
+  Create: "green",
+  Delete: "red",
+  Edit: "blue",
+  "Settings Update": "purple",
+  "Status Change": "amber",
+  Undelete: "green",
 };
 
 type ReportRow = {
@@ -115,6 +127,8 @@ type Report = {
   projects?: Array<{ value: string; label: string }>;
   /** Time Entry Details: Customize Report offers the rate and cost columns (#975). */
   rateColumns?: boolean;
+  /** Audit Log: the entry types its filter offers (#976). */
+  auditEntryTypes?: Array<{ value: string; label: string }>;
   generatedAt: string;
 };
 
@@ -1367,6 +1381,9 @@ function ReportDetailView() {
     if (row.badgeCells) {
       return String(cell);
     }
+
+    if (col?.pill && typeof cell === "string" && (!row.kind || row.kind === "line"))
+      return <span className={`badge ${PILL_COLOURS[cell] ?? "gray"}`}>{cell}</span>;
 
     // Hours are a number in the data (so a CSV export adds up) and read "1.50h" on screen (#975).
     if (col?.hours && typeof cell === "number") return `${cell.toFixed(2)}h`;

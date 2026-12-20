@@ -2,7 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { query } from "../../../server/ops/domain-http";
 import { apiHandlers, callDb } from "../../../server/rpc";
 
-/** GET /api/reports/:type?start=&end=&currency=&method=&asOf=&compare=&account=&record=&paymentFor=&paymentMethod=&allCurrencies=&teamMember=&project=&clients=&groupBy=&client=&period=&tax=&percentOfIncome=&changes=&revenueType=&item=&invoiceStatus=&dateField=&view=&limitTo=&timeStatus=&columns=&cursor= */
+/** GET /api/reports/:type?start=&end=&currency=&method=&asOf=&compare=&account=&record=&paymentFor=&paymentMethod=&allCurrencies=&teamMember=&project=&clients=&groupBy=&client=&period=&tax=&percentOfIncome=&changes=&revenueType=&item=&invoiceStatus=&dateField=&view=&limitTo=&timeStatus=&columns=&user=&changeType=&entryType=&entryNumber=&cursor= */
 export const Route = createFileRoute("/api/reports/$type")({
   server: {
     handlers: apiHandlers({
@@ -37,6 +37,10 @@ export const Route = createFileRoute("/api/reports/$type")({
           limitTo: query(request, "limitTo"),
           timeStatus: query(request, "timeStatus"),
           columns: query(request, "columns"),
+          user: query(request, "user"),
+          changeType: query(request, "changeType"),
+          entryType: query(request, "entryType"),
+          entryNumber: query(request, "entryNumber"),
           cursor: query(request, "cursor"),
         }),
     }),

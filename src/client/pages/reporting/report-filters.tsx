@@ -17,6 +17,7 @@
  *       { kind: "groupBy", options: [{ value: "client", label: "Client" }] }, // ?groupBy=client
  *       { kind: "select", param: "paymentFor", label: "Payment For", allLabel: "All Payments",
  *         options: [{ value: "invoice", label: "Invoices" }] },    // ?paymentFor=invoice
+ *       { kind: "text", param: "entryNumber", label: "Entry Number" }, // ?entryNumber=INV-1
  *       { kind: "toggles", param: "columns", label: "Customize Report",
  *         options: [{ value: "rate", label: "Billable Rate" }] },  // ?columns=rate (checkboxes)
  *     ],
@@ -47,6 +48,7 @@ import {
 import type { AsOfPresetKey, PresetOption, RangePresetKey } from "../../../shared/report-presets";
 import { isAsOfReport, usesAccountingMethod } from "./report-modes";
 import { DEFAULT_RANGE_PRESET } from "./report-period";
+import { AUDIT_CHANGE_TYPES } from "../../../shared/audit-filters";
 import type { PeriodMode, ReportPeriod } from "./report-period";
 
 export type FilterOption = { value: string; label: string };
@@ -65,6 +67,8 @@ export type ReportFilterData = {
   taxes?: Array<{ value: string; label: string }>;
   /** Choices that come from the report's data, by URL param (Item Sales' items). */
   filterOptions?: Record<string, FilterOption[]>;
+  /** Audit Log: the entry types the caller may see. */
+  auditEntryTypes?: Array<{ value: string; label: string }>;
 };
 
 /** The drawer's filter values as being edited (before Apply). */
@@ -92,6 +96,8 @@ export type ReportFilterField =
    * `internal` also offers Internal: work for no client, as the id "internal".
    */
   | { kind: "clients"; label?: string; internal?: boolean }
+  /** Free text (the Audit Log's Entry Number): ?param=text. */
+  | { kind: "text"; param: ReportFilterParam; label: string; placeholder?: string }
   /** Checkboxes (Customize Report's columns): ?param=a,b. None ticked = left out of the URL. */
   | { kind: "toggles"; param: ReportFilterParam; label: string; options: Options }
   /** Group By: one of `options`; the first is the default (left out of the URL). */
@@ -477,7 +483,39 @@ export const REPORT_FILTERS: Record<string, ReportFilterDecl> = {
       },
     ],
   },
-  "audit-log": { currency: false },
+  // FreshBooks' Audit Log filters (#976). The server lists only events of records the member's
+  // modules open, and offers only those entry types.
+  "audit-log": {
+    currency: false,
+    fields: [
+      {
+        kind: "select",
+        param: "user",
+        label: "User",
+        allLabel: "All",
+        options: (report) => [
+          { value: "me", label: "Your Changes" },
+          ...(report?.teamMembers ?? []),
+        ],
+      },
+      { kind: "clients", label: "Client" },
+      {
+        kind: "select",
+        param: "changeType",
+        label: "Change Type",
+        allLabel: "All Change Types",
+        options: AUDIT_CHANGE_TYPES.map(({ value, label }) => ({ value, label })),
+      },
+      {
+        kind: "select",
+        param: "entryType",
+        label: "Entry Type",
+        allLabel: "All Entry Types",
+        options: (report) => report?.auditEntryTypes ?? [],
+      },
+      { kind: "text", param: "entryNumber", label: "Entry Number", placeholder: "Invoice number…" },
+    ],
+  },
   // A running balance only reads top to bottom.
   "general-ledger": { sortable: false },
   "journal-entry": { sortable: false },
@@ -510,7 +548,9 @@ export function reportFilters(reportId: string): ResolvedReportFilters {
 
 /** The URL param a field sets. */
 export function fieldParam(field: ReportFilterField): ReportFilterParam {
-  return field.kind === "select" || field.kind === "toggles" ? field.param : field.kind;
+  return field.kind === "select" || field.kind === "toggles" || field.kind === "text"
+    ? field.param
+    : field.kind;
 }
 
 // ---------------------------------------------------------------------------
@@ -870,6 +910,21 @@ export function ReportFilterFieldView({
           label={field.label}
           internal={field.internal}
         />
+      );
+    case "text":
+      return (
+        <div>
+          <FilterLabel htmlFor={`report-${field.param}`}>{field.label}</FilterLabel>
+          <input
+            id={`report-${field.param}`}
+            className="input"
+            value={value}
+            placeholder={field.placeholder}
+            maxLength={100}
+            onChange={(e) => onChange(e.target.value.trimStart())}
+            style={{ width: "100%" }}
+          />
+        </div>
       );
     case "toggles":
       return (

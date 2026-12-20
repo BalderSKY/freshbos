@@ -340,7 +340,7 @@ const TOOLS: ToolDef[] = [
         clients: {
           type: "string",
           description:
-            'Reports with a Clients filter (recurring-revenue, recurring-revenue-details, …): the clients\' sourceIds, comma-separated (ignored by the others). Time Entry Details: "internal" is time for no client',
+            'Reports with a Clients filter (the Audit Log, recurring-revenue, recurring-revenue-details, …): the clients\' sourceIds, comma-separated (ignored by the others). Time Entry Details: "internal" is time for no client',
         },
         groupBy: {
           type: "string",
@@ -415,6 +415,25 @@ const TOOLS: ToolDef[] = [
           enum: ["internal", "clients"],
           description:
             "Expense Report: only expenses with no client (internal) or with any client (clients)",
+        },
+        user: {
+          type: "string",
+          description:
+            'Audit Log: one team member\'s changes (their user id), or "me" for your own',
+        },
+        changeType: {
+          type: "string",
+          enum: ["create", "delete", "edit", "settings", "status", "undelete"],
+          description: "Audit Log: one change type",
+        },
+        entryType: {
+          type: "string",
+          description:
+            "Audit Log: one entry type: bank-account, bill, client, credit, estimate, expense, invoice, item, journal-entry, other-income, payment, project, recurring, retainer, setting, tax-payment, team-member, time-entry or other",
+        },
+        entryNumber: {
+          type: "string",
+          description: "Audit Log: one record, by its number (an invoice's number) or sourceId",
         },
         cursor: {
           type: "string",
