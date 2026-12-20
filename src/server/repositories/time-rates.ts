@@ -417,9 +417,15 @@ export function flatProjectBilling(p: FlatProject, currency: string): FlatProjec
     p.rawJson && typeof p.rawJson === "object" ? (p.rawJson as Record<string, unknown>) : {};
   const mark = raw.billed_in_full;
   let full: { currency: string; amount: number } | null = null;
-  if (mark && typeof mark === "object" && !Array.isArray(mark)) {
-    const m = mark as Record<string, unknown>;
-    full = { currency: String(m.currency).toUpperCase(), amount: n(m.price) };
+  const m =
+    mark && typeof mark === "object" && !Array.isArray(mark)
+      ? (mark as Record<string, unknown>)
+      : null;
+  const markCurrency = m ? String(m.currency).toUpperCase() : "";
+  // It counts while the invoices in its currency still add up to its price: deleted, it doesn't;
+  // restored, it does again (#660).
+  if (m && (!by || (by.get(markCurrency) ?? 0) >= toThousandths(n(m.price)))) {
+    full = { currency: markCurrency, amount: n(m.price) };
   } else if (price > 0 && billed >= price) {
     full = { currency: code, amount: billed / 1000 };
   } else if (price > 0 && mark === undefined) {

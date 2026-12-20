@@ -4913,10 +4913,13 @@ export function recomputeClientBalances(db: DatabaseClient, clientSourceId: stri
  * A flat-rate project billed in full, recorded on the project (#660): the currency it was billed in,
  * the price it was billed at, and when. Set once flat-rate billing in the project's currency (its
  * client's) brings what it billed to the price; kept when the project moves or its client's
- * currency changes (the earlier billing still billed the work); cleared when the price changes
- * (Edit Project), when Bill it again bills it (then set again by that invoice), and when the
- * invoices that billed it no longer add up to it (deleted). A project recomputed for the first time
- * since #660 is worked out once from what it billed (flatProjectBilling's earlier rule).
+ * currency changes (the earlier billing still billed the work); cleared when the price changes and
+ * it was billed in the project's current currency (then set again if that billing reaches the new
+ * price), and when Bill it again bills it (then set again by that invoice). Billed in full in another
+ * currency, a new price keeps it. It only counts while the invoices in its currency still add up to
+ * its price (flatProjectBilling), so deleting them takes it off and restoring them puts it back. A
+ * project recomputed for the first time since #660 is worked out once from what it billed
+ * (flatProjectBilling's earlier rule).
  */
 function billedInFullMark(
   db: DatabaseClient,
@@ -4939,8 +4942,12 @@ function billedInFullMark(
   const billedIn = (code: string) => billedByCurrency.get(code.toUpperCase()) ?? 0;
   const now = new Date().toISOString();
   let mark = isBilledInFullMark(raw.billed_in_full) ? raw.billed_in_full : null;
-  // Its invoices were deleted: no longer billed in full.
-  if (mark && billedIn(mark.currency) < toThousandths(mark.price)) mark = null;
+  // Its invoices were deleted: it doesn't count (flatProjectBilling) until they're restored, unless
+  // billing in the project's currency now reaches the price.
+  const active = (m: { currency: string; price: string }) =>
+    billedIn(m.currency) >= toThousandths(m.price);
+  if (mark && !active(mark) && billedIn(currency) >= price)
+    mark = { currency, price: fromThousandths(price), at: now };
   if (!mark && raw.billed_in_full === undefined) {
     // First recompute since #660: what the earlier rule said.
     const was = flatProjectBilling(
@@ -10572,10 +10579,13 @@ function updateTypedResourceImpl(
         complete,
         active,
         updated_at: nowIso.slice(0, 19),
-        // A new flat price isn't billed in full yet: recomputeProjectTotals sets the mark again when
-        // what was billed in the project's currency reaches it (#660).
+        // A new flat price, when it was billed in full in the project's currency: not billed in full
+        // until billing in that currency reaches it (recomputeProjectTotals sets the mark again).
+        // Billed in full in another currency, it stays billed in full (#660).
         ...(toThousandths(fixedPriceAmount ?? 0) !==
-        toThousandths((existing.fixedPriceAmount as string | null) ?? 0)
+          toThousandths((existing.fixedPriceAmount as string | null) ?? 0) &&
+        isBilledInFullMark(prevRaw.billed_in_full) &&
+        prevRaw.billed_in_full.currency.toUpperCase() === currency.toUpperCase()
           ? { billed_in_full: null }
           : {}),
       };
