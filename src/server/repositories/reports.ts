@@ -72,12 +72,7 @@ import {
   loadRecoverableExpenseTaxMinor,
   receiptIncome,
 } from "./income";
-import {
-  cumulativeShareMinor,
-  stepPartsMinor,
-  stepShareMinor,
-  stepTaxPartsMinor,
-} from "./cash-allocation";
+import { docShareMinor, stepSignedPartsMinor, stepTaxPartsMinor } from "./cash-allocation";
 import type { CashDocument, CashStep } from "./cash-allocation";
 import { getBusinessProfile } from "../settings-store";
 import {
@@ -351,19 +346,9 @@ function stepTaxableMinor(
     if (!bases.has(tl.lineKey)) bases.set(tl.lineKey, mag * (tl.taxableMinor ?? 0));
   const keys = [...bases.keys()];
   const parts = keys.map((k) => ({ minor: bases.get(k)!, key: keyOf(k) }));
-  // A negative taxed line (a taxed discount) can't be apportioned as a size: each line then takes
-  // its own share, as before.
-  if (parts.some((p) => p.minor < 0))
-    return new Map(
-      keys.map((k, i) => [k, stepShareMinor(parts[i].minor, doc.grossMinor, step, doc.unitMinor)]),
-    );
+  // Signed: an exchange's taxed return line takes its base back (#872), split with the sales.
   const total = parts.reduce((s, p) => s + p.minor, 0);
-  const shares = stepPartsMinor(
-    parts,
-    (pos) => cumulativeShareMinor(total, doc.grossMinor, pos, doc.unitMinor),
-    step,
-    doc.unitMinor,
-  );
+  const shares = stepSignedPartsMinor(doc, parts, (pos) => docShareMinor(doc, total, pos), step);
   return new Map(keys.map((k, i) => [k, shares[i]]));
 }
 
@@ -1646,6 +1631,64 @@ function buildReport(
   );
   const getCreditRefunds = () => getSalesCreditCash().refunds;
   /**
+   * A payment from a sales credit note (#871): not cash, so Payments Collected leaves it out, but
+   * it settles part of the invoice and uses up part of the credit. The cash basis counts both: the
+   * invoice's share of revenue and tax for the part the credit settled, and the credit's own share
+   * given back (like a refund of the credit), on the date it was applied. With the same tax rates
+   * the two cancel; across rates (an untaxed return exchanged for a taxed sale) each document's own
+   * tax counts. Overpayment and prepayment credits keep their rules (paidInCash).
+   */
+  const isSalesCreditApplication = (p: EnrichedPayment): boolean =>
+    p.fromCredit &&
+    p.creditNoteSourceId !== null &&
+    !paidInCash(p) &&
+    getSalesCreditCash().totals.has(p.creditNoteSourceId) &&
+    !getPrepaymentCreditIds().has(p.creditNoteSourceId);
+  /** Counted in the cash basis's revenue and tax split: cash, or a sales credit applied. */
+  const settlesInCash = (p: EnrichedPayment): boolean =>
+    paidInCash(p) || isSalesCreditApplication(p);
+  /** Each sales credit application, as the credit's side of it: a negative receipt on the credit. */
+  const getCreditApplications = lazy(() =>
+    getPayments()
+      .filter((p) => p.visibilityState !== 1 && isSalesCreditApplication(p))
+      .map((p) => ({
+        id: `credit-apply:${p.sourceId}`,
+        invoiceSourceId: null,
+        creditNoteSourceId: p.creditNoteSourceId,
+        currencyCode: p.currencyCode,
+        clientSourceId: p.clientSourceId,
+        date: p.date,
+        amount: -p.amount,
+      })),
+  );
+  /** A sales credit's cash-basis steps: its refunds and its applications to invoices. */
+  const getCreditSettlements = () => [...getCreditRefunds(), ...getCreditApplications()];
+  /**
+   * An issued invoice whose total is zero (an exchange whose return line offsets the sale, #872)
+   * has no payment to carry its signed net and tax: it settles on its date, without cash.
+   */
+  const getZeroSettlements = lazy(() =>
+    getInvoiceData()
+      .invoices.filter(
+        (i) =>
+          i.visibilityState !== 1 &&
+          i.status !== "1" &&
+          i.status !== "draft" &&
+          toMinor(i.amount) === 0 &&
+          toMinor(i.netAmount) !== 0,
+      )
+      .map((i) => ({
+        id: `settle:${i.sourceId}`,
+        invoiceSourceId: i.sourceId,
+        clientSourceId: i.clientSourceId,
+        clientFallbackName: i.clientFallbackName,
+        currencyCode: i.currencyCode,
+        date: (i.createDate ?? "").slice(0, 10),
+        amount: 0,
+        settles: true,
+      })),
+  );
+  /**
    * Cash-basis split of every payment into income and sales tax (#172), allocated in whole cents
    * over each invoice's payments in date order, up to the invoice's total: anything paid beyond it
    * is an overpayment (client credit), not income or tax. Payments from credit take their place in
@@ -1663,7 +1706,8 @@ function buildReport(
           currencyCode: p.currencyCode,
         })),
         ...getPaymentRefundReceipts(),
-        ...getCreditRefunds(),
+        ...getCreditSettlements(),
+        ...getZeroSettlements(),
       ],
       getSalesCreditCash().totals,
     ),
@@ -1755,7 +1799,7 @@ function buildReport(
       const periodPayments = getPayments().filter(
         (p) =>
           p.visibilityState !== 1 &&
-          paidInCash(p) &&
+          settlesInCash(p) &&
           p.currencyCode === currency &&
           inRange(p.date, period.start, period.end),
       );
@@ -1824,8 +1868,9 @@ function buildReport(
           const idx = bucketIndex(p.date);
           if (idx >= 0) salesMonthly[idx] = addMoney(salesMonthly[idx], amt);
         }
-        // A refund of an online payment: income given back on the refund's date (#712).
-        for (const r of getPaymentRefundReceipts()) {
+        // A refund of an online payment: income given back on the refund's date (#712). A
+        // zero-total exchange invoice: its signed net on its date (#872).
+        for (const r of [...getPaymentRefundReceipts(), ...getZeroSettlements()]) {
           if (r.currencyCode !== currency || !inRange(r.date, period.start, period.end)) continue;
           const amt = receiptIncome(getInvoiceCash().byEntry, r.id, r.amount, currency);
           totalSales = addMoney(totalSales, amt);
@@ -1962,22 +2007,17 @@ function buildReport(
           // share is apportioned by a divisor method keyed by the line's category, so a positive
           // payment never takes a cent back from a category and line order doesn't matter (#858).
           const doc = billCash.byBill.get(bp.billSourceId!);
+          // Signed: a bill's credit line takes its share back the same way (#872).
           const parts =
-            step && doc && doc.grossMinor > 0 && weights.some((w) => w > 0)
-              ? stepPartsMinor(
+            step && doc && doc.grossMinor > 0 && weights.some((w) => w !== 0)
+              ? stepSignedPartsMinor(
+                  doc,
                   lines.map((d, i) => ({
                     minor: weights[i],
                     key: `${d.accountName ?? ""}|${d.subAccountName ?? ""}|${d.categorySourceId ?? ""}`,
                   })),
-                  (pos) =>
-                    cumulativeShareMinor(
-                      Math.min(doc.grossMinor, Math.max(0, doc.netMinor)),
-                      doc.grossMinor,
-                      pos,
-                      doc.unitMinor,
-                    ),
+                  (pos) => docShareMinor(doc, doc.netMinor, pos),
                   step,
-                  doc.unitMinor,
                 )
               : splitMinor(paidMinor, weights);
           parts.forEach((minor, i) => {
@@ -2005,11 +2045,12 @@ function buildReport(
       // Cash basis: money paid back to a client from a credit note (a refund) is income given back,
       // counted when paid: its share of the credit's pre-tax amount, as the credit note already
       // reversed its sales tax (#213). A refund of an overpayment credit only settles the Client Credits
-      // liability, as it does on the accrual basis, so it isn't income.
+      // liability, as it does on the accrual basis, so it isn't income. A sales credit applied to
+      // an invoice gives back its share the same way, on the date it was applied (#871).
       const refundsMonthly = makeSeries();
       let totalRefunds = 0;
       if (isCash) {
-        for (const r of getCreditRefunds()) {
+        for (const r of getCreditSettlements()) {
           if (r.currencyCode !== currency || !inRange(r.date, period.start, period.end)) continue;
           const amt = receiptIncome(getInvoiceCash().byEntry, r.id, r.amount, currency);
           totalRefunds = addMoney(totalRefunds, amt);
@@ -2360,15 +2401,17 @@ function buildReport(
       // (#172), the same split as the cash Profit and Loss. Payments made from a credit aren't cash.
       const isCashTax = accountingMethod === "cash";
       const invoiceCash = isCashTax ? getInvoiceCash() : null;
+      // A sales credit applied to an invoice settles both documents' revenue and tax (#871).
       const notCashIds = new Set(
         getPayments()
-          .filter((p) => !paidInCash(p))
+          .filter((p) => !settlesInCash(p))
           .map((p) => p.sourceId),
       );
       const cashCurrencyById = new Map<string, string>([
         ...getPayments().map((p): [string, string] => [p.sourceId, p.currencyCode]),
         ...getPaymentRefundReceipts().map((r): [string, string] => [r.id, r.currencyCode]),
-        ...getCreditRefunds().map((r): [string, string] => [r.id, r.currencyCode]),
+        ...getCreditSettlements().map((r): [string, string] => [r.id, r.currencyCode]),
+        ...getZeroSettlements().map((r): [string, string] => [r.id, r.currencyCode]),
       ]);
       /** An invoice's cash receipts in the period, with their allocation. */
       const cashStepsInPeriod = (invoiceId: string) =>
@@ -2413,7 +2456,7 @@ function buildReport(
       );
       const salesCreditsInPeriod = isCashTax
         ? sumMoney(
-            getCreditRefunds()
+            getCreditSettlements()
               .filter(
                 (r) => r.currencyCode === currency && inRange(r.date, period.start, period.end),
               )
@@ -3580,7 +3623,7 @@ function buildReport(
       // the P&L's income from sales: accrual, a credit note's pre-tax amount on its date; cash,
       // what is refunded from it (overpayment credits aren't revenue either way).
       if (isCash) {
-        for (const r of getCreditRefunds()) {
+        for (const r of getCreditSettlements()) {
           if (r.currencyCode !== currency || !inRange(r.date, period.start, period.end)) continue;
           if (allowClient && !allowClient(r.clientSourceId)) continue;
           add(
@@ -3607,13 +3650,14 @@ function buildReport(
         const periodPays = getPayments().filter(
           (p) =>
             p.visibilityState !== 1 &&
-            paidInCash(p) &&
+            settlesInCash(p) &&
             p.currencyCode === currency &&
             inRange(p.date, period.start, period.end),
         );
         const invoiceById = new Map(getInvoiceData().invoices.map((i) => [i.sourceId, i]));
-        // A refund of an online payment takes the client's income back on its date (#712).
-        for (const r of getPaymentRefundReceipts()) {
+        // A refund of an online payment takes the client's income back on its date (#712); a
+        // zero-total exchange invoice counts its signed net on its date (#872).
+        for (const r of [...getPaymentRefundReceipts(), ...getZeroSettlements()]) {
           if (r.currencyCode !== currency || !inRange(r.date, period.start, period.end)) continue;
           if (allowClient && !allowClient(r.clientSourceId)) continue;
           add(
