@@ -229,7 +229,7 @@ describe("receipt and bill scan endpoints", () => {
       ["receipt", "pdf"],
       ["bill", "png"],
       ["bill", "pdf"],
-    ])("reads a %s (%s) with a 400-token limit", async (kind, format) => {
+    ])("reads a %s (%s) with a 2000-token limit and low reasoning", async (kind, format) => {
       const bill = kind === "bill";
       const pdf = format === "pdf";
       const { t, upload } = await owner({ provider, apiKey: "test-key", receiptScanning: true });
@@ -316,9 +316,14 @@ describe("receipt and bill scan endpoints", () => {
       const [body] = sent;
       expect(JSON.stringify(body)).toContain(`Extract these fields from the ${kind}`);
       expect(JSON.stringify(body)).toContain(btoa(String.fromCharCode(...(pdf ? PDF : PNG))));
-      if (provider === "gemini") expect(body.generationConfig.maxOutputTokens).toBe(400);
-      else if (provider === "openai" || pdf) expect(body.max_output_tokens).toBe(400);
-      else expect(body.max_completion_tokens).toBe(400);
+      if (provider === "gemini") {
+        expect(body.generationConfig.maxOutputTokens).toBe(2000);
+        expect(body.generationConfig.thinkingConfig).toMatchObject({ thinkingLevel: "LOW" });
+      } else {
+        if (provider === "openai" || pdf) expect(body.max_output_tokens).toBe(2000);
+        else expect(body.max_completion_tokens).toBe(2000);
+        expect(body.reasoning).toEqual({ effort: "low" });
+      }
     });
   });
 

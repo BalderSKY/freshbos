@@ -356,6 +356,12 @@ async function readWithWorkersAi(
   return parseJsonReply(reply);
 }
 
+/**
+ * Output cap for OpenAI, Gemini and OpenRouter scans. Their limits include
+ * reasoning tokens, so 400 could run out before any JSON was written.
+ */
+export const SCAN_MAX_TOKENS = 2000;
+
 async function readWithTanstack(
   cfg: ReceiptScanConfig,
   file: ReceiptFile,
@@ -376,6 +382,9 @@ async function readWithTanstack(
       },
     ],
     outputSchema: output,
+    // The default scan models think before they answer, and their token limit
+    // counts that thinking. Keep it short so the JSON fits under the cap.
+    reasoning: { level: "low" as const, summary: false },
   };
   const key = cfg.apiKey ?? "";
   switch (cfg.provider) {
@@ -384,7 +393,7 @@ async function readWithTanstack(
       return chat({
         ...common,
         adapter: createOpenaiChat(cfg.model as Parameters<typeof createOpenaiChat>[0], key),
-        modelOptions: { max_output_tokens: 400 },
+        modelOptions: { max_output_tokens: SCAN_MAX_TOKENS },
       });
     }
     case "gemini": {
@@ -392,7 +401,7 @@ async function readWithTanstack(
       return chat({
         ...common,
         adapter: createGeminiChat(cfg.model as Parameters<typeof createGeminiChat>[0], key),
-        modelOptions: { maxOutputTokens: 400 },
+        modelOptions: { maxOutputTokens: SCAN_MAX_TOKENS },
       });
     }
     case "openrouter": {
@@ -406,12 +415,12 @@ async function readWithTanstack(
             cfg.model as Parameters<typeof createOpenRouterResponsesText>[0],
             key,
           ),
-          modelOptions: { maxOutputTokens: 400 },
+          modelOptions: { maxOutputTokens: SCAN_MAX_TOKENS },
         });
       return chat({
         ...common,
         adapter: createOpenRouterText(cfg.model as Parameters<typeof createOpenRouterText>[0], key),
-        modelOptions: { maxCompletionTokens: 400 },
+        modelOptions: { maxCompletionTokens: SCAN_MAX_TOKENS },
       });
     }
     default:
