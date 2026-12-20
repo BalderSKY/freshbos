@@ -1556,15 +1556,7 @@ function ProfitAndLossCard({
             </div>
 
             {/* Right (30%): Headline Total Profit + Income / Less Expenses Breakdown */}
-            <div
-              style={{
-                borderLeft: "1px solid var(--border)",
-                paddingLeft: 22,
-                display: "flex",
-                flexDirection: "column",
-                gap: 14,
-              }}
-            >
+            <div className="dash-split-side" style={{ gap: 14 }}>
               <div style={{ textAlign: "right" }}>
                 {/* Total Profit opens the report for this range, as in FreshBooks. */}
                 <Link
@@ -1755,7 +1747,16 @@ function RevenueStreamsCard({
           gap: 10,
         }}
       >
-        <div style={{ display: "flex", alignItems: "center", gap: 10, position: "relative" }}>
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: "4px 10px",
+            flexWrap: "wrap",
+            minWidth: 0,
+            position: "relative",
+          }}
+        >
           <h2 style={{ margin: 0, fontSize: 18, fontWeight: 700, color: "var(--ui-navy)" }}>
             Revenue Streams
           </h2>
@@ -2001,7 +2002,16 @@ function SpendingCard({
           gap: 10,
         }}
       >
-        <div style={{ display: "flex", alignItems: "center", gap: 12, position: "relative" }}>
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: "4px 12px",
+            flexWrap: "wrap",
+            minWidth: 0,
+            position: "relative",
+          }}
+        >
           <h2 style={{ margin: 0, fontSize: 18, fontWeight: 700, color: "var(--ui-navy)" }}>
             Spending
           </h2>
@@ -2372,12 +2382,7 @@ function UnbilledTimeCard({
                   </div>
                 </div>
 
-                <div
-                  style={{
-                    borderLeft: "1px solid var(--border)",
-                    paddingLeft: 24,
-                  }}
-                >
+                <div className="dash-unbilled-amount">
                   <div style={{ fontSize: 12.5, color: "var(--text-muted)", fontWeight: 600 }}>
                     Unbilled Billable Amount
                   </div>

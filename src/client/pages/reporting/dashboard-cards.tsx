@@ -490,9 +490,7 @@ export function RecurringRevenueCard({
                 ))
               )}
             </div>
-            <div
-              style={{ borderLeft: "1px solid var(--border)", paddingLeft: 22, textAlign: "right" }}
-            >
+            <div className="dash-split-side" style={{ textAlign: "right", gap: 0 }}>
               <div style={{ fontSize: 24, fontWeight: 700, color: "var(--accent)" }}>
                 {money(monthly, currency)}
               </div>
