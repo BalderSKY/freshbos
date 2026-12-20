@@ -27,6 +27,7 @@ import {
   createApiToken,
   createSession,
   createUserToken,
+  durableRateLimit,
   getApiToken,
   getMeta,
   getSession,
@@ -875,6 +876,14 @@ export class DirectoryService {
     return consumed;
   }
 
+  /**
+   * Counts one use of `key` against an install-wide limit (every business shares it): for limits
+   * on a person's login rather than one business's copy of it. True while under the limit.
+   */
+  rateLimit(key: string, limit: number, windowMs: number): boolean {
+    return durableRateLimit(this.sqlite, key, limit, windowMs).allowed;
+  }
+
   /** Whether the person's current sign-in email is one they proved they receive mail at. */
   isEmailVerified(userId: string): boolean {
     const email = this.loginEmailOf(userId);
@@ -1251,6 +1260,7 @@ export const DIRECTORY_METHODS = [
   "setMembershipRole",
   "acceptInvitation",
   "isEmailVerified",
+  "rateLimit",
   "startEmailVerification",
   "confirmEmailVerification",
   "declineInvitation",
