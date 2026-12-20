@@ -1344,8 +1344,9 @@ export const action = defineOp({
         input.action === "mark_unbilled") &&
       Array.isArray(body.timeEntryIds ?? body.sourceIds)
     ) {
+      // Time entry ids, whichever record the action is on (a project's generate_invoice too).
       for (const id of (body.timeEntryIds ?? body.sourceIds) as unknown[]) {
-        assertVisible(ctx, resource, getResource(ctx.db, resource, String(id)));
+        assertVisible(ctx, "timeEntries", getResource(ctx.db, "timeEntries", String(id)));
       }
     }
     if (input.action === "convert_to_project")

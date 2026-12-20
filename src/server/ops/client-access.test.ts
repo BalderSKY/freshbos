@@ -272,6 +272,27 @@ describe("REST", () => {
         })
       ).status,
     ).toBe(404);
+    // Invoicing a visible project with a hidden client's time picked by id (an id no project has).
+    const hiddenTime = await as("owner").request("POST", "/api/resources/timeEntries", {
+      clientSourceId: globex,
+      duration: 3600,
+    });
+    t.sqlite
+      .prepare("UPDATE time_entries SET source_id = 'te-globex' WHERE source_id = ?")
+      .run(hiddenTime.json.data.sourceId);
+    const acmeProject = await as("owner").request("POST", "/api/resources/projects", {
+      title: "Acme Site",
+      clientSourceId: acme,
+    });
+    expect(
+      (
+        await as("admin").request(
+          "POST",
+          `/api/resources/projects/${acmeProject.json.data.sourceId}/actions/generate_invoice`,
+          { timeEntryIds: ["te-globex"], rate: 100, preview: true },
+        )
+      ).status,
+    ).toBe(404);
   });
 
   it("no credits, refunds or client emails for a hidden client", async () => {
