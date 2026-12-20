@@ -673,6 +673,7 @@ export const ExpensesPageInput = z.object({
   dateFrom: isoDate,
   dateTo: isoDate,
   merchant: text,
+  exact: z.enum(["1", ""]).optional(),
   currency: z
     .string()
     .trim()

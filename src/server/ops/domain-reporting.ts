@@ -180,6 +180,8 @@ export const ReportInput = z.object({
   dateField: reportParam,
   /** Reports with a Detail view: "details" (#966). */
   view: reportParam,
+  /** Expense Report: "internal" or "clients" (#965). */
+  limitTo: reportParam,
   /** Audit Log: the previous page's `nextCursor`, for older events. */
   cursor: z.string().max(300).optional(),
 });

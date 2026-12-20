@@ -67,6 +67,8 @@ export type ReportSearch = {
   dateField?: string;
   /** Reports with a Detail view: "details" lists the records behind each summary row. */
   view?: string;
+  /** Expense Report: "internal" (expenses with no client) or "clients" (with any client). */
+  limitTo?: string;
   /** Sortable headers: the column key the rows are sorted by, and which way. */
   sort?: string;
   order?: "asc" | "desc";
@@ -96,6 +98,8 @@ export const REPORT_FILTER_PARAMS = {
   invoiceStatus: /^(draft|sent|viewed|partial|overdue|paid|auto-paid)$/,
   dateField: /^paid$/,
   view: /^details$/,
+  limitTo: /^(internal|clients)$/,
+  project: /^[\w.-]{1,100}$/,
 } as const satisfies Partial<Record<keyof ReportSearch, RegExp>>;
 export type ReportFilterParam = keyof typeof REPORT_FILTER_PARAMS;
 
@@ -178,7 +182,7 @@ export function validateReportSearch(search: Record<string, unknown>): ReportSea
   }
   const item = str(search.item, 200);
   if (item && REPORT_FILTER_PARAMS.item.test(item)) out.item = item;
-  for (const key of ["invoiceStatus", "dateField", "view"] as const) {
+  for (const key of ["invoiceStatus", "dateField", "view", "limitTo"] as const) {
     const value = str(search[key]);
     if (value && REPORT_FILTER_PARAMS[key].test(value)) out[key] = value;
   }

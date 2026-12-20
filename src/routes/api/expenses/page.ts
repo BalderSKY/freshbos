@@ -3,7 +3,7 @@ import { query, queryFlag, queryInt } from "../../../server/ops/domain-http";
 import { apiHandlers, callDbPage } from "../../../server/rpc";
 
 /**
- * GET /api/expenses/page?view=&q=&category=&archived=&client=&billable=&receipt=&dateFrom=&dateTo=&merchant=&currency=
+ * GET /api/expenses/page?view=&q=&category=&archived=&client=&billable=&receipt=&dateFrom=&dateTo=&merchant=&exact=&currency=
  * &sort=&dir=&offset=&limit=&all=1: the Expenses list, filtered, sorted and paged on the server
  * (src/server/ops/domain-list-pages.ts).
  */
@@ -22,6 +22,7 @@ export const Route = createFileRoute("/api/expenses/page")({
           dateFrom: query(request, "dateFrom"),
           dateTo: query(request, "dateTo"),
           merchant: query(request, "merchant"),
+          exact: query(request, "exact") === "1" ? "1" : undefined,
           currency: query(request, "currency"),
           sort: query(request, "sort") as "merchant" | "date" | "amount" | undefined,
           dir: query(request, "dir") as "asc" | "desc" | undefined,

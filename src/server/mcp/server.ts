@@ -334,7 +334,8 @@ const TOOLS: ToolDef[] = [
         },
         project: {
           type: "string",
-          description: "Time Entry Details and the profitability reports: one project's sourceId",
+          description:
+            "Time Entry Details, the profitability reports and the Expense Report: one project's sourceId",
         },
         clients: {
           type: "string",
@@ -344,7 +345,7 @@ const TOOLS: ToolDef[] = [
         groupBy: {
           type: "string",
           description:
-            'Reports with a Group By option: the grouping (ignored by the others). Accounts Aging and Accounts Payable Aging: "overdue" (default, days past due) or "outstanding" (days since issue). Profit and Loss and Revenue by Client: Break Down Totals by "month", "quarter", "year" or "total"',
+            'Reports with a Group By option: the grouping (ignored by the others). Accounts Aging and Accounts Payable Aging: "overdue" (default, days past due) or "outstanding" (days since issue). Profit and Loss and Revenue by Client: Break Down Totals by "month", "quarter", "year" or "total". Expense Report: "category" (default), "merchant", "source", "client" or "project"',
         },
         percentOfIncome: {
           type: "string",
@@ -397,7 +398,13 @@ const TOOLS: ToolDef[] = [
           type: "string",
           enum: ["summary", "details"],
           description:
-            'Invoice Details and Item Sales: "details" lists the line items behind each row (default summary)',
+            'Invoice Details, Item Sales and the Expense Report: "details" lists the records behind each row (default summary)',
+        },
+        limitTo: {
+          type: "string",
+          enum: ["internal", "clients"],
+          description:
+            "Expense Report: only expenses with no client (internal) or with any client (clients)",
         },
         cursor: {
           type: "string",
