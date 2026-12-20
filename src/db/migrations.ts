@@ -1923,7 +1923,29 @@ export const MIGRATIONS: Migration[] = [
         db.exec(`ALTER TABLE bank_connections ADD COLUMN account_source_id TEXT`);
     },
   },
+  {
+    id: 57,
+    name: "client_source_id_indexes",
+    // Indexes client_source_id on linked tables that lacked one (also in ./schema.ts). Safe to re-run.
+    up(db) {
+      db.exec(CLIENT_SOURCE_ID_INDEXES_SQL);
+    },
+  },
 ];
+
+/** Migration 57's indexes (also in ./schema.ts). */
+export const CLIENT_SOURCE_ID_INDEXES_SQL = `
+  CREATE INDEX IF NOT EXISTS sent_emails_client_idx ON sent_emails (client_source_id);
+  CREATE INDEX IF NOT EXISTS online_payment_orders_client_idx ON online_payment_orders (client_source_id);
+  CREATE INDEX IF NOT EXISTS other_incomes_client_idx ON other_incomes (client_source_id);
+  CREATE INDEX IF NOT EXISTS projects_client_idx ON projects (client_source_id);
+  CREATE INDEX IF NOT EXISTS journal_entry_details_client_idx ON journal_entry_details (client_source_id);
+  CREATE INDEX IF NOT EXISTS recurring_profiles_client_idx ON recurring_profiles (client_source_id);
+  CREATE INDEX IF NOT EXISTS retainers_client_idx ON retainers (client_source_id);
+  CREATE INDEX IF NOT EXISTS notification_emails_client_idx ON notification_emails (client_source_id);
+  CREATE INDEX IF NOT EXISTS document_comments_client_idx ON document_comments (client_source_id);
+  CREATE INDEX IF NOT EXISTS mileage_trips_client_idx ON mileage_trips (client_source_id);
+`;
 
 /** Migration 51's indexes (also in ./schema.ts). */
 export const NOTIFICATION_ALERT_INDEXES_SQL = `

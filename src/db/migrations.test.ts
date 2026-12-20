@@ -180,6 +180,17 @@ describe("migrateDatabase", () => {
       "SELECT * FROM bank_transaction_match_records WHERE match_type = ? AND match_source_id = ?",
       "SELECT * FROM sent_emails WHERE entity_type = ? AND entity_source_id = ?",
       "SELECT * FROM app_events WHERE received_at >= ?",
+      // Migration 57: a client's records in the other tables that link to it.
+      "SELECT * FROM sent_emails WHERE client_source_id = ?",
+      "SELECT * FROM online_payment_orders WHERE client_source_id = ?",
+      "SELECT * FROM other_incomes WHERE client_source_id = ?",
+      "SELECT * FROM projects WHERE client_source_id = ?",
+      "SELECT * FROM journal_entry_details WHERE client_source_id = ?",
+      "SELECT * FROM recurring_profiles WHERE client_source_id = ?",
+      "SELECT * FROM retainers WHERE client_source_id = ?",
+      "SELECT * FROM notification_emails WHERE client_source_id = ?",
+      "SELECT * FROM document_comments WHERE client_source_id = ?",
+      "SELECT * FROM mileage_trips WHERE client_source_id = ?",
     ];
     for (const sql of lookups) {
       const params = (sql.match(/\?/g) ?? []).map(() => null);
