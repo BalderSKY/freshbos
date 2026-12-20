@@ -84,9 +84,11 @@ import { getBusinessProfile } from "../settings-store";
 import { nextOpeningBalanceRaw } from "../repositories/opening-balance";
 import { loadDocumentAttachments } from "./document-attachments";
 import { prepareInboxDocument, fileInboxDocument } from "./document-inbox";
-import { assertFileAllowed, assertReceiptAllowed } from "./domain-files";
+import { assertReceiptAllowed } from "./domain-files";
 import { createDocumentNote } from "./document-notes";
 import { proposalSectionFileIds } from "../../shared/rich-text";
+import { proposalImageIds, proposalSectionsInput } from "../services/proposal-images";
+import { assertInlineImagesAllowed } from "./inline-images";
 import {
   assertClientRefsVisible,
   assertMayDelete,
@@ -489,11 +491,17 @@ function createBankTransaction(
 /**
  * Images in proposal sections are served to anyone with the estimate's share link, so a member can
  * only show files they could open themselves (not, say, a receipt of an expense outside their scope).
+ * Checks the images the sanitised sections keep, under every key the repository reads.
  */
-function assertProposalImagesReadable(ctx: OpContext, body: Record<string, unknown>) {
-  const sections = body.proposalSections ?? body.proposal_sections;
+function assertProposalImagesReadable(
+  ctx: OpContext,
+  body: Record<string, unknown>,
+  existing?: unknown,
+) {
+  const sections = proposalSectionsInput(body);
   if (sections === undefined) return;
-  for (const id of proposalSectionFileIds(sections)) assertFileAllowed(ctx, id, "read");
+  const shown = existing ? proposalImageIds(existing as Record<string, unknown>) : [];
+  assertInlineImagesAllowed(ctx, proposalSectionFileIds(sections), shown);
 }
 
 /** The "email the client" box on a new credit or a credit refund. Off unless ticked. */
@@ -818,7 +826,7 @@ async function updateResource(ctx: OpContext, input: z.infer<typeof UpdateResour
   const body = scopeWriteBody(ctx, resource, stripProtectedKeys(input.body), existing);
   delete body.sourceId;
   const sendClientInvite = resource === "projects" && takeSendClientInvite(body);
-  if (resource === "estimates") assertProposalImagesReadable(ctx, body);
+  if (resource === "estimates") assertProposalImagesReadable(ctx, body, existing);
   if (resource === "expenses") assertReceiptAllowed(ctx, body);
   if (resource === "projects") {
     assertProjectClientExists(db, body, existing as Record<string, unknown>);

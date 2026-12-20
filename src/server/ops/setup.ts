@@ -22,6 +22,7 @@ import { buildSessionPayload, computeNeedsSetup, hasAnyUser, toSessionUser } fro
 import { perDatabase } from "../runtime/per-database";
 import { defineOp, OpError } from "./types";
 import type { OpContext } from "./types";
+import { rateLimitIp } from "../client-ip";
 
 const FIFTEEN_MIN = 15 * 60 * 1000;
 
@@ -163,7 +164,10 @@ async function completeSetupRun(ctx: OpContext, input: z.infer<typeof SetupInput
     if (!(await computeNeedsSetup(services)))
       throw new OpError(409, "Setup has already been completed.");
     await prepareSetupCode(services);
-    if (!durableRateLimit(sqlite, `setup-ip:${ctx.request.clientIp}`, 20, FIFTEEN_MIN).allowed) {
+    if (
+      !durableRateLimit(sqlite, `setup-ip:${rateLimitIp(ctx.request.clientIp)}`, 20, FIFTEEN_MIN)
+        .allowed
+    ) {
       throw new OpError(429, "Too many attempts. Try again later.");
     }
     const gate = setupGate(services, ctx.request.url);

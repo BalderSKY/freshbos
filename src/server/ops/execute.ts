@@ -22,6 +22,7 @@ import { ops } from "./index";
 import type { OpName } from "./index";
 import { OpError } from "./types";
 import type { OpContext, OpResult, RequestMeta } from "./types";
+import { rateLimitIp } from "../client-ip";
 
 const INACTIVE_STATUSES = new Set(["Suspended", "Archived", "Deleted"]);
 
@@ -211,7 +212,7 @@ export async function executeOp(
             if (isMcpPath(pathname)) {
               const limit = durableRateLimit(
                 services.sqlite,
-                `mcp-unauthenticated-ip:${meta.clientIp}`,
+                `mcp-unauthenticated-ip:${rateLimitIp(meta.clientIp)}`,
                 MCP_UNAUTHENTICATED_LIMIT,
                 MCP_UNAUTHENTICATED_WINDOW_MS,
               );
