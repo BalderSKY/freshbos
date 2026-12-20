@@ -39,7 +39,7 @@ test("dark theme follows system preference, persists manual overrides, keeps pap
   expect(systemMeta).toBe("light dark");
 
   const darkBg = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
-  expect(darkBg).toBe("rgb(12, 17, 27)");
+  expect(darkBg).toBe("rgb(17, 19, 22)");
 
   await page.emulateMedia({ colorScheme: "light" });
   const lightBg = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
@@ -52,14 +52,14 @@ test("dark theme follows system preference, persists manual overrides, keeps pap
   expect(await page.locator('meta[name="color-scheme"]').getAttribute("content")).toBe("dark");
   expect(await page.evaluate(() => localStorage.getItem("color-scheme"))).toBe("dark");
   expect(await page.evaluate(() => getComputedStyle(document.body).backgroundColor)).toBe(
-    "rgb(12, 17, 27)",
+    "rgb(17, 19, 22)",
   );
 
   await page.reload();
   await expect(page.getByRole("heading", { level: 1 }).first()).toBeVisible();
   expect(await page.locator('meta[name="color-scheme"]').getAttribute("content")).toBe("dark");
   expect(await page.evaluate(() => getComputedStyle(document.body).backgroundColor)).toBe(
-    "rgb(12, 17, 27)",
+    "rgb(17, 19, 22)",
   );
 
   const pages = [
@@ -127,7 +127,7 @@ test("login screen renders dark theme and passes WCAG 2.2 AA", async ({ browser 
     await page.goto("/login");
     await expect(page.getByRole("heading", { level: 1 }).first()).toBeVisible();
     const bg = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
-    expect(bg).toBe("rgb(12, 17, 27)");
+    expect(bg).toBe("rgb(17, 19, 22)");
     await expectDarkA11yClean(page, "/login", testInfo);
   } finally {
     await context.close();
