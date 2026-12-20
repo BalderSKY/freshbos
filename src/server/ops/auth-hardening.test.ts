@@ -163,18 +163,35 @@ describe("password reset access review", () => {
 });
 
 describe("sign-in email change", () => {
-  it("emails the previous address with the new one masked", async () => {
+  it("changes only once the new address opens its link, and tells the previous one", async () => {
     const { t, sent, flush } = await setup();
     const res = await t.request("PUT", "/api/auth/profile", {
       email: "jordan.new@example.com",
       currentPassword: TEST_OWNER.password,
     });
     expect(res.status).toBe(200);
+    expect(res.json.pendingEmail).toBe("jordan.new@example.com");
+    expect(res.json.user.email).toBe(TEST_OWNER.email);
     await flush();
-    const notice = sent.find((m) => m.subject.includes("sign-in email was changed"));
-    expect(notice?.to).toEqual([TEST_OWNER.email]);
-    expect(notice?.text).toContain("j***@example.com");
-    expect(notice?.text).not.toContain("jordan.new@example.com");
+    const asked = sent.find((m) => m.subject.includes("sign-in email requested"));
+    expect(asked?.to).toEqual([TEST_OWNER.email]);
+    expect(asked?.text).toContain("j***@example.com");
+    expect(asked?.text).not.toContain("jordan.new@example.com");
+    const link = sent.find((m) => (m.to as string[]).includes("jordan.new@example.com"))!;
+    const token = decodeURIComponent(/verify=(\S+)/.exec(link.text)![1]!);
+    // A link that's been tampered with does nothing.
+    expect((await t.request("POST", "/api/auth/verify-email", { token: `${token}x` })).status).toBe(
+      400,
+    );
+    expect((await t.request("POST", "/api/auth/verify-email", { token })).status).toBe(200);
+    expect((await t.request("POST", "/api/auth/verify-email", { token })).status).toBe(400);
+    await flush();
+    const done = sent.find((m) => m.subject.includes("sign-in email was changed"));
+    expect(done?.to).toEqual([TEST_OWNER.email]);
+    expect(done?.text).not.toContain("jordan.new@example.com");
+    expect((await t.request("GET", "/api/auth/session")).json.user.email).toBe(
+      "jordan.new@example.com",
+    );
   });
 
   it("masks addresses", () => {

@@ -450,20 +450,13 @@ export class DirectoryService {
   ): { ok: true; profile: PersonalProfile } | { ok: false; error: string } {
     if (!this.sqlite.prepare("SELECT 1 AS x FROM auth_user WHERE id = ?").get(userId))
       return { ok: false, error: "Unknown person" };
-    const email = profile.email.trim().toLowerCase();
-    if (email) {
-      const other = this.sqlite
-        .prepare("SELECT 1 AS x FROM auth_user WHERE email = ? AND id != ?")
-        .get(email, userId);
-      if (other)
-        return { ok: false, error: "That email is already used by another account on this site." };
-    }
+    // The sign-in email isn't changed here: only by its emailed link (startEmailChange).
     const name = [profile.firstName, profile.lastName].filter(Boolean).join(" ").trim();
     this.sqlite
       .prepare(
-        `UPDATE auth_user SET name = COALESCE(NULLIF(?, ''), name), email = COALESCE(NULLIF(?, ''), email), updated_at = ? WHERE id = ?`,
+        `UPDATE auth_user SET name = COALESCE(NULLIF(?, ''), name), updated_at = ? WHERE id = ?`,
       )
-      .run(name, email, Date.now(), userId);
+      .run(name, Date.now(), userId);
     const at = nowIso();
     this.sqlite
       .prepare(
@@ -940,6 +933,60 @@ export class DirectoryService {
     return { userId: row.user_id };
   }
 
+  /**
+   * Starts a change of the person's sign-in email (My Account): the new address takes effect only
+   * when the link emailed to it is opened (confirmEmailChange); until then the old one keeps
+   * working. Null when the address is someone else's, or the person has no login.
+   */
+  startEmailChange(
+    userId: string,
+    newEmail: string,
+  ): { token: string; oldEmail: string; newEmail: string } | null {
+    const oldEmail = this.loginEmailOf(userId);
+    const email = newEmail.trim().toLowerCase();
+    if (!oldEmail || !email || email === oldEmail) return null;
+    if (this.sqlite.prepare("SELECT 1 AS x FROM auth_user WHERE email = ?").get(email)) return null;
+    // One pending change at a time: a new request replaces the last.
+    this.sqlite
+      .prepare("DELETE FROM email_change_tokens WHERE user_id = ? OR expires_at < ?")
+      .run(userId, nowIso());
+    const token = randomToken(32);
+    this.sqlite
+      .prepare(
+        "INSERT INTO email_change_tokens (token_hash, user_id, new_email, expires_at) VALUES (?, ?, ?, ?)",
+      )
+      .run(sha256Hex(token), userId, email, new Date(Date.now() + 60 * 60 * 1000).toISOString());
+    return { token, oldEmail, newEmail: email };
+  }
+
+  /**
+   * Uses an email-change link: the person now signs in with the new address, which counts as
+   * confirmed. Null when the link is unknown, used or expired, or the address was taken meanwhile.
+   */
+  confirmEmailChange(token: string): { userId: string; oldEmail: string; newEmail: string } | null {
+    if (!token || token.length > 200) return null;
+    const hash = sha256Hex(token);
+    const row = this.sqlite
+      .prepare(
+        "SELECT user_id, new_email, expires_at FROM email_change_tokens WHERE token_hash = ?",
+      )
+      .get(hash) as { user_id: string; new_email: string; expires_at: string } | undefined;
+    this.sqlite.prepare("DELETE FROM email_change_tokens WHERE token_hash = ?").run(hash);
+    if (!row || Date.parse(row.expires_at) <= Date.now()) return null;
+    const oldEmail = this.loginEmailOf(row.user_id);
+    if (!oldEmail) return null;
+    const taken = this.sqlite
+      .prepare("SELECT 1 AS x FROM auth_user WHERE email = ? AND id != ?")
+      .get(row.new_email, row.user_id);
+    if (taken) return null;
+    this.sqlite
+      .prepare("UPDATE auth_user SET email = ?, email_verified = 1, updated_at = ? WHERE id = ?")
+      .run(row.new_email, Date.now(), row.user_id);
+    this.sqlite.prepare("DELETE FROM email_change_tokens WHERE user_id = ?").run(row.user_id);
+    this.markEmailVerified(row.user_id, row.new_email);
+    return { userId: row.user_id, oldEmail, newEmail: row.new_email };
+  }
+
   // -------------------------------------------------------------------------
   // Personal access tokens (one business each) and connected apps
   // -------------------------------------------------------------------------
@@ -1263,6 +1310,8 @@ export const DIRECTORY_METHODS = [
   "rateLimit",
   "startEmailVerification",
   "confirmEmailVerification",
+  "startEmailChange",
+  "confirmEmailChange",
   "declineInvitation",
   "touchMembership",
   "profileOf",

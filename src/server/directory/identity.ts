@@ -380,6 +380,8 @@ export function createIdentity(deps: Deps) {
       dir.rateLimit(key, limit, windowMs),
     startEmailVerification: (userId: string) => dir.startEmailVerification(userId),
     confirmEmailVerification: (token: string) => dir.confirmEmailVerification(token),
+    startEmailChange: (userId: string, newEmail: string) => dir.startEmailChange(userId, newEmail),
+    confirmEmailChange: (token: string) => dir.confirmEmailChange(token),
     loginEmailOf: (userId: string) => dir.loginEmailOf(userId),
     async hasEstablishedLogin(userId: string) {
       return dir.hasEstablishedLogin(await businessId(), userId);

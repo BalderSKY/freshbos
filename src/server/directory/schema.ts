@@ -348,6 +348,19 @@ export const DIRECTORY_MIGRATIONS: DirectoryMigration[] = [
       )`,
     ],
   },
+  {
+    id: 7,
+    name: "sign-in email changes",
+    sql: [
+      // A new sign-in email waits here until the link emailed to it is opened (My Account).
+      `CREATE TABLE IF NOT EXISTS email_change_tokens (
+        token_hash TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL REFERENCES auth_user(id) ON DELETE CASCADE,
+        new_email TEXT NOT NULL,
+        expires_at TEXT NOT NULL
+      )`,
+    ],
+  },
 ];
 
 /**

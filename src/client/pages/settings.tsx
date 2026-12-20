@@ -3365,6 +3365,8 @@ export function ProfileSection() {
   const [profileEmailError, setProfileEmailError] = useState<string | null>(null);
   const [pw, setPw] = useState({ current: "", next: "", confirm: "" });
   const [savingPw, setSavingPw] = useState(false);
+  /** Asked for when the sign-in email changes. */
+  const [emailPassword, setEmailPassword] = useState("");
   const loadedRef = useRef(false);
 
   useEffect(() => {
@@ -3393,19 +3395,33 @@ export function ProfileSection() {
       return;
     }
     setProfileEmailError(null);
+    const emailChanging = profile.email.trim().toLowerCase() !== user.email.toLowerCase();
+    if (emailChanging && !emailPassword) {
+      toast("Enter your current password to change your email", "error");
+      return;
+    }
     setSavingProfile(true);
     try {
-      await sendJson("/api/auth/profile", "PUT", {
+      const saved = await sendJson<{ pendingEmail?: string | null }>("/api/auth/profile", "PUT", {
         firstName: profile.firstName.trim(),
         lastName: profile.lastName.trim(),
         email: profile.email.trim(),
+        ...(emailChanging ? { currentPassword: emailPassword } : {}),
         // The session may not include a phone; don't send "" (which would wipe a stored one) unless it was edited.
         ...(profile.phone.trim() || user.phone ? { phone: profile.phone.trim() } : {}),
         timezone: profile.timezone,
       });
       await qc.invalidateQueries({ queryKey: ["settings", "session-user"] });
       await qc.invalidateQueries({ queryKey: ["auth-session"] });
-      toast("Profile saved", "success");
+      setEmailPassword("");
+      if (saved?.pendingEmail) {
+        // The sign-in email changes only once the new address opens its link.
+        setProfile((p) => ({ ...p, email: user.email }));
+        toast(
+          `We sent a link to ${saved.pendingEmail}. Your sign-in email changes when you open it; until then, keep using ${user.email}.`,
+          "success",
+        );
+      } else toast("Profile saved", "success");
     } catch (e) {
       toast(`Couldn't save profile: ${errMsg(e)}`, "error");
     } finally {
@@ -3461,6 +3477,14 @@ export function ProfileSection() {
             type="email"
             required
           />
+          {profile.email.trim().toLowerCase() !== user.email.toLowerCase() ? (
+            <TextField
+              label="Current Password (to change your email)"
+              value={emailPassword}
+              onChange={setEmailPassword}
+              type="password"
+            />
+          ) : null}
           <TextField label="Phone" value={profile.phone} onChange={setP("phone")} />
           <Field label="Time Zone">
             <Select
