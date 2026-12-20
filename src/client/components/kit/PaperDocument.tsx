@@ -627,7 +627,7 @@ export function PaperDocumentSheet({
 
   const amountPaid = Number(data.amountPaid ?? 0);
   // Paid above the total is the client's credit: show the total as paid, and the rest as overpaid.
-  const paidSplit = splitInvoicePayments(amountPaid, total);
+  const paidSplit = splitInvoicePayments(amountPaid, total, currency);
 
   const amountDue = useMemo(() => {
     if (data.amountDue !== undefined) return Number(data.amountDue);
@@ -2915,7 +2915,7 @@ export function PaperDocumentEditor({
                     <span className="ui-paper-totals-val">
                       {formatMoney(
                         docType === "invoice"
-                          ? splitInvoicePayments(amountPaid, total).applied
+                          ? splitInvoicePayments(amountPaid, total, currencyCode).applied
                           : amountPaid,
                         currencyCode,
                       )}

@@ -4618,7 +4618,9 @@ function creditUsage(db: DatabaseClient, cn: typeof creditNotes.$inferSelect) {
     (s, r) => s + toMinor(num(r.amount), 3),
     0,
   );
-  return { appliedMinor, refundedMinor, usedMinor: appliedMinor + refundedMinor, appliedByInvoice };
+  const usedMinor = appliedMinor + refundedMinor;
+  const remainingMinor = Math.max(0, toThousandths(cn.amount) - usedMinor);
+  return { appliedMinor, refundedMinor, usedMinor, remainingMinor, appliedByInvoice };
 }
 
 /**
@@ -6466,7 +6468,9 @@ function expenseAmounts(
         ? toMinor(entered) - (compoundAt !== i ? otherMinor : 0)
         : toMinor(entered) + (compoundAt === i ? otherMinor : 0);
       amount = fromMinor(
-        Math.round(taxInclusive ? (baseMinor * rate) / (100 + rate) : (baseMinor * rate) / 100),
+        taxInclusive
+          ? Math.round((baseMinor * rate) / (100 + rate))
+          : percentOfMinor(baseMinor, rate),
       );
     } else {
       amount = 0;
@@ -7762,7 +7766,7 @@ function createTypedResourceImpl(
           { details: { code: "balance_changed", outstanding: fmt2(invOutstanding, currency) } },
         );
       }
-      const creditRemaining = cn ? round2(num(cn.remainingAmount ?? cn.amount), currency) : null;
+      const creditRemaining = cn ? fromMinor(creditUsage(db, cn).remainingMinor, 3) : null;
       if (defaultFromCredit && !cn) checkedPaymentAmount(body.amount, currency);
       if (cn && creditRemaining !== null && defaultFromCredit) {
         const owed = invOutstanding ?? creditRemaining;
@@ -7796,7 +7800,7 @@ function createTypedResourceImpl(
       }
       if (cn) {
         assertCreditDatedBy(cn, dateVal, "applied");
-        const remaining = round2(num(cn.remainingAmount ?? cn.amount), currency);
+        const remaining = creditRemaining ?? 0;
         if (amountVal > remaining)
           throw httpError(400, `The credit only has ${fmt2(remaining, currency)} remaining`);
         if (invOutstanding !== null && amountVal > invOutstanding) {
@@ -10021,20 +10025,20 @@ function updateTypedResourceImpl(
           .where(eq(creditNotes.sourceId, String(existing.creditNoteSourceId)))
           .get();
         if (cn) assertCreditDatedBy(cn, dateVal, "applied");
-        const oldAmount = round2(num(existing.amount), currency);
-        const newAmount = round2(num(amountVal), currency);
-        if (cn && newAmount > oldAmount) {
-          const remaining = round2(num(cn.remainingAmount ?? cn.amount), currency);
-          if (newAmount - oldAmount > remaining)
-            throw httpError(400, `The credit only has ${fmt2(remaining, currency)} remaining`);
+        const increase = toThousandths(amountVal) - toThousandths(existing.amount as string);
+        if (cn && increase > 0) {
+          const { remainingMinor } = creditUsage(db, cn);
+          if (increase > remainingMinor)
+            throw httpError(
+              400,
+              `The credit only has ${fmt2(fromMinor(remainingMinor, 3), currency)} remaining`,
+            );
           const inv = invoiceSourceId
             ? db.select().from(invoices).where(eq(invoices.sourceId, invoiceSourceId)).get()
             : null;
           if (inv) {
-            const outstanding = round2(
-              num(formatInvoiceRow(inv, [], undefined, baseCurrency).outstanding),
-            );
-            if (newAmount - oldAmount > outstanding)
+            const outstanding = formatInvoiceRow(inv, [], undefined, baseCurrency).outstanding;
+            if (increase > toThousandths(outstanding))
               throw httpError(
                 400,
                 `The invoice only has ${fmt2(outstanding, currency)} outstanding`,
@@ -13453,7 +13457,7 @@ function assertPaymentRestorable(
   if (cn) {
     if (p.date) assertCreditDatedBy(cn, p.date, "applied");
     // The payment is deleted, so the credit's remaining amount doesn't count it.
-    const remaining = round2(num(cn.remainingAmount ?? cn.amount), p.currency);
+    const remaining = fromMinor(creditUsage(db, cn).remainingMinor, 3);
     if (amount > remaining)
       throw refuse(
         `the credit it was applied from only has ${fmt2(remaining, p.currency)} left. It may have been applied to another invoice.`,
@@ -14085,10 +14089,7 @@ function executeSyncResourceAction(
       // what's still owed: in cents, read inside this transaction, so applying twice in a row can
       // never use more than the credit has.
       const applyCurrency = inv.currencyCode || cn.currencyCode || baseCurrency;
-      const maxCreditMinor = Math.max(
-        0,
-        toMinor(num(cn.amount), 3) - creditUsage(db, cn).usedMinor,
-      );
+      const maxCreditMinor = creditUsage(db, cn).remainingMinor;
       const maxInvoiceMinor = Math.max(0, toMinor(num(inv.outstanding), 3));
       const requested = body.amount !== undefined && body.amount !== null && body.amount !== "";
       // A pre-#459 fraction in a whole-unit currency must close, not move to the other side (#508):
@@ -14172,10 +14173,7 @@ function executeSyncResourceAction(
       const cn = db.select().from(creditNotes).where(eq(creditNotes.sourceId, sourceId)).get();
       if (!cn || (cn.visibilityState ?? 0) === 1) throw httpError(404, "Credit not found");
       const currency = (cn.currencyCode || baseCurrency).toUpperCase();
-      const remainingMinor = Math.max(
-        0,
-        toMinor(num(cn.amount), 3) - creditUsage(db, cn).usedMinor,
-      );
+      const remainingMinor = creditUsage(db, cn).remainingMinor;
       const requested = body.amount !== undefined ? num(body.amount) : fromMinor(remainingMinor, 3);
       // The exact remaining residue of a whole-unit credit saved before #459 can be refunded (#508).
       if (body.amount !== undefined) {
