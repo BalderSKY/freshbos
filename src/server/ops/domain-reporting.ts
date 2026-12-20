@@ -301,9 +301,12 @@ export const clientStatement = defineOp({
   run: async (ctx, { sourceId, binary, print, start, end, json }): Promise<DocumentResult> => {
     const { db, storage } = ctx;
     // A statement lists the client's invoices and payments: it needs those modules, not just
-    // Clients (an employee sees clients they work with, never their billing).
+    // Clients (an employee sees clients they work with, never their billing). Invoices is the one
+    // that matters: it already opens payments for reading (an invoice shows its payments, see
+    // RESOURCE_MODULES in api-permissions.ts), while Payments alone never opens invoices. So a
+    // Payments-only member can't use a statement to list invoices they can't see (#968).
     const { modules } = sessionOf(ctx).member.permissions;
-    if (!modules.invoices && !modules.payments) {
+    if (!modules.invoices) {
       throw new OpError(403, "Statements list invoices and payments, which your role can't view");
     }
     const periodProblem = statementPeriodProblem(start, end);
