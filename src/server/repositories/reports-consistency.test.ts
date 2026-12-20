@@ -545,3 +545,43 @@ describe("cost of goods sold on the P&L", () => {
     expect(card(pl, "Total Expenses")).toBe(10);
   });
 });
+
+describe("retainer summary", () => {
+  // Was a bug: frequencies saved as words ("Monthly") showed as saved, "Every 2 weeks" counted as
+  // monthly, and Total Annualized counted a deleted client's retainer and a stopped one.
+  it("labels saved frequencies and annualizes only the retainers that still bill", () => {
+    const { db, client } = setup();
+    db.insert(schema.clients)
+      .values({ sourceId: "c-gone", organization: "Example Co.", visibilityState: 1, rawJson: {} })
+      .run();
+    const retainer = (title: string, frequency: string, amount: string, v = {}) =>
+      db
+        .insert(schema.retainers)
+        .values({
+          sourceId: title,
+          clientSourceId: client.sourceId,
+          title,
+          status: "active",
+          frequency,
+          startDate: "2024-01-01",
+          amount,
+          currencyCode: "USD",
+          rawJson: {},
+          ...v,
+        })
+        .run();
+    retainer("Monthly", "Monthly", "1000.00");
+    retainer("Fortnightly", "Every 2 weeks", "100.00");
+    retainer("Deleted client", "quarterly", "500.00", { clientSourceId: "c-gone" });
+    retainer("Stopped", "m", "200.00", { status: "stopped" });
+    const r = runReport(db, "retainer-summary", YEAR);
+    const row = (label: string) => r.rows.find((x) => x.label === label)?.cells;
+    expect(row("Monthly")?.[1]).toBe("Every month");
+    expect(row("Fortnightly")?.[1]).toBe("Every 2 weeks");
+    expect(row("Deleted client")?.[1]).toBe("Every 3 months");
+    expect(row("Fortnightly")?.[5]).toBe(2600);
+    expect(row("Deleted client")?.[5]).toBe(0);
+    expect(row("Stopped")?.[5]).toBe(0);
+    expect(r.rows.find((x) => x.kind === "total")?.cells[5]).toBe(14600);
+  });
+});
