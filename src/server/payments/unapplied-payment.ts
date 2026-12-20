@@ -7,7 +7,7 @@
  * in the currency it was paid in, and the owner is told. The caller's once-only event marker, in the
  * same transaction, keeps a retried webhook from recording it twice.
  */
-import { and, eq, sql } from "drizzle-orm";
+import { and, asc, eq, sql } from "drizzle-orm";
 import type { DatabaseClient } from "../../db/client";
 import { creditNotes } from "../../db/schema";
 import type { invoices } from "../../db/schema";
@@ -305,8 +305,56 @@ export const TIPS_CATEGORY = "Tips";
 /** The Other Income category card rounding is recorded in (#523). */
 export const CARD_ROUNDING_CATEGORY = "Card Rounding";
 
-/** What a gateway refund took off a payment kept as credit: on the credit's `unapplied_payment`. */
-type PlacedRefund = { creditRefundId: string | null; amount: string };
+/**
+ * What a gateway refund took off a payment kept as credit: on the credit's `unapplied_payment`.
+ * `held` is this credit's part of a shared charge's refund that hasn't gone through yet (#909).
+ */
+type PlacedRefund = { creditRefundId: string | null; amount: string; held?: string };
+
+const keptCreditWhere = (gateway: "Stripe" | "PayPal", transactionId: string) =>
+  and(
+    sql`json_extract(${creditNotes.rawJson}, '$.unapplied_payment.gateway') = ${gateway}`,
+    sql`json_extract(${creditNotes.rawJson}, '$.unapplied_payment.transaction_id') = ${transactionId}`,
+  );
+
+/** The refunds placed on a kept credit, by the gateway's refund id. */
+function placedRefunds(cn: typeof creditNotes.$inferSelect): Record<string, PlacedRefund> {
+  const kept = isRecord(cn.rawJson) ? cn.rawJson.unapplied_payment : null;
+  return isRecord(kept) && isRecord(kept.refunds)
+    ? { ...(kept.refunds as Record<string, PlacedRefund>) }
+    : {};
+}
+
+/**
+ * The credits a charge was kept as, oldest first: one charge that paid several invoices keeps one for
+ * each invoice that couldn't take its part (#909). With each, its part of the refunds placed on it
+ * and what a refund can still take off it (nothing once it's deleted).
+ */
+export function keptCreditsOf(
+  db: DatabaseClient,
+  gateway: "Stripe" | "PayPal",
+  transactionId: string,
+) {
+  return db
+    .select()
+    .from(creditNotes)
+    .where(keptCreditWhere(gateway, transactionId))
+    .orderBy(asc(creditNotes.id))
+    .all()
+    .map((cn) => {
+      const placed = Object.entries(placedRefunds(cn));
+      const heldMinor = placed.reduce((sum, [, p]) => sum + toMinor(p.held ?? 0, 3), 0);
+      return {
+        creditNoteSourceId: cn.sourceId,
+        currency: (cn.currencyCode || "USD").toUpperCase(),
+        parts: new Map(placed.map(([id, p]) => [id, toMinor(p.held ?? p.amount, 3)])),
+        roomMinor:
+          (cn.visibilityState ?? 0) === 1
+            ? 0
+            : Math.max(0, creditUsage(db, cn).remainingMinor - heldMinor),
+      };
+    });
+}
 
 /**
  * A refund of a charge that became the client's credit (#896): no payment or online order records
@@ -327,6 +375,11 @@ export function refundUnappliedPaymentCredit(
     /** `incoming` is the gateway's full, current list: a placed refund may have failed since. */
     authoritative: boolean;
     timeZone: string;
+    /**
+     * One of the several credits (and payments) a charge was kept as (#909): `incoming` has only this
+     * credit's part of each refund, and a refund that hasn't gone through yet holds its part.
+     */
+    creditNoteSourceId?: string;
   },
 ): { refunded: number } | null {
   const cn = db
@@ -334,8 +387,8 @@ export function refundUnappliedPaymentCredit(
     .from(creditNotes)
     .where(
       and(
-        sql`json_extract(${creditNotes.rawJson}, '$.unapplied_payment.gateway') = ${input.gateway}`,
-        sql`json_extract(${creditNotes.rawJson}, '$.unapplied_payment.transaction_id') = ${input.transactionId}`,
+        keptCreditWhere(input.gateway, input.transactionId),
+        input.creditNoteSourceId ? eq(creditNotes.sourceId, input.creditNoteSourceId) : undefined,
       ),
     )
     .get();
@@ -348,9 +401,7 @@ export function refundUnappliedPaymentCredit(
       : {};
   const invoiceNumber = kept.invoice_number ?? null;
   const invoiceSourceId = kept.invoice_source_id ?? null;
-  const placed: Record<string, PlacedRefund> = isRecord(kept.refunds)
-    ? { ...(kept.refunds as Record<string, PlacedRefund>) }
-    : {};
+  const placed = placedRefunds(cn);
   const tell = (message: string) =>
     recordEvent("payments.refund_not_applied", actor, {
       creditNoteSourceId: cn.sourceId,
@@ -367,7 +418,7 @@ export function refundUnappliedPaymentCredit(
   for (const r of input.incoming) {
     if (r.currency && r.currency.toUpperCase() !== currency) continue;
     const prev = placed[r.id];
-    if (!prev && r.status === "succeeded") {
+    if ((!prev || prev.held) && r.status === "succeeded") {
       const requested = toMinor(r.amount, 3);
       const date = todayISO(input.timeZone, r.created ? new Date(r.created * 1000) : new Date());
       const day = cn.date && date < cn.date.slice(0, 10) ? cn.date.slice(0, 10) : date;
@@ -425,6 +476,20 @@ export function refundUnappliedPaymentCredit(
         tell(
           `A refund made in ${input.gateway} (${r.id}) is ${text(requested - amountMinor)} more than was left of credit #${cn.creditNumber || cn.sourceId}, the payment it came from. Check the client's credit.`,
         );
+    } else if (
+      !prev &&
+      input.creditNoteSourceId &&
+      (r.status === "pending" || r.status === "requires_action")
+    ) {
+      placed[r.id] = {
+        creditRefundId: null,
+        amount: "0",
+        held: storedMoney(fromMinor(toMinor(r.amount, 3), 3), currency),
+      };
+      changed = true;
+    } else if (prev?.held && (r.status === "failed" || r.status === "canceled")) {
+      placed[r.id] = { creditRefundId: null, amount: "0" };
+      changed = true;
     } else if (
       prev?.creditRefundId &&
       input.authoritative &&

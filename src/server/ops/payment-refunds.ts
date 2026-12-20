@@ -188,6 +188,7 @@ async function syncFromGateway(ctx: OpContext, sourceId: string) {
       return {
         state:
           applySharedChargeRefunds(ctx.db, ctx.services.recordEvent, {
+            paymentIntentId: gateway.chargeRef,
             orders: shared,
             incoming,
             authoritative: true,
@@ -401,6 +402,7 @@ async function createRefund(
       ? {
           state:
             applySharedChargeRefunds(ctx.db, recordEvent, {
+              paymentIntentId: gateway.chargeRef,
               orders: shared,
               incoming: [made],
               authoritative: false,
