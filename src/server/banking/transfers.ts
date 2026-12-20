@@ -167,9 +167,6 @@ export function recordTransfer(
   });
 }
 
-export { transferCounterpart } from "../repositories/reconciliation-lock";
-export { unmatchBankTransaction as unmatchWithTransferPair } from "../services/reconciliation-service";
-
 export type TransferCandidate = {
   type: "transfer";
   /** The other side's bank transaction (POST …/transfer { counterpartSourceId }). */
