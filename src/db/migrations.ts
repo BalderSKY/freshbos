@@ -1955,46 +1955,45 @@ export const MIGRATIONS: Migration[] = [
     // reports, which for HUF, IQD, COP, IDR and others (0) aren't the ones invoices keep (2, IQD 3).
     // They now use the currency table (moneyDecimals), so each stored integer is rescaled from what
     // this runtime read it as: every amount shows as it did before the upgrade.
+    // Set-based: one UPDATE per table per changed currency, the code its one bound parameter, exact integer
+    // arithmetic (no row is read into memory), and run once like every migration (in a transaction
+    // with its schema_migrations row). Currencies whose decimals don't change are never touched.
     up(db) {
-      const rescale = (minor: number, code: string) =>
-        Number(parseScaled(formatMinor(minor, intlCurrencyDecimals(code)), moneyDecimals(code)));
-      const changed = (code: string) => intlCurrencyDecimals(code) !== moneyDecimals(code);
-      const payments = db
-        .prepare("SELECT source_id, amount_minor, currency_code FROM tax_payments")
-        .all() as Array<{ source_id: string; amount_minor: number; currency_code: string }>;
-      const setPayment = db.prepare("UPDATE tax_payments SET amount_minor = ? WHERE source_id = ?");
-      for (const p of payments)
-        if (changed(p.currency_code))
-          setPayment.run(rescale(p.amount_minor, p.currency_code), p.source_id);
-      const recs = db
-        .prepare(
-          "SELECT source_id, currency_code, opening_balance_minor, ending_balance_minor FROM bank_reconciliations",
-        )
-        .all() as Array<{
-        source_id: string;
-        currency_code: string;
-        opening_balance_minor: number;
-        ending_balance_minor: number;
-      }>;
-      const setRec = db.prepare(
-        "UPDATE bank_reconciliations SET opening_balance_minor = ?, ending_balance_minor = ? WHERE source_id = ?",
-      );
-      const items = db.prepare(
-        "SELECT bank_transaction_source_id AS tx, amount_minor FROM bank_reconciliation_items WHERE reconciliation_source_id = ?",
-      );
-      const setItem = db.prepare(
-        "UPDATE bank_reconciliation_items SET amount_minor = ? WHERE reconciliation_source_id = ? AND bank_transaction_source_id = ?",
-      );
-      for (const r of recs) {
-        const code = r.currency_code;
-        if (!changed(code)) continue;
-        setRec.run(
-          rescale(r.opening_balance_minor, code),
-          rescale(r.ending_balance_minor, code),
-          r.source_id,
-        );
-        for (const i of items.all(r.source_id) as Array<{ tx: string; amount_minor: number }>)
-          setItem.run(rescale(i.amount_minor, code), r.source_id, i.tx);
+      const codes = (
+        db
+          .prepare(
+            `SELECT currency_code AS code FROM tax_payments
+             UNION SELECT currency_code AS code FROM bank_reconciliations`,
+          )
+          .all() as Array<{ code: string | null }>
+      ).map((row) => row.code);
+      for (const code of codes) {
+        if (code == null) continue;
+        const from = intlCurrencyDecimals(code);
+        const to = moneyDecimals(code);
+        if (from === to) continue;
+        const factor = 10 ** Math.abs(to - from);
+        // More decimals: multiply (exact). Fewer (no current currency, but in case a runtime's Intl
+        // ever reports more than the table): divide, rounding half away from zero like parseScaled.
+        // The factor is a power of ten this code computed (10, 100 or 1000), so it's inlined.
+        const scaled = (col: string) =>
+          to > from
+            ? `${col} * ${factor}`
+            : `(${col} + CASE WHEN ${col} < 0 THEN ${-(factor / 2)} ELSE ${factor / 2} END) / ${factor}`;
+        db.prepare(
+          `UPDATE tax_payments SET amount_minor = ${scaled("amount_minor")} WHERE currency_code = ?`,
+        ).run(code);
+        db.prepare(
+          `UPDATE bank_reconciliation_items SET amount_minor = ${scaled("amount_minor")}
+           WHERE reconciliation_source_id IN
+             (SELECT source_id FROM bank_reconciliations WHERE currency_code = ?)`,
+        ).run(code);
+        db.prepare(
+          `UPDATE bank_reconciliations
+           SET opening_balance_minor = ${scaled("opening_balance_minor")},
+               ending_balance_minor = ${scaled("ending_balance_minor")}
+           WHERE currency_code = ?`,
+        ).run(code);
       }
     },
   },
@@ -2109,7 +2108,15 @@ CREATE TABLE IF NOT EXISTS schema_migrations (
  * Bring a database up to the latest schema version. Idempotent and safe to call
  * on every startup. Returns the names of migrations applied by this call.
  */
-export function migrateDatabase(db: MigratableDatabase): string[] {
+export function migrateDatabase(
+  db: MigratableDatabase,
+  /**
+   * `transaction: false` when the caller already holds a transaction (a file restore runs the
+   * migrations inside its commit, so the restored data is never served un-migrated): each migration
+   * then runs in the caller's transaction instead of its own.
+   */
+  { transaction = true }: { transaction?: boolean } = {},
+): string[] {
   db.exec(MIGRATIONS_TABLE_SQL);
   const done = new Set(
     (db.prepare("SELECT id FROM schema_migrations").all() as Array<{ id: number }>).map((row) =>
@@ -2119,15 +2126,16 @@ export function migrateDatabase(db: MigratableDatabase): string[] {
   const applied: string[] = [];
   for (const migration of MIGRATIONS) {
     if (done.has(migration.id)) continue;
-    const run = db.transaction(() => {
+    const apply = () => {
       migration.up(db);
       db.prepare("INSERT INTO schema_migrations (id, name, applied_at) VALUES (?, ?, ?)").run(
         migration.id,
         migration.name,
         new Date().toISOString(),
       );
-    });
-    run();
+    };
+    if (transaction) db.transaction(apply)();
+    else apply();
     applied.push(`${migration.id}_${migration.name}`);
   }
   return applied;
