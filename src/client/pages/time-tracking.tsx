@@ -656,7 +656,7 @@ export function TimeTrackingPage() {
 
   const resolveProjectName = (e: GenericRow): string => {
     const pid = entryProjectId(e);
-    if (!pid) return "No Project";
+    if (!pid) return "No project";
     return projectMap.get(pid)?.title ?? entryName(e, "projectName") ?? "Unknown project";
   };
 
@@ -982,7 +982,7 @@ export function TimeTrackingPage() {
             setNewBillable(defaultBillable(newClientId, e.target.value));
           }}
         >
-          <option value="">No Project</option>
+          <option value="">No project</option>
           {projectsForClient(projectsQuery.data ?? [], newClientId).map((p) => (
             <option key={p.sourceId} value={p.sourceId}>
               {p.title ?? p.sourceId}
@@ -2155,7 +2155,7 @@ export function TimeTrackingPage() {
                     if (cid) setAddRowClientId(cid);
                   }}
                 >
-                  <option value="">No Project</option>
+                  <option value="">No project</option>
                   {projectsForClient(projectsQuery.data ?? [], addRowClientId).map((p) => (
                     <option key={p.sourceId} value={p.sourceId}>
                       {p.title ?? p.sourceId}
@@ -2250,7 +2250,7 @@ export function TimeTrackingPage() {
                     ? (proj?.title ??
                       (anyEntry && entryName(anyEntry, "projectName")) ??
                       "Unknown project")
-                    : "No Project";
+                    : "No project";
                   const cName = row.clientId
                     ? (cMap.get(row.clientId) ??
                       (anyEntry && entryName(anyEntry, "clientName")) ??

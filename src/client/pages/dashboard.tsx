@@ -46,7 +46,7 @@ import {
   moneyWhole as moneyWholeIn,
   spendingParams,
   niceCeil,
-  niceTicks,
+  outstandingScale,
   fiscalYearsInData,
 } from "./reporting/dashboard-utils";
 import {
@@ -683,16 +683,8 @@ function OutstandingInvoicesCard({
   });
   const hovered = hover ? summary?.invoices?.[hover] : undefined;
 
-  // Scale markers computed from the data (nice round numbers above the total)
-  const scaleConfig = useMemo(() => {
-    const { max, ticks } = niceTicks(Math.max(stats.total, 1), 4);
-    return {
-      max,
-      markers: ticks
-        .slice(0, -1)
-        .map((v) => ({ val: v, label: compactNumber(v, defaultLocale()) })),
-    };
-  }, [stats.total]);
+  // Scale markers computed from the data (nice round numbers from 0 to max)
+  const scaleConfig = useMemo(() => outstandingScale(stats.total, defaultLocale()), [stats.total]);
 
   const overduePct = Math.min(100, (stats.overdue / scaleConfig.max) * 100);
   const currentOutstandingPct = Math.min(
@@ -780,19 +772,30 @@ function OutstandingInvoicesCard({
             <div>
               <div className="dash-outstanding-bar">
                 <div>
-                  {/* Scale markers, derived from the data */}
+                  {/* Scale markers, placed at each tick's true position along the bar */}
                   <div
                     style={{
-                      display: "flex",
-                      justifyContent: "space-between",
+                      position: "relative",
+                      height: 16,
                       fontSize: 12,
                       color: "var(--text-muted)",
                       marginBottom: 6,
-                      paddingRight: 8,
                     }}
                   >
-                    {scaleConfig.markers.map((m) => (
-                      <span key={m.label}>{m.label}</span>
+                    {scaleConfig.markers.map((m, i) => (
+                      <span
+                        key={m.val}
+                        style={{
+                          position: "absolute",
+                          top: 0,
+                          whiteSpace: "nowrap",
+                          ...(i === 0
+                            ? { left: 0 }
+                            : { left: `${m.pct}%`, transform: "translateX(-50%)" }),
+                        }}
+                      >
+                        {m.label}
+                      </span>
                     ))}
                   </div>
 
@@ -958,23 +961,6 @@ function OutstandingInvoicesCard({
                   </span>
                 </Link>
               ))}
-              <div
-                style={{
-                  marginTop: 4,
-                  paddingTop: 6,
-                  borderTop: "1px dashed #e2e8f0",
-                  textAlign: "right",
-                }}
-              >
-                <Link
-                  to="/reports/$reportId"
-                  params={{ reportId: "accounts-aging" }}
-                  search={{ currency }}
-                  style={{ fontSize: 12, color: "var(--accent)", fontWeight: 600 }}
-                >
-                  View Accounts Aging →
-                </Link>
-              </div>
             </div>
           </div>
         )}
@@ -2281,24 +2267,6 @@ function UnbilledTimeCard({
               />
             </PickerPanel>
           )}
-        </div>
-
-        <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
-          <Link
-            to="/time-tracking"
-            style={{ color: "var(--accent)", fontSize: 13, fontWeight: 600 }}
-          >
-            Log Time
-          </Link>
-          {canGenerate ? (
-            <Link
-              to="/time-tracking"
-              search={{ generate: 1 }}
-              style={{ color: "var(--accent)", fontSize: 13, fontWeight: 600 }}
-            >
-              Generate Invoice
-            </Link>
-          ) : null}
         </div>
       </div>
 

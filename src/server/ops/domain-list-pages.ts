@@ -893,7 +893,7 @@ function timeEntryListRows(
       projectSourceId: t.project_source_id,
       serviceSourceId: t.service_source_id,
       clientName: client ? (clientName.get(client) ?? "") : "",
-      projectName: t.project_source_id ? (project?.title ?? "Unknown project") : "No Project",
+      projectName: t.project_source_id ? (project?.title ?? "Unknown project") : "No project",
       serviceName:
         t.service_name ||
         (t.service_source_id

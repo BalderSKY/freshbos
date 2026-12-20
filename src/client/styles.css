@@ -3703,7 +3703,7 @@ input[data-refused]:focus {
       128px,
       1.3fr
     ) minmax(82px, 0.85fr) 52px;
-  gap: 8px;
+  gap: 10px;
   align-items: start;
 }
 /* The chosen client's actions and the business details link in the editor (#519). */

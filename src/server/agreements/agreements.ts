@@ -70,7 +70,7 @@ import {
   parseMinor,
   storedMoney,
 } from "../../shared/money";
-import { sanitizeRichText } from "../../shared/rich-text";
+import { richTextBlocks, sanitizeRichText } from "../../shared/rich-text";
 import { isRecord } from "../app-helpers";
 import type { FileStorage } from "../file-storage";
 import { addDays, resumeTemplateSchedule, zonedTime } from "../recurring/recurring";
@@ -1008,7 +1008,8 @@ export async function sendAgreement(deps: AgreementDeps, sourceId: string, actor
       400,
       `Unknown merge field${rendered.unknown.length === 1 ? "" : "s"}: ${rendered.unknown.map((k) => `{{${k}}}`).join(", ")}`,
     );
-  if (!rendered.html.trim()) throw new AgreementError(400, "Write the agreement first.");
+  if (richTextBlocks(rendered.html).length === 0)
+    throw new AgreementError(400, "Write the agreement first.");
   const undrawable = await undrawableAgreementImages(db, deps.storage, rendered.html);
   if (undrawable.length)
     throw new AgreementError(

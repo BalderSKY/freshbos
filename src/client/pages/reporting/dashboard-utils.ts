@@ -50,22 +50,54 @@ export function niceCeil(value: number): number {
   return 10 * base;
 }
 
-/** Evenly spaced axis ticks from 0 to a nice maximum above `max`. */
-export function niceTicks(max: number, count = 4): { max: number; ticks: number[] } {
-  const niceMax = niceCeil(max);
-  const step = niceMax / count;
-  return { max: niceMax, ticks: Array.from({ length: count + 1 }, (_, i) => i * step) };
+function defaultTickCount(niceMax: number): number {
+  const exp = Math.floor(Math.log10(niceMax));
+  const lead = Math.round((niceMax / 10 ** exp) * 10) / 10;
+  return lead === 2.5 || lead === 5 ? 5 : 4;
 }
 
-/** Short axis label in the given locale: 0, 500, 1.5K, 20K, 1.2M ... */
+/** Evenly spaced axis ticks from 0 to a nice maximum above `max`. */
+export function niceTicks(max: number): { max: number; ticks: number[] } {
+  const niceMax = niceCeil(max);
+  const steps = defaultTickCount(niceMax);
+  const step = niceMax / steps;
+  return {
+    max: niceMax,
+    ticks: Array.from({ length: steps + 1 }, (_, i) => Number((i * step).toPrecision(12))),
+  };
+}
+
+/** Short axis label in the given locale: 0, 500, 1.25K, 20K, 1.2M ... */
 export function compactNumber(value: number, locale: string): string {
   try {
-    return new Intl.NumberFormat(locale, { notation: "compact", maximumFractionDigits: 1 }).format(
+    return new Intl.NumberFormat(locale, { notation: "compact", maximumFractionDigits: 2 }).format(
       value,
     );
   } catch {
     return String(Math.round(value));
   }
+}
+
+/** Scale markers for the Outstanding Invoices bar; shows only "0" when the total is 0. */
+export function outstandingScale(
+  total: number,
+  locale: string,
+): { max: number; markers: Array<{ val: number; pct: number; label: string }> } {
+  if (!Number.isFinite(total) || total <= 0) {
+    return {
+      max: 1,
+      markers: [{ val: 0, pct: 0, label: compactNumber(0, locale) }],
+    };
+  }
+  const { max, ticks } = niceTicks(Math.max(total, 1));
+  return {
+    max,
+    markers: ticks.slice(0, -1).map((val) => ({
+      val,
+      pct: (val / max) * 100,
+      label: compactNumber(val, locale),
+    })),
+  };
 }
 
 /** Whole-unit money in the business locale. */

@@ -30,6 +30,7 @@ import { useCanRequest } from "../lib/can";
 import { formatDate } from "../lib/format";
 import { usePageTitle } from "../lib/page-title";
 import { frequencyLabel } from "./recurring-schedule";
+import { currencyOptions } from "./documents/locale";
 import { useSession } from "../lib/session";
 
 type AgreementListRow = {
@@ -883,7 +884,7 @@ function AgreementEditor({ existing }: { existing: AgreementDetail | null }) {
               placeholder="No reminders"
               maxDecimals={0}
             />
-            <Field label="Amount ({{agreement.amount}})">
+            <Field label="Amount">
               <MoneyInput
                 value={d.amount}
                 onChange={(v) => set("amount", v)}
@@ -891,12 +892,17 @@ function AgreementEditor({ existing }: { existing: AgreementDetail | null }) {
                 ariaLabel="Amount"
               />
             </Field>
-            <TextField
-              label="Currency"
-              value={d.currencyCode}
-              onChange={(v) => set("currencyCode", v.toUpperCase().slice(0, 3))}
-              placeholder="The client's currency"
-            />
+            <Field label="Currency">
+              <Select
+                value={d.currencyCode}
+                onChange={(v) => set("currencyCode", v)}
+                options={[
+                  { value: "", label: "The client's currency" },
+                  ...currencyOptions(d.currencyCode ? [d.currencyCode] : []),
+                ]}
+                searchable
+              />
+            </Field>
             <Field label="Language" hint="What signers read: the signing page, emails and PDF.">
               <Select
                 value={d.language}

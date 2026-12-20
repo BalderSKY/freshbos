@@ -43,6 +43,8 @@ const SINGULAR: Record<string, string> = {
   invoices: "Invoice",
   estimates: "Estimate",
   agreements: "Agreement",
+  "recurring-templates": "Recurring Template",
+  "recurring-expenses": "Recurring Expense",
   expenses: "Expense",
   projects: "Project",
   items: "Item",

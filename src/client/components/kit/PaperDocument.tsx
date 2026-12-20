@@ -1854,7 +1854,7 @@ export function PaperDocumentEditor({
           >
             {/* Billed To / Prepared For Interactive Box */}
             <div style={{ position: "relative", minWidth: 0 }}>
-              <div className="ui-paper-label">{labels.billedTo}</div>
+              <div className="ui-paper-label req">{labels.billedTo}</div>
               {selectedClient ? (
                 <div
                   style={{
@@ -2174,10 +2174,14 @@ export function PaperDocumentEditor({
                 <input
                   type="text"
                   className="input"
+                  placeholder="Assigned automatically"
                   style={{
                     height: 32,
-                    paddingLeft: 8,
+                    padding: "4px 8px",
                     fontSize: 13,
+                    minWidth: 0,
+                    width: "100%",
+                    maxWidth: "100%",
                     boxSizing: "border-box",
                   }}
                   aria-label={labels.numberLabel}
@@ -2371,6 +2375,7 @@ export function PaperDocumentEditor({
                     maxWidth: "100%",
                     boxSizing: "border-box",
                     textAlign: "right",
+                    paddingRight: 8,
                   }}
                 >
                   Rate
@@ -2382,12 +2387,19 @@ export function PaperDocumentEditor({
                     maxWidth: "100%",
                     boxSizing: "border-box",
                     textAlign: "right",
+                    paddingRight: 8,
                   }}
                 >
                   Qty
                 </div>
                 <div
-                  style={{ minWidth: 0, width: "100%", maxWidth: "100%", boxSizing: "border-box" }}
+                  style={{
+                    minWidth: 0,
+                    width: "100%",
+                    maxWidth: "100%",
+                    boxSizing: "border-box",
+                    paddingLeft: 8,
+                  }}
                 >
                   Tax
                 </div>
@@ -2451,7 +2463,8 @@ export function PaperDocumentEditor({
                         type="text"
                         list="ui-catalog-items-list"
                         className="input"
-                        placeholder="Item name (e.g. Consulting services)"
+                        aria-label="Item name"
+                        placeholder="Item name"
                         style={{
                           fontWeight: 600,
                           marginBottom: 6,
@@ -3184,7 +3197,13 @@ export function PaperDocumentEditor({
               <textarea
                 className="textarea"
                 style={{ minHeight: 58, fontSize: 13 }}
-                placeholder="Enter notes or bank transfer details visible to client..."
+                placeholder={
+                  docType === "estimate" || docType === "proposal"
+                    ? "Enter notes or project details visible to client..."
+                    : docType === "credit_note"
+                      ? "Enter notes visible to client..."
+                      : "Enter notes or bank transfer details visible to client..."
+                }
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
               />
@@ -3194,7 +3213,15 @@ export function PaperDocumentEditor({
               <textarea
                 className="textarea"
                 style={{ minHeight: 58, fontSize: 13 }}
-                placeholder="Enter payment terms or late fee policy..."
+                placeholder={
+                  docType === "proposal"
+                    ? "Enter proposal terms, deposit or validity period..."
+                    : docType === "estimate"
+                      ? w("Enter estimate terms, deposit or validity period...")
+                      : docType === "credit_note"
+                        ? "Enter credit terms or conditions..."
+                        : "Enter payment terms or late fee policy..."
+                }
                 value={terms}
                 onChange={(e) => setTerms(e.target.value)}
               />
@@ -3326,19 +3353,29 @@ export function PaperDocumentEditor({
 
           {/* Document Type Switcher (Estimate vs Proposal) */}
           {docType === "estimate" || docType === "proposal" ? (
-            <div
-              className="ui-settings-item"
-              onClick={() => setDocType((prev) => (prev === "proposal" ? "estimate" : "proposal"))}
-            >
+            <div className="ui-settings-item" style={{ cursor: "default" }}>
               <div>
-                <div className="ui-settings-item-title">Document Format</div>
+                <label
+                  htmlFor="paper-doc-format"
+                  className="ui-settings-item-title"
+                  style={{ display: "block", cursor: "pointer" }}
+                >
+                  Document Format
+                </label>
                 <div className="ui-settings-item-sub">
                   {w("Switch between Estimate & Rich Proposal")}
                 </div>
               </div>
-              <span className="ui-settings-badge" style={{ textTransform: "uppercase" }}>
-                {w(docType)}
-              </span>
+              <select
+                id="paper-doc-format"
+                className="select"
+                style={{ height: 30, fontSize: 12, width: 132, flexShrink: 0 }}
+                value={docType}
+                onChange={(e) => setDocType(e.target.value as "estimate" | "proposal")}
+              >
+                <option value="estimate">{w("Estimate")}</option>
+                <option value="proposal">Rich Proposal</option>
+              </select>
             </div>
           ) : null}
 
