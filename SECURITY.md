@@ -39,12 +39,13 @@ security releases. Once a day it asks GitHub, sending only the app name
    }
    ```
 
-   `version` is the release that will carry the fix, `releaseAt` its time in
-   UTC, and `severity` one of `low`, `medium`, `high` or `critical`. Installs
-   running an older version email the date and time (in the business's time
-   zone) once, within a day, so announce at least two days ahead. Moving
-   `releaseAt` emails again. Say nothing about the issue itself. Entries whose
-   time has passed are ignored.
+   `version` is the release that will carry the fix, `releaseAt` its time as
+   `YYYY-MM-DDTHH:MM` (seconds optional) ending in `Z` or an offset such as
+   `-05:00` (a time with neither is ignored), and `severity` one of `low`,
+   `medium`, `high` or `critical`. Installs running an older version email the
+   date and time (in the business's time zone) once, within a day, so announce
+   at least two days ahead. Moving `releaseAt` emails again. Say nothing about
+   the issue itself. Entries whose time has passed are ignored.
 
 2. **When the release ships**, publish the GitHub security advisory with only
    the affected versions, the fixed version (**Patched versions**, e.g.
