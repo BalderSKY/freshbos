@@ -269,7 +269,13 @@ for (const source of ["portal", "invoice", "installment"]) {
     });
     const saved = buyer.getByRole("button", { name: "Pay with Visa ending 4242" });
     const ordinary = buyer.getByRole("button", { name: "Pay $80.00", exact: true });
-    await saved.click();
+    await saved.evaluate(
+      (button, other) => {
+        (button as HTMLButtonElement).click();
+        (other as HTMLButtonElement).click();
+      },
+      await ordinary.elementHandle(),
+    );
     await expect.poll(() => attempts).toBe(1);
     await expect(ordinary).toBeDisabled();
     if (source !== "portal") {
@@ -277,7 +283,6 @@ for (const source of ["portal", "invoice", "installment"]) {
       await expect(buyer.getByRole("button", { name })).toBeDisabled();
       await expect(buyer.getByRole("button", { name: /Pay in full/ })).toBeDisabled();
     }
-    await ordinary.evaluate((button) => (button as HTMLButtonElement).click());
     expect(checkouts).toBe(0);
     release();
     await expect(ordinary).toBeEnabled();
@@ -291,6 +296,8 @@ for (const source of ["portal", "invoice", "installment"]) {
     );
     await expect(ordinary).toBeEnabled();
     await expect(saved).toBeEnabled();
+    await ordinary.click();
+    await expect.poll(() => checkouts).toBe(2);
     await portal.context.close();
   });
 }

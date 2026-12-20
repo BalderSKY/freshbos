@@ -51,7 +51,7 @@ export function useSavedMethod(enabled: boolean, token?: string, version = 0): S
  * back/forward cache as it was left ("Opening secure checkout…", disabled): `reset` puts it right
  * (#701).
  */
-export function useResetOnBack(reset: () => void) {
+function useResetOnBack(reset: () => void) {
   const latest = useRef(reset);
   useEffect(() => {
     latest.current = reset;

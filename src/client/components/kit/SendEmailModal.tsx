@@ -339,13 +339,14 @@ function EmailForm({
     )?.trim();
     return signature && !base.includes(signature) ? `${base}\n\n${signature}` : base;
   };
-  const initialTo = () =>
-    recentRecipients.to.reduce((list, email) => toggleAddress(list, email, true), recipientEmail);
-  const initialCc = () =>
-    recentRecipients.cc.reduce(
-      (list, email) => toggleAddress(list, email, true),
-      templates?.ccSelf && selfEmail ? selfEmail : "",
-    );
+  const initialRecipients = (primary: string, recent: string[], other?: string) => {
+    const defaults = recent.reduce((list, email) => toggleAddress(list, email, true), primary);
+    return other
+      ? addressList(defaults)
+          .filter((email) => !hasAddress(other, email))
+          .join(", ")
+      : defaults;
+  };
   // Until a field is edited it follows the latest defaults, including late client and template data.
   const fieldId = useId();
   const [editedTo, setTo] = useState<string>();
@@ -353,8 +354,10 @@ function EmailForm({
   const [editedSubject, setSubject] = useState<string>();
   const [editedMessage, setMessage] = useState<string>();
   const [editedPdf, setAttachPdf] = useState<boolean>();
-  const to = editedTo ?? initialTo();
-  const cc = editedCc ?? initialCc();
+  const to = editedTo ?? initialRecipients(recipientEmail, recentRecipients.to, editedCc);
+  const cc =
+    editedCc ??
+    initialRecipients(templates?.ccSelf ? selfEmail : "", recentRecipients.cc, editedTo);
   const subject = editedSubject ?? initialSubject();
   const message = editedMessage ?? initialMessage();
   const attachPdf = editedPdf ?? templates?.attachPdf ?? true;
@@ -589,7 +592,8 @@ function EmailForm({
                             checked={hasAddress(to, c.email)}
                             onChange={(e) => {
                               setTo(toggleAddress(to, c.email, e.target.checked));
-                              if (e.target.checked) setCc(toggleAddress(cc, c.email, false));
+                              if (e.target.checked && hasAddress(cc, c.email))
+                                setCc(toggleAddress(cc, c.email, false));
                             }}
                           />
                           To
@@ -602,7 +606,8 @@ function EmailForm({
                             checked={hasAddress(cc, c.email)}
                             onChange={(e) => {
                               setCc(toggleAddress(cc, c.email, e.target.checked));
-                              if (e.target.checked) setTo(toggleAddress(to, c.email, false));
+                              if (e.target.checked && hasAddress(to, c.email))
+                                setTo(toggleAddress(to, c.email, false));
                             }}
                           />
                           Cc

@@ -3,6 +3,7 @@ import {
   create,
   createClient,
   createInvoice,
+  OWNER,
   uniq,
   expect,
   pickClient,
@@ -260,6 +261,48 @@ test("send an invoice by email: it is marked sent and the email is logged", asyn
   expect(emails[0].body).toMatch(/\/view\/invoice\//);
   await expect(page.getByRole("main")).toContainText(`Invoice sent by email to ${client.email}`);
 });
+
+for (const field of ["To", "Cc"]) {
+  test(`choosing a ${field} contact keeps late defaults in the other recipient field`, async ({
+    page,
+  }) => {
+    const client = await createClient(page);
+    const invoice = await createInvoice(page, client.sourceId, 120, { status: "draft" });
+    const selected = "second@example.com";
+    const other = "third@example.com";
+    await page.route(`**/api/resources/clients/${client.sourceId}`, (route) =>
+      route.fulfill({
+        json: { data: { ...client, contacts: [{ email: selected }, { email: other }] } },
+      }),
+    );
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route("**/api/emails/templates", async (route) => {
+      await gate;
+      await route.fulfill({ json: { data: { ccSelf: true } } });
+    });
+    await page.route("**/api/resources/sentEmails?*", async (route) => {
+      await gate;
+      const recent =
+        field === "To"
+          ? { ccEmail: `${selected}, ${other}` }
+          : { toEmail: `${selected}, ${other}` };
+      await route.fulfill({ json: { data: [{ entityType: "invoice", ...recent }] } });
+    });
+    await page.goto(`/invoices/${invoice.sourceId}`);
+    await page.getByRole("button", { name: "Send..." }).click();
+    const send = page.getByRole("dialog", { name: /^Send Invoice/ });
+    const to = send.getByPlaceholder("client@example.com");
+    const cc = send.getByPlaceholder("accounting@example.com");
+    await expect(to).toHaveValue(client.email);
+    await send.getByLabel(`${field === "To" ? "Send to" : "Cc"} ${selected}`).check();
+    release();
+    await expect(to).toHaveValue(`${client.email}, ${field === "To" ? selected : other}`);
+    await expect(cc).toHaveValue(field === "To" ? `${OWNER.email}, ${other}` : selected);
+  });
+}
 
 test("pending email defaults fill untouched fields and keep edits", async ({ page }) => {
   const client = await createClient(page);

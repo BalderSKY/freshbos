@@ -60,7 +60,6 @@ import {
   payWithSavedMethod,
   savedMethodName,
   usePaymentAction,
-  useResetOnBack,
   useSavedMethod,
 } from "./documents/saved-method-pay";
 import { storedDocumentTotals } from "./documents/totals";
@@ -1085,7 +1084,7 @@ export function PublicEstimatePortalPage() {
   const [consent, setConsent] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
-  const [paying, setPaying] = useState(false);
+  const payment = usePaymentAction();
   const [payError, setPayError] = useState("");
   useMarkViewed("estimates", token, Boolean(q.data?.data?.estimate));
 
@@ -1183,7 +1182,7 @@ export function PublicEstimatePortalPage() {
 
   /** Pays the deposit (or everything): the estimate becomes an invoice and Stripe Checkout opens for it. */
   const payDeposit = async (pay: "deposit" | "full") => {
-    setPaying(true);
+    if (!payment.begin("checkout")) return;
     setPayError("");
     try {
       const res = await publicPost<{ url?: string }>(
@@ -1198,7 +1197,7 @@ export function PublicEstimatePortalPage() {
     } catch {
       setPayError(t("payError"));
     }
-    setPaying(false);
+    payment.finish();
   };
 
   const actions = (
@@ -1215,10 +1214,10 @@ export function PublicEstimatePortalPage() {
         <button
           type="button"
           className="btn primary"
-          disabled={paying}
+          disabled={!!payment.pending}
           onClick={() => payDeposit("deposit")}
         >
-          {paying
+          {payment.pending
             ? t("openingCheckout")
             : t("payDeposit", { amount: fmtMoney(depositDue, currency) })}
         </button>
@@ -1290,7 +1289,7 @@ export function PublicEstimatePortalPage() {
             <button
               type="button"
               className="btn primary"
-              disabled={paying}
+              disabled={!!payment.pending}
               onClick={() => payDeposit("deposit")}
             >
               {t("payDeposit", { amount: fmtMoney(depositDue, currency) })}
@@ -1298,7 +1297,7 @@ export function PublicEstimatePortalPage() {
             <button
               type="button"
               className="btn"
-              disabled={paying}
+              disabled={!!payment.pending}
               onClick={() => payDeposit("full")}
             >
               {t("payInFull", { amount: fmtMoney(num(est.amount), currency) })}
@@ -1419,10 +1418,10 @@ export function PublicCheckoutPage() {
   });
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
-  const [state, setState] = useState<"idle" | "redirecting" | "unavailable" | "error">("idle");
+  const [state, setState] = useState<"idle" | "unavailable" | "error">("idle");
   const [error, setError] = useState("");
   const [tip, setTip] = useState("");
-  useResetOnBack(() => setState((now) => (now === "redirecting" ? "idle" : now)));
+  const payment = usePaymentAction();
 
   if (!slug) return <PortalMessage title="Checkout link not found" />;
   if (q.isLoading) return <Loading />;
@@ -1461,8 +1460,8 @@ export function PublicCheckoutPage() {
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim() || !email.trim() || !tipOk) return;
-    setState("redirecting");
+    if (!name.trim() || !email.trim() || !tipOk || !payment.begin("checkout")) return;
+    setState("idle");
     setError("");
     const here = `${window.location.origin}${window.location.pathname}`;
     try {
@@ -1481,6 +1480,7 @@ export function PublicCheckoutPage() {
         window.location.assign(url);
         return;
       }
+      payment.finish();
       if (res.status === 501 || res.status === 404) {
         setState("unavailable");
         return;
@@ -1493,6 +1493,7 @@ export function PublicCheckoutPage() {
           : "Checkout couldn't be started. Please try again later.",
       );
     } catch {
+      payment.finish();
       setState("error");
       setError("Checkout couldn't be started. Please try again later.");
     }
@@ -1633,10 +1634,10 @@ export function PublicCheckoutPage() {
             <button
               type="submit"
               className="btn primary"
-              disabled={state === "redirecting" || !tipOk}
+              disabled={!!payment.pending || !tipOk}
               style={{ width: "100%" }}
             >
-              {state === "redirecting"
+              {payment.pending
                 ? "Opening secure checkout…"
                 : `Continue to payment · ${money(total, currency)}`}
             </button>
