@@ -1400,10 +1400,19 @@ function refundMessages(ctx: Context, type: string, p: Record<string, unknown>):
           (r) => r.id === p.refundId,
         )
       : undefined;
-    const shared =
-      Array.isArray(p.sharedChargeInvoices) && p.sharedChargeInvoices.length > 1
-        ? p.sharedChargeInvoices.map(String)
-        : null;
+    // A refund shared out across payments and credits records an event for each: whichever comes first
+    // sends the one email (the dedupe key), with the whole refund (#915).
+    const split = isRecord(p.split) ? p.split : null;
+    const parts = (Array.isArray(split?.parts) ? split.parts : []).filter(isRecord);
+    const numbers = [
+      ...new Set([
+        ...(Array.isArray(p.sharedChargeInvoices) ? p.sharedChargeInvoices.map(String) : []),
+        ...parts.map((x) => text(x.invoiceNumber)).filter(Boolean),
+      ]),
+    ];
+    const shared = numbers.length > 1 ? numbers : null;
+    const currency = text(p.currencyCode);
+    const t = documentTranslator(language, { quotes });
     const email = composeClientEmail(ctx, "refund", {
       client,
       builtIn: defaultClientEmail({
@@ -1414,7 +1423,16 @@ function refundMessages(ctx: Context, type: string, p: Record<string, unknown>):
         manyInvoices: shared !== null,
       }),
       vars: {
-        refund_amount: formatMoney(Number(p.amount) || 0, text(p.currencyCode), locale),
+        refund_amount: formatMoney(Number(split?.amount ?? p.amount) || 0, currency, locale),
+        refund_breakdown:
+          parts.length > 1
+            ? parts
+                .map(
+                  (x) =>
+                    `${x.creditNumber ? t("overpaymentCreditNo", { number: text(x.creditNumber) }) : t("invoiceNo", { number: text(x.invoiceNumber) })}: ${formatMoney(Number(x.amount) || 0, currency, locale)}`,
+                )
+                .join("\n")
+            : "",
         refund_date: clientDate(ctx, text(refund?.date) || new Date().toISOString(), locale),
         // One charge for several invoices refunded in Stripe's dashboard: all of them (#766).
         invoice_number: shared

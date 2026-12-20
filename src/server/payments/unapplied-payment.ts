@@ -326,6 +326,16 @@ function placedRefunds(cn: typeof creditNotes.$inferSelect): Record<string, Plac
 }
 
 /**
+ * A refund that was shared out, on each of its `payments.refunded` events (#915): the client gets one
+ * email for it, with the whole amount and what it came off.
+ */
+export type RefundSplit = {
+  /** What the client was refunded: the parts, and any of it that nothing could take. */
+  amount: string;
+  parts: Array<{ invoiceNumber: string; creditNumber?: string; amount: string }>;
+};
+
+/**
  * The credits a charge was kept as, oldest first: one charge that paid several invoices keeps one for
  * each invoice that couldn't take its part (#909). With each, its part of the refunds placed on it
  * and what a refund can still take off it (nothing once it's deleted).
@@ -343,9 +353,14 @@ export function keptCreditsOf(
     .all()
     .map((cn) => {
       const placed = Object.entries(placedRefunds(cn));
+      const kept = (cn.rawJson as { unapplied_payment: { invoice_number?: unknown } })
+        .unapplied_payment;
       const heldMinor = placed.reduce((sum, [, p]) => sum + toMinor(p.held ?? 0, 3), 0);
       return {
         creditNoteSourceId: cn.sourceId,
+        creditNumber: cn.creditNumber || cn.sourceId,
+        /** The invoice that couldn't take it. */
+        invoiceNumber: String(kept.invoice_number ?? ""),
         currency: (cn.currencyCode || "USD").toUpperCase(),
         parts: new Map(placed.map(([id, p]) => [id, toMinor(p.held ?? p.amount, 3)])),
         roomMinor:
@@ -380,6 +395,8 @@ export function refundUnappliedPaymentCredit(
      * credit's part of each refund, and a refund that hasn't gone through yet holds its part.
      */
     creditNoteSourceId?: string;
+    /** The refunds of `incoming` that were shared out, by id. */
+    splits?: Map<string, RefundSplit>;
   },
 ): { refunded: number } | null {
   const cn = db
@@ -468,6 +485,7 @@ export function refundUnappliedPaymentCredit(
           currencyCode: currency,
           full: false,
           source,
+          ...(input.splits?.has(r.id) ? { split: input.splits.get(r.id) } : {}),
         });
       }
       placed[r.id] = { creditRefundId, amount: storedMoney(fromMinor(amountMinor, 3), currency) };

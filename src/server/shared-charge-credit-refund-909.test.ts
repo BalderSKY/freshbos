@@ -1,11 +1,14 @@
 // #909: one Stripe charge pays several invoices in the client portal, and an invoice deleted while
 // the client is in Checkout has its part kept as the client's credit. A refund of that charge comes
-// off the credit first, then the invoices' payments, once. Fictional data only.
+// off the credit first, then the invoices' payments, once. The client gets one email for it, with the
+// whole amount and what it came off (#915). Fictional data only.
 import { createHmac } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import * as schema from "../db/schema";
+import { deliverNotificationEmails } from "./notifications/notification-emails";
 import { createTypedResource } from "./repositories/resources";
+import { configureEmailBinding } from "./services/email-service";
 import { writeSettingsSection } from "./settings-store";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "./test-utils";
 
@@ -14,6 +17,7 @@ let apps: Array<ReturnType<typeof createTestApp>> = [];
 afterEach(() => {
   for (const a of apps) a.close();
   apps = [];
+  configureEmailBinding(null);
   vi.unstubAllGlobals();
 });
 
@@ -149,8 +153,40 @@ async function setup() {
     );
     expect(res.status, JSON.stringify(res.json)).toBe(200);
   };
+  /** Turns email on, and returns what is sent from then on. */
+  const mailbox = async () => {
+    const sent: Array<{ to: string; subject: string; text: string }> = [];
+    configureEmailBinding({
+      send: async (m) => {
+        sent.push({ to: m.to.join(","), subject: m.subject, text: String(m.text ?? "") });
+        return { messageId: `<m${sent.length}@example.com>` };
+      },
+    });
+    writeSettingsSection(t.db, "emails", {
+      provider: "cloudflare",
+      smtpFrom: "billing@example.com",
+    });
+    return async () => {
+      await deliverNotificationEmails({ db: t.db, sqlite: t.sqlite });
+      return sent;
+    };
+  };
+  const numberOf = (sourceId: string) =>
+    t.db.select().from(schema.invoices).where(eq(schema.invoices.sourceId, sourceId)).get()!
+      .invoiceNumber!;
+  const creditNumbers = () =>
+    t.db
+      .select()
+      .from(schema.creditNotes)
+      .orderBy(schema.creditNotes.id)
+      .all()
+      .map((c) => c.creditNumber!);
   return {
     t,
+    client,
+    mailbox,
+    numberOf,
+    creditNumbers,
     webhook,
     refunds,
     addRefund,
@@ -348,5 +384,128 @@ describe("a refund of one charge kept partly as the client's credit (#909)", () 
     );
     await s.refundInStripe(3000);
     expect(s.paymentOf(a).amount).toBe("70.00");
+  });
+});
+
+describe("the client's email about a refund that was split (#915)", () => {
+  it("is one email with the whole amount, and what came off each invoice", async () => {
+    const s = await setup();
+    const ids = await s.payTogether(["100.00", "50.00"], []);
+    const [a, b] = ids.map(s.numberOf);
+    const sent = await s.mailbox();
+    await s.refundInStripe(12000);
+    await s.webhook("refund.updated", s.refunds[0]);
+    await s.chargeRefunded();
+    const emails = await sent();
+    expect(emails).toHaveLength(1);
+    expect(emails[0].to).toBe("ap@acme.example.com");
+    expect(emails[0].subject).toBe(`${TEST_BUSINESS.name} has refunded $120.00`);
+    expect(emails[0].text).toContain(
+      `has refunded $120.00 of your payment for invoices ${a}, ${b} on`,
+    );
+    expect(emails[0].text).toContain(`Invoice #${a}: $100.00\nInvoice #${b}: $20.00\n`);
+  });
+
+  it("lists the credit it came off too", async () => {
+    const s = await setup();
+    const ids = await s.payTogether(["100.00", "50.00"], [1]);
+    const [a, b] = ids.map(s.numberOf);
+    const [credit] = s.creditNumbers();
+    const sent = await s.mailbox();
+    await s.refundInStripe(12000);
+    const emails = await sent();
+    expect(emails).toHaveLength(1);
+    expect(emails[0].subject).toBe(`${TEST_BUSINESS.name} has refunded $120.00`);
+    expect(emails[0].text).toContain(`$120.00 of your payment for invoices ${a}, ${b} on`);
+    expect(emails[0].text).toContain(
+      `Invoice #${a}: $70.00\nOverpayment credit #${credit}: $50.00\n`,
+    );
+  });
+
+  it("lists every credit when no invoice took the charge", async () => {
+    const s = await setup();
+    await s.payTogether(["40.00", "50.00"], [0, 1]);
+    const [first, second] = s.creditNumbers();
+    const sent = await s.mailbox();
+    await s.refundInStripe(6000);
+    const emails = await sent();
+    expect(emails).toHaveLength(1);
+    expect(emails[0].subject).toBe(`${TEST_BUSINESS.name} has refunded $60.00`);
+    expect(emails[0].text).toContain(
+      `Overpayment credit #${first}: $40.00\nOverpayment credit #${second}: $20.00\n`,
+    );
+  });
+
+  it("says the whole amount when part of it couldn't be taken off anything", async () => {
+    const s = await setup();
+    await s.payTogether(["100.00", "50.00"], [1]);
+    await s.useCredit("50.00");
+    const sent = await s.mailbox();
+    await s.refundInStripe(15000);
+    const emails = (await sent()).filter((m) => m.to === "ap@acme.example.com");
+    expect(emails.map((m) => m.subject)).toEqual([`${TEST_BUSINESS.name} has refunded $150.00`]);
+    expect(emails[0].text).not.toContain("Invoice #");
+  });
+
+  it("is sent once a pending refund goes through, with the whole amount", async () => {
+    const s = await setup();
+    await s.payTogether(["100.00", "50.00"], [1]);
+    const sent = await s.mailbox();
+    await s.refundInStripe(12000, "pending");
+    expect(await sent()).toHaveLength(0);
+    s.refunds[0].status = "succeeded";
+    await s.webhook("refund.updated", s.refunds[0]);
+    expect((await sent()).map((m) => m.subject)).toEqual([
+      `${TEST_BUSINESS.name} has refunded $120.00`,
+    ]);
+  });
+
+  it("lists nothing when the refund came off one invoice", async () => {
+    const s = await setup();
+    await s.payTogether(["100.00", "50.00"], []);
+    const sent = await s.mailbox();
+    await s.refundInStripe(3000);
+    const emails = await sent();
+    expect(emails.map((m) => m.subject)).toEqual([`${TEST_BUSINESS.name} has refunded $30.00`]);
+    expect(emails[0].text).not.toContain("Invoice #");
+  });
+
+  it("is in the client's language", async () => {
+    const s = await setup();
+    const ids = await s.payTogether(["100.00", "50.00"], [1]);
+    const [credit] = s.creditNumbers();
+    const sent = await s.mailbox();
+    s.t.db.update(schema.clients).set({ language: "fr" }).run();
+    await s.refundInStripe(6000);
+    expect((await sent())[0].text).toMatch(
+      new RegExp(`Facture n° ${s.numberOf(ids[0])}.*10,00.*\\n.* n° ${credit}.*50,00`),
+    );
+  });
+
+  it("fills the business's own template, and leaves the list out of it when there is none", async () => {
+    const s = await setup();
+    const ids = await s.payTogether(["100.00", "50.00"], [1]);
+    const [credit] = s.creditNumbers();
+    const sent = await s.mailbox();
+    const emails = {
+      provider: "cloudflare",
+      smtpFrom: "billing@example.com",
+      templates: {
+        refund: {
+          subject: "{{refund_amount}} back",
+          body: "We refunded:\n{{refund_breakdown}}\nBye",
+        },
+      },
+    };
+    writeSettingsSection(s.t.db, "emails", emails);
+    await s.refundInStripe(6000);
+    await s.refundInStripe(3000);
+    expect((await sent()).map((m) => [m.subject, m.text])).toEqual([
+      [
+        "$60.00 back",
+        `We refunded:\nInvoice #${s.numberOf(ids[0])}: $10.00\nOverpayment credit #${credit}: $50.00\nBye`,
+      ],
+      ["$30.00 back", "We refunded:\nBye"],
+    ]);
   });
 });

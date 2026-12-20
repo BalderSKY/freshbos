@@ -7564,6 +7564,8 @@ export function defaultClientEmail(opts: {
                 : "refundInvoiceLine",
             vars,
           ),
+          // What each invoice or credit gave of a refund that was shared out (#915); else left out.
+          credit ? null : "{{refund_breakdown}}",
           t("refundTiming"),
           "",
           account,
