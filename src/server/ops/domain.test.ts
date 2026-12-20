@@ -2,6 +2,7 @@ import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 import { bankConnections, bankReconciliations, estimates, invoices } from "../../db/schema";
 import { writeSettingsSection } from "../settings-store";
+import { createTeamMemberRecord } from "../services/auth-service";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
 import { opCaller } from "./domain-test-helpers";
 
@@ -776,6 +777,32 @@ describe("email and notifications", () => {
       (t.sqlite.prepare("SELECT COUNT(*) AS n FROM sent_emails").get() as { n: number }).n,
     ).toBe(0);
     expect((await call("GET", "/api/emails", "emails.list", {})).json).toEqual({ data: [] });
+  });
+
+  it("a member with Estimates but not Invoices sends estimates only", async () => {
+    const { t } = await setupOwner();
+    const member = createTeamMemberRecord(
+      t.db,
+      {
+        email: "sales@example.com",
+        firstName: "Sam",
+        role: "employee",
+        customPermissions: { modules: { estimates: true } },
+      },
+      { status: "Active" },
+    );
+    t.setCookie(t.sessionCookie(member.userSourceId));
+    const send = (entityType: string) =>
+      t.request("POST", "/api/emails/send", {
+        toEmail: "client@example.com",
+        subject: "Hi",
+        entityType,
+        entitySourceId: "doc-1",
+      });
+    expect((await send("invoice")).status).toBe(403);
+    expect((await send("statement")).status).toBe(403);
+    // Allowed through to sending, which isn't set up here.
+    expect((await send("estimate")).status).toBe(503);
   });
 
   it("words reminders, late fees and recurring invoices sent on their own", async () => {

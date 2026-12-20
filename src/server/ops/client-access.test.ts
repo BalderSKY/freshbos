@@ -305,6 +305,18 @@ describe("REST", () => {
       ).status,
     ).toBe(404);
     expect(outbox()).toBe(before);
+    // A blank clientSourceId: the statement's own client is the one checked.
+    expect(
+      (
+        await as("admin").request("POST", "/api/emails/send", {
+          toEmail: "client@example.com",
+          subject: "Statement",
+          entityType: "statement",
+          clientSourceId: "",
+          entitySourceId: globex,
+        })
+      ).status,
+    ).toBe(404);
   });
 
   it("hides documents, share links, attachments and statements", async () => {
