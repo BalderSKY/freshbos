@@ -1,4 +1,5 @@
 import type { Page } from "@playwright/test";
+import { enableStripe, MOCK_STRIPE, NO_MOCK_STRIPE, payOnline } from "./stripe-helpers";
 import { api, createClient, createInvoice, expect, test } from "./helpers";
 
 async function invoiceRow(page: Page, id: string) {
@@ -109,4 +110,40 @@ test("processing fees as expenses: the date can be cleared and typed again", asy
   await toggle.click();
   await page.getByRole("button", { name: "Save", exact: false }).first().click();
   await expect(from).toBeHidden();
+});
+
+test("keyboard refund retries a failed load and explains a blank amount", async ({
+  page,
+  browser,
+}) => {
+  test.skip(!MOCK_STRIPE, NO_MOCK_STRIPE);
+  await enableStripe(page);
+  const client = await createClient(page);
+  const invoice = await createInvoice(page, client.sourceId, 125);
+  await payOnline(page, browser, invoice.sourceId, "$125.00");
+  await page.goto(`/invoices/${invoice.sourceId}`);
+  await page.route(
+    "**/api/payments/*/refund",
+    (route) => route.fulfill({ status: 500, json: { error: "Unavailable" } }),
+    { times: 1 },
+  );
+  await page.getByRole("button", { name: "Refund", exact: true }).first().click();
+  const dialog = page.getByRole("dialog", { name: "Refund Payment" });
+  await dialog.getByRole("button", { name: "Retry" }).press("Enter");
+  const group = dialog.getByRole("group", { name: "Refund" });
+  await expect(group).toBeVisible();
+  await expect(dialog).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await page.getByRole("button", { name: "Refund", exact: true }).first().click();
+  await group.getByRole("radio", { name: /Full Refund/ }).press("ArrowRight");
+  await expect(group.getByRole("radio", { name: "Other Amount" })).toBeChecked();
+  const amount = dialog.getByLabel("Amount (USD)");
+  const submit = dialog.getByRole("button", { name: "Refund", exact: true });
+  await amount.clear();
+  await expect(amount).toHaveAccessibleDescription(/greater than zero/);
+  await expect(submit).toBeDisabled();
+  await amount.fill("25");
+  await expect(amount).not.toHaveAttribute("aria-invalid", "true");
+  await expect(submit).toBeEnabled();
 });

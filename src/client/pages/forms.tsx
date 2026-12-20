@@ -2821,6 +2821,7 @@ function ExpenseForm({
   const projects = useResourceList<GenericRow>("projects");
   // A new expense started on a project (its Expenses tab) starts with the project's markup (#578).
   const presetMarkupDone = useRef(allowZero || !initial.projectSourceId);
+  const receiptInputRef = useRef<HTMLInputElement>(null);
   useEffect(() => {
     if (presetMarkupDone.current || !projects.data) return;
     presetMarkupDone.current = true;
@@ -3380,18 +3381,34 @@ function ExpenseForm({
               )}
             </div>
 
-            <label
+            <input
+              ref={receiptInputRef}
+              type="file"
+              accept="image/*,application/pdf"
+              hidden
+              disabled={uploading}
+              onChange={(e) => {
+                handleReceiptFileChange(e.target.files?.[0]);
+                e.target.value = "";
+              }}
+            />
+            <button
+              type="button"
+              disabled={uploading}
+              onClick={() => receiptInputRef.current?.click()}
               style={{
+                width: "100%",
                 border: "2px dashed var(--accent-border)",
                 borderRadius: 8,
                 background: "var(--info-bg)",
                 padding: "20px 16px",
                 textAlign: "center",
-                cursor: "pointer",
+                cursor: uploading ? "default" : "pointer",
                 display: "flex",
                 flexDirection: "column",
                 alignItems: "center",
                 gap: 6,
+                font: "inherit",
               }}
             >
               <Upload size={22} style={{ color: "var(--accent)" }} />
@@ -3405,13 +3422,7 @@ function ExpenseForm({
               <span style={{ fontSize: 12, color: "var(--text-muted)" }}>
                 Supports JPG, PNG, PDF up to 25 MB
               </span>
-              <input
-                type="file"
-                accept="image/*,application/pdf"
-                style={{ display: "none" }}
-                onChange={(e) => handleReceiptFileChange(e.target.files?.[0])}
-              />
-            </label>
+            </button>
             <CameraCaptureButton
               onFile={(file) => void handleReceiptFileChange(file)}
               disabled={uploading}

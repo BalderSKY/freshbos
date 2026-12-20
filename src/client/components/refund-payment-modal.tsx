@@ -2,7 +2,7 @@
  * Refund an online (Stripe or PayPal) payment, as in FreshBooks: Full Refund or Other Amount, with a
  * reason. The refund goes through the gateway; the payment and its invoice update when it confirms.
  */
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import {
   chargeStepDecimals,
   chargeStepMinor,
@@ -117,6 +117,7 @@ export function RefundPaymentModal({
   const [info, setInfo] = useState<RefundInfo | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [mode, setMode] = useState<"full" | "other">("full");
+  const modeName = useId();
   const [amount, setAmount] = useState("");
   const [reason, setReason] = useState("requested_by_customer");
   const [saving, setSaving] = useState(false);
@@ -264,9 +265,20 @@ export function RefundPaymentModal({
       }
     >
       {loadError ? (
-        <p className="muted" style={{ marginTop: 0 }}>
-          {loadError}
-        </p>
+        <div role="alert">
+          <p style={{ marginTop: 0 }}>{loadError}</p>
+          <button
+            type="button"
+            className="btn sm"
+            onClick={(e) => {
+              e.currentTarget.closest<HTMLElement>('[role="dialog"]')?.focus();
+              setLoadError(null);
+              setReload((n) => n + 1);
+            }}
+          >
+            Retry
+          </button>
+        </div>
       ) : !info ? (
         <p className="muted" style={{ marginTop: 0 }}>
           Loading…
@@ -298,11 +310,23 @@ export function RefundPaymentModal({
           ) : null}
           {refundable > 0 ? (
             <>
-              <Field label="Refund">
+              <fieldset style={{ border: 0, padding: 0, margin: 0 }}>
+                <legend
+                  style={{
+                    fontSize: 12,
+                    fontWeight: 700,
+                    color: "var(--text-muted)",
+                    marginBottom: 6,
+                    padding: 0,
+                  }}
+                >
+                  Refund
+                </legend>
                 <div style={{ display: "flex", gap: 16 }}>
                   <label style={{ display: "flex", gap: 6, alignItems: "center" }}>
                     <input
                       type="radio"
+                      name={modeName}
                       checked={mode === "full"}
                       onChange={() => setMode("full")}
                     />
@@ -311,22 +335,16 @@ export function RefundPaymentModal({
                   <label style={{ display: "flex", gap: 6, alignItems: "center" }}>
                     <input
                       type="radio"
+                      name={modeName}
                       checked={mode === "other"}
                       onChange={() => setMode("other")}
                     />
                     Other Amount
                   </label>
                 </div>
-              </Field>
+              </fieldset>
               {mode === "other" ? (
-                <Field
-                  label={`Amount (${currency})`}
-                  hint={
-                    amount.trim() && amountError ? (
-                      <span style={{ color: "var(--red)" }}>{amountError}</span>
-                    ) : undefined
-                  }
-                >
+                <Field label={`Amount (${currency})`} error={amountError}>
                   <MoneyInput
                     value={amount}
                     onChange={setAmount}

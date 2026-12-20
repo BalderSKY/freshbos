@@ -968,6 +968,7 @@ function TopBar({
 }) {
   const [open, setOpen] = useState<"search" | "notifications" | "help" | "account" | null>(null);
   const [search, setSearch] = useState("");
+  const searchButton = useRef<HTMLButtonElement>(null);
   const ref = useRef<HTMLDivElement>(null);
   const navigate = useNavigate();
   const toast = useToast();
@@ -1063,7 +1064,8 @@ function TopBar({
       const active = document.activeElement;
       const dropdown = active instanceof HTMLElement ? active.closest(".dropdown") : null;
       setOpen(null);
-      dropdown?.querySelector<HTMLElement>("button")?.focus();
+      if (open === "search") searchButton.current?.focus();
+      else dropdown?.querySelector<HTMLElement>("button")?.focus();
     };
     document.addEventListener("mousedown", handler);
     document.addEventListener("keydown", onKey);
@@ -1075,7 +1077,10 @@ function TopBar({
 
   // The server matched these (names, numbers, emails, notes, vendors, categories, statuses...).
   const searchResults = useMemo(() => {
-    if (!typed) return null;
+    if (!typed || !search.trim()) return null;
+    // While the debounce catches up, keep the popup open (it shows "Searching…") instead of closing
+    // and reopening it on every keystroke.
+    if (search.trim() !== typed) return { clients: [], invoices: [], estimates: [], expenses: [] };
     return {
       clients: (clientsQuery.data ?? []).slice(0, 4),
       invoices: (invoicesQuery.data ?? []).slice(0, 4),
@@ -1083,7 +1088,14 @@ function TopBar({
       // Archived expenses, not deleted ones (includeArchived returns both).
       expenses: (expensesQuery.data ?? []).filter((e) => searchVisibility(e) !== 1).slice(0, 4),
     };
-  }, [typed, clientsQuery.data, invoicesQuery.data, estimatesQuery.data, expensesQuery.data]);
+  }, [
+    search,
+    typed,
+    clientsQuery.data,
+    invoicesQuery.data,
+    estimatesQuery.data,
+    expensesQuery.data,
+  ]);
 
   // Every result's page, in the order shown: Arrow keys move the highlight, Enter opens it (#523).
   const resultPaths = useMemo(
@@ -1106,7 +1118,8 @@ function TopBar({
         : [],
     [searchResults],
   );
-  const [activeResult, setActiveResult] = useState(0);
+  const [highlight, setActiveResult] = useState(0);
+  const activeResult = highlight < resultPaths.length ? highlight : 0;
   useEffect(() => setActiveResult(0), [resultPaths]);
   const resultIdBase = useId();
   /** Props that mark a result as highlighted (and give it an id for aria-activedescendant). */
@@ -1114,12 +1127,18 @@ function TopBar({
     const index = resultPaths.indexOf(to);
     return {
       id: `${resultIdBase}-r${index}`,
+      role: "option",
+      "aria-selected": index === activeResult,
+      onFocus: () => setActiveResult(index),
       className: `global-search-item${index === activeResult ? " is-active" : ""}`,
       onMouseEnter: () => setActiveResult(index),
       onClick: () => go(to),
     };
   };
 
+  const searchError = [clientsQuery, invoicesQuery, estimatesQuery, expensesQuery].some(
+    (query) => query.isEnabled && query.isError,
+  );
   const searchLoading =
     search.trim() !== typed ||
     clientsQuery.isLoading ||
@@ -1157,14 +1176,13 @@ function TopBar({
             onChange={(e) => setSearch(e.target.value)}
             role="combobox"
             aria-expanded={resultPaths.length > 0}
-            aria-controls={`${resultIdBase}-results`}
+            aria-controls={resultPaths.length ? `${resultIdBase}-results` : undefined}
             aria-autocomplete="list"
             aria-activedescendant={
               resultPaths.length > 0 ? `${resultIdBase}-r${activeResult}` : undefined
             }
             onKeyDown={(e) => {
-              if (e.key === "Escape") setOpen(null);
-              else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+              if (e.key === "ArrowDown" || e.key === "ArrowUp") {
                 if (resultPaths.length === 0) return;
                 e.preventDefault();
                 const step = e.key === "ArrowDown" ? 1 : -1;
@@ -1179,10 +1197,12 @@ function TopBar({
           />
           {searchResults ? (
             <div className="global-search-pop topbar-search-pop">
-              {searchResults.clients.length === 0 &&
-              searchResults.invoices.length === 0 &&
-              searchResults.estimates.length === 0 &&
-              searchResults.expenses.length === 0 ? (
+              {searchError && resultPaths.length > 0 && (
+                <div role="alert" style={{ padding: "8px 12px", color: "var(--danger-text)" }}>
+                  Couldn't load search results. Some results may be missing.
+                </div>
+              )}
+              {resultPaths.length === 0 ? (
                 <div
                   style={{
                     padding: 18,
@@ -1191,13 +1211,26 @@ function TopBar({
                     fontSize: 13,
                   }}
                 >
-                  {searchLoading ? "Searching…" : `No matching records for “${search}”`}
+                  {searchLoading ? (
+                    "Searching…"
+                  ) : searchError ? (
+                    <span role="alert">Couldn't load search results. Try again.</span>
+                  ) : (
+                    `No matching records for “${search}”`
+                  )}
                 </div>
               ) : (
-                <div className="global-search-results" id={`${resultIdBase}-results`}>
+                <div
+                  role="listbox"
+                  aria-label="Search results"
+                  className="global-search-results"
+                  id={`${resultIdBase}-results`}
+                >
                   {searchResults.clients.length > 0 ? (
-                    <div>
-                      <div className="global-search-group-lbl">Clients</div>
+                    <div role="group" aria-label="Clients">
+                      <div className="global-search-group-lbl" aria-hidden="true">
+                        Clients
+                      </div>
                       {searchResults.clients.map((c) => {
                         const id = String(c.sourceId ?? c.id ?? "");
                         const name =
@@ -1226,8 +1259,10 @@ function TopBar({
                   ) : null}
 
                   {searchResults.invoices.length > 0 ? (
-                    <div>
-                      <div className="global-search-group-lbl">Invoices</div>
+                    <div role="group" aria-label="Invoices">
+                      <div className="global-search-group-lbl" aria-hidden="true">
+                        Invoices
+                      </div>
                       {searchResults.invoices.map((inv) => {
                         const id = String(inv.sourceId ?? inv.id ?? "");
                         const { value, currency } = amountOf(inv);
@@ -1254,8 +1289,10 @@ function TopBar({
                   ) : null}
 
                   {searchResults.estimates.length > 0 ? (
-                    <div>
-                      <div className="global-search-group-lbl">Estimates</div>
+                    <div role="group" aria-label="Estimates">
+                      <div className="global-search-group-lbl" aria-hidden="true">
+                        Estimates
+                      </div>
                       {searchResults.estimates.map((est) => {
                         const id = String(est.sourceId ?? est.id ?? "");
                         const { value, currency } = amountOf(est);
@@ -1282,8 +1319,10 @@ function TopBar({
                   ) : null}
 
                   {searchResults.expenses.length > 0 ? (
-                    <div>
-                      <div className="global-search-group-lbl">Expenses</div>
+                    <div role="group" aria-label="Expenses">
+                      <div className="global-search-group-lbl" aria-hidden="true">
+                        Expenses
+                      </div>
                       {searchResults.expenses.map((exp) => {
                         const id = String(exp.sourceId ?? exp.source_id ?? "");
                         return (
@@ -1320,6 +1359,7 @@ function TopBar({
       <button
         type="button"
         className="icon-btn"
+        ref={searchButton}
         title="Search"
         aria-label="Search"
         aria-expanded={searching}

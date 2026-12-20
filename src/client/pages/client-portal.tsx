@@ -1561,6 +1561,7 @@ function ProjectPanel({
   const [files, setFiles] = useState(project.files);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   useEffect(() => setFiles(project.files), [project]);
 
   /** Uploads one file to the project; `forPost` when it goes with a discussion post. */
@@ -1677,20 +1678,26 @@ function ProjectPanel({
           </ul>
         )}
         <div style={{ marginTop: 12, display: "flex", alignItems: "center", gap: 10 }}>
-          <label className="btn" style={{ cursor: busy ? "default" : "pointer" }}>
+          <input
+            ref={fileInputRef}
+            type="file"
+            multiple
+            hidden
+            disabled={busy}
+            accept={PROJECT_FILE_ACCEPT}
+            onChange={(e) => {
+              void upload(e.target.files);
+              e.target.value = "";
+            }}
+          />
+          <button
+            type="button"
+            className="btn"
+            disabled={busy}
+            onClick={() => fileInputRef.current?.click()}
+          >
             {busy ? t("projectUploading") : t("projectAddFile")}
-            <input
-              type="file"
-              multiple
-              hidden
-              disabled={busy}
-              accept={PROJECT_FILE_ACCEPT}
-              onChange={(e) => {
-                void upload(e.target.files);
-                e.target.value = "";
-              }}
-            />
-          </label>
+          </button>
           <span className="muted" style={{ fontSize: 12.5 }}>
             {t("projectFileHint")}
           </span>
