@@ -8,7 +8,8 @@ on first run is business #1. Every other business has an id like
 ## Creating a business
 
 - Open the business menu at the top of the sidebar and choose **Create a
-  business**. Give it a name, country, base currency and time zone.
+  business**. Give it a name, country, base currency and time zone. Its date
+  and number format follows the country (change it in Settings).
 - Only an **Owner** of at least one business on the install can create one.
   Admins, managers, employees, contractors and accountants can't.
 - You become the new business's Owner, with the login you already have.
@@ -39,15 +40,18 @@ on first run is business #1. Every other business has an id like
   **My Account**) to **Accept** or **Decline**.
 - **Accepting needs a confirmed sign-in email.** If theirs isn't confirmed
   yet, Accept emails them a link, using the inviting business's email
-  settings. They open it, then accept again. A password reset email also
-  confirms the address.
+  settings. They open it, then accept again. Setting a password from an
+  emailed invite or password reset link also confirms the address.
 - **Without email set up** in the inviting business, that link can't be sent,
   so they can't join yet. The owner is told when inviting (with a link to
   **Settings → Email**), and their Accept says the install can't send email
   yet and to ask the owner to set it up. See
   [configuration.md](configuration.md#email).
-- A business can't change someone's sign-in email or password, or send them a
-  set-password link. Each person manages those on **My Account**.
+- Their name and sign-in email are their own (My Account), in every business:
+  the name typed in the invite isn't used, and a business can't change them.
+- A business can't change their password or send them a set-password or reset
+  link once they belong to another business too: they reset it themselves
+  with **Forgot password?** on the sign-in page.
 - **Changing your sign-in email** (My Account, with your current password)
   emails a link to the new address. The change happens only when that link is
   opened, in every business at once; until then you keep signing in with the

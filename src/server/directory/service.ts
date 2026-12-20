@@ -316,6 +316,27 @@ export class DirectoryService {
     return row ? { userId: row.id } : null;
   }
 
+  /**
+   * The name someone with a login goes by (#831): their My Account name, else their login's. A
+   * business that invites them uses it, not the name typed in the invite.
+   */
+  nameOf(userId: string): { firstName: string; lastName: string } | null {
+    const profile = this.sqlite
+      .prepare("SELECT first_name, last_name FROM user_profiles WHERE user_id = ?")
+      .get(userId) as { first_name: string; last_name: string } | undefined;
+    if (profile?.first_name || profile?.last_name)
+      return { firstName: profile.first_name, lastName: profile.last_name };
+    const user = this.sqlite.prepare("SELECT name FROM auth_user WHERE id = ?").get(userId) as
+      | { name: string }
+      | undefined;
+    const name = user?.name.trim() ?? "";
+    if (!name) return null;
+    const space = name.indexOf(" ");
+    return space < 0
+      ? { firstName: name, lastName: "" }
+      : { firstName: name.slice(0, space), lastName: name.slice(space + 1).trim() };
+  }
+
   /** A person's businesses: the ones they belong to, and the ones they're invited to. */
   listBusinessesOf(userId: string): Array<{
     businessId: string;
@@ -847,6 +868,9 @@ export class DirectoryService {
     this.ensureMember(businessId, userId, profile);
     setCredentialHash(this.sqlite, userId, hashPassword(password));
     if (opts.revokeSessions) revokeUserSessions(this.sqlite, userId, opts.keepToken ?? null);
+    // The password came from an emailed invite link (consumeUserToken): its address is confirmed.
+    const emailed = this.takeMeta(`invite-confirms:${userId}`);
+    if (emailed && this.loginEmailOf(userId) === emailed) this.markEmailVerified(userId, emailed);
   }
 
   revokeSessions(userId: string, exceptToken: string | null = null): void {
@@ -862,10 +886,34 @@ export class DirectoryService {
     return peekUserToken(this.sqlite, token);
   }
 
+  /**
+   * An invite link was emailed to `email` (noted only when the email went out: a link the inviter
+   * was shown, to pass on, proves nothing). Using it then proves the person gets mail there (#831).
+   */
+  noteInviteEmailed(token: string, email: string): void {
+    const hash = sha256Hex(token);
+    const live = this.sqlite
+      .prepare("SELECT 1 AS x FROM auth_tokens WHERE token_hash = ? AND purpose = 'invite'")
+      .get(hash);
+    if (live) setMeta(this.sqlite, `invite-emailed:${hash}`, email.trim().toLowerCase());
+  }
+
+  /** Takes a note made by noteInviteEmailed or consumeUserToken (it's used once). */
+  private takeMeta(key: string): string | null {
+    const value = getMeta(this.sqlite, key);
+    if (value !== null) this.sqlite.prepare("DELETE FROM app_meta WHERE key = ?").run(key);
+    return value;
+  }
+
   consumeUserToken(token: string) {
+    const hash = token ? sha256Hex(token) : "";
     const consumed = consumeUserToken(this.sqlite, token);
     // A reset link is emailed to the sign-in address only: using it proves the person gets mail there.
     if (consumed?.purpose === "reset") this.markEmailVerified(consumed.userSourceId);
+    // So does an emailed invite link, once its password is set (setPassword makes the login).
+    const emailed = hash ? this.takeMeta(`invite-emailed:${hash}`) : null;
+    if (consumed?.purpose === "invite" && emailed)
+      setMeta(this.sqlite, `invite-confirms:${consumed.userSourceId}`, emailed);
     return consumed;
   }
 
@@ -1300,6 +1348,8 @@ export const DIRECTORY_METHODS = [
   "removeMember",
   "cutAccess",
   "findUserByEmail",
+  "nameOf",
+  "noteInviteEmailed",
   "loginEmailOf",
   "hasEstablishedLogin",
   "listBusinessesOf",

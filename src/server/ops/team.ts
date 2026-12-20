@@ -230,6 +230,8 @@ async function sendInvite(
         attachPdf: false,
       });
       emailSent = true;
+      // Using a link that reached their inbox also confirms the address (#831).
+      await ctx.services.identity.noteInviteEmailed(token, member.email);
     } catch (err) {
       emailError = err instanceof Error ? err.message : String(err);
     }
@@ -355,6 +357,9 @@ export const create = defineOp({
         )
       : undefined;
     const existingLogin = email ? await ctx.services.identity.findUserByEmail(email) : null;
+    // Someone with a login goes by their own name everywhere (My Account), not the one typed here.
+    const ownName = existingLogin ? await ctx.services.identity.nameOf(existingLogin.userId) : null;
+    if (ownName) Object.assign(fields, ownName);
     if (deleted && deleted.role === "owner" && auth.member.role !== "owner")
       throw new OpError(403, "Only an owner can modify another owner");
     const created = deleted
@@ -451,6 +456,17 @@ export const sendPasswordReset = defineOp({
     if (auth.member.role !== "owner" && member.level > auth.member.level) {
       throw new OpError(403, "You cannot modify a member with a higher role than yours");
     }
+    // A login shared with other businesses is the person's own (#831): they reset it themselves,
+    // from the sign-in page, and no business sends them a link.
+    const here = await ctx.services.identity.businessId();
+    const shared = (await ctx.services.identity.listBusinessesOf(member.userSourceId)).some(
+      (b) => b.status === "active" && b.businessId !== here,
+    );
+    if (shared)
+      throw new OpError(
+        400,
+        `${member.fullName || "This person"} signs in to other businesses too, so they reset their own password: "Forgot password?" on the sign-in page.`,
+      );
     if (!isEmailConfigured(ctx.db)) throw new EmailNotConfiguredError(ctx.db);
     const base = emailLinkBase(ctx.env, ctx.request, true)!;
     const loginEmail = await ctx.services.identity.loginEmailOf(member.userSourceId);
