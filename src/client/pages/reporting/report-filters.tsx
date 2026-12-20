@@ -118,6 +118,20 @@ export const REPORT_FILTERS: Record<string, ReportFilterDecl> = {
     ],
   },
   "team-utilization": { presets: TIME_RANGE_PRESETS, currency: false },
+  // FreshBooks' Recurring Revenue Annual and Details (#972): rolling months, and from today.
+  "recurring-revenue": {
+    presets: ["last12Months", "next12Months", ...DEFAULT_RANGE_PRESETS],
+    fields: [{ kind: "clients" }],
+  },
+  "recurring-revenue-details": {
+    presets: [
+      "thisMonthFromToday",
+      "thisQuarterFromToday",
+      "thisYearFromToday",
+      ...DEFAULT_RANGE_PRESETS,
+    ],
+    fields: [{ kind: "clients" }],
+  },
   "audit-log": { currency: false },
   // A running balance only reads top to bottom.
   "general-ledger": { sortable: false },

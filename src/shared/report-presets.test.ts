@@ -114,6 +114,38 @@ describe("range presets", () => {
     expect(rangePreset("nextMonth", today)).toBeNull();
   });
 
+  it("rolls twelve months back and forward, and runs the rest of a period from today (#972)", () => {
+    expect(rangePreset("last12Months", today)).toEqual({ start: "2026-01-01", end: today });
+    expect(rangePreset("next12Months", today)).toEqual({ start: today, end: "2027-11-30" });
+    expect(rangePreset("last12Months", "2026-03-31")).toEqual({
+      start: "2025-04-01",
+      end: "2026-03-31",
+    });
+    expect(rangePreset("thisMonthFromToday", today)).toEqual({ start: today, end: "2026-12-31" });
+    expect(rangePreset("thisQuarterFromToday", "2026-05-10")).toEqual({
+      start: "2026-05-10",
+      end: "2026-06-30",
+    });
+    expect(rangePreset("thisYearFromToday", "2026-05-10")).toEqual({
+      start: "2026-05-10",
+      end: "2026-12-31",
+    });
+    // Quarters and years are the fiscal year's (here starting July 1).
+    const fiscal = { fiscalStartMonth: 7, fiscalStartDay: 1 };
+    expect(rangePreset("thisYearFromToday", "2026-05-10", fiscal)).toEqual({
+      start: "2026-05-10",
+      end: "2026-06-30",
+    });
+    expect(rangePreset("thisQuarterFromToday", "2026-08-02", fiscal)).toEqual({
+      start: "2026-08-02",
+      end: "2026-09-30",
+    });
+    const labels = rangePresetOptions(["last12Months", "thisMonthFromToday"], today).map(
+      (o) => o.label,
+    );
+    expect(labels).toEqual(["Last 12 Months", "This Month (From Today)", "All Time"]);
+  });
+
   it("uses the business's date, not UTC, for today", () => {
     // 03:00 UTC on January 1 is still December 31 in Vancouver.
     const now = new Date("2027-01-01T03:00:00Z");

@@ -399,7 +399,7 @@ export function RecurringRevenueCard({
   const query = useQuery({
     queryKey: ["dashboard-mrr", currency, today],
     queryFn: () =>
-      apiGet<ReportLite & { mrrByMonth?: MrrMonth[] }>(
+      apiGet<ReportLite & { mrrByMonth?: MrrMonth[]; columns?: Array<{ key: string }> }>(
         `/api/reports/recurring-revenue?${new URLSearchParams({ start, end: today, currency })}`,
       ),
     placeholderData: (previous) => previous,
@@ -408,11 +408,17 @@ export function RecurringRevenueCard({
   const peak = niceCeil(Math.max(1, ...history.map((m) => m.mrr)));
   const rows = query.data?.rows ?? [];
   const total = rows.find((r) => r.kind === "total");
-  const monthly = num(total?.cells[4]);
-  const annual = num(total?.cells[5]);
+  // Monthly and Annualized by their column keys (cells start after the label column).
+  const cellOf = (key: string, fallback: number) => {
+    const i = query.data?.columns?.findIndex((c) => c.key === key) ?? -1;
+    return i > 0 ? i - 1 : fallback;
+  };
+  const mrrCell = cellOf("mrr", 1);
+  const monthly = num(total?.cells[mrrCell]);
+  const annual = num(total?.cells[cellOf("arr", 2)]);
   const clients = rows
-    .filter((r) => r.kind === "line" && num(r.cells[4]) > 0)
-    .map((r) => ({ name: r.label, monthly: num(r.cells[4]) }))
+    .filter((r) => r.kind === "line" && num(r.cells[mrrCell]) > 0)
+    .map((r) => ({ name: r.label, monthly: num(r.cells[mrrCell]) }))
     .slice(0, 5);
   const top = Math.max(1, ...clients.map((c) => c.monthly));
 
