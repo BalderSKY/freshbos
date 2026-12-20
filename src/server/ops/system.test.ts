@@ -90,6 +90,14 @@ describe("update check", () => {
     advisory("GHSA-gggg-hhhh-jjjj", "998.0.0");
     expect(await update()).toMatchObject({ security: true });
     expect(fetchMock).toHaveBeenCalledTimes(1);
+    const plan = (
+      t.sqlite
+        .prepare(
+          "EXPLAIN QUERY PLAN SELECT payload_json FROM app_events WHERE type = 'security.advisory_published'",
+        )
+        .all() as Array<{ detail: string }>
+    ).map((r) => r.detail);
+    expect(plan.join("\n")).toContain("app_events_security_advisory_idx");
     t.close();
   });
 });

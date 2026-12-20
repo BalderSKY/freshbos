@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { z } from "zod";
 import { appEvents, autobillRetries } from "../../db/schema";
 import { APP_NAME, REPO_URL } from "../../shared/app-info";
@@ -93,7 +93,8 @@ export function updateLinks(
 /**
  * Whether a release up to `latest` fixes a security advisory for the running version, from what the
  * daily security check stored (src/server/notifications/security-alerts.ts): no GitHub request. The
- * claimed-advisory key (the primary key) is looked up first, so a business with none reads nothing else.
+ * claimed-advisory key (the primary key) is looked up first, so a business with none reads nothing
+ * else; with one, `app_events_security_advisory_idx` (migration 60) keeps the lookup small.
  */
 function fixesSecurityAdvisory(ctx: OpContext, latest: string): boolean {
   try {
@@ -106,7 +107,8 @@ function fixesSecurityAdvisory(ctx: OpContext, latest: string): boolean {
     const rows = ctx.db
       .select({ payload: appEvents.payloadJson })
       .from(appEvents)
-      .where(eq(appEvents.type, "security.advisory_published"))
+      // Matches app_events_security_advisory_idx's WHERE clause word for word.
+      .where(sql.raw("type = 'security.advisory_published'"))
       .all();
     return rows.some(({ payload }) =>
       ((payload as { advisories?: Array<{ fixedVersion?: unknown }> }).advisories ?? []).some(

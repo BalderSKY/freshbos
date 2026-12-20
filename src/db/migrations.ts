@@ -2029,7 +2029,22 @@ export const MIGRATIONS: Migration[] = [
         }
     },
   },
+  {
+    id: 60,
+    name: "security_advisory_index",
+    // Partial index for GET /api/system/update's security-advisory lookup (also in ./schema.ts),
+    // so it doesn't scan all of app_events once an advisory has been claimed. Safe to re-run.
+    up(db) {
+      db.exec(SECURITY_ADVISORY_INDEX_SQL);
+    },
+  },
 ];
+
+/** Migration 60's partial index (also in ./schema.ts). */
+export const SECURITY_ADVISORY_INDEX_SQL = `
+  CREATE INDEX IF NOT EXISTS app_events_security_advisory_idx ON app_events (id)
+    WHERE type = 'security.advisory_published';
+`;
 
 /** Migration 57's indexes (also in ./schema.ts). */
 export const CLIENT_SOURCE_ID_INDEXES_SQL = `
