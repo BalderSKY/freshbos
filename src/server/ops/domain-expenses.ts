@@ -518,6 +518,8 @@ export const bulkUpdate = defineOp({
         body[`taxPercent${n}`] = null;
     }
     const rows = ids.map((id) => findExpense(ctx, id));
+    // The client and project set on them: ones the member can see, as when editing one expense.
+    assertClientRefsVisible(ctx, body);
     for (const row of rows) {
       const invoiced = Boolean(row.invoice_source_id) || Number(row.status ?? 0) >= 2;
       if (invoiced && (touchesTax || body.clientSourceId !== undefined || body.billable === false))

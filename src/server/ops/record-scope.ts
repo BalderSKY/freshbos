@@ -435,9 +435,12 @@ export function assertTimeEntryMember(
 }
 
 /**
- * Client Access: a record can't be put on (or moved to) a client the member can't see, nor added
- * under or linked to a record (an invoice, a project, an expense, ...) of such a client. 404s, so
- * ids of hidden clients' records leak nothing.
+ * A record can't be put on (or moved to) a client the member can't see, nor added under or linked
+ * to a record (an invoice, a project, an expense, ...) of such a client. That covers Client Access,
+ * and members who see only the clients they work with (employees, contractors): a client they name
+ * on their own expense or time would otherwise become one they work with, and so readable. As in
+ * FreshBooks, where the client pickers offer only the clients the member can see. 404s, so ids of
+ * hidden clients' records leak nothing. Every key a write reads is checked, not only the first.
  */
 export function assertClientRefsVisible(
   ctx: OpContext,
@@ -446,15 +449,23 @@ export function assertClientRefsVisible(
 ): void {
   if (!ctx.session) return;
   const scope = opts.scope ?? scopeOf(ctx);
-  if (!scope.clientAccess) return;
+  const related = scope.clients === "related" ? clientRelatedLookup(ctx, scope) : null;
+  if (!scope.clientAccess && !related) return;
+  const sees = (clientSourceId: string | null) =>
+    !clientSourceId ||
+    (clientAllowed(scope, clientSourceId) && (!related || related(clientSourceId)));
   if (!opts.skipClient) {
-    const clientId = bodyValue(body, ...CLIENT_KEYS);
-    if (clientId && !clientAllowed(scope, clientId)) throw new OpError(404, "Client not found");
+    for (const key of CLIENT_KEYS) {
+      const clientId = bodyValue(body, key);
+      if (clientId && !sees(clientId)) throw new OpError(404, "Client not found");
+    }
   }
   const parentClient = parentClientLookup(ctx);
   for (const [table, keys] of PARENT_KEYS) {
-    const id = bodyValue(body, ...keys);
-    if (id && !clientAllowed(scope, parentClient(table, id))) throw new OpError(404, "Not found");
+    for (const key of keys) {
+      const id = bodyValue(body, key);
+      if (id && !sees(parentClient(table, id))) throw new OpError(404, "Not found");
+    }
   }
 }
 
