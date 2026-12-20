@@ -24,7 +24,7 @@
  * Signer emails carry the signing link, so they go straight through the transport; the copy kept
  * in the client's email history has the link left out.
  */
-import { and, asc, eq, inArray, isNull } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, or } from "drizzle-orm";
 import type { DatabaseClient } from "../../db/client";
 import type { SqliteDatabase } from "../../db/d1-adapter";
 import {
@@ -1676,8 +1676,11 @@ export function pdfFilename(row: AgreementRow, signed: boolean) {
 }
 
 /**
- * Everyone signed: renders and stores the signed PDF with its SHA-256, emails it to every signer,
- * and runs the "when signed" action.
+ * Everyone signed: marks the agreement completed, then finishes it (finishAgreement): renders and
+ * stores the signed PDF with its SHA-256, emails it to every signer, and runs the "when signed"
+ * action. The signatures are already saved, so a failure while finishing (a storage error, the
+ * Worker stopping mid-render) never loses them or fails the signer's request: the agreement stays
+ * completed with that work pending, and the DO alarm (runAgreementsStep) tries again (#897).
  */
 export async function completeAgreement(
   deps: AgreementDeps,
@@ -1688,29 +1691,85 @@ export async function completeAgreement(
   const completedAt = nowIso();
   setAgreement(db, sourceId, { status: "completed", completedAt });
   addEvent(db, { agreementSourceId: sourceId, action: "completed", actor: "System" });
-  const row = requireAgreement(db, sourceId);
-  const bytes = await renderAgreementPdf(deps, row);
-  const key = signedPdfKey(sourceId);
-  await deps.storage.put(key, bytes, "application/pdf");
-  const pdfHash = await sha256Hex(bytes);
-  setAgreement(db, sourceId, { signedPdfKey: key, signedPdfHash: pdfHash });
-  const done = requireAgreement(db, sourceId);
-  for (const s of loadSigners(db, sourceId))
-    await emailSigner(deps, done, s, "completed", {
-      filename: pdfFilename(done, true),
-      bytes,
+  try {
+    await finishAgreement(deps, sourceId, opts);
+  } catch (err) {
+    console.error(`[${APP_NAME}] Finishing a signed agreement failed; it will be retried`, err);
+  }
+}
+
+/**
+ * A completed agreement whose signed PDF, emails or "when signed" action haven't all happened:
+ * no stored PDF yet, or no result recorded for the action (set last, once everything ran).
+ */
+export function finishPending(
+  row: Pick<AgreementRow, "status" | "signedPdfKey" | "signedPdfHash" | "onSignedResult">,
+) {
+  return (
+    row.status === "completed" &&
+    (!row.signedPdfKey || !row.signedPdfHash || row.onSignedResult === null)
+  );
+}
+
+/**
+ * Agreements being finished right now, by database handle (one business's), so the alarm and a
+ * request don't overlap.
+ */
+const finishingByDb = new WeakMap<DatabaseClient, Set<string>>();
+
+/**
+ * Runs what's left of completing an agreement, each part once: the signed PDF (skipped when it's
+ * already stored), then the completion emails and the "when signed" action, whose result is
+ * recorded last. Throws when the PDF can't be made or stored, leaving the agreement pending.
+ * Returns false when there was nothing to do (or another call is already doing it).
+ */
+export async function finishAgreement(
+  deps: AgreementDeps,
+  sourceId: string,
+  opts: { countersignerEmail?: string | null } = {},
+): Promise<boolean> {
+  const { db } = deps;
+  let finishing = finishingByDb.get(db);
+  if (!finishing) finishingByDb.set(db, (finishing = new Set()));
+  if (finishing.has(sourceId)) return false;
+  const row = loadAgreement(db, sourceId);
+  if (!row || row.deletedAt || !finishPending(row)) return false;
+  finishing.add(sourceId);
+  try {
+    let bytes: Uint8Array;
+    let pdfHash: string;
+    if (row.signedPdfKey && row.signedPdfHash) {
+      bytes = await signedPdf(deps, row);
+      pdfHash = row.signedPdfHash;
+    } else {
+      bytes = await renderAgreementPdf(deps, row);
+      const key = signedPdfKey(sourceId);
+      await deps.storage.put(key, bytes, "application/pdf");
+      pdfHash = await sha256Hex(bytes);
+      setAgreement(db, sourceId, { signedPdfKey: key, signedPdfHash: pdfHash });
+    }
+    const done = requireAgreement(db, sourceId);
+    if (done.onSignedResult !== null) return true;
+    for (const s of loadSigners(db, sourceId))
+      await emailSigner(deps, done, s, "completed", {
+        filename: pdfFilename(done, true),
+        bytes,
+      });
+    const result = await runOnSignedActions(deps, done);
+    setAgreement(db, sourceId, { onSignedResult: result });
+    deps.recordEvent("agreements.completed", "agreements", {
+      sourceId,
+      agreementNumber: done.agreementNumber,
+      clientSourceId: done.clientSourceId,
+      signedPdfHash: pdfHash,
+      onSigned: result,
+      // The owner who countersigned, last, knows: they aren't emailed that it's signed.
+      countersignerEmail: opts.countersignerEmail ?? null,
     });
-  const result = await runOnSignedActions(deps, done);
-  setAgreement(db, sourceId, { onSignedResult: result });
-  deps.recordEvent("agreements.completed", "agreements", {
-    sourceId,
-    agreementNumber: done.agreementNumber,
-    clientSourceId: done.clientSourceId,
-    signedPdfHash: pdfHash,
-    onSigned: result,
-    // The owner who countersigned, last, knows: they aren't emailed that it's signed.
-    countersignerEmail: opts.countersignerEmail ?? null,
-  });
+    return true;
+  } finally {
+    finishing.delete(sourceId);
+  }
 }
 
 /** "When signed": send the linked invoice, or activate the linked recurring template. */
@@ -1788,6 +1847,19 @@ async function runOnSignedActions(deps: AgreementDeps, row: AgreementRow) {
  * that changed is refused. A missing one is made again (the same signatures and trail).
  */
 export async function signedPdf(deps: AgreementDeps, row: AgreementRow): Promise<Uint8Array> {
+  if (row.status === "completed" && (!row.signedPdfKey || !row.signedPdfHash)) {
+    // Signed by everyone, but the PDF wasn't stored (#897): finish the agreement now.
+    await finishAgreement(deps, row.sourceId).catch((err) =>
+      console.error(`[${APP_NAME}] Finishing a signed agreement failed`, err),
+    );
+    row = requireAgreement(deps.db, row.sourceId);
+    if (!row.signedPdfKey || !row.signedPdfHash)
+      throw new AgreementError(
+        503,
+        "The signed PDF is still being made. Try again in a few minutes.",
+        "pdf_pending",
+      );
+  }
   if (row.status !== "completed" || !row.signedPdfKey || !row.signedPdfHash)
     throw new AgreementError(404, "This agreement hasn't been signed by everyone yet.");
   const stored = await deps.storage.get(row.signedPdfKey);
@@ -1845,6 +1917,8 @@ export function agreementsPendingAt(
   now: number = Date.now(),
   retryMs = 0,
 ): number | null {
+  // A completed agreement still missing its signed PDF, emails or action is due now (#897).
+  if (unfinishedAgreements(db).length > 0) return now + retryMs;
   const timeZone = loadReportBusinessInfo(db).timezone;
   const open = db
     .select()
@@ -1880,11 +1954,41 @@ export function agreementsPendingAt(
   return next > now ? next : now + retryMs;
 }
 
-/** Expires agreements past their sign-by date and emails due reminders. Never throws. */
+/** Completed agreements whose finishing (signed PDF, emails, "when signed" action) is pending. */
+function unfinishedAgreements(db: DatabaseClient): AgreementRow[] {
+  return db
+    .select()
+    .from(agreements)
+    .where(
+      and(
+        eq(agreements.status, "completed"),
+        isNull(agreements.deletedAt),
+        or(
+          isNull(agreements.signedPdfKey),
+          isNull(agreements.signedPdfHash),
+          isNull(agreements.onSignedResult),
+        ),
+      ),
+    )
+    .all();
+}
+
+/**
+ * Finishes completed agreements whose signed PDF, emails or action failed (#897), expires
+ * agreements past their sign-by date and emails due reminders. Never throws.
+ */
 export async function runAgreementsStep(
   deps: AgreementDeps,
   now: Date = new Date(),
 ): Promise<number | null> {
+  try {
+    for (const row of unfinishedAgreements(deps.db))
+      await finishAgreement(deps, row.sourceId).catch((err) =>
+        console.warn(`[${APP_NAME}] Finishing a signed agreement failed; will retry`, err),
+      );
+  } catch (err) {
+    console.error(`[${APP_NAME}] Finishing signed agreements failed`, err);
+  }
   try {
     const open = deps.db
       .select()
