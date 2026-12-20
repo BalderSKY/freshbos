@@ -197,16 +197,13 @@ describe("a business can't take over someone's login", { timeout: 60_000 }, () =
   it("only confirms the address the link was sent to", async () => {
     const { acme, janeId } = await install({ verified: false });
     const started = acme.world.directory.service.startEmailVerification(janeId)!;
-    // The sign-in email changed (My Account) before the link was used.
-    await acme.world.directory.client.updateProfile(janeId, {
-      firstName: "Jane",
-      lastName: "Doe",
-      email: "jane.doe@example.com",
-      phone: "",
-      timezone: "",
-      language: null,
-    });
+    // The sign-in email changed (My Account, confirmed by its own link) before the link was used.
+    const change = acme.world.directory.service.startEmailChange(janeId, "jane.doe@example.com")!;
+    expect(acme.world.directory.service.confirmEmailChange(change.token)).not.toBeNull();
     expect(acme.world.directory.service.confirmEmailVerification(started.token)).toBeNull();
-    expect(acme.world.directory.service.isEmailVerified(janeId)).toBe(false);
+    const confirmed = acme.world.directory.sqlite
+      .prepare("SELECT email FROM email_verifications WHERE user_id = ?")
+      .all(janeId);
+    expect(confirmed).toEqual([{ email: "jane.doe@example.com" }]);
   });
 });

@@ -4,14 +4,17 @@
  * login), accepting, a different role in each business, signing in to the business used last, and
  * leaving.
  */
-import { afterEach, describe, expect, it } from "vite-plus/test";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { getTeamMemberByUserId } from "./services/auth-service";
+import { configureEmailBinding } from "./services/email-service";
+import { writeSettingsSection } from "./settings-store";
 import { createSecondBusiness, createTestApp, TEST_BUSINESS, TEST_OWNER } from "./test-utils";
 
 type App = ReturnType<typeof createTestApp>;
 const apps: App[] = [];
 afterEach(() => {
   while (apps.length) apps.pop()!.close();
+  configureEmailBinding(null);
 });
 
 let ipCounter = 0;
@@ -564,7 +567,18 @@ describe("one profile across businesses (#729)", { timeout: 60_000 }, () => {
   });
 
   it("changes the sign-in email everywhere, with the current password, and never to someone else's", async () => {
-    const { acme, inGlobex } = await janeInBoth();
+    const { acme, globexId, inGlobex } = await janeInBoth();
+    const sent: Array<{ to: string[]; subject: string; text: string }> = [];
+    configureEmailBinding({
+      send: vi.fn(async (m) => {
+        sent.push({ to: m.to, subject: m.subject, text: String(m.text ?? "") });
+        return { messageId: `<m${sent.length}@example.com>` };
+      }),
+    });
+    writeSettingsSection(acme.db, "emails", {
+      provider: "cloudflare",
+      smtpFrom: "books@example.com",
+    });
     expect(
       (await acme.request("PUT", "/api/auth/profile", { email: "janet@example.com" })).status,
     ).toBe(400);
@@ -576,17 +590,20 @@ describe("one profile across businesses (#729)", { timeout: 60_000 }, () => {
         })
       ).status,
     ).toBe(400);
-    expect(
-      (
-        await acme.request("PUT", "/api/auth/profile", {
-          email: "janet@example.com",
-          currentPassword: TEST_OWNER.password,
-        })
-      ).status,
-    ).toBe(200);
-    expect(inGlobex().email).toBe("janet@example.com");
-    // Signs in with it (one login), and not with the old one.
-    acme.setCookie("");
+    const asked = await acme.request("PUT", "/api/auth/profile", {
+      email: "janet@example.com",
+      currentPassword: TEST_OWNER.password,
+    });
+    expect(asked.status).toBe(200);
+    expect(asked.json.pendingEmail).toBe("janet@example.com");
+    // Nothing changes until the new address opens its link; the old address is told.
+    expect(asked.json.user.email).toBe(TEST_OWNER.email);
+    expect(inGlobex().email).toBe(TEST_OWNER.email);
+    await new Promise((r) => setTimeout(r, 0));
+    const link = sent.find((m) => m.to.includes("janet@example.com"))!;
+    expect(sent.some((m) => m.to.includes(TEST_OWNER.email) && /requested/.test(m.subject))).toBe(
+      true,
+    );
     const login = (identifier: string) =>
       acme.request(
         "POST",
@@ -594,9 +611,33 @@ describe("one profile across businesses (#729)", { timeout: 60_000 }, () => {
         { identifier, password: TEST_OWNER.password },
         { ...ip(), ...ORIGIN },
       );
+    const jane = acme.getCookie();
+    acme.setCookie("");
+    expect((await login(TEST_OWNER.email)).status).toBe(200);
+    acme.setCookie("");
+    expect((await login("janet@example.com")).status).toBe(401);
+
+    const token = decodeURIComponent(/verify=(\S+)/.exec(link.text)![1]!);
+    acme.setCookie("");
+    const confirmed = await acme.request("POST", "/api/auth/verify-email", { token });
+    expect(confirmed.json).toMatchObject({ emailChanged: true, email: "janet@example.com" });
+    // Signs in with it (one login), and not with the old one, from either business.
     expect((await login("janet@example.com")).status).toBe(200);
     acme.setCookie("");
     expect((await login(TEST_OWNER.email)).status).toBe(401);
+    acme.setCookie("");
+    expect(
+      (
+        await acme.request(
+          "POST",
+          "/api/auth/login",
+          { identifier: TEST_OWNER.email, password: TEST_OWNER.password },
+          { ...ip(), ...ORIGIN, "x-freshbos-business": globexId },
+        )
+      ).status,
+    ).toBe(401);
+    expect(inGlobex().email).toBe("janet@example.com");
+    acme.setCookie(jane);
   });
 
   it("brings a My Account change to a business that has only invited them (#753)", async () => {

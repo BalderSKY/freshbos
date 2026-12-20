@@ -11,6 +11,7 @@ export const ACCOUNT_EMAIL_TYPES: ReadonlySet<string> = new Set([
   "team_invite",
   "auth_password_reset",
   "auth_email_verification",
+  "auth_email_change",
   "auth_magic_link",
   "auth_two_factor",
   "client_portal_invite",

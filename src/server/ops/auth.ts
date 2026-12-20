@@ -10,6 +10,7 @@ import {
   activateInvitedMember,
   findLoginMember,
   getTeamMemberByUserId,
+  isValidEmail,
   parseSessionTokenFromHeaders,
   TeamMemberError,
   touchLastLogin,
@@ -149,7 +150,14 @@ export const login = defineOp({
         switchBusiness: elsewhere.businessId!,
       };
     };
-    const member = findLoginMember(db, identifier);
+    let member = findLoginMember(db, identifier);
+    if (member && identifier.includes("@")) {
+      // A sign-in email changed (and confirmed) since this business last saw them: take it first,
+      // so the old address stops working here too.
+      const profile = await identity.profileOf(member.userSourceId);
+      if (profile && applyPersonalProfile(ctx, member, profile))
+        member = findLoginMember(db, identifier);
+    }
     if (!member) {
       // Someone of another business on this install (#290): one login, so sign them in and open the
       // business they used last. Otherwise the slow hash runs anyway, so a missing account takes as
@@ -569,9 +577,28 @@ export const confirmEmailVerification = defineOp({
   input: ConfirmEmailInput,
   run: async (ctx, { token }) => {
     const done = await ctx.services.identity.confirmEmailVerification(token);
-    if (!done) throw new OpError(400, INVALID_LINK);
-    ctx.services.recordEvent("auth.email_verified", "auth-api", { userSourceId: done.userId });
-    return { ok: true as const, verified: true };
+    if (done) {
+      ctx.services.recordEvent("auth.email_verified", "auth-api", { userSourceId: done.userId });
+      return { ok: true as const, verified: true, emailChanged: false };
+    }
+    // A new sign-in email's link (My Account): the change happens now.
+    const changed = await ctx.services.identity.confirmEmailChange(token);
+    if (!changed) throw new OpError(400, INVALID_LINK);
+    const member = getTeamMemberByUserId(ctx.db, changed.userId);
+    const profile = member ? await ctx.services.identity.profileOf(changed.userId) : null;
+    if (member && profile) applyPersonalProfile(ctx, member, profile);
+    notifyEmailChanged(
+      ctx,
+      {
+        userSourceId: changed.userId,
+        firstName: member?.firstName ?? "",
+        oldEmail: changed.oldEmail,
+      },
+      changed.newEmail,
+      "changed",
+    );
+    ctx.services.recordEvent("auth.email_changed", "auth-api", { userSourceId: changed.userId });
+    return { ok: true as const, verified: true, emailChanged: true, email: changed.newEmail };
   },
 });
 
@@ -620,20 +647,73 @@ export function maskEmail(email: string): string {
 }
 
 /** Emails the previous sign-in address when it changes, so a takeover doesn't go unnoticed. */
-function notifyEmailChanged(ctx: OpContext, before: TeamMemberRecord, newEmail: string): void {
-  const toEmail = before.email;
-  if (!toEmail || !isEmailConfigured(ctx.db)) return;
-  const body = `Hi ${before.firstName || "there"},\n\nThe sign-in email for your ${APP_NAME} account was changed to ${maskEmail(newEmail)}. You'll no longer get account emails at this address.\n\nIf you didn't make this change, tell the account owner right away: they can change it back and reset your password.\n\n${APP_NAME}`;
+/**
+ * Tells the previous sign-in address about a change: when it's asked for (`requested`, the new
+ * address must still open its link) and when it's done.
+ */
+function notifyEmailChanged(
+  ctx: OpContext,
+  who: { userSourceId: string; firstName: string; oldEmail: string },
+  newEmail: string,
+  stage: "requested" | "changed",
+): void {
+  const toEmail = who.oldEmail;
+  if (!toEmail || toEmail.endsWith("@users.invalid") || !isEmailConfigured(ctx.db)) return;
+  const masked = maskEmail(newEmail);
+  const what =
+    stage === "requested"
+      ? `Someone signed in to your ${APP_NAME} account asked to change its sign-in email to ${masked}. It changes only when the link sent to that address is opened; until then you keep signing in with this one.`
+      : `The sign-in email for your ${APP_NAME} account was changed to ${masked}. You'll no longer get account emails at this address.`;
+  const body = `Hi ${who.firstName || "there"},\n\n${what}\n\nIf you didn't make this change, change your password right away and tell the account owner.\n\n${APP_NAME}`;
   runAfterResponse(ctx.services, "Email changed notice", () =>
     sendEmail(ctx.db, {
       entityType: "auth_email_changed",
-      entitySourceId: before.userSourceId,
+      entitySourceId: who.userSourceId,
       toEmail,
-      subject: `Your ${APP_NAME} sign-in email was changed`,
+      subject:
+        stage === "requested"
+          ? `Change of your ${APP_NAME} sign-in email requested`
+          : `Your ${APP_NAME} sign-in email was changed`,
       body,
       attachPdf: false,
     }),
   );
+}
+
+/**
+ * Starts a sign-in email change (My Account): emails a link to the new address, and tells the old
+ * one. Nothing changes until the link is opened (confirmEmailVerification).
+ */
+async function startEmailChange(ctx: OpContext, me: TeamMemberRecord, newEmail: string) {
+  if (!isValidEmail(newEmail)) throw new OpError(400, "A valid email address is required");
+  if (!isEmailConfigured(ctx.db))
+    throw new OpError(
+      503,
+      "This install can't send email yet, so a new sign-in email can't be confirmed. Ask the owner to set up email.",
+      { code: "email_not_configured" },
+    );
+  if (!durableRateLimit(ctx.sqlite, `email-change:${me.userSourceId}`, 5, 60 * 60 * 1000).allowed)
+    throw new OpError(429, "Too many email changes. Try again later.");
+  const base = emailLinkBase(ctx.env, ctx.request, true);
+  const started = await ctx.services.identity.startEmailChange(me.userSourceId, newEmail);
+  if (!started)
+    throw new OpError(400, "That email is already used by another account on this site.");
+  if (!base) throw new OpError(503, "APP_URL is not set, so no confirmation link can be emailed.");
+  await sendEmail(ctx.db, {
+    entityType: "auth_email_change",
+    entitySourceId: me.userSourceId,
+    toEmail: started.newEmail,
+    subject: `Confirm your new ${APP_NAME} sign-in email`,
+    body: `Hi ${me.firstName || "there"},\n\nTo sign in to ${APP_NAME} with this address from now on, open this link:\n\n${base}/account?verify=${encodeURIComponent(started.token)}\n\nThe link works once and expires in an hour. Until then you keep signing in with your current email. If you didn't ask for this, you can ignore this email.\n\n${APP_NAME}`,
+    attachPdf: false,
+  });
+  notifyEmailChanged(
+    ctx,
+    { userSourceId: me.userSourceId, firstName: me.firstName, oldEmail: started.oldEmail },
+    started.newEmail,
+    "requested",
+  );
+  return started.newEmail;
 }
 
 const optText = (max: number) => z.string().trim().max(max).nullable().optional();
@@ -695,17 +775,19 @@ export const updateProfile = defineOp({
         throw new OpError(400, "Enter your current password to change your email or password");
       }
     }
-    if (wantsEmailChange) updates.email = body.email!.trim().toLowerCase();
     // Check the new password before saving anything, so a rejected password doesn't half-apply the update.
     const policy = wantsPasswordChange ? validatePasswordPolicy(newPassword) : null;
     if (policy && !policy.ok) throw new OpError(400, policy.error);
 
     // The email is the sign-in for every business on the install: nobody else may have it.
-    if (wantsEmailChange) {
-      const holder = await ctx.services.identity.findUserByEmail(updates.email as string);
+    const newEmail = wantsEmailChange ? body.email!.trim().toLowerCase() : null;
+    if (newEmail) {
+      const holder = await ctx.services.identity.findUserByEmail(newEmail);
       if (holder && holder.userId !== auth.userSourceId)
         throw new OpError(400, "That email is already used by another account on this site.");
     }
+    // The new address takes effect only once its emailed link is opened.
+    const pendingEmail = newEmail ? await startEmailChange(ctx, me, newEmail) : null;
 
     let updated: TeamMemberRecord;
     try {
@@ -722,7 +804,6 @@ export const updateProfile = defineOp({
       });
       markHasPassword(sqlite, auth.userSourceId);
     }
-    if (wantsEmailChange && updated.email !== me.email) notifyEmailChanged(ctx, me, updated.email);
     // One profile across the person's businesses (#729): kept in the directory, and the route
     // brings it to their other businesses (syncProfile).
     const saved = await ctx.services.identity.updateProfile(auth.userSourceId, {
@@ -744,6 +825,8 @@ export const updateProfile = defineOp({
       ok: true as const,
       user,
       data: user,
+      /** A new sign-in email waiting for its emailed link (until then the old one stays). */
+      pendingEmail,
       otherBusinesses: await ctx.services.identity.otherBusinessesOf(auth.userSourceId),
     };
   },

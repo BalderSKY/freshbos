@@ -48,6 +48,11 @@ on first run is business #1. Every other business has an id like
   [configuration.md](configuration.md#email).
 - A business can't change someone's sign-in email or password, or send them a
   set-password link. Each person manages those on **My Account**.
+- **Changing your sign-in email** (My Account, with your current password)
+  emails a link to the new address. The change happens only when that link is
+  opened, in every business at once; until then you keep signing in with the
+  old address, which is told about the request and the change. This needs
+  email set up in the business you're in.
 - **Leave** (on My Account) takes you out of a business. To join it again you
   need a new invitation.
 

@@ -3,6 +3,7 @@
  * and two-factor sign-in, your API tokens and connected apps, and your businesses (leave one, or
  * answer an invitation). Everything else under Settings belongs to the business.
  */
+import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { ProfileSection } from "./settings";
@@ -10,6 +11,7 @@ import { apiSend, errorMessage } from "../lib/api";
 import { useBusinessActions, useMyBusinesses } from "../lib/businesses";
 
 export function AccountPage() {
+  const qc = useQueryClient();
   const businesses = useMyBusinesses();
   const actions = useBusinessActions();
   const [error, setError] = useState<string | null>(null);
@@ -19,10 +21,16 @@ export function AccountPage() {
     const token = new URLSearchParams(window.location.search).get("verify");
     if (!token) return;
     window.history.replaceState(null, "", "/account");
-    apiSend("/api/auth/verify-email", "POST", { token })
-      .then(() => setVerified("Your email address is confirmed. You can accept invitations now."))
+    // The same link confirms a new sign-in email (My Account): the change happens now.
+    apiSend<{ emailChanged?: boolean; email?: string }>("/api/auth/verify-email", "POST", { token })
+      .then((res) => {
+        if (res?.emailChanged) {
+          setVerified(`Your sign-in email is now ${res.email}.`);
+          void qc.invalidateQueries();
+        } else setVerified("Your email address is confirmed. You can accept invitations now.");
+      })
       .catch((err) => setError(errorMessage(err)));
-  }, []);
+  }, [qc]);
   const run = (fn: () => Promise<void>) => () => {
     setError(null);
     fn().catch((err) => setError(errorMessage(err)));
