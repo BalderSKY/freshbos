@@ -44,9 +44,35 @@ test("a report cell looks like a link only when it opens something", async ({ pa
 
   await page.goto(`/reports/accounts-aging?asOf=${today()}`);
   const row = page.getByRole("main").getByRole("row").filter({ hasText: client.organization });
+  // Current (not due yet) has no invoice-list filter of its own, so it opens nothing (#967).
+  const current = row.getByRole("cell").nth(1);
+  await expect(current).toContainText("100");
+  await expect(current).toHaveCSS("cursor", "default");
   const total = row.getByRole("cell").last();
-  await expect(total).toContainText("100");
-  await expect(total).toHaveCSS("cursor", "default");
+  await expect(total).toHaveCSS("cursor", "pointer");
+});
+
+// #967: Group By Outstanding ages by issue date, and a client's amounts open its invoices.
+test("Accounts Aging groups by Outstanding, and its amounts open the client's invoices", async ({
+  page,
+}) => {
+  const client = await createClient(page);
+  await createInvoice(page, client.sourceId, 100, { createDate: today(), dueDate: today() });
+
+  await page.goto("/reports/accounts-aging");
+  await page.getByRole("button", { name: "Report Settings" }).click();
+  const drawer = page.getByRole("dialog", { name: "Report Settings" });
+  await drawer.getByLabel("Group By").selectOption({ label: "Outstanding" });
+  await drawer.getByRole("button", { name: "Apply" }).click();
+  await expect(page).toHaveURL(/groupBy=outstanding/);
+  const main = page.getByRole("main");
+  await expect(main.getByRole("columnheader", { name: "0–30" })).toBeVisible();
+  await expect(main.getByRole("columnheader", { name: "Current" })).toHaveCount(0);
+
+  const row = main.getByRole("row").filter({ hasText: client.organization });
+  await row.getByRole("cell").nth(1).click();
+  await expect(page).toHaveURL(new RegExp(`/invoices\\?.*client=${client.sourceId}`));
+  await expect(page).toHaveURL(/bucket=outstanding/);
 });
 
 // #962: FreshBooks' date presets, kept by name in the URL, on range and As Of reports.

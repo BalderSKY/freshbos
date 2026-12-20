@@ -76,6 +76,11 @@ export type ReportFilterDecl = {
   fields?: ReportFilterField[];
 };
 
+const AGING_GROUP_BY: FilterOption[] = [
+  { value: "overdue", label: "Overdue" },
+  { value: "outstanding", label: "Outstanding" },
+];
+
 export const REPORT_FILTERS: Record<string, ReportFilterDecl> = {
   "profit-loss": {
     fields: [
@@ -117,6 +122,10 @@ export const REPORT_FILTERS: Record<string, ReportFilterDecl> = {
       },
     ],
   },
+  // FreshBooks' Group By on both aging reports (#967): Overdue (days past due) or Outstanding
+  // (days since issue). Overdue stays the default, so Current keeps what isn't due yet.
+  "accounts-aging": { fields: [{ kind: "groupBy", options: AGING_GROUP_BY }] },
+  "accounts-payable-aging": { fields: [{ kind: "groupBy", options: AGING_GROUP_BY }] },
   "team-utilization": { presets: TIME_RANGE_PRESETS, currency: false },
   "audit-log": { currency: false },
   // A running balance only reads top to bottom.
