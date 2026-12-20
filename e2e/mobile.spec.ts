@@ -5,10 +5,10 @@ import {
   createClient,
   createInvoice,
   expect,
-  simulatedEmailsSince,
   test,
   today,
   uniq,
+  signInToPortal,
 } from "./helpers";
 
 test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
@@ -212,22 +212,7 @@ test.describe("phones, part 2 (#686)", () => {
         hasTouch: true,
       });
       const clientPage = await context.newPage();
-      const since = Date.now() - 1000;
-      await clientPage.goto("/portal");
-      await clientPage.getByLabel("Email").fill(client.email);
-      await clientPage.getByRole("button", { name: "Email me a sign-in link" }).click();
-      await expect(clientPage.getByRole("main")).toContainText(/emailed a sign-in link/);
-      let signIn: string | undefined;
-      await expect
-        .poll(() => {
-          signIn = simulatedEmailsSince(since)
-            .map((text) => /https?:\/\/\S+\/portal#token=\S+/.exec(text)?.[0])
-            .find(Boolean);
-          return signIn;
-        })
-        .toBeTruthy();
-      await clientPage.goto(signIn!);
-      await clientPage.getByRole("button", { name: "Continue" }).click();
+      await signInToPortal(clientPage, client.email);
       await expect(clientPage.getByRole("main")).toContainText(client.organization);
       await expect(clientPage.getByRole("main")).toContainText("$1,234.50");
       await expectNoSideScroll(clientPage);
