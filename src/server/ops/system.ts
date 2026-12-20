@@ -1,10 +1,12 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { z } from "zod";
-import { autobillRetries } from "../../db/schema";
+import { appEvents, autobillRetries } from "../../db/schema";
+import { SECURITY_ADVISORY_WHERE_SQL } from "../../db/security-advisory-index";
 import { APP_NAME, REPO_URL } from "../../shared/app-info";
 import { APP_COMMIT, APP_REPOSITORY, APP_VERSION, compareVersions } from "../../shared/version";
 import { sendTestError } from "../observability/sentry";
 import { defineOp, OpError } from "./types";
+import type { OpContext } from "./types";
 
 /** GET /api/health. Never returns secrets, paths or counts. */
 export const health = defineOp({
@@ -89,6 +91,39 @@ export function updateLinks(
   };
 }
 
+/**
+ * Whether a release up to `latest` fixes a security advisory for the running version, from what the
+ * daily security check stored (src/server/notifications/security-alerts.ts): no GitHub request. The
+ * claimed-advisory key (the primary key) is looked up first, so a business with none reads nothing
+ * else; with one, `app_events_security_advisory_idx` (migration 60) keeps the lookup small.
+ */
+function fixesSecurityAdvisory(ctx: OpContext, latest: string): boolean {
+  try {
+    const claimed = ctx.sqlite
+      .prepare(
+        "SELECT 1 FROM notification_alerts WHERE alert_key >= 'security_advisory:' AND alert_key < 'security_advisory;' LIMIT 1",
+      )
+      .get();
+    if (!claimed) return false;
+    const rows = ctx.db
+      .select({ payload: appEvents.payloadJson })
+      .from(appEvents)
+      // Word for word the WHERE of app_events_security_advisory_idx, so SQLite reads that index.
+      .where(sql.raw(SECURITY_ADVISORY_WHERE_SQL))
+      .all();
+    return rows.some(({ payload }) =>
+      ((payload as { advisories?: Array<{ fixedVersion?: unknown }> }).advisories ?? []).some(
+        (a) =>
+          typeof a?.fixedVersion === "string" &&
+          compareVersions(a.fixedVersion, APP_VERSION) > 0 &&
+          compareVersions(a.fixedVersion, latest) <= 0,
+      ),
+    );
+  } catch {
+    return false;
+  }
+}
+
 /** UPDATE_CHECK=off: no update banner, and no security emails (src/server/notifications/security-alerts.ts). */
 export function updateChecksOff(vars: Record<string, unknown> | undefined): boolean {
   return String(vars?.UPDATE_CHECK ?? "").toLowerCase() === "off";
@@ -97,6 +132,7 @@ export function updateChecksOff(vars: Record<string, unknown> | undefined): bool
 /**
  * GET /api/system/update: is a newer release out? Owners and admins only (they're the ones who can
  * update). The Worker asks GitHub, not the browser, at most every 12 hours. UPDATE_CHECK=off turns it off.
+ * `security`: the newer release fixes a security advisory for this version (the banner warns).
  */
 export const updateCheck = defineOp({
   access: "session",
@@ -107,10 +143,12 @@ export const updateCheck = defineOp({
     if (off || (role !== "owner" && role !== "admin"))
       return { current, latest: null, updateAvailable: false };
     const latest = await latestRelease(ctx.services.fetch ?? fetch);
+    const updateAvailable = Boolean(latest && compareVersions(latest.version, APP_VERSION) > 0);
     return {
       current,
       latest,
-      updateAvailable: Boolean(latest && compareVersions(latest.version, APP_VERSION) > 0),
+      updateAvailable,
+      security: Boolean(latest && updateAvailable && fixesSecurityAdvisory(ctx, latest.version)),
       howToUpdateUrl: `${REPO_URL}/blob/main/docs/updating.md`,
       updateLinks: updateLinks(ctx.env.vars),
     };

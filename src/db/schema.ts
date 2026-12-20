@@ -11,6 +11,7 @@ import {
   uniqueIndex,
 } from "drizzle-orm/sqlite-core";
 import { INVOICE_REMINDERS_WHERE_SQL } from "./invoice-reminders-index";
+import { SECURITY_ADVISORY_WHERE_SQL } from "./security-advisory-index";
 
 export const sourceExports = sqliteTable("source_exports", {
   id: text("id").primaryKey(),
@@ -1802,7 +1803,13 @@ export const appEvents = sqliteTable(
     payloadJson: text("payload_json", { mode: "json" }).notNull(),
     receivedAt: text("received_at").notNull(),
   },
-  (table) => ({ receivedIdx: index("app_events_received_idx").on(table.receivedAt) }),
+  (table) => ({
+    receivedIdx: index("app_events_received_idx").on(table.receivedAt),
+    // Keeps GET /api/system/update's security-advisory lookup off a full table scan (migration 60).
+    securityAdvisoryIdx: index("app_events_security_advisory_idx")
+      .on(table.id)
+      .where(sql.raw(SECURITY_ADVISORY_WHERE_SQL)),
+  }),
 );
 
 /** One row per retainer period (src/server/recurring/retainers.ts), with the terms it started with. */

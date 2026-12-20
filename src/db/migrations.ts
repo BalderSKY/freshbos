@@ -4,6 +4,7 @@ import { proposalSectionFileIds, richTextFileIds } from "../shared/rich-text";
 import { simplefinConnectionId, simplefinTransactionId } from "../shared/simplefin-ids";
 import { mergeUncategorizedCategories } from "./merge-uncategorized";
 import { INVOICE_REMINDERS_WHERE_SQL } from "./invoice-reminders-index";
+import { SECURITY_ADVISORY_WHERE_SQL } from "./security-advisory-index";
 import { ACTIVE_RECURRING_SQL } from "./recurring-active";
 import { BASELINE_SCHEMA_SQL } from "./schema-sql";
 
@@ -2029,7 +2030,22 @@ export const MIGRATIONS: Migration[] = [
         }
     },
   },
+  {
+    id: 60,
+    name: "security_advisory_index",
+    // Partial index for GET /api/system/update's security-advisory lookup (also in ./schema.ts),
+    // so it doesn't scan all of app_events once an advisory has been claimed. Safe to re-run.
+    up(db) {
+      db.exec(SECURITY_ADVISORY_INDEX_SQL);
+    },
+  },
 ];
+
+/** Migration 60's partial index (also in ./schema.ts). */
+export const SECURITY_ADVISORY_INDEX_SQL = `
+  CREATE INDEX IF NOT EXISTS app_events_security_advisory_idx ON app_events (id)
+    WHERE ${SECURITY_ADVISORY_WHERE_SQL};
+`;
 
 /** Migration 57's indexes (also in ./schema.ts). */
 export const CLIENT_SOURCE_ID_INDEXES_SQL = `

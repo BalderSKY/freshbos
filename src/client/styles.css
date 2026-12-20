@@ -780,6 +780,37 @@ a {
 .update-banner-close:hover {
   background: var(--surface-hover);
 }
+.update-banner a.update-banner-quiet {
+  color: inherit;
+  font-weight: 500;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.update-banner-security {
+  border-color: var(--warning-border);
+  background: var(--warning-bg);
+  color: var(--warning-text);
+}
+/* The Update panel (UpdateBanner) */
+.update-panel-versions,
+.update-panel-note {
+  margin: 0;
+}
+.update-steps {
+  display: grid;
+  gap: 16px;
+  margin: 0;
+  padding-left: 22px;
+}
+.update-steps p {
+  margin: 6px 0 0;
+}
+.update-panel-help {
+  margin-right: auto;
+  align-self: center;
+  color: var(--accent);
+  font-weight: 600;
+}
 
 /* Access review after a password reset (AccessReviewBanner) */
 .access-review-banner {

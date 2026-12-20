@@ -556,6 +556,29 @@ describe("input validation and housekeeping", () => {
     ).toEqual([{ reconnected: true }, { automatic: true, n: 2 }]);
   });
 
+  it("keeps security advisory events past retention and the row cap", async () => {
+    t = createTestApp();
+    t.sqlite.prepare("DELETE FROM app_events").run();
+    const insert = t.sqlite.prepare(
+      "INSERT INTO app_events (type, source, payload_json, received_at) VALUES (?, 'updates', ?, ?)",
+    );
+    const now = new Date("2030-06-01T00:00:00.000Z");
+    const old = new Date(now.getTime() - 400 * 24 * 60 * 60 * 1000).toISOString();
+    insert.run(
+      "security.advisory_published",
+      JSON.stringify({ advisories: [{ ghsaId: "GHSA-aaaa-bbbb-cccc", fixedVersion: "999.0.0" }] }),
+      old,
+    );
+    insert.run("auth.login", "{}", now.toISOString());
+    insert.run("auth.login", "{}", now.toISOString());
+
+    expect(pruneAppEvents(t.sqlite, { now, retentionDays: 30, maxRows: 1 })).toBe(1);
+    const types = (
+      t.sqlite.prepare("SELECT type FROM app_events ORDER BY id").all() as Array<{ type: string }>
+    ).map((r) => r.type);
+    expect(types).toEqual(["security.advisory_published", "auth.login"]);
+  });
+
   it("prunes old activity events and their read markers", async () => {
     t = createTestApp();
     const insert = t.sqlite.prepare(

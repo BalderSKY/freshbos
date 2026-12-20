@@ -97,11 +97,15 @@ describe("security advisory emails", () => {
     expect(body).toContain("High severity, fixed in 999.0.0");
     expect(body).toContain("Critical severity, fixed in 999.0.1");
     expect(body).toContain(`${REPO_URL}/security/advisories/GHSA-aaaa-bbbb-cccc`);
-    expect(body).toContain("https://github.com/jane/freshbos/pulls?q=");
+    // The same two steps as the banner's Update panel, in order, then the docs.
     expect(body).toContain(
-      "https://github.com/jane/freshbos/actions/workflows/update-freshbos.yml",
+      [
+        "1. Get the update ready: https://github.com/jane/freshbos/actions/workflows/update-freshbos.yml (click Run workflow, then Run workflow again; it takes about a minute)",
+        `2. Install it: https://github.com/jane/freshbos/pulls?q=is%3Apr%20is%3Aopen%20head%3Afreshbos-update (open the ${APP_NAME} update and click Merge pull request)`,
+        `How to update: ${REPO_URL}/blob/main/docs/updating.md`,
+      ].join("\n"),
     );
-    expect(body).toContain(`${REPO_URL}/blob/main/docs/updating.md`);
+    expect(body).not.toMatch(/No pull request yet|Your Update .* pull request/);
     expect(body).not.toContain("GHSA-gggg-hhhh-jjjj");
     // The advisory's own words stay on GitHub.
     expect(body).not.toMatch(/Secret detail|exploit/);
@@ -165,6 +169,14 @@ describe("security advisory emails", () => {
     expect(fetch).not.toHaveBeenCalled();
     expect(emails("security_advisory")).toHaveLength(0);
     expect(securityAlertsPendingAt(t, { UPDATE_CHECK: "off" }, NOW)).toBeNull();
+  });
+
+  it("omits the GitHub steps when the copy's repository isn't known", async () => {
+    const { step, emails } = await setup({ FRESHBOS_REPOSITORY: REPO });
+    await step(github([advisory("GHSA-aaaa-bbbb-cccc", "high", "999.0.0")]), NOW);
+    const body = emails("security_advisory")[0].body;
+    expect(body).toContain(`How to update: ${REPO_URL}/blob/main/docs/updating.md`);
+    expect(body).not.toMatch(/Get the update ready|Install it/);
   });
 
   it("picks the highest patched version across entries and allows a leading v", async () => {
@@ -257,7 +269,13 @@ describe("announced security release emails", () => {
     );
     expect(sent[0].body).toContain("999.0.0, high severity");
     expect(sent[0].body).toContain("Tuesday, December 22, 2026 at 10:00 AM EST");
-    expect(sent[0].body).toContain(`${REPO_URL}/blob/main/docs/updating.md`);
+    expect(sent[0].body).toContain(
+      [
+        "1. Get the update ready: https://github.com/jane/freshbos/actions/workflows/update-freshbos.yml (click Run workflow, then Run workflow again; it takes about a minute)",
+        `2. Install it: https://github.com/jane/freshbos/pulls?q=is%3Apr%20is%3Aopen%20head%3Afreshbos-update (open the ${APP_NAME} update and click Merge pull request)`,
+        `How to update: ${REPO_URL}/blob/main/docs/updating.md`,
+      ].join("\n"),
+    );
 
     await step(fetch, NOW + DAY);
     expect(emails("security_release_announced")).toHaveLength(2);
