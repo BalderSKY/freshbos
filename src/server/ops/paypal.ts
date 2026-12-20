@@ -47,7 +47,10 @@ import {
 } from "../paypal";
 import type { PayPalCapture, PayPalConfig, PayPalOrder } from "../paypal";
 import { createTypedResource, inTransaction } from "../repositories/resources";
-import { recordGatewayInvoicePayment, recordTip } from "../payments/unapplied-payment";
+import {
+  recordGatewayInvoicePayment,
+  refundUnappliedPaymentCredit,
+} from "../payments/unapplied-payment";
 import { recordFeeExpenses } from "../payments/fee-expenses";
 import { settlePriorCheckout } from "../payments/checkout-reconcile";
 import { expireStripeCheckoutSession } from "../stripe";
@@ -478,19 +481,14 @@ function recordPayPalCaptureOnce(ctx: PayPalRecorder, capture: PayPalCapture): b
     // A tip isn't part of the invoice: Other Income in the Tips category, like Stripe.
     const audit = trackAutomaticChanges(db);
     audit.watch("invoices", inv.sourceId);
-    const tipMinor = recordTip(db, services.recordEvent, "paypal", {
-      inv,
-      tipMinor: Math.min(capture.amountMinor, Math.max(0, note?.tipMinor ?? 0)),
-      currency,
-      date: today,
-      gateway: "PayPal",
-      transactionId: capture.id,
-      onCreated: (id) => audit.created("otherIncomes", id),
-    });
-    const amountMinor = capture.amountMinor - tipMinor;
+    // Kept with the payment as the client's credit when the invoice can't take it (#896).
     const recorded = recordGatewayInvoicePayment(db, services.recordEvent, "paypal", {
       inv,
-      amountMinor,
+      amountMinor: capture.amountMinor,
+      tip: {
+        minor: note?.tipMinor ?? 0,
+        onCreated: (id) => audit.created("otherIncomes", id),
+      },
       currency,
       date: today,
       type: "PayPal",
@@ -528,7 +526,7 @@ function recordPayPalCaptureOnce(ctx: PayPalRecorder, capture: PayPalCapture): b
       invoiceNumber: inv.invoiceNumber,
       organization: inv.organization,
       paymentSourceId: String(payment.sourceId),
-      amount: formatMinor(amountMinor),
+      amount: formatMinor(capture.amountMinor - recorded.tipMinor),
       currencyCode: currency,
       gateway: "PayPal",
     });
@@ -884,7 +882,34 @@ async function refundEvent(
   const payment = order?.paymentSourceId
     ? db.select().from(payments).where(eq(payments.sourceId, order.paymentSourceId)).get()
     : undefined;
-  if (!order || !payment) return { ok: true as const, ignored: true };
+  if (!order || !payment) {
+    // A capture kept as the client's credit (its invoice was deleted or couldn't take it, #896):
+    // the refund comes off that credit. PayPal sends one event per refund.
+    const kept =
+      refund &&
+      inTransaction(db, () =>
+        refundUnappliedPaymentCredit(db, services.recordEvent, "paypal-webhook", {
+          gateway: "PayPal",
+          transactionId: captureId,
+          incoming: [
+            {
+              id: refund.id,
+              paymentIntentId: captureId,
+              amount: Number(formatMinor(refund.amountMinor)),
+              currency: refund.currency,
+              status: refundStatusOf(refund.status),
+              reason: null,
+              created: refund.created,
+            },
+          ],
+          authoritative: false,
+          timeZone: getBusinessProfile(db).timezone,
+        }),
+      );
+    return kept
+      ? { ok: true as const, refunded: kept.refunded, type }
+      : { ok: true as const, ignored: true };
+  }
   const orderId = isRecord(order.rawJson) ? stringOrNull(order.rawJson.paypal_order_id) : null;
   let incoming;
   let authoritative = false;
@@ -920,6 +945,7 @@ async function refundEvent(
   } catch (err) {
     const inv = payment.invoiceSourceId ? loadInvoice(ctx, payment.invoiceSourceId) : undefined;
     services.recordEvent("payments.refund_not_applied", "paypal-webhook", {
+      source: "paypal",
       paymentSourceId: payment.sourceId,
       invoiceSourceId: payment.invoiceSourceId,
       invoiceNumber: inv?.invoiceNumber ?? null,

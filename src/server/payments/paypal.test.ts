@@ -567,6 +567,50 @@ describe("PayPal", () => {
     });
   });
 
+  it("keeps the tip in the credit, and a refund made in PayPal comes off it, once (#896)", async () => {
+    const s = await setup();
+    fakePayPal({ captureStatus: "PENDING" });
+    const inv = s.sentInvoice(100);
+    const p = s.portal(inv);
+    expect((await p.pay({ tipAmount: "10.00" })).status).toBe(200);
+    expect((await p.capture("ORDER1")).json).toMatchObject({ status: "pending", recorded: 0 });
+    expect((await s.t.request("DELETE", `/api/resources/invoices/${inv}`)).status).toBe(200);
+    const completed = await s.webhook({
+      id: "WH-EVT-TIP",
+      event_type: "PAYMENT.CAPTURE.COMPLETED",
+      resource: {
+        id: "CAPORDER1",
+        status: "COMPLETED",
+        custom_id: inv,
+        amount: { currency_code: "USD", value: "110.00" },
+        supplementary_data: { related_ids: { order_id: "ORDER1" } },
+      },
+    });
+    expect(completed.status).toBe(200);
+    // No Tips income on a deleted invoice: the whole 110.00 is the client's credit.
+    expect(s.t.db.select().from(schema.otherIncomes).all()).toHaveLength(0);
+    const credit = () => s.t.db.select().from(schema.creditNotes).get()!;
+    expect(credit()).toMatchObject({ amount: "110.00", remainingAmount: "110.00" });
+
+    const refunded = {
+      id: "WH-EVT-TIP-REF",
+      event_type: "PAYMENT.CAPTURE.REFUNDED",
+      resource: {
+        id: "REF-CREDIT",
+        status: "COMPLETED",
+        amount: { currency_code: "USD", value: "40.00" },
+        links: [
+          { rel: "up", href: "https://api.sandbox.paypal.com/v2/payments/captures/CAPORDER1" },
+        ],
+      },
+    };
+    expect((await s.webhook(refunded)).status).toBe(200);
+    expect(credit()).toMatchObject({ amount: "110.00", remainingAmount: "70.00" });
+    // Delivered twice: taken off once.
+    expect((await s.webhook({ ...refunded, id: "WH-EVT-TIP-REF-2" })).status).toBe(200);
+    expect(credit()).toMatchObject({ remainingAmount: "70.00" });
+  });
+
   it("tells a client who paid for an invoice deleted meanwhile that it became their credit", async () => {
     const s = await setup();
     fakePayPal();
