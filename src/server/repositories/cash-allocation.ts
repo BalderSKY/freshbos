@@ -25,6 +25,13 @@
  * payment therefore never makes a category or a tax go negative, no part goes past what was billed
  * for it, periods add up, and ties break on the parts' keys (their content), never on line order.
  *
+ * Signed documents (#871, #872): an exchange invoice can carry a negative return line, so its tax
+ * (or its net) can be negative or bigger than its total. Nothing is clamped: once a document is
+ * settled its cash-basis net and each signed tax equal its accrual amounts exactly. Signed parts are
+ * split as two monotone amounts, the positive parts' and the negative parts' (`signedPartsAt`),
+ * whose difference is the step's exact signed amount, so an all-positive document is split exactly
+ * as before and never shows a reversal it doesn't have.
+ *
  * Amounts are minor units at the currency's scale; a whole-unit currency (JPY) counts in steps of
  * `unitMinor` (100), so no share is a fraction of a yen.
  */
@@ -36,6 +43,11 @@ export type CashEntry = {
   date: string;
   /** Signed: a payment is positive, a refund negative. */
   amountMinor: number;
+  /**
+   * A document with a zero total that is settled without cash (an exchange invoice whose return
+   * line offsets the sale, #872): this entry carries its signed net and tax, with no cash.
+   */
+  settles?: boolean;
 };
 
 export type CashStep = CashEntry & {
@@ -184,12 +196,16 @@ const byDateThenId = (a: CashEntry, b: CashEntry) =>
 
 /**
  * Allocate a document's payments. With no positive total, or no tax, each payment is all net.
- * The pre-tax amount is kept between 0 and the total.
+ * The pre-tax amount isn't clamped: an exchange with a negative taxed return line has a net above
+ * its total (its tax is negative), and a full payment carries all of it (#872).
  *
  * `capAtTotal` (invoices and bills): only what pays the document, up to its total, is allocated.
  * What is paid beyond it is the step's `excessMinor`: on an invoice an overpayment, which becomes
  * client credit (a liability, #68); on a bill a supplier credit (an asset, #233). Either way it is
  * neither income, cost nor tax. Without it, every payment is allocated at the document's ratio.
+ *
+ * A document with a zero total settles on its `settles` entry (no cash): that step carries its
+ * signed net and tax, at positions 0 → 1 (see docShareMinor).
  */
 export function allocateCash(
   grossMinor: number,
@@ -198,15 +214,33 @@ export function allocateCash(
   opts: { capAtTotal?: boolean; unitMinor?: number } = {},
 ): CashDocument {
   const unitMinor = Math.max(1, opts.unitMinor ?? 1);
-  const net = grossMinor > 0 ? Math.min(grossMinor, Math.max(0, netMinor)) : 0;
+  // A zero total with a pre-tax amount (an offset exchange) settles on its `settles` entry; with
+  // nothing to share out either, each payment is all net, as before.
+  const zero = grossMinor === 0 && netMinor !== 0;
+  const net = grossMinor > 0 || zero ? netMinor : 0;
   const counted = (paid: number) =>
     opts.capAtTotal ? Math.min(Math.max(grossMinor, 0), Math.max(0, paid)) : paid;
   let paid = 0;
+  let settled = false;
   const steps: CashStep[] = [...entries].sort(byDateThenId).map((e) => {
-    const beforeMinor = counted(paid);
+    if (e.settles) {
+      // Only a zero-total document settles this way, once.
+      const settles = zero && !settled;
+      settled ||= settles;
+      return {
+        ...e,
+        beforeMinor: 0,
+        afterMinor: settles ? 1 : 0,
+        allocatedMinor: 0,
+        excessMinor: e.amountMinor,
+        netMinor: settles ? net : 0,
+        taxMinor: settles ? -net : 0,
+      };
+    }
+    const beforeMinor = settled ? 1 : counted(paid);
     paid += e.amountMinor;
-    const afterMinor = counted(paid);
-    const allocatedMinor = afterMinor - beforeMinor;
+    const afterMinor = settled ? 1 : counted(paid);
+    const allocatedMinor = zero ? (opts.capAtTotal ? 0 : e.amountMinor) : afterMinor - beforeMinor;
     const step = {
       ...e,
       beforeMinor,
@@ -216,28 +250,94 @@ export function allocateCash(
       netMinor: 0,
       taxMinor: 0,
     };
-    step.netMinor =
-      grossMinor > 0 ? stepShareMinor(net, grossMinor, step, unitMinor) : allocatedMinor;
+    step.netMinor = zero
+      ? allocatedMinor
+      : grossMinor > 0
+        ? stepShareMinor(net, grossMinor, step, unitMinor)
+        : allocatedMinor;
     step.taxMinor = allocatedMinor - step.netMinor;
     return step;
   });
   return { grossMinor, netMinor: net, unitMinor, steps };
 }
 
+/**
+ * The share of `partMinor` a document carries at a position: its cumulative share of what is paid,
+ * or for a zero-total document, all of it once settled (position 1). Odd in the position, so a
+ * refund (a negative position) gives the share back.
+ */
+export function docShareMinor(doc: CashDocument, partMinor: number, positionMinor: number): number {
+  if (doc.grossMinor > 0)
+    return cumulativeShareMinor(partMinor, doc.grossMinor, positionMinor, doc.unitMinor);
+  return positionMinor >= 1 ? partMinor : positionMinor <= -1 ? -partMinor : 0;
+}
+
 /** The cumulative tax at a position: what is paid less its pre-tax share. */
 export function cumulativeTaxMinor(doc: CashDocument, positionMinor: number): number {
-  if (doc.grossMinor <= 0) return 0;
-  return (
-    positionMinor - cumulativeShareMinor(doc.netMinor, doc.grossMinor, positionMinor, doc.unitMinor)
-  );
+  if (doc.grossMinor > 0)
+    return (
+      positionMinor -
+      cumulativeShareMinor(doc.netMinor, doc.grossMinor, positionMinor, doc.unitMinor)
+    );
+  return docShareMinor(doc, doc.grossMinor - doc.netMinor, positionMinor);
 }
 
 /**
- * Split one step's tax over the document's tax lines (`partsMinor`, e.g. GST and PST, as sizes),
- * each keyed by its content (`keys`, e.g. its tax name) so the split never depends on line order.
- * When the parts add up to the document's tax, the cumulative tax at each position is apportioned
- * over them (apportionMinor), so the parts add up to the step's tax exactly and none goes below
- * what an earlier payment gave it (#858, #859). Otherwise their combined cumulative share is.
+ * Signed parts at a position (#872): `totalAt(position)` is the cumulative signed amount to split
+ * (it reaches the parts' sum when the document is settled, and moves monotonically toward it). The
+ * positive parts' cumulative amount and the negative parts' are each monotone, their difference is
+ * exactly `totalAt`, and each is apportioned over its parts (apportionMinor). With no negative part
+ * this is apportionMinor itself.
+ */
+export function signedPartsAt(
+  doc: CashDocument,
+  parts: ApportionPart[],
+  totalAt: (positionMinor: number) => number,
+  positionMinor: number,
+): number[] {
+  if (positionMinor < 0)
+    return signedPartsAt(doc, parts, (p) => -totalAt(-p), -positionMinor).map((v) => -v || 0);
+  const pos = parts.map((p) => ({ minor: Math.max(0, p.minor), key: p.key }));
+  const neg = parts.map((p) => ({ minor: Math.max(0, -p.minor), key: p.key }));
+  const sp = pos.reduce((s, p) => s + p.minor, 0);
+  const sn = neg.reduce((s, p) => s + p.minor, 0);
+  const total = totalAt(positionMinor);
+  let tp: number;
+  let tn: number;
+  if (sn === 0) {
+    tp = total;
+    tn = 0;
+  } else if (sp - sn >= 0) {
+    tn = docShareMinor(doc, sn, positionMinor);
+    tp = total + tn;
+  } else {
+    tp = docShareMinor(doc, sp, positionMinor);
+    tn = tp - total;
+  }
+  const a = apportionMinor(pos, tp, doc.unitMinor);
+  const b = sn === 0 ? parts.map(() => 0) : apportionMinor(neg, tn, doc.unitMinor);
+  return parts.map((_, i) => a[i] - b[i]);
+}
+
+/** Each signed part's share of one step: the change in signedPartsAt over the step. */
+export function stepSignedPartsMinor(
+  doc: CashDocument,
+  parts: ApportionPart[],
+  totalAt: (positionMinor: number) => number,
+  step: Pick<CashStep, "beforeMinor" | "afterMinor">,
+): number[] {
+  const after = signedPartsAt(doc, parts, totalAt, step.afterMinor);
+  const before = signedPartsAt(doc, parts, totalAt, step.beforeMinor);
+  return after.map((v, i) => v - before[i]);
+}
+
+/**
+ * Split one step's tax over the document's tax lines (`partsMinor`, signed: an exchange's return
+ * line reverses its taxes, #872), each keyed by its content (`keys`, e.g. its tax name) so the
+ * split never depends on line order. When the parts add up to the document's tax, the cumulative
+ * tax at each position is split over them (signedPartsAt), so the parts add up to the step's tax
+ * exactly, none moves against its own sign on a payment (#858, #859), and a settled document
+ * carries each part in full. Otherwise their combined cumulative share is split.
  */
 export function stepTaxPartsMinor(
   doc: CashDocument,
@@ -245,16 +345,12 @@ export function stepTaxPartsMinor(
   partsMinor: number[],
   keys: string[] = partsMinor.map((_, i) => String(i).padStart(6, "0")),
 ): number[] {
-  if (doc.grossMinor <= 0) return partsMinor.map(() => 0);
   const total = partsMinor.reduce((s, p) => s + p, 0);
   const docTax = doc.grossMinor - doc.netMinor;
-  const sign = total < 0 ? -1 : 1;
-  const parts = partsMinor.map((p, i) => ({ minor: sign * p, key: keys[i] ?? String(i) }));
-  const cumulativeAt =
+  const parts = partsMinor.map((p, i) => ({ minor: p, key: keys[i] ?? String(i) }));
+  const totalAt =
     total === docTax
       ? (pos: number) => cumulativeTaxMinor(doc, pos)
-      : (pos: number) => cumulativeShareMinor(total, doc.grossMinor, pos, doc.unitMinor);
-  return stepPartsMinor(parts, (pos) => sign * cumulativeAt(pos), step, doc.unitMinor).map(
-    (v) => sign * v,
-  );
+      : (pos: number) => docShareMinor(doc, total, pos);
+  return stepSignedPartsMinor(doc, parts, totalAt, step);
 }
