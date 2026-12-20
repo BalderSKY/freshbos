@@ -33,6 +33,7 @@ import { BUSINESS_COOKIE } from "../business-id";
 import type { PersonalProfile } from "../directory/service";
 import { defineOp, OpError } from "./types";
 import type { OpContext } from "./types";
+import { rateLimitIp } from "../client-ip";
 
 const GENERIC_LOGIN_ERROR = "Invalid email/username or password";
 const INVALID_LINK = "This link is invalid or has expired.";
@@ -118,7 +119,7 @@ export const login = defineOp({
     // never locks anyone out. 30 failures per IP and 10 per account in 15 minutes. An email is
     // one login across the install, so its count is kept in the directory: trying it through
     // several businesses doesn't give more tries. A username belongs to this business.
-    const ipKey = `login-ip:${ctx.request.clientIp}`;
+    const ipKey = `login-ip:${rateLimitIp(ctx.request.clientIp)}`;
     const accountKey = `login-id:${identifier.toLowerCase()}`;
     const installWide = identifier.includes("@");
     const accountLimit = {
@@ -377,7 +378,8 @@ export const forgotPassword = defineOp({
     if (!identifier) throw new OpError(400, "Email is required");
 
     if (
-      !durableRateLimit(sqlite, `forgot-ip:${ctx.request.clientIp}`, 5, FIFTEEN_MIN).allowed ||
+      !durableRateLimit(sqlite, `forgot-ip:${rateLimitIp(ctx.request.clientIp)}`, 5, FIFTEEN_MIN)
+        .allowed ||
       !durableRateLimit(sqlite, `forgot-id:${identifier.toLowerCase()}`, 3, 60 * 60 * 1000).allowed
     ) {
       return generic;
@@ -477,7 +479,12 @@ export const resetPassword = defineOp({
   run: async (ctx, input) => {
     const { db, sqlite } = ctx;
     const identity = ctx.services.identity;
-    const limit = durableRateLimit(sqlite, `reset-ip:${ctx.request.clientIp}`, 20, FIFTEEN_MIN);
+    const limit = durableRateLimit(
+      sqlite,
+      `reset-ip:${rateLimitIp(ctx.request.clientIp)}`,
+      20,
+      FIFTEEN_MIN,
+    );
     if (!limit.allowed)
       throw new OpError(429, `Too many attempts. ${retryAfterText(limit.retryAfterMs)}`);
     const policy = validatePasswordPolicy(input.password ?? input.newPassword);

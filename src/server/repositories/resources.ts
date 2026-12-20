@@ -173,6 +173,7 @@ import {
   assertTransactionUnlocked,
 } from "./lock-date";
 import { setExpenseReceipt, syncInlineImageLinks } from "./files";
+import { proposalSectionsInput } from "../services/proposal-images";
 import { teamNames } from "./team-names";
 import { readdressClientDrafts, readdressForClient } from "./document-client";
 import {
@@ -7045,8 +7046,7 @@ function proposalFromBody(
   db: DatabaseClient,
   body: Body,
 ): { isProposal: boolean; sections: ProposalSection[] } | undefined {
-  const sectionsInput =
-    body.proposalSections ?? body.proposal_sections ?? body.proposalSectionsJson;
+  const sectionsInput = proposalSectionsInput(body);
   const typeGiven =
     body.documentType !== undefined ||
     body.isProposal !== undefined ||

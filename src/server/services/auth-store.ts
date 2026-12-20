@@ -978,14 +978,38 @@ export function recordStripeEventOnce(sqlite: SqlLike, id: string, type: string)
  * business's traffic never uses up another's limits when their Durable Objects share an isolate.
  */
 const rateBucketsOf = perDatabase(() => new Map<string, { count: number; resetAt: number }>());
+/** When each map may next be swept for finished windows. */
+const nextSweepOf = perDatabase(() => ({ at: 0 }));
+
+/** Buckets kept per database, at most. */
+export const MAX_RATE_BUCKETS = 10_000;
+
+/**
+ * Keeps a full map in bounds without scanning it on every request: finished windows are swept at
+ * most once a second, and when that isn't enough the oldest tenth of the buckets is dropped, so the
+ * next thousand new keys cost nothing.
+ */
+function makeRoom(scope: object, rateBuckets: Map<string, unknown>, now: number) {
+  const sweep = nextSweepOf(scope);
+  if (now >= sweep.at) {
+    sweep.at = now + 1000;
+    for (const [k, v] of rateBuckets as Map<string, { resetAt: number }>)
+      if (v.resetAt <= now) rateBuckets.delete(k);
+  }
+  if (rateBuckets.size < MAX_RATE_BUCKETS) return;
+  let drop = rateBuckets.size - Math.floor(MAX_RATE_BUCKETS * 0.9);
+  for (const k of rateBuckets.keys()) {
+    if (drop-- <= 0) break;
+    rateBuckets.delete(k);
+  }
+}
 
 /** Fixed-window limiter. Returns true when the request is allowed. */
 export function rateLimit(scope: object, key: string, limit: number, windowMs: number): boolean {
   const rateBuckets = rateBucketsOf(scope);
   const now = Date.now();
-  if (rateBuckets.size > 10_000) {
-    for (const [k, v] of rateBuckets) if (v.resetAt <= now) rateBuckets.delete(k);
-  }
+  if (rateBuckets.size >= MAX_RATE_BUCKETS && !rateBuckets.has(key))
+    makeRoom(scope, rateBuckets, now);
   const bucket = rateBuckets.get(key);
   if (!bucket || bucket.resetAt <= now) {
     rateBuckets.set(key, { count: 1, resetAt: now + windowMs });

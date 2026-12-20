@@ -38,6 +38,7 @@ import { forgetRestoredCaches, RestoreInput, runRestore } from "./admin-restore"
 import { perDatabase } from "../runtime/per-database";
 import { defineOp, OpError } from "./types";
 import type { OpContext } from "./types";
+import { rateLimitIp } from "../client-ip";
 
 export const BACKUPS_DOCS_URL = `${REPO_URL}/blob/main/docs/deploy-cloudflare.md#backups`;
 const FIFTEEN_MIN = 15 * 60 * 1000;
@@ -72,7 +73,7 @@ export async function requireFreshAuth(
   const identity = ctx.services.identity;
   if (
     !rateLimit(ctx.sqlite, `backup-auth:${session.userSourceId}`, 10, FIFTEEN_MIN) ||
-    !rateLimit(ctx.sqlite, `backup-auth-ip:${ctx.request.clientIp}`, 20, FIFTEEN_MIN)
+    !rateLimit(ctx.sqlite, `backup-auth-ip:${rateLimitIp(ctx.request.clientIp)}`, 20, FIFTEEN_MIN)
   )
     throw new OpError(429, "Too many attempts. Try again in a few minutes.");
   if (

@@ -45,6 +45,7 @@ import { clientProject, projectIsDeleted } from "./projects";
 import { assertVisible, scopeWriteBody } from "./record-scope";
 import { defineOp, OpError } from "./types";
 import type { OpContext } from "./types";
+import { rateLimitIp } from "../client-ip";
 
 export const MAX_COMMENT_LENGTH = 2000;
 export { MAX_POST_FILES };
@@ -341,7 +342,7 @@ function insertComment(
 /** Client comments: a few per minute from one IP, and a cap per document per hour. */
 function limitClientComment(ctx: OpContext, kind: ThreadKind, sourceId: string) {
   if (
-    !rateLimit(ctx.sqlite, `comment-ip:${ctx.request.clientIp}`, 5, 60 * 1000) ||
+    !rateLimit(ctx.sqlite, `comment-ip:${rateLimitIp(ctx.request.clientIp)}`, 5, 60 * 1000) ||
     !rateLimit(ctx.sqlite, `comment-doc:${kind}:${sourceId}`, 20, ONE_HOUR)
   )
     throw new OpError(429, "Too many comments. Please wait a few minutes.", {

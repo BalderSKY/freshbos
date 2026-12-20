@@ -1402,27 +1402,40 @@ export async function signAsSigner(
   const checked = await checkSignatureWithInk(input.signature);
   await assertSignable(deps, row, input.contentHash);
 
+  // The checks above wait (decoding the drawing, hashing the images), so another submission may
+  // have signed meanwhile. Checked again and written with no wait in between, in one transaction:
+  // two submissions at once record one signature.
   const signedAt = nowIso();
-  setSigner(deps.db, signer.sourceId, {
-    status: "signed",
-    signatureJson: checked.signature,
-    signedAt,
-    ip: req.ip,
-    userAgent: req.userAgent ? req.userAgent.slice(0, 300) : null,
-    viewedAt: signer.viewedAt ?? signedAt,
-  });
-  addEvent(deps.db, {
-    agreementSourceId: row.sourceId,
-    signerSourceId: signer.sourceId,
-    action: "signed",
-    actor: checked.signature.text,
-    email: signer.email,
-    ip: req.ip,
-    userAgent: req.userAgent,
-    // "typed" or "drawn", then "portal" when signed in the client portal.
-    detail:
-      req.via === "portal" ? `${checked.signature.type} ${VIA_PORTAL}` : checked.signature.type,
-    contentHash: row.contentHash,
+  inTransaction(deps.db, () => {
+    const current = requireAgreement(deps.db, row.sourceId);
+    const latest = loadSigners(deps.db, row.sourceId);
+    const me = latest.find((s) => s.sourceId === signer.sourceId);
+    if (current.status !== "sent" || !me)
+      throw new AgreementError(409, "This agreement can no longer be signed.", current.status);
+    if (me.status === "signed") throw new AgreementError(409, "You already signed it.", "signed");
+    if (!isTurn(current, latest, me))
+      throw new AgreementError(409, "Another signer signs first.", "not_your_turn");
+    setSigner(deps.db, signer.sourceId, {
+      status: "signed",
+      signatureJson: checked.signature,
+      signedAt,
+      ip: req.ip,
+      userAgent: req.userAgent ? req.userAgent.slice(0, 300) : null,
+      viewedAt: me.viewedAt ?? signedAt,
+    });
+    addEvent(deps.db, {
+      agreementSourceId: row.sourceId,
+      signerSourceId: signer.sourceId,
+      action: "signed",
+      actor: checked.signature.text,
+      email: signer.email,
+      ip: req.ip,
+      userAgent: req.userAgent,
+      // "typed" or "drawn", then "portal" when signed in the client portal.
+      detail:
+        req.via === "portal" ? `${checked.signature.type} ${VIA_PORTAL}` : checked.signature.type,
+      contentHash: row.contentHash,
+    });
   });
   deps.recordEvent("agreements.signed", "public-portal", {
     sourceId: row.sourceId,
@@ -1529,6 +1542,10 @@ export async function countersign(
     throw new AgreementError(400, "Agree to sign electronically first.", "consent_required");
   const checked = await checkSignatureWithInk(input.signature);
   await assertSignable(deps, row, input.contentHash);
+  // Checked again after the waits above, with no wait before the write: one countersignature.
+  const current = requireAgreement(deps.db, sourceId);
+  if (current.status !== "awaiting_countersign")
+    throw new AgreementError(409, "This agreement isn't waiting for a countersignature.");
   const signedAt = nowIso();
   setAgreement(deps.db, sourceId, {
     countersignJson: {
@@ -1694,7 +1711,7 @@ export async function renderAgreementPdf(
         )
       : null,
     events: auditTrail(db, row),
-    images: await loadAgreementPdfImages(db, deps.storage, rendered.html),
+    images: await loadAgreementPdfImages(db, deps.storage, rendered.html, row.sourceId),
   };
   const logo = await loadDocumentLogo(db, deps.storage).catch(() => null);
   const bytes = await pdfWithFonts(() => generateAgreementPdfBuffer(db, input, { logo }));

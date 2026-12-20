@@ -39,7 +39,7 @@ import {
 import type { Actor, AgreementDeps, AgreementInput, AgreementRow } from "../agreements/agreements";
 import { readAgreementImage } from "../agreements/agreement-images";
 import { richTextFileIds } from "../../shared/rich-text";
-import { assertFileAllowed } from "./domain-files";
+import { assertInlineImagesAllowed } from "./inline-images";
 import { publicRateLimit } from "./public-shared";
 import type { BinaryResult } from "./public";
 import { canSeeClient } from "./record-scope";
@@ -266,8 +266,16 @@ export const list = defineOp({
  * Images in the text are shown to every signer through their link, so a member can only show
  * files they could open themselves (as with proposal images).
  */
-function assertImagesReadable(ctx: OpContext, bodyHtml: unknown) {
-  for (const id of richTextFileIds(bodyHtml)) assertFileAllowed(ctx, id, "read");
+function assertImagesReadable(ctx: OpContext, bodyHtml: unknown, existingHtml?: string | null) {
+  assertInlineImagesAllowed(ctx, richTextFileIds(bodyHtml), richTextFileIds(existingHtml));
+}
+
+/** A saved template's text, for the images it already shows. */
+function templateBodyHtml(ctx: OpContext, sourceId: string): string | null {
+  const row = ctx.sqlite
+    .prepare("SELECT body_html FROM agreement_templates WHERE source_id = ? AND deleted_at IS NULL")
+    .get(sourceId) as { body_html?: string | null } | undefined;
+  return row?.body_html ?? null;
 }
 
 export const GetInput = z.object({ sourceId: Id });
@@ -309,9 +317,9 @@ export const update = defineOp({
   access: "session",
   input: UpdateInput,
   run: async (ctx, { sourceId, body }) => {
-    visible(ctx, sourceId);
+    const existing = visible(ctx, sourceId);
     const data = input(body);
-    assertImagesReadable(ctx, data.bodyHtml);
+    assertImagesReadable(ctx, data.bodyHtml, existing.bodyHtml);
     if (typeof data.clientSourceId === "string" && !canSeeClient(ctx, data.clientSourceId))
       throw new OpError(404, "Client not found");
     const row = await run(() => updateAgreement(ctx.db, sourceId, data));
@@ -465,7 +473,7 @@ export const saveTemplateOp = defineOp({
   access: "session",
   input: TemplateInput,
   run: async (ctx, { sourceId, body }) => {
-    assertImagesReadable(ctx, body.bodyHtml);
+    assertImagesReadable(ctx, body.bodyHtml, sourceId ? templateBodyHtml(ctx, sourceId) : null);
     const row = await run(() => saveTemplate(ctx.db, sourceId ?? null, body, actor(ctx)));
     ctx.services.recordEvent(
       sourceId ? "agreement_templates.update" : "agreement_templates.create",
@@ -559,7 +567,13 @@ export const publicImage = defineOp({
   run: async (ctx, { token, fileSourceId }): Promise<BinaryResult> => {
     publicRateLimit(ctx, "attachment", 120);
     const { row } = await run(() => signerForToken(deps(ctx), token));
-    const found = await readAgreementImage(ctx.db, ctx.storage, row.contentHtml, fileSourceId);
+    const found = await readAgreementImage(
+      ctx.db,
+      ctx.storage,
+      row.contentHtml,
+      fileSourceId,
+      row.sourceId,
+    );
     if (!found) throw new OpError(404, "Image not found");
     return found;
   },

@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vite-plus/test";
-import { APP_CSP, appCsp, createCspNonce, HSTS, withDocumentHeaders } from "./document-headers";
+import {
+  APP_CSP,
+  appCsp,
+  createCspNonce,
+  HSTS,
+  PERMISSIONS_POLICY,
+  withDocumentHeaders,
+} from "./document-headers";
 
 const html = () =>
   new Response("<!doctype html>", { headers: { "content-type": "text/html; charset=utf-8" } });
@@ -12,6 +19,15 @@ describe("document headers", () => {
     expect(APP_CSP).toContain("frame-ancestors 'self'");
     expect(APP_CSP).toContain("base-uri 'self'");
     expect(res.headers.get("referrer-policy")).toBe("same-origin");
+  });
+
+  it("keep forms posting to this site and turn off unused browser features", () => {
+    const res = withDocumentHeaders(html(), undefined, createCspNonce());
+    expect(res.headers.get("content-security-policy")).toContain("form-action 'self'");
+    expect(res.headers.get("permissions-policy")).toBe(PERMISSIONS_POLICY);
+    expect(PERMISSIONS_POLICY).toContain("camera=()");
+    // Stripe's wallets (Apple Pay, Google Pay) need the Payment Request API.
+    expect(PERMISSIONS_POLICY).not.toContain("payment");
   });
 
   it("allow only the page's nonced scripts when the router rendered one", () => {

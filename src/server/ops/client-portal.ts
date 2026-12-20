@@ -106,6 +106,7 @@ import { clientProject, clientProjects } from "./projects";
 import { assertVisible } from "./record-scope";
 import { defineOp, OpError } from "./types";
 import type { OpContext } from "./types";
+import { rateLimitIp } from "../client-ip";
 
 const FIFTEEN_MIN = 15 * 60 * 1000;
 const ONE_HOUR = 60 * 60 * 1000;
@@ -326,7 +327,7 @@ export const requestLink = defineOp({
     // Kept in the database, so a restart of the Durable Object doesn't reset them.
     const byIp = durableRateLimit(
       ctx.sqlite,
-      `portal-link-ip:${ctx.request.clientIp}`,
+      `portal-link-ip:${rateLimitIp(ctx.request.clientIp)}`,
       5,
       FIFTEEN_MIN,
     );
@@ -412,7 +413,7 @@ export const verifyLink = defineOp({
   run: (ctx, { token }) => {
     const limit = durableRateLimit(
       ctx.sqlite,
-      `portal-verify-ip:${ctx.request.clientIp}`,
+      `portal-verify-ip:${rateLimitIp(ctx.request.clientIp)}`,
       20,
       FIFTEEN_MIN,
     );
@@ -797,7 +798,7 @@ function portalUploadTarget(ctx: OpContext, projectSourceId: string) {
   if (
     !rateLimit(
       ctx.sqlite,
-      `portal-upload-ip:${ctx.request.clientIp}`,
+      `portal-upload-ip:${rateLimitIp(ctx.request.clientIp)}`,
       PORTAL_UPLOADS_PER_IP,
       10 * 60 * 1000,
     ) ||

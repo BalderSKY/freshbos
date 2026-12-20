@@ -45,6 +45,7 @@ import {
   stripeCanCharge,
 } from "../payments/stripe-currencies";
 import type { OpContext } from "./types";
+import { rateLimitIp } from "../client-ip";
 
 export type InvoiceRow = typeof invoices.$inferSelect;
 type ClientRow = typeof clients.$inferSelect;
@@ -311,7 +312,14 @@ export function publicRateLimit(
   bucket: string,
   limit = 120,
 ): void {
-  if (!rateLimit(ctx.sqlite, `public:${bucket}:${ctx.request.clientIp}`, limit, 60 * 1000))
+  if (
+    !rateLimit(
+      ctx.sqlite,
+      `public:${bucket}:${rateLimitIp(ctx.request.clientIp)}`,
+      limit,
+      60 * 1000,
+    )
+  )
     throw new OpError(429, "Too many requests");
 }
 

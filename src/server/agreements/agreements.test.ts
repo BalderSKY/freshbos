@@ -853,6 +853,24 @@ describe("agreement QA fixes (R5)", () => {
     expect(signerRows(a.sourceId)[0].reminderCount).toBe(0);
   });
 
+  it("records a signature once when the same signer submits twice at the same moment", async () => {
+    const a = await draft({ signers: [{ name: "Sam Client", email: "sam@example.com" }] });
+    await as(owner).request("POST", `/api/agreements/${a.sourceId}/send`, {});
+    t.setCookie("");
+    const token = tokenFor("sam@example.com");
+    const results = await Promise.all([
+      sign(token, { type: "drawn", text: "Sam Client", image: PNG }),
+      sign(token, { type: "typed", text: "Sam Client" }),
+    ]);
+    expect(results.map((r) => r.status).sort((x, y) => x - y)).toEqual([200, 409]);
+    const signed = t.sqlite
+      .prepare(
+        "SELECT COUNT(*) AS n FROM agreement_events WHERE agreement_source_id = ? AND action = 'signed'",
+      )
+      .get(a.sourceId) as { n: number };
+    expect(signed.n).toBe(1);
+  });
+
   it("refuses a blank or tiny drawn signature", async () => {
     expect(await drawnSignatureHasInk(PNG)).toBe(true);
     expect(await drawnSignatureHasInk(BLANK_PNG)).toBe(false);

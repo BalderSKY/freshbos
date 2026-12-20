@@ -32,6 +32,7 @@ import {
   updateRestorePoint,
 } from "./restore-points";
 import type { RestoreCarry, RestorePoint } from "./restore-points";
+import { rateLimitIp } from "../client-ip";
 
 export const RECOVERY_DOCS_URL = `${REPO_URL}/blob/main/docs/updating.md#if-an-update-fails`;
 
@@ -274,7 +275,7 @@ export async function handleRecovery(
       status: 409,
       body: { ok: false, recovery: false, error: `${APP_NAME} is running normally.` },
     };
-  if (!rateLimit(state, `recovery-ip:${deps.clientIp}`, 10, FIFTEEN_MIN))
+  if (!rateLimit(state, `recovery-ip:${rateLimitIp(deps.clientIp)}`, 10, FIFTEEN_MIN))
     return {
       status: 429,
       body: { ok: false, recovery: true, error: "Too many attempts. Try again later." },
