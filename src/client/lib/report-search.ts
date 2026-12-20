@@ -33,8 +33,12 @@ export type ReportSearch = {
   account?: string;
   /** Audit Log: one record's changes, as "<resource>:<sourceId>" (an invoice's View Audit Log). */
   record?: string;
-  /** Payments Collected: invoice payments or other income only (FreshBooks' "Payment For"). */
+  /** Payments Collected: invoice payments, credit, other income or checkout links (FreshBooks' "Payment For"). */
   paymentFor?: ReportPaymentFor;
+  /** Payments Collected: one payment method ("Credit Card", "Credit"…), #969. */
+  paymentMethod?: string;
+  /** Reports offering All Currencies (Payments Collected, #969): every currency, each totaled. */
+  allCurrencies?: 1;
   /** Time Entry Details: one team member's time (their user id), deleted members included. */
   teamMember?: string;
   /** Time Entry Details and Project Profitability: one project (a project's Reports tab). */
@@ -59,7 +63,9 @@ export type ReportSearch = {
  */
 export const REPORT_FILTER_PARAMS = {
   compare: /^(previous-period|previous-year)$/,
-  paymentFor: /^(invoice|other-income)$/,
+  paymentFor: /^(invoice|credit|other-income|checkout-links)$/,
+  // Letters (any language), digits, spaces and a little punctuation: "Credit Card", "Chèque".
+  paymentMethod: /^[\p{L}\p{N} .,'&()/+_-]{1,60}$/u,
   teamMember: /^[\w.@:-]{1,200}$/,
   clients: /^[\w.-]+(,[\w.-]+){0,99}$/,
   groupBy: /^[\w-]{1,40}$/,
@@ -68,7 +74,7 @@ export const REPORT_FILTER_PARAMS = {
 } as const satisfies Partial<Record<keyof ReportSearch, RegExp>>;
 export type ReportFilterParam = keyof typeof REPORT_FILTER_PARAMS;
 
-export const REPORT_PAYMENT_FOR = ["invoice", "other-income"] as const;
+export const REPORT_PAYMENT_FOR = ["invoice", "credit", "other-income", "checkout-links"] as const;
 export type ReportPaymentFor = (typeof REPORT_PAYMENT_FOR)[number];
 
 export const REPORT_COMPARE = ["previous-period", "previous-year"] as const;
@@ -122,6 +128,11 @@ export function validateReportSearch(search: Record<string, unknown>): ReportSea
   const paymentFor = str(search.paymentFor);
   if (paymentFor && (REPORT_PAYMENT_FOR as readonly string[]).includes(paymentFor))
     out.paymentFor = paymentFor as ReportPaymentFor;
+  const paymentMethod = str(search.paymentMethod, 60);
+  if (paymentMethod && REPORT_FILTER_PARAMS.paymentMethod.test(paymentMethod))
+    out.paymentMethod = paymentMethod;
+  const allCurrencies = str(search.allCurrencies);
+  if (allCurrencies === "1" || allCurrencies === "true") out.allCurrencies = 1;
   const teamMember = str(search.teamMember, 200);
   if (teamMember && /^[\w.@:-]+$/.test(teamMember)) out.teamMember = teamMember;
   const project = str(search.project, 100);

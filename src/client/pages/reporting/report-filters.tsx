@@ -53,6 +53,8 @@ export type ReportFilterData = {
   /** Retainer Summary (#973): the retainer clients, and every period of their retainers. */
   retainerClients?: Array<{ value: string; label: string }>;
   retainerPeriods?: Array<{ value: string; label: string; client: string }>;
+  /** Payments Collected: the payment methods in its data (#969). */
+  paymentMethods?: Array<{ value: string; label: string }>;
 };
 
 /** The drawer's filter values as being edited (before Apply). */
@@ -80,6 +82,8 @@ export type ReportFilterDecl = {
   asOfPresets?: readonly AsOfPresetKey[];
   /** Show the Currency select (default true). */
   currency?: boolean;
+  /** The Currency select offers All Currencies (?allCurrencies=1), each currency totaled apart. */
+  allCurrencies?: boolean;
   /** Headers sort the rows (default true). */
   sortable?: boolean;
   fields?: ReportFilterField[];
@@ -105,8 +109,18 @@ export const REPORT_FILTERS: Record<string, ReportFilterDecl> = {
       },
     ],
   },
+  // FreshBooks: https://support.freshbooks.com/hc/en-us/articles/115006895767 (#969).
   "payments-collected": {
+    allCurrencies: true,
     fields: [
+      { kind: "clients" },
+      {
+        kind: "select",
+        param: "paymentMethod",
+        label: "Payment Method",
+        allLabel: "All Methods of Payment",
+        options: (report) => report?.paymentMethods ?? [],
+      },
       {
         kind: "select",
         param: "paymentFor",
@@ -114,7 +128,9 @@ export const REPORT_FILTERS: Record<string, ReportFilterDecl> = {
         allLabel: "All Payments",
         options: [
           { value: "invoice", label: "Invoices" },
+          { value: "credit", label: "Credit" },
           { value: "other-income", label: "Other Income" },
+          { value: "checkout-links", label: "Checkout Links" },
         ],
       },
     ],
@@ -204,6 +220,7 @@ export function reportFilters(reportId: string): ResolvedReportFilters {
     presets: decl.presets ?? DEFAULT_RANGE_PRESETS,
     asOfPresets: decl.asOfPresets ?? AS_OF_PRESET_KEYS,
     currency: decl.currency ?? true,
+    allCurrencies: decl.allCurrencies ?? false,
     sortable: decl.sortable ?? true,
     fields: decl.fields ?? [],
     method: usesAccountingMethod(reportId),

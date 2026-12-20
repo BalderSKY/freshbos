@@ -313,8 +313,18 @@ const TOOLS: ToolDef[] = [
         },
         paymentFor: {
           type: "string",
-          enum: ["invoice", "other-income"],
-          description: "Payments Collected: invoice payments or other income only",
+          enum: ["invoice", "credit", "other-income", "checkout-links"],
+          description:
+            "Payments Collected: invoice payments, credit received on account (prepayments, overpayments), other income, or checkout link payments only",
+        },
+        paymentMethod: {
+          type: "string",
+          description: 'Payments Collected: one payment method, e.g. "Credit Card" or "Credit"',
+        },
+        allCurrencies: {
+          type: "string",
+          enum: ["1"],
+          description: "Payments Collected: every currency, each with its own total",
         },
         teamMember: {
           type: "string",

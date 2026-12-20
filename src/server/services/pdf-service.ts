@@ -3794,7 +3794,12 @@ export type ReportPdfInput = ReportTable & {
   subtitle?: string;
   dateRangeLabel?: string;
   footnotes?: string[];
-  summaryCards?: Array<{ label: string; value: string | number; isMoney?: boolean }>;
+  summaryCards?: Array<{
+    label: string;
+    value: string | number;
+    isMoney?: boolean;
+    currency?: string;
+  }>;
 };
 
 /** `text` cut to fit `width` at `fontSize`, with an ellipsis when it was cut. */
@@ -3828,15 +3833,28 @@ function renderReportPdfBuffer(db: DatabaseClient, report: ReportPdfInput): Buff
   const company = report.companyName || sender.companyName;
   pdf.title = company ? `${report.title} — ${company}` : report.title;
   pdf.runningTitle = report.title;
-  const decimals = Math.max(2, moneyFractionDigits(report.currency).maximumFractionDigits);
-  const numberFormat = new Intl.NumberFormat(R.locale || "en-US", {
-    minimumFractionDigits: decimals,
-    maximumFractionDigits: decimals,
-  });
+  // Each row in its own currency's decimals (All Currencies, #969): 3 for KWD, 2 for USD.
+  const numberFormats = new Map<string, Intl.NumberFormat>();
+  const numberFormatFor = (currency: string): Intl.NumberFormat => {
+    let format = numberFormats.get(currency);
+    if (!format) {
+      const decimals = Math.max(2, moneyFractionDigits(currency).maximumFractionDigits);
+      format = new Intl.NumberFormat(R.locale || "en-US", {
+        minimumFractionDigits: decimals,
+        maximumFractionDigits: decimals,
+      });
+      numberFormats.set(currency, format);
+    }
+    return format;
+  };
   const countFormat = new Intl.NumberFormat(R.locale || "en-US", { maximumFractionDigits: 2 });
-  const cellText = (cell: string | number | undefined, num: boolean): string => {
+  const cellText = (
+    cell: string | number | undefined,
+    num: boolean,
+    currency: string = report.currency,
+  ): string => {
     if (cell === "" || cell === null || cell === undefined) return "";
-    if (num && typeof cell === "number") return numberFormat.format(cell);
+    if (num && typeof cell === "number") return numberFormatFor(currency).format(cell);
     const s = String(cell);
     return /^\d{4}-\d{2}-\d{2}$/.test(s) ? fmtDate(s) : s;
   };
@@ -3859,7 +3877,7 @@ function renderReportPdfBuffer(db: DatabaseClient, report: ReportPdfInput): Buff
     for (const [j, card] of cards.slice(i, i + 2).entries()) {
       const value =
         card.isMoney && card.value !== "" && Number.isFinite(Number(card.value))
-          ? pdfMoney(card.value, report.currency)
+          ? pdfMoney(card.value, card.currency ?? report.currency)
           : typeof card.value === "number"
             ? countFormat.format(card.value)
             : cellText(card.value, false);
@@ -3883,7 +3901,10 @@ function renderReportPdfBuffer(db: DatabaseClient, report: ReportPdfInput): Buff
     let w = pdfTextWidth(col.label, 1, true);
     for (const row of report.rows) {
       const strong = row.kind !== "line" && row.kind !== undefined;
-      const text = i === 0 ? cellText(row.label, false) : cellText(row.cells[i - 1], num);
+      const text =
+        i === 0
+          ? cellText(row.label, false)
+          : cellText(row.cells[i - 1], num, row.currency ?? report.currency);
       const indent = i === 0 ? (row.indentLevel ?? (row.indent ? 1 : 0)) * 1.4 : 0;
       w = Math.max(w, pdfTextWidth(text, 1, strong) + indent);
     }
@@ -3947,7 +3968,7 @@ function renderReportPdfBuffer(db: DatabaseClient, report: ReportPdfInput): Buff
       );
       for (let i = 1; i < n; i++) {
         const num = Boolean(report.columns[i]?.num);
-        const raw = cellText(row.cells[i - 1], num);
+        const raw = cellText(row.cells[i - 1], num, row.currency ?? report.currency);
         // Numbers are never cut: their column is as wide as the widest one.
         const text = num ? raw : fitPdfText(raw, widths[i] - PAD, size, strong);
         pdf.drawText(text, num ? xs[i] + widths[i] - 4 : xs[i], pdf.y, {

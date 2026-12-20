@@ -177,11 +177,16 @@ export type ReportRow = {
   href?: string;
   /**
    * Where each cell opens, by cell index, when they differ (an aging bucket opens its own invoices,
-   * #967): a cell without one opens nothing. Without this, every amount opens `href`.
+   * #967): a cell without one opens nothing. Without this, every amount opens `href`. On a row
+   * that isn't `clickable`, a link on the cell's text (a client, an invoice number, #969).
    */
   cellHrefs?: Array<string | null>;
   /** Stays where it is when the page sorts by a column: a summary or notice row (#962). */
   pinned?: boolean;
+  /** A link on the row's label (a client's name), #969. */
+  labelHref?: string;
+  /** The row's money is in this currency, not the report's (All Currencies, #969). */
+  currency?: string;
 };
 
 export type Report = {
@@ -199,7 +204,15 @@ export type Report = {
   columns: ReportColumn[];
   rows: ReportRow[];
   footnotes?: string[];
-  summaryCards?: Array<{ label: string; value: string | number; isMoney?: boolean }>;
+  summaryCards?: Array<{
+    label: string;
+    value: string | number;
+    isMoney?: boolean;
+    /** A money figure in another currency than the report's (All Currencies, #969). */
+    currency?: string;
+  }>;
+  /** Payments Collected: the payment methods it can be filtered to (#969). */
+  paymentMethods?: Array<{ value: string; label: string }>;
   /** Audit Log: the next (older) page's cursor, when the period has more events than shown. */
   nextCursor?: string;
   /** Time Entry Details: the team members it can be filtered to, and the one applied (#588). */
@@ -231,8 +244,15 @@ export type Params = {
   account?: string;
   /** Audit Log: only one record's changes, as "<resource>:<sourceId>" (an invoice's View Audit Log). */
   record?: string;
-  /** Payments Collected: "invoice" or "other-income" only (FreshBooks' Payment For); both when unset. */
+  /**
+   * Payments Collected: "invoice", "credit", "other-income" or "checkout-links" only (FreshBooks'
+   * Payment For); all of them when unset.
+   */
   paymentFor?: string;
+  /** Payments Collected: one payment method ("Credit Card", "Check"…), any case (#969). */
+  paymentMethod?: string;
+  /** Payments Collected: "1" for every currency, each with its own total (#969). */
+  allCurrencies?: string;
   /** Audit Log: a page's `nextCursor`, for the events older than that page. */
   cursor?: string;
   /** Time Entry Details: one team member's time (their user id), deleted members included (#588). */
@@ -311,6 +331,10 @@ function storedCurrencies(db: DatabaseClient): string[] {
       .from(recurringProfiles)
       .all(),
   );
+  // Other income and credits (a prepayment in another currency): Payments Collected's All
+  // Currencies lists them (#969).
+  add(db.selectDistinct({ currencyCode: otherIncomes.currencyCode }).from(otherIncomes).all());
+  add(db.selectDistinct({ currencyCode: creditNotes.currencyCode }).from(creditNotes).all());
   add(
     db
       .selectDistinct({ currencyCode: journalEntryDetails.currencyCode })
@@ -1510,6 +1534,11 @@ function teamMemberNamer(db: DatabaseClient): (identity: string | null) => strin
     }`;
   };
 }
+
+/** Payments Collected's Payment For choices (#969). */
+const PAYMENT_FOR = ["invoice", "credit", "other-income", "checkout-links"] as const;
+/** Payments Collected: the Payment Method of money received with none recorded (a prepayment). */
+const UNSPECIFIED_METHOD = "Unspecified";
 
 export type ReportOptions = {
   /** Client Access: only rows of clients this allows are counted (rows with no client pass). */
@@ -4127,150 +4156,310 @@ function buildReport(
     }
 
     case "payments-collected": {
-      // FreshBooks' "Payment For" filter: invoice payments, other income, or both (the default).
-      const paymentFor =
-        params.paymentFor === "invoice" || params.paymentFor === "other-income"
-          ? params.paymentFor
-          : "all";
+      // FreshBooks' "Payment For" filter (#969): invoice payments, credit (prepayments and
+      // overpayments received on account), other income, checkout links, or all of them (the
+      // default). https://support.freshbooks.com/hc/en-us/articles/115006895767
+      const paymentFor = (PAYMENT_FOR as readonly string[]).includes(params.paymentFor ?? "")
+        ? (params.paymentFor as (typeof PAYMENT_FOR)[number])
+        : "all";
+      const shows = (kind: (typeof PAYMENT_FOR)[number]) =>
+        paymentFor === "all" || paymentFor === kind;
+      // Credit applications pay invoices from a credit: listed with invoices and with credit.
+      const showsApplied = shows("invoice") || shows("credit");
+      // Clients (#969): only the chosen clients the member may see.
+      const clientOk = (id: string | null) => {
+        const chosen = chosenClients();
+        return !chosen || (id !== null && chosen.has(id));
+      };
+      // Payment Method (#969): one method, matched without regard to case.
+      const methodFilter = (params.paymentMethod ?? "").trim().toLowerCase();
+      const methodOk = (method: string) => !methodFilter || method.toLowerCase() === methodFilter;
+      // All Currencies (#969): every currency, each with its own lines and total.
+      const allCurrencies = params.allCurrencies === "1" || params.allCurrencies === "true";
+
       // Cash basis (#700): a refunded online payment (and the rounding or tip booked with it) shows
       // what was received on its own date, and each refund is money out on the day it was made, so
       // a refund never changes a past period's total. See ./report-refunds.ts.
       const refunds = loadReportRefunds(db);
       const received = (table: "payments" | "otherIncomes", sourceId: string, now: number) =>
         refunds.received.get(`${table}:${sourceId}`) ?? now;
-      // Credit-note applications are recorded as payments but no money was received.
-      const paymentCounts = (p: EnrichedPayment) =>
-        p.visibilityState !== 1 && !p.fromCredit && p.currencyCode === currency;
-      const allPays = paymentFor === "other-income" ? [] : getPayments().filter(paymentCounts);
-      const pays = allPays.filter((p) => inRange(p.date, period.start, period.end));
-      // Other income is money received too (#362): listed under its client, or its source.
-      const allIncomes =
-        paymentFor === "invoice"
-          ? []
-          : db
-              .select()
-              .from(otherIncomes)
-              .all()
-              .filter(
-                (o) =>
-                  o.visibilityState !== 1 &&
-                  Boolean(o.date) &&
-                  (o.currencyCode || baseCurrency).toUpperCase() === currency &&
-                  (!allowClient || (o.clientSourceId !== null && allowClient(o.clientSourceId))),
-              );
-      const incomes = allIncomes.filter((o) => inRange(o.date, period.start, period.end));
-      const payById = new Map(allPays.map((p) => [p.sourceId, p]));
-      const incomeById = new Map(allIncomes.map((o) => [o.sourceId, o]));
-
-      const paymentRow = (
-        p: EnrichedPayment,
-        date: string,
-        method: string,
-        note: string,
-        amount: number,
-      ) => ({
-        label: date,
-        cells: [
-          clientName(p.clientSourceId, p.clientFallbackName),
-          "Invoice",
-          p.invoiceNumber ? `#${p.invoiceNumber}` : "—",
-          method,
-          note,
-          amount,
-        ],
-        kind: "line" as const,
-      });
-      const incomeRow = (
-        o: (typeof allIncomes)[number],
-        date: string,
-        method: string,
-        note: string,
-        amount: number,
-      ) => ({
-        label: date,
-        cells: [
-          o.clientSourceId ? clientName(o.clientSourceId) : o.sourceName || "Other Income",
-          "Other Income",
-          "—",
-          method,
-          note,
-          amount,
-        ],
-        kind: "line" as const,
-      });
-      const incomeNote = (o: (typeof allIncomes)[number]) =>
+      // Payments made through a checkout link (src/server/ops/stripe.ts): marked on the payment,
+      // or, for ones recorded before the mark, by the note the webhook writes.
+      const checkoutIds = new Set(
+        db
+          .select({ sourceId: payments.sourceId })
+          .from(payments)
+          .where(
+            sql`(case when json_valid(${payments.rawJson}) then json_extract(${payments.rawJson}, '$.checkout_link_source_id') end) is not null or ${payments.note} like 'Paid online via checkout link%'`,
+          )
+          .all()
+          .map((p) => p.sourceId),
+      );
+      const allVisiblePays = getPayments().filter(
+        (p) => p.visibilityState !== 1 && clientOk(p.clientSourceId),
+      );
+      const allIncomeRows = shows("other-income")
+        ? db
+            .select()
+            .from(otherIncomes)
+            .all()
+            .filter(
+              (o) =>
+                o.visibilityState !== 1 &&
+                Boolean(o.date) &&
+                (!allowClient || (o.clientSourceId !== null && allowClient(o.clientSourceId))) &&
+                clientOk(o.clientSourceId),
+            )
+        : [];
+      const incomeCurrency = (o: (typeof allIncomeRows)[number]) =>
+        (o.currencyCode || baseCurrency).toUpperCase();
+      const incomeNote = (o: (typeof allIncomeRows)[number]) =>
         o.note || [o.sourceName, o.categoryName].filter(Boolean).join(" — ") || "—";
+      const clientHref = (id: string | null | undefined) => (id ? `/clients/${id}` : null);
 
-      const lines: Array<{ date: string; amount: number; row: ReportRow; refund?: boolean }> = [
-        ...pays.map((p) => {
+      type Line = {
+        date: string;
+        amount: number;
+        method: string;
+        row: ReportRow;
+        refund?: boolean;
+        /** A credit applied to an invoice: listed, not totaled (no money came in). */
+        applied?: boolean;
+      };
+      /** One currency's lines, newest first. */
+      const linesIn = (cur: string): Line[] => {
+        const pays = allVisiblePays.filter((p) => p.currencyCode === cur);
+        const cashPays = pays.filter((p) => !p.fromCredit);
+        const payKind = (p: EnrichedPayment) =>
+          checkoutIds.has(p.sourceId) ? ("checkout-links" as const) : ("invoice" as const);
+        const payById = new Map(cashPays.map((p) => [p.sourceId, p]));
+        const incomes = allIncomeRows.filter((o) => incomeCurrency(o) === cur);
+        const incomeById = new Map(incomes.map((o) => [o.sourceId, o]));
+        const paymentRow = (
+          p: EnrichedPayment,
+          date: string,
+          method: string,
+          note: string,
+          amount: number,
+          label = date,
+        ): ReportRow => ({
+          label,
+          cells: [
+            clientName(p.clientSourceId, p.clientFallbackName),
+            p.fromCredit ? "Credit" : payKind(p) === "checkout-links" ? "Checkout Link" : "Invoice",
+            p.invoiceNumber ? `#${p.invoiceNumber}` : "—",
+            method,
+            note,
+            amount,
+          ],
+          kind: "line",
+          cellHrefs: [
+            clientHref(p.clientSourceId),
+            null,
+            p.invoiceSourceId && p.invoiceNumber ? `/invoices/${p.invoiceSourceId}` : null,
+          ],
+          ...(allCurrencies ? { currency: cur } : {}),
+        });
+        const incomeRow = (
+          o: (typeof incomes)[number],
+          date: string,
+          method: string,
+          note: string,
+          amount: number,
+        ): ReportRow => ({
+          label: date,
+          cells: [
+            o.clientSourceId ? clientName(o.clientSourceId) : o.sourceName || "Other Income",
+            "Other Income",
+            "—",
+            method,
+            note,
+            amount,
+          ],
+          kind: "line",
+          cellHrefs: [clientHref(o.clientSourceId)],
+          ...(allCurrencies ? { currency: cur } : {}),
+        });
+        const out: Line[] = [];
+        for (const p of cashPays) {
+          if (!shows(payKind(p)) || !inRange(p.date, period.start, period.end)) continue;
           const amount = received("payments", p.sourceId, p.amount);
-          return {
+          const method = p.type || "Payment";
+          out.push({
             date: p.date,
             amount,
-            row: paymentRow(p, p.date, p.type || "Payment", p.note || "—", amount),
-          };
-        }),
-        ...incomes.map((o) => {
+            method,
+            row: paymentRow(p, p.date, method, p.note || "—", amount),
+          });
+        }
+        // A credit applied to an invoice (FreshBooks: Method "Credit", marked *): the invoice was
+        // paid, but no money came in, so it isn't in the total.
+        if (showsApplied) {
+          for (const p of pays) {
+            if (!p.fromCredit || !inRange(p.date, period.start, period.end)) continue;
+            out.push({
+              date: p.date,
+              amount: p.amount,
+              method: "Credit",
+              applied: true,
+              row: paymentRow(p, p.date, "Credit", p.note || "—", p.amount, `${p.date}*`),
+            });
+          }
+        }
+        for (const o of incomes) {
+          if (!inRange(o.date, period.start, period.end)) continue;
           const date = (o.date ?? "").slice(0, 10);
           const amount = received("otherIncomes", o.sourceId, n(o.amount));
-          return {
+          const method = o.paymentType || "Other";
+          out.push({
             date,
             amount,
-            row: incomeRow(o, date, o.paymentType || "Other", incomeNote(o), amount),
-          };
-        }),
+            method,
+            row: incomeRow(o, date, method, incomeNote(o), amount),
+          });
+        }
+        // Credit (#969): a prepayment, or an overpayment credit with no overpaid invoice behind it,
+        // is money received on account: the ledger's Cash line of that credit. (An invoice paid
+        // beyond its total is already in that payment.)
+        if (shows("credit")) {
+          const creditLines = loadEnrichedJournalDetails(
+            db,
+            getInvoiceData().invoices,
+            getPayments(),
+            getInvoiceData().lines,
+            baseCurrency,
+            {
+              ...ledgerScope,
+              currency: cur,
+              keepKey: "payments-collected-credit",
+              keep: (d) =>
+                (d.detailType === "prepayment" || d.detailType === "overpayment") &&
+                d.debitAmount > 0 &&
+                isCashLine(d),
+            },
+          );
+          for (const d of creditLines) {
+            if (d.currencyCode !== cur || !(d.debitAmount > 0) || !isCashLine(d)) continue;
+            if (d.detailType !== "prepayment" && d.detailType !== "overpayment") continue;
+            if (!inRange(d.userEnteredDate, period.start, period.end)) continue;
+            if (allowClient && !allowClient(d.clientSourceId)) continue;
+            if (!clientOk(d.clientSourceId)) continue;
+            const amount = addMoney(d.debitAmount, -d.creditAmount);
+            out.push({
+              date: d.userEnteredDate,
+              amount,
+              // No method is recorded on a credit: "Unspecified" in the Payment Method filter.
+              method: UNSPECIFIED_METHOD,
+              row: {
+                label: d.userEnteredDate,
+                cells: [
+                  clientName(d.clientSourceId),
+                  "Credit",
+                  "—",
+                  "—",
+                  d.description || (d.detailType === "prepayment" ? "Prepayment" : "Overpayment"),
+                  amount,
+                ],
+                kind: "line",
+                cellHrefs: [clientHref(d.clientSourceId)],
+                ...(allCurrencies ? { currency: cur } : {}),
+              },
+            });
+          }
+        }
         // Each refund on its own day, as money going out.
-        ...refunds.lines.flatMap((r) => {
-          if (!inRange(r.date, period.start, period.end)) return [];
+        for (const r of refunds.lines) {
+          if (!inRange(r.date, period.start, period.end)) continue;
           const amount = -r.amount;
           if (r.table === "payments") {
             const p = payById.get(r.sourceId);
-            if (!p) return [];
+            if (!p || !shows(payKind(p))) continue;
             const note = `Refund of the ${p.date ? humanDate(p.date, locale) : ""} payment`;
-            return [
-              {
-                date: r.date,
-                amount,
-                refund: true,
-                row: paymentRow(p, r.date, "Refund", note, amount),
-              },
-            ];
-          }
-          const o = incomeById.get(r.sourceId);
-          if (!o) return [];
-          const note =
-            `Refund of ${o.categoryName || "other income"} received ${o.date ? humanDate(o.date, locale) : ""}`.trim();
-          return [
-            {
+            out.push({
               date: r.date,
               amount,
+              method: p.type || "Payment",
               refund: true,
-              row: incomeRow(o, r.date, "Refund", note, amount),
-            },
-          ];
-        }),
-      ].sort((a, b) => b.date.localeCompare(a.date));
+              row: paymentRow(p, r.date, "Refund", note, amount),
+            });
+            continue;
+          }
+          const o = incomeById.get(r.sourceId);
+          if (!o) continue;
+          const note =
+            `Refund of ${o.categoryName || "other income"} received ${o.date ? humanDate(o.date, locale) : ""}`.trim();
+          out.push({
+            date: r.date,
+            amount,
+            method: o.paymentType || "Other",
+            refund: true,
+            row: incomeRow(o, r.date, "Refund", note, amount),
+          });
+        }
+        return out.sort((a, b) => b.date.localeCompare(a.date));
+      };
 
-      const rows: ReportRow[] = lines.map((l) => l.row);
-      const totalCollected = sumMoney(lines.map((l) => l.amount));
-      const refundLines = lines.filter((l) => l.refund);
-
-      rows.push({
-        label: `Total Collected (${currency})`,
-        cells: ["", "", "", "", "", totalCollected],
-        kind: "total",
-        currencySuffix: true,
+      const currencies = allCurrencies ? (base.availableCurrencies ?? [currency]) : [currency];
+      const methodSet = new Map<string, string>();
+      const rows: ReportRow[] = [];
+      const totals: Array<{ cur: string; total: number }> = [];
+      let paymentCount = 0;
+      let appliedCount = 0;
+      const refundTotals: Array<{ cur: string; total: number }> = [];
+      for (const cur of currencies) {
+        const all = linesIn(cur);
+        for (const l of all) if (l.method) methodSet.set(l.method.toLowerCase(), l.method);
+        const lines = all.filter((l) => methodOk(l.method));
+        if (allCurrencies && lines.length === 0) continue;
+        const counted = lines.filter((l) => !l.applied);
+        const total = sumMoney(counted.map((l) => l.amount));
+        const refundLines = counted.filter((l) => l.refund);
+        paymentCount += counted.filter((l) => !l.refund).length;
+        appliedCount += lines.filter((l) => l.applied).length;
+        if (refundLines.length > 0)
+          refundTotals.push({ cur, total: sumMoney(refundLines.map((l) => -l.amount)) });
+        totals.push({ cur, total });
+        if (allCurrencies)
+          rows.push({ label: cur, cells: ["", "", "", "", "", ""], kind: "section", pinned: true });
+        rows.push(...lines.map((l) => l.row));
+        rows.push({
+          label: `Total Collected (${cur})`,
+          cells: ["", "", "", "", "", total],
+          kind: "total",
+          currencySuffix: true,
+          pinned: true,
+          ...(allCurrencies ? { currency: cur } : {}),
+        });
+      }
+      if (allCurrencies && rows.length === 0) {
+        rows.push({
+          label: "No payments in this period",
+          cells: ["", "", "", "", "", ""],
+          kind: "line",
+          pinned: true,
+        });
+      }
+      const money = (label: string, t: { cur: string; total: number }) => ({
+        label: allCurrencies ? `${label} (${t.cur})` : label,
+        value: t.total,
+        isMoney: true,
+        ...(allCurrencies ? { currency: t.cur } : {}),
       });
+      const forLabel =
+        paymentFor === "invoice"
+          ? "Invoice Payments Received"
+          : paymentFor === "other-income"
+            ? "Other Income Received"
+            : paymentFor === "credit"
+              ? "Credit Received"
+              : paymentFor === "checkout-links"
+                ? "Checkout Link Payments Received"
+                : "Payments Received";
 
       return {
         ...base,
         title: "Payments Collected",
-        subtitle:
-          paymentFor === "invoice"
-            ? `Invoice Payments Received (${currency})`
-            : paymentFor === "other-income"
-              ? `Other Income Received (${currency})`
-              : `Payments Received (${currency})`,
+        subtitle: `${forLabel} (${allCurrencies ? "All Currencies" : currency})`,
         columns: [
           { key: "date", label: "Date" },
           { key: "client", label: "Client" },
@@ -4282,19 +4471,23 @@ function buildReport(
         ],
         rows,
         summaryCards: [
-          { label: "Total Collected", value: totalCollected, isMoney: true },
-          // Payments received, not the refund lines.
-          { label: "Payment Count", value: lines.filter((l) => !l.refund).length },
-          ...(refundLines.length > 0
-            ? [
-                {
-                  label: "Refunded",
-                  value: sumMoney(refundLines.map((l) => -l.amount)),
-                  isMoney: true,
-                },
-              ]
-            : []),
+          ...(totals.length ? totals : [{ cur: currency, total: 0 }]).map((t) =>
+            money("Total Collected", t),
+          ),
+          // Payments received, not the refund lines or credit applications.
+          { label: "Payment Count", value: paymentCount },
+          ...refundTotals.map((t) => money("Refunded", t)),
         ],
+        paymentMethods: Array.from(methodSet.values())
+          .sort((a, b) => a.localeCompare(b))
+          .map((m) => ({ value: m, label: m })),
+        ...(appliedCount > 0
+          ? {
+              footnotes: [
+                "*A credit applied to an invoice (Method: Credit). It paid the invoice, but no money came in, so it isn't in the total.",
+              ],
+            }
+          : {}),
       };
     }
 
@@ -4702,6 +4895,7 @@ function buildReport(
       // invoices and refunded in it, and what is available at its end. Available Credit is the
       // client's Client Credits balance on the end date, so the total matches the balance sheet.
       type ClientCredit = {
+        clientSourceId: string | null;
         name: string;
         opening: number;
         issued: number;
@@ -4721,6 +4915,8 @@ function buildReport(
         breaks: [period.start],
       })) {
         if (d.currencyCode !== currency || d.accountType !== "liability") continue;
+        // Client Access: a client the member can't see is neither listed nor in the total.
+        if (allowClient && !allowClient(d.clientSourceId ?? null)) continue;
         const credit = toMinor(d.creditAmount);
         const debit = toMinor(d.debitAmount);
         // Which lines are Client Credits: what a credit note or an overpayment credits, what
@@ -4741,6 +4937,7 @@ function buildReport(
         if (!date || date > end) continue;
         const key = d.clientSourceId ?? "";
         const row = byClient.get(key) ?? {
+          clientSourceId: d.clientSourceId ?? null,
           name: clientName(d.clientSourceId),
           opening: 0,
           issued: 0,
@@ -4771,7 +4968,13 @@ function buildReport(
       for (const c of sorted) {
         const cells = [c.opening, c.issued, c.overpayments, c.applied, c.refunded, c.available];
         cells.forEach((v, i) => (totals[i] += v));
-        rows.push({ label: c.name, cells: cells.map((v) => fromMinor(v)), kind: "line" });
+        rows.push({
+          label: c.name,
+          cells: cells.map((v) => fromMinor(v)),
+          kind: "line",
+          // The client's name opens the client (#969).
+          ...(c.clientSourceId ? { labelHref: `/clients/${c.clientSourceId}` } : {}),
+        });
       }
 
       // Only the ledger counts: a client's cached credit balance (`creditBalanceJson`) is today's
@@ -4783,6 +4986,7 @@ function buildReport(
           label: "No client credit in this currency",
           cells: [0, 0, 0, 0, 0, 0],
           kind: "line",
+          pinned: true,
         });
       }
 
@@ -4791,6 +4995,7 @@ function buildReport(
         cells: totals.map((v) => fromMinor(v)),
         kind: "total",
         currencySuffix: true,
+        pinned: true,
       });
 
       return {
@@ -4814,7 +5019,7 @@ function buildReport(
           { label: "Available Credit", value: fromMinor(totals[5]), isMoney: true },
         ],
         footnotes: [
-          "Opening Credit is the client's credit at the start of the range. Credit Issued (credit notes and overpayments, payments above an invoice's total), Applied and Refunded are what happened in the range. Available Credit is what the client could still apply to an invoice or be refunded on the end date; it matches Client Credits on the balance sheet on that date.",
+          "Opening Credit is the client's credit at the start of the range. Credit Issued (credit notes, prepayments, and overpayments: payments above an invoice's total), Applied and Refunded are what happened in the range. Available Credit is what the client could still apply to an invoice or be refunded on the end date; it matches Client Credits on the balance sheet on that date.",
         ],
       };
     }
