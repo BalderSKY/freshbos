@@ -96,9 +96,11 @@ export async function syncAndTrackHealth(
     const conn = loadConnection(db, connectionSourceId);
     if (conn && live) {
       const raw = isRecord(conn.rawJson) ? { ...conn.rawJson } : {};
+      const wasBroken = isRecord(raw.connection_error);
       delete raw.connection_error;
       raw.last_sync_attempt_at = attemptAt;
       patchConnection(db, conn, { status: "connected", raw });
+      if (wasBroken) recordConnectionRestored(deps, conn, source);
     }
     return result;
   } catch (err) {
@@ -115,6 +117,19 @@ export async function syncAndTrackHealth(
     }
     throw err;
   }
+}
+
+/** Records in the Audit Log that a broken connection works again (#976). */
+export function recordConnectionRestored(
+  deps: { recordEvent: RecordEvent },
+  conn: Pick<Connection, "sourceId" | "institutionName" | "accountName">,
+  source: string,
+) {
+  deps.recordEvent("banking.connection_restored", source, {
+    connectionSourceId: conn.sourceId,
+    institutionName: conn.institutionName,
+    accountName: conn.accountName,
+  });
 }
 
 /**

@@ -18,6 +18,7 @@ import { useCanRead } from "../lib/can";
 import { EmptyState, Loading } from "../components/ui";
 import { exportCsv } from "../lib/csv";
 import { isAsOfReport, usesAccountingMethod } from "./reporting/report-modes";
+import { readAllReportPages } from "./reporting/report-export";
 import { reportRangeError } from "../lib/report-search";
 import type { ReportCompare, ReportPaymentFor, ReportSearch } from "../lib/report-search";
 import { useToast } from "../components/toast";
@@ -1294,16 +1295,10 @@ function ReportDetailView() {
     if (!data) return;
     // Audit Log: every event of the period, not just the page on screen.
     let rows = data.rows;
+    let capped = false;
     if (data.nextCursor || auditCursor) {
-      rows = [];
-      let cursor = "";
       try {
-        for (let page = 0; page < 1000; page++) {
-          const next = await fetchReport(cursor);
-          rows.push(...next.rows);
-          if (!next.nextCursor) break;
-          cursor = next.nextCursor;
-        }
+        ({ rows, capped } = await readAllReportPages(fetchReport));
       } catch (err) {
         toast(err instanceof Error ? err.message : "The export failed", "error");
         return;
@@ -1335,7 +1330,13 @@ function ReportDetailView() {
         : `${reportId}-${appliedStart}-to-${appliedEnd}-${cur}`,
       csvRows,
     );
-    toast("Exported report for Excel (CSV)", "success");
+    // Past the export's limit, say what was left out rather than stopping quietly (#976).
+    if (capped)
+      toast(
+        `Exported the newest ${rows.length.toLocaleString("en-US")} events. Older ones were left out: export a shorter date range to get them.`,
+        "error",
+      );
+    else toast("Exported report for Excel (CSV)", "success");
   };
 
   const handlePrint = () => {
