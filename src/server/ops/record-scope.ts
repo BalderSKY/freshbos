@@ -272,7 +272,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function bodyValue(body: Record<string, unknown>, ...keys: string[]): string | null | undefined {
   for (const k of keys) {
-    if (body[k] !== undefined) return body[k] === null || body[k] === "" ? null : String(body[k]);
+    // Trimmed, as the writes read ids: an id with spaces around it is checked as the record it names.
+    if (body[k] !== undefined) return body[k] === null ? null : String(body[k]).trim() || null;
   }
   return undefined;
 }

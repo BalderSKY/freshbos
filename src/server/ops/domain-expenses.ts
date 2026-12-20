@@ -27,6 +27,7 @@ import {
   ownExpensesSql,
   scopedExpensesSql,
 } from "./record-scope";
+import { assertReceiptAllowed } from "./domain-files";
 import { defineOp, OpError } from "./types";
 import type { OpContext } from "./types";
 
@@ -311,6 +312,7 @@ export const create = defineOp({
   input: ExpenseWriteSchema,
   run: async (ctx, body) => {
     assertClientRefsVisible(ctx, body);
+    assertReceiptAllowed(ctx, body);
     const created = await asClientError(() =>
       // Settings → Accounting → Lock Date: an expense dated in the locked period is rolled back.
       inTransaction(ctx.db, () => {
@@ -422,6 +424,7 @@ export const update = defineOp({
   run: async (ctx, { sourceId, body }) => {
     findExpense(ctx, sourceId);
     assertClientRefsVisible(ctx, body);
+    assertReceiptAllowed(ctx, body);
     assertTransactionUnlocked(ctx.db, "expenses", sourceId);
     const before = auditSnapshot(ctx.db, "expenses", sourceId);
     const updated = await asClientError(() =>

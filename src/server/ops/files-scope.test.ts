@@ -121,6 +121,27 @@ describe("/api/files record scope", () => {
     // Nor can they attach files to that client.
     expect((await upload(employeeCookie, "client", clientId)).status).toBe(404);
   });
+
+  it("an expense's receipt must be a file the member can open", async () => {
+    const ownerUpload = (await upload(ownerCookie, "expense")).json.data.sourceId as string;
+    const employeeUpload = (await upload(employeeCookie, "expense")).json.data.sourceId as string;
+    t.setCookie(employeeCookie);
+    const expense = { vendor: "Coffee", amount: "5.00", date: "2026-12-01" };
+    for (const path of ["/api/expenses", "/api/resources/expenses"]) {
+      const res = await t.request("POST", path, { ...expense, receiptFileSourceId: ownerUpload });
+      expect(res.status, path).toBe(404);
+    }
+    const own = await t.request("POST", "/api/expenses", {
+      ...expense,
+      receiptFileSourceId: employeeUpload,
+    });
+    expect(own.status).toBe(201);
+    const id = own.json.data.sourceId as string;
+    const swap = { receiptFileSourceId: ownerUpload };
+    expect((await t.request("PUT", `/api/expenses/${id}`, swap)).status).toBe(404);
+    expect((await t.request("PUT", `/api/resources/expenses/${id}`, swap)).status).toBe(404);
+    expect(await content(employeeCookie, ownerUpload)).toBe(404);
+  });
 });
 
 const pasteImage = async (cookie: string) => {

@@ -17,7 +17,7 @@ import {
   retainers,
   timeEntries,
 } from "../../db/schema";
-import { isAccountEmailType } from "../../shared/account-emails";
+import { isAccountEmailType, sentEmailModuleAllows } from "../../shared/account-emails";
 import { resolveEmailTemplate } from "../../shared/email-templates";
 import { LOCKED_SKIP_EVENT, lockedSkipsNotification } from "../recurring/locked-skips";
 import { listReadNotificationIds, markNotificationsRead, rateLimit } from "../services/auth-store";
@@ -168,7 +168,15 @@ export const emailTemplates = defineOp({
 export const sendEmailOp = defineOp({
   access: "session",
   input: SendEmailBody,
-  run: async (ctx, payload) => {
+  run: async (ctx, body) => {
+    // Trimmed, as sendEmail reads them: the checks below see the record that's sent.
+    const trimmed = (value: string | null | undefined) => value?.trim() || null;
+    const payload = {
+      ...body,
+      entityType: trimmed(body.entityType),
+      entitySourceId: trimmed(body.entitySourceId),
+      clientSourceId: trimmed(body.clientSourceId),
+    };
     const auth = sessionOf(ctx);
     if (!rateLimit(ctx.sqlite, `email-send:${auth.userSourceId}`, 60, 60 * 60 * 1000)) {
       throw new OpError(429, "Too many emails sent. Try again later.");
@@ -176,6 +184,16 @@ export const sendEmailOp = defineOp({
     // Invite, reset and sign-in emails are sent by the app only (and shown to owners only).
     if (isAccountEmailType(payload.entityType))
       throw new OpError(400, "This email type is sent by the app and can't be sent here");
+    // Members with Estimates may send emails so they can send estimates: each email needs its own
+    // document's module, and anything but an estimate needs Create Invoices, as the endpoint does.
+    const { role, modules, capabilities } = auth.member.permissions;
+    const type = (payload.entityType ?? "custom").toLowerCase();
+    const estimateEmail = type === "estimate" || type === "proposal" || type === "agreement";
+    if (
+      !sentEmailModuleAllows(type, modules) ||
+      (!estimateEmail && !capabilities.canCreateInvoices)
+    )
+      throw new OpError(403, `Role '${role}' can't send this email`);
     // Client Access: no emails to (or about the documents of) clients the member can't see.
     assertClientRefsVisible(ctx, {
       clientSourceId: payload.clientSourceId ?? null,
@@ -183,8 +201,9 @@ export const sendEmailOp = defineOp({
       ...(payload.entityType === "estimate" || payload.entityType === "proposal"
         ? { estimateSourceId: payload.entitySourceId }
         : {}),
+      // A blank clientSourceId falls back to the statement's client, as sendEmail does.
       ...(payload.entityType === "statement" || payload.entityType === "client_statement"
-        ? { clientSourceId: payload.clientSourceId ?? payload.entitySourceId }
+        ? { clientSourceId: payload.clientSourceId || payload.entitySourceId }
         : {}),
     });
     if (payload.entityType === "statement" || payload.entityType === "client_statement") {

@@ -193,7 +193,7 @@ function linksAllowed(ctx: OpContext, links: LinkRef[], access: FileAccess): boo
       }
       if (!ownedExpense(link.entitySourceId)) return false;
     }
-    // Client Access: files of a hidden client's invoice, estimate, expense or client record.
+    // Client Access: files of a hidden client's invoice, estimate, expense, project or client record.
     const parentKey =
       link.entityType === "invoice"
         ? "invoiceSourceId"
@@ -203,7 +203,9 @@ function linksAllowed(ctx: OpContext, links: LinkRef[], access: FileAccess): boo
             ? "expenseSourceId"
             : link.entityType === "client"
               ? "clientSourceId"
-              : null;
+              : link.entityType === "project"
+                ? "projectSourceId"
+                : null;
     if (parentKey) {
       try {
         assertClientRefsVisible(ctx, { [parentKey]: link.entitySourceId });
@@ -297,6 +299,12 @@ export function assertFileAllowed(ctx: OpContext, fileSourceId: string, access: 
     if (row && !unlinkedAllowed(ctx, rawJsonOf(row.raw_json), access, false))
       throw new OpError(404, "File not found");
   }
+}
+
+/** A receipt picked by id (receiptFileSourceId) is linked like POST /api/files/:id/link: the member must be able to open it. */
+export function assertReceiptAllowed(ctx: OpContext, body: Record<string, unknown>): void {
+  const id = body.receiptFileSourceId;
+  if (id != null && id !== "") assertFileAllowed(ctx, String(id), "read");
 }
 
 export const ListFilesInput = z.object({
