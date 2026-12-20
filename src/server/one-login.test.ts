@@ -541,6 +541,25 @@ describe("one profile across businesses (#729)", { timeout: 60_000 }, () => {
     return { acme, globex, globexId, janeId, inGlobex };
   }
 
+  it("counts wrong passwords for one login across every business", async () => {
+    const { acme, globexId } = await janeInBoth();
+    const attempt = (password: string, business?: string) => {
+      acme.setCookie("");
+      return acme.request(
+        "POST",
+        "/api/auth/login",
+        { identifier: TEST_OWNER.email, password },
+        { ...ip(), ...ORIGIN, ...(business ? { "x-freshbos-business": business } : {}) },
+      );
+    };
+    for (let i = 0; i < 5; i++) expect((await attempt("wrong-password-123")).status).toBe(401);
+    for (let i = 0; i < 5; i++)
+      expect((await attempt("wrong-password-123", globexId)).status).toBe(401);
+    // 10 in all: locked in both businesses, even with the right password.
+    expect((await attempt(TEST_OWNER.password)).status).toBe(429);
+    expect((await attempt(TEST_OWNER.password, globexId)).status).toBe(429);
+  });
+
   it("brings name, phone and time zone changes to every business", async () => {
     const { acme, globexId, inGlobex } = await janeInBoth();
     const saved = await acme.request("PUT", "/api/auth/profile", {

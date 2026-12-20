@@ -28,6 +28,8 @@ import {
   createSession,
   createUserToken,
   durableRateLimit,
+  durableRateLimitReached,
+  resetDurableRateLimit,
   getApiToken,
   getMeta,
   getSession,
@@ -925,6 +927,16 @@ export class DirectoryService {
     return durableRateLimit(this.sqlite, key, limit, windowMs).allowed;
   }
 
+  /** Whether `key` has used up its install-wide `limit` (counts nothing), and for how long. */
+  rateLimitReached(key: string, limit: number): { allowed: boolean; retryAfterMs: number } {
+    return durableRateLimitReached(this.sqlite, key, limit);
+  }
+
+  /** Starts an install-wide count again (a successful sign-in clears the account's failures). */
+  resetRateLimit(key: string): void {
+    resetDurableRateLimit(this.sqlite, key);
+  }
+
   /** Whether the person's current sign-in email is one they proved they receive mail at. */
   isEmailVerified(userId: string): boolean {
     const email = this.loginEmailOf(userId);
@@ -1358,6 +1370,8 @@ export const DIRECTORY_METHODS = [
   "acceptInvitation",
   "isEmailVerified",
   "rateLimit",
+  "rateLimitReached",
+  "resetRateLimit",
   "startEmailVerification",
   "confirmEmailVerification",
   "startEmailChange",

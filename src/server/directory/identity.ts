@@ -380,6 +380,8 @@ export function createIdentity(deps: Deps) {
     isEmailVerified: (userId: string) => dir.isEmailVerified(userId),
     rateLimit: (key: string, limit: number, windowMs: number) =>
       dir.rateLimit(key, limit, windowMs),
+    rateLimitReached: (key: string, limit: number) => dir.rateLimitReached(key, limit),
+    resetRateLimit: (key: string) => dir.resetRateLimit(key),
     startEmailVerification: (userId: string) => dir.startEmailVerification(userId),
     confirmEmailVerification: (token: string) => dir.confirmEmailVerification(token),
     startEmailChange: (userId: string, newEmail: string) => dir.startEmailChange(userId, newEmail),
