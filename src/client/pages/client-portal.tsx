@@ -36,7 +36,7 @@ import {
   PROJECT_FILE_ACCEPT,
   uploadProjectFile,
 } from "../../shared/project-files";
-import { clientPayError, withPageBusiness } from "./documents/portal-data";
+import { clientPayError, clientPortalHref, withPageBusiness } from "./documents/portal-data";
 import {
   payWithSavedMethod,
   savedMethodName,
@@ -166,11 +166,13 @@ function clearLinkToken() {
   window.history.replaceState(
     null,
     "",
-    params.get("card") === "add"
-      ? "/portal?card=add"
-      : project
-        ? `/portal?project=${encodeURIComponent(project)}`
-        : "/portal",
+    withPageBusiness(
+      params.get("card") === "add"
+        ? "/portal?card=add"
+        : project
+          ? `/portal?project=${encodeURIComponent(project)}`
+          : "/portal",
+    ),
   );
 }
 
@@ -463,7 +465,7 @@ function Dashboard({
       });
 
   useEffect(() => {
-    if (checkoutResult || linkedProject) window.history.replaceState(null, "", "/portal");
+    if (checkoutResult || linkedProject) window.history.replaceState(null, "", clientPortalHref());
     void loadDocs(true);
     // Agreements sent to the client (#408); the tab shows when there are any.
     if (limited) return;
@@ -477,7 +479,7 @@ function Dashboard({
     // Forget everything this client's session loaded (an agreement page kept in the query cache),
     // and load the sign-in page afresh, so Back on a shared computer can't show their documents.
     queryClient.clear();
-    window.location.replace("/portal");
+    window.location.replace(clientPortalHref());
     await onSignedOut();
   };
 
@@ -1157,7 +1159,7 @@ function SavedCardSection({
       .catch(() => setCard(null));
 
   useEffect(() => {
-    if (param) window.history.replaceState(null, "", "/portal");
+    if (param) window.history.replaceState(null, "", clientPortalHref());
     if (param === "saved") {
       // Back from Stripe: recorded now if its webhook hasn't arrived yet.
       publicGet<CardSetupStatus>("/api/portal/card-setup")
@@ -1361,7 +1363,7 @@ function AgreementTable({
         {rows.length === 0 ? <Empty cols={4}>{t("noAgreementsYet")}</Empty> : null}
         {rows.map((a) => {
           const badge = agreementBadge(a, t);
-          const href = `/portal/agreements/${encodeURIComponent(a.id)}`;
+          const href = withPageBusiness(`/portal/agreements/${encodeURIComponent(a.id)}`);
           return (
             <tr key={a.id}>
               <td>

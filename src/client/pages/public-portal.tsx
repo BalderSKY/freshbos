@@ -43,6 +43,7 @@ import {
   businessTaxNumbers,
   businessToCompany,
   clientPortalHref,
+  shownBusiness,
   documentClient,
   documentLines,
   isProposalDocument,
@@ -1409,7 +1410,7 @@ export function PublicCheckoutPage() {
   const slug = useToken("slug");
   const q = useQuery({
     enabled: Boolean(slug),
-    queryKey: ["public-checkout-link", slug],
+    queryKey: ["public-checkout-link", slug, shownBusiness()],
     queryFn: () =>
       publicGet<{ data?: PublicCheckoutLink }>(
         `/api/public/checkout-links/${encodeURIComponent(slug)}`,
@@ -1463,7 +1464,6 @@ export function PublicCheckoutPage() {
     if (!name.trim() || !email.trim() || !tipOk || !payment.begin("checkout")) return;
     setState("idle");
     setError("");
-    const here = `${window.location.origin}${window.location.pathname}`;
     try {
       const res = await publicPost<{ url?: string; checkoutUrl?: string }>(
         `/api/public/checkout-links/${encodeURIComponent(slug)}/checkout`,
@@ -1471,8 +1471,6 @@ export function PublicCheckoutPage() {
           customerName: name.trim(),
           email: email.trim(),
           ...(tipValue > 0 ? { tipAmount: moneyText(tipValue, currency) } : {}),
-          successUrl: `${here}?checkout=success`,
-          cancelUrl: `${here}?checkout=cancelled`,
         },
       );
       const url = res.data.url ?? res.data.checkoutUrl;

@@ -5,6 +5,7 @@
  * token, and every op is rate limited per client IP. Share-link ops need a session (and pass the
  * same RBAC check as the rest of the API).
  */
+import { businessLinkParam, nonPrimaryBusinessId } from "../business-context";
 import { oneAtATime } from "../payments/charge-lock";
 import { settleTypedCharge } from "../payments/virtual-terminal";
 import { and, asc, eq, sql } from "drizzle-orm";
@@ -207,7 +208,9 @@ export const shareLink = defineOp({
       if (!canSeeClient(ctx, doc?.id ?? null)) throw new OpError(404, `${spec.label} not found`);
     }
     const token = getOrCreatePublicToken(ctx.sqlite, kind satisfies PublicEntityType, row.sourceId);
-    return { ok: true as const, url: `${publicBase(ctx)}/${spec.path}/${token}`, token };
+    const business = kind === "checkout_link" ? nonPrimaryBusinessId(ctx.sqlite) : null;
+    const suffix = business ? `?business=${encodeURIComponent(business)}` : "";
+    return { ok: true as const, url: `${publicBase(ctx)}/${spec.path}/${token}${suffix}`, token };
   },
 });
 
@@ -1414,13 +1417,14 @@ export const checkoutLinkCheckout = defineOp({
     const pricing = checkoutLinkPricing(ctx, link, input);
     const base = publicBase(ctx);
     const encoded = encodeURIComponent(input.slug);
+    const business = businessLinkParam(ctx.sqlite);
     try {
       const session = await createStripeCheckoutSession(stripe, {
         amount: pricing.total,
         currency: pricing.currency,
         productName: link.name || "Payment",
-        successUrl: `${base}/checkout/${encoded}?checkout=success`,
-        cancelUrl: `${base}/checkout/${encoded}?checkout=cancelled`,
+        successUrl: `${base}/checkout/${encoded}?checkout=success${business}`,
+        cancelUrl: `${base}/checkout/${encoded}?checkout=cancelled${business}`,
         customerEmail: prefillEmail(input.email),
         metadata: {
           freshbos_kind: "checkout_link",

@@ -83,6 +83,7 @@ import {
 } from "../components/refund-payment-modal";
 import { useToast } from "../components/toast";
 import { stripeConvertedFeeNote } from "../../shared/gateway-amounts";
+import { useMyBusinesses } from "../lib/businesses";
 import { useCanRead, useCanRequest } from "../lib/can";
 import { exportCsv, parseCsv, readFileText } from "../lib/csv";
 import { defaultCurrency, formatDate, formatDateShort, money } from "../lib/format";
@@ -3316,7 +3317,18 @@ type CheckoutLinkRow = GenericRow & {
   active?: boolean | number | null;
 };
 
+function useCheckoutUrl() {
+  const current = useMyBusinesses().data?.data.find((b) => b.current);
+  // Until the business list loads, Copy and Open ask the server for the link (fetchShareLink).
+  return (slug: string) => {
+    if (!current || slug.length < 16) return "";
+    const suffix = current.primary ? "" : `?business=${encodeURIComponent(current.businessId)}`;
+    return `${window.location.origin}/checkout/${encodeURIComponent(slug)}${suffix}`;
+  };
+}
+
 export function CheckoutLinksPage() {
+  const checkoutUrl = useCheckoutUrl();
   const navigate = useNavigate();
   const toast = useToast();
   const baseCurrency = useBaseCurrency();
@@ -3360,9 +3372,7 @@ export function CheckoutLinksPage() {
   /** Only long random slugs resolve publicly (the server ignores short or guessable ones). */
   const getCheckoutUrl = (link: CheckoutLinkRow): string | null => {
     const slug = getSlugValue(link);
-    return slug && slug !== link.sourceId && slug.length >= 16
-      ? `${window.location.origin}/checkout/${slug}`
-      : null;
+    return slug !== link.sourceId ? checkoutUrl(slug) || null : null;
   };
 
   /** The public URL: the link's own slug when it's unguessable, otherwise a server-issued share token. */
@@ -3700,7 +3710,8 @@ function CheckoutLinkModal({
   }, [name, initial?.urlSlug, randomSuffix]);
 
   // Older/imported links can have short slugs that the public route ignores; those get a share token instead.
-  const shareUrl = slug.length >= 16 ? `${window.location.origin}/checkout/${slug}` : "";
+  const checkoutUrl = useCheckoutUrl();
+  const shareUrl = checkoutUrl(slug);
 
   return (
     <Modal
