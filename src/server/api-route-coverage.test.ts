@@ -22,6 +22,7 @@ import {
   resolveMemberPermissions,
 } from "./services/auth-service";
 import { ops } from "./ops/index";
+import { createTestApp } from "./test-utils";
 
 const API_DIR = fileURLToPath(new URL("../routes/api", import.meta.url));
 
@@ -148,6 +149,54 @@ const nobody: EndpointPermissions = {
   ) as EndpointPermissions["capabilities"],
 };
 const admin = { ...resolveMemberPermissions("admin"), role: "admin" };
+
+describe("browser preflight", () => {
+  const origin = "https://client.example.com";
+  const headers = {
+    Origin: origin,
+    "Access-Control-Request-Method": "POST",
+    "Access-Control-Request-Headers": "content-type, x-freshbos-business",
+  };
+
+  it.for(["/api/expenses", "/api/auth/two-factor/verify-totp"])(
+    "allows business selection only from configured origins on %s",
+    async (path, { onTestFinished }) => {
+      const app = createTestApp({ allowedOrigins: [origin] });
+      onTestFinished(() => app.close());
+      const res = await app.request("OPTIONS", path, undefined, headers);
+      expect(res.status).toBe(204);
+      expect(res.headers.get("Access-Control-Allow-Origin")).toBe(origin);
+      expect(res.headers.get("Access-Control-Allow-Credentials")).toBe("true");
+      expect(res.headers.get("Access-Control-Allow-Headers")).toMatch(/x-freshbos-business/i);
+      expect(res.headers.get("Vary")).toContain("Origin");
+
+      const other = await app.request("OPTIONS", path, undefined, {
+        ...headers,
+        Origin: "https://other.example.com",
+      });
+      expect(other.headers.has("Access-Control-Allow-Origin")).toBe(false);
+    },
+  );
+
+  it("allows OAuth POSTs without cookies or business selection", async ({ onTestFinished }) => {
+    const app = createTestApp({ allowedOrigins: [origin] });
+    onTestFinished(() => app.close());
+    const res = await app.request("OPTIONS", "/api/auth/oauth2/token", undefined, headers);
+    expect(res.status).toBe(204);
+    expect(res.headers.get("Access-Control-Allow-Origin")).toBe("*");
+    expect(res.headers.get("Access-Control-Allow-Methods")).toBe("POST");
+    expect(res.headers.get("Access-Control-Allow-Headers")).toBe("Content-Type, Authorization");
+    expect(res.headers.has("Access-Control-Allow-Credentials")).toBe(false);
+  });
+
+  it("returns a JSON error for invalid configuration", async ({ onTestFinished }) => {
+    const app = createTestApp({ appUrl: "invalid" });
+    onTestFinished(() => app.close());
+    const res = await app.request("OPTIONS", "/api/expenses", undefined, headers);
+    expect(res.status).toBe(500);
+    expect(res.json.error).toMatch(/server configuration error/i);
+  });
+});
 
 describe("API route access coverage", () => {
   it("finds the route files", () => {
