@@ -4,6 +4,68 @@ import { clientBrowser, enableStripe, MOCK_STRIPE, NO_MOCK_STRIPE } from "./stri
 /** The client's pay page: amounts it won't charge as typed, and coming back from Checkout (#701). */
 test.skip(!MOCK_STRIPE, NO_MOCK_STRIPE);
 
+test("estimate deposit and full payment share one Checkout until Back", async ({ browser }) => {
+  const { page, context } = await clientBrowser(browser);
+  await page.route("**/api/public/estimates/design", (route) =>
+    route.fulfill({
+      json: {
+        data: {
+          estimate: { status: "accepted", amount: "80.00", currencyCode: "USD" },
+          deposit: { due: "20.00", amount: "20.00", status: "due", payable: true },
+        },
+      },
+    }),
+  );
+  await page.route("**/api/public/estimates/design/viewed", (route) => route.fulfill({ json: {} }));
+  const payments: string[] = [];
+  await page.route("**/api/public/estimates/design/checkout", (route) => {
+    payments.push(route.request().postDataJSON().pay);
+    return route.fulfill({ json: { url: "#checkout-held" } });
+  });
+  await page.goto("/view/estimate/design");
+  const pay = page.getByRole("button", { name: /^Pay (deposit|in full)/ });
+  await expect(pay).toHaveCount(3);
+  await pay.evaluateAll((buttons) => {
+    for (const button of buttons) (button as HTMLButtonElement).click();
+  });
+  await expect(page).toHaveURL(/#checkout-held$/);
+  const full = page.getByRole("button", { name: /Pay in full/ });
+  await expect(full).toBeDisabled();
+  expect(payments).toEqual(["deposit"]);
+  await page.evaluate(() =>
+    window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })),
+  );
+  await full.click();
+  await expect.poll(() => payments).toEqual(["deposit", "full"]);
+  await context.close();
+});
+
+test("submitting a checkout link twice starts one request and allows a retry", async ({
+  browser,
+}) => {
+  const { page, context } = await clientBrowser(browser);
+  await page.route("**/api/public/checkout-links/design", (route) =>
+    route.fulfill({ json: { data: { name: "Design", amount: "80.00", currencyCode: "USD" } } }),
+  );
+  let checkouts = 0;
+  await page.route("**/api/public/checkout-links/design/checkout", (route) => {
+    checkouts++;
+    return route.fulfill({ status: 500, json: {} });
+  });
+  await page.goto("/checkout/design");
+  await page.getByLabel("Full name").fill("Jane Client");
+  await page.getByLabel("Email").fill("jane@example.com");
+  await page.locator("form").evaluate((form: HTMLFormElement) => {
+    form.requestSubmit();
+    form.requestSubmit();
+  });
+  await expect(page.getByRole("alert")).toBeVisible();
+  expect(checkouts).toBe(1);
+  await page.getByRole("button", { name: /Continue to payment/ }).click();
+  await expect.poll(() => checkouts).toBe(2);
+  await context.close();
+});
+
 test("a pasted amount with too many decimals stays and turns Pay off; Back from Checkout leaves Pay usable", async ({
   page,
   browser,
