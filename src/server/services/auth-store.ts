@@ -589,10 +589,17 @@ const IS_FINANCIAL_AUDIT = `((CASE WHEN json_valid(payload_json) THEN json_extra
     AND coalesce(CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.automatic') END, 0) = 1)))`;
 
 /**
+ * Security advisory events are kept alongside `notification_alerts` (never pruned), so
+ * GET /api/system/update keeps flagging an unpatched release past event retention or the row cap.
+ */
+const IS_ROUTINE_EVENT = `NOT (${IS_FINANCIAL_AUDIT}) AND type != 'security.advisory_published'`;
+
+/**
  * Retention for `app_events` (the activity/notification log): deletes routine events older than
  * `retentionDays` (0 keeps them forever), caps routine events at `maxRows`, and drops read markers
  * for events that no longer exist. Changes to financial records are kept apart from both rules:
  * at least FINANCIAL_AUDIT_RETENTION_DAYS (or `retentionDays` if longer), and never by the row cap.
+ * Published security advisories are kept so the update banner keeps warning until updated.
  * Returns the number of events deleted.
  */
 export function pruneAppEvents(
@@ -613,21 +620,18 @@ export function pruneAppEvents(
   };
   let deleted = 0;
   if (retentionDays > 0) {
-    deleted += deleteWhere(
-      `received_at < ? AND NOT (${IS_FINANCIAL_AUDIT})`,
-      cutoffFor(retentionDays),
-    );
+    deleted += deleteWhere(`received_at < ? AND ${IS_ROUTINE_EVENT}`, cutoffFor(retentionDays));
     deleted += deleteWhere(
       `received_at < ? AND ${IS_FINANCIAL_AUDIT}`,
       cutoffFor(Math.max(retentionDays, FINANCIAL_AUDIT_RETENTION_DAYS)),
     );
   }
   if (maxRows > 0) {
-    const total = count(`SELECT COUNT(*) AS n FROM app_events WHERE NOT (${IS_FINANCIAL_AUDIT})`);
+    const total = count(`SELECT COUNT(*) AS n FROM app_events WHERE ${IS_ROUTINE_EVENT}`);
     if (total > maxRows) {
       sqlite
         .prepare(
-          `DELETE FROM app_events WHERE NOT (${IS_FINANCIAL_AUDIT}) AND id <= (SELECT id FROM app_events WHERE NOT (${IS_FINANCIAL_AUDIT}) ORDER BY id DESC LIMIT 1 OFFSET ?)`,
+          `DELETE FROM app_events WHERE ${IS_ROUTINE_EVENT} AND id <= (SELECT id FROM app_events WHERE ${IS_ROUTINE_EVENT} ORDER BY id DESC LIMIT 1 OFFSET ?)`,
         )
         .run(maxRows);
       deleted += total - maxRows;
