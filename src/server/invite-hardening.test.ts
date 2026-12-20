@@ -185,6 +185,55 @@ describe("a business can't take over someone's login", { timeout: 60_000 }, () =
     expect(JSON.stringify(mine.json)).toContain('"status":"invited"');
   });
 
+  it("a token in a restored backup signs in only someone the restore made a member", async () => {
+    const { acme, globex, globexId, janeId } = await install();
+    const { sha256Hex } = await import("./security/passwords");
+    // A token the directory has never seen, shaped like a real one.
+    const real = (await globex.request("POST", "/api/auth/tokens", { name: "Script" })).json
+      .token as string;
+    const token = real.slice(0, 8) + "Z".repeat(real.length - 8);
+    await globex.services.identity.mirrorForBackup();
+    // An edited (or old) backup that lists Jane as an Active member, with a token of hers.
+    const owner = globex.sqlite.prepare("SELECT * FROM users LIMIT 1").get() as Record<
+      string,
+      unknown
+    >;
+    const raw = { ...JSON.parse(String(owner.raw_json)), status: "Active", sourceId: janeId };
+    const row = {
+      ...owner,
+      source_id: janeId,
+      email: TEST_OWNER.email,
+      raw_json: JSON.stringify(raw),
+    };
+    delete (row as { id?: unknown }).id;
+    const cols = Object.keys(row);
+    globex.sqlite
+      .prepare(`INSERT INTO users (${cols.join(",")}) VALUES (${cols.map(() => "?").join(",")})`)
+      .run(...cols.map((c) => row[c as keyof typeof row] as never));
+    globex.sqlite
+      .prepare(
+        "INSERT INTO auth_api_tokens (id, token_hash, token_prefix, user_source_id, name, created_at) VALUES ('old', ?, ?, ?, 'Script', ?)",
+      )
+      .run(sha256Hex(token), token.slice(0, 8), janeId, new Date().toISOString());
+    await globex.services.identity.afterRestore();
+
+    const signedIn = async (bearer: string) =>
+      (
+        await globex.request("GET", "/api/auth/session", undefined, {
+          Authorization: `Bearer ${bearer}`,
+          Cookie: "",
+        })
+      ).json.authenticated;
+    // The owner's own token, restored with the backup, still works; Jane's doesn't.
+    expect(await signedIn(real)).toBe(true);
+    expect(await signedIn(token)).toBe(false);
+    expect(
+      acme.world.directory.sqlite
+        .prepare("SELECT status FROM business_memberships WHERE user_id = ? AND business_id = ?")
+        .get(janeId, globexId),
+    ).toBeUndefined();
+  });
+
   it("a wrong password at the inviting business doesn't join it", async () => {
     const { acme, globex, globexId, janeId } = await install();
     await inviteJane(globex);
