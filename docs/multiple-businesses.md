@@ -141,7 +141,10 @@ set up before you added a business keeps working.
 ## Limits
 
 - A business can't be archived or deleted yet.
-- Only an Owner can create a business.
+- Only an Owner can create a business, from a business they own. Team Members
+  → Access → **Create New Business Entities** can give it to someone else.
+  **Switch & Manage Multiple Businesses** (on for every role) can be turned off
+  for a member: that business's menu then lists only itself.
 - Env Stripe keys are business #1's only (above).
 - Inviting someone who already has a login needs email set up, unless their
   sign-in email is already confirmed.

@@ -124,21 +124,32 @@ const MEMBER_AUDIT_FIELDS = [
   "clientAccess",
 ] as const;
 
-/** Cost rates are for owners and admins (members who edit the team), as in FreshBooks. */
-function seesCostRates(ctx: OpContext): boolean {
+/**
+ * Rates are for owners and admins (members who edit the team), as in FreshBooks: a Manager "can't
+ * view team members' billable rates" (#935), and cost rates are theirs alone.
+ */
+function seesTeamRates(ctx: OpContext): boolean {
   return ctx.session?.member.permissions.capabilities.canEditTeamRoles === true;
 }
 
+/** A team member without the rates the caller may not see. */
+export type VisibleMember = Omit<TeamMemberRecord, "billableRate" | "costRate"> & {
+  billableRate?: number;
+  costRate?: number;
+  rateProjectIds?: string[];
+};
+
 /**
- * The member as the caller may see it: no cost rate for members who don't manage the team. Team
- * editors also get `rateProjectIds`: the projects a profile rate change keeps the old rate on
- * (assigned, or with time logged by them), so the form can offer to apply the new rate there (#728).
+ * The member as the caller may see it. Members who don't manage the team get no rates: their own
+ * billable rate only, and no cost rate at all (#935). Team editors also get `rateProjectIds`: the
+ * projects a profile rate change keeps the old rate on (assigned, or with time logged by them), so
+ * the form can offer to apply the new rate there (#728).
  */
-function visibleMember(
-  ctx: OpContext,
-  member: TeamMemberRecord,
-): TeamMemberRecord & { rateProjectIds?: string[] } {
-  if (!seesCostRates(ctx)) return { ...member, costRate: 0 };
+function visibleMember(ctx: OpContext, member: TeamMemberRecord): VisibleMember {
+  if (!seesTeamRates(ctx)) {
+    const { billableRate, costRate: _cost, ...rest } = member;
+    return member.userSourceId === ctx.session?.userSourceId ? { ...rest, billableRate } : rest;
+  }
   let rateProjectIds: string[] = [];
   try {
     rateProjectIds = [...memberProjectIds(ctx.db, member)];
@@ -388,7 +399,7 @@ export const create = defineOp({
     }
     const fields: Record<string, unknown> = { ...body };
     delete fields.message;
-    if (!seesCostRates(ctx)) delete fields.costRate;
+    if (!seesTeamRates(ctx)) delete fields.costRate;
     // Inviting a deleted member's email again brings that member back (Invited), so their past
     // time, expenses and name stay linked to one person instead of a new user.
     const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
