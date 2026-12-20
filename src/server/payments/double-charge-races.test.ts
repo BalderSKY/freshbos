@@ -191,6 +191,8 @@ function fakeStripe() {
   };
   const inProgress = new Map<string, number>();
   const lists: URLSearchParams[] = [];
+  /** Every POST /v1/payment_intents (a charge asked for), held or not. */
+  const chargePosts = { count: 0 };
   const completeSession = (s: Session, bank = false) => {
     const piId = `pi_${s.id}`;
     intents.set(piId, {
@@ -235,6 +237,7 @@ function fakeStripe() {
       const headers = new Headers(init?.headers);
       const params = new URLSearchParams(method === "POST" ? String(init?.body ?? "") : u.search);
       const key = headers.get("Idempotency-Key");
+      if (method === "POST" && path === "/v1/payment_intents") chargePosts.count++;
       if (method === "GET" && path === "/v1/account")
         return Response.json({ id: "acct_x", country: "US", default_currency: "usd" });
       if (method === "GET" && path.startsWith("/v1/country_specs/"))
@@ -428,6 +431,7 @@ function fakeStripe() {
     },
     hooks,
     lists,
+    chargePosts,
     lineAmounts: (id: string): number[] => sessions.get(id)!.lines,
     paypalOrders,
     /** What PayPal captured, in cents. */
@@ -1664,9 +1668,9 @@ describe("Being confirmed, then not made: the owner hears both (#659, fourth rou
     expect(owner()[0].subject).toMatch(/being confirmed/);
     expect(owner()[0].body).toMatch(/whether the account was debited/);
     expect(owner()[0].body).not.toMatch(/card was charged/);
-    // Asked again with the key a day later: Stripe's stored answer is an error, nothing was made.
-    const key = (s.raw("a1").autobill.replay as { key: string }).key;
-    stripe.hooks.storedErrors.add(key);
+    // No answer at all, so it's never replayed; two hours on, Stripe lists nothing: not made.
+    expect(s.raw("a1").autobill.replay ?? null).toBeNull();
+    const posted = stripe.chargePosts.count;
     await runSavedChargeReconcileStep(
       {
         db: s.t.db,
@@ -1676,6 +1680,7 @@ describe("Being confirmed, then not made: the owner hears both (#659, fourth rou
       },
       { now: Date.now() + 2 * 60 * 60 * 1000 },
     );
+    expect(stripe.chargePosts.count).toBe(posted);
     expect(owner()).toHaveLength(2);
     expect(owner()[1].subject).toMatch(/automatic debit on invoice A1 wasn't made/);
   }, 10000);
@@ -1758,4 +1763,59 @@ describe("The PayPal hold bar for managers (#659, fourth round)", () => {
     expect(read.json.data.held).toBe(false);
     expect((await s.t.request("POST", "/api/invoices/a1/charge/paypal-hold")).status).toBe(403);
   });
+});
+
+describe("Check with Stripe never makes a charge (#659, fifth round)", () => {
+  it("a stored 500 from Stripe: the request is replayed with its key and settles it", async () => {
+    const s = await setup();
+    const stripe = fakeStripe();
+    // Stripe answers 500 to the charge and keeps that as the key's answer.
+    stripe.hooks.storedErrors.add("freshbos-vt-saved-a1-req-five0001-10000");
+    const res = await s.charge("a1", { useSavedMethod: true, requestId: "req-five0001" });
+    expect(res.status).toBe(502);
+    expect(s.raw("a1").card_charge.replay).toMatchObject({
+      key: "freshbos-vt-saved-a1-req-five0001-10000",
+    });
+    const check = await s.t.request("POST", "/api/invoices/a1/charge/pending");
+    expect(check.json.outcome).toBe("cleared");
+    expect(isInvoicePayable(s.inv("a1"))).toBe(true);
+    expect(stripe.taken()).toBe(0);
+  });
+
+  it("no answer at all: never replayed; cleared after the window when List finds nothing", async () => {
+    const s = await setup();
+    const stripe = fakeStripe();
+    GATEWAY_TIMEOUT_MS.stripe = 50;
+    // Every try times out: Stripe may never have got the request.
+    for (let i = 0; i <= CHARGE_RETRY_BACKOFF_MS.length; i++)
+      stripe.hold("POST", /^\/v1\/payment_intents$/);
+    const res = await s.charge("a1", { useSavedMethod: true, requestId: "req-five0002" });
+    expect(res.status).toBe(502);
+    expect(s.raw("a1").card_charge.replay ?? null).toBeNull();
+    const posted = stripe.chargePosts.count;
+    // Right away: waiting, and nothing is sent to Stripe that could charge.
+    expect((await s.t.request("POST", "/api/invoices/a1/charge/pending")).json.outcome).toBe(
+      "waiting",
+    );
+    // After the window, with nothing listed: cleared.
+    s.t.db
+      .update(schema.invoices)
+      .set({
+        rawJson: {
+          ...s.raw("a1"),
+          card_charge: {
+            ...s.raw("a1").card_charge,
+            at: new Date(Date.now() - 20 * 60 * 1000).toISOString(),
+          },
+        },
+      })
+      .where(eq(schema.invoices.sourceId, "a1"))
+      .run();
+    expect((await s.t.request("POST", "/api/invoices/a1/charge/pending")).json.outcome).toBe(
+      "cleared",
+    );
+    expect(stripe.chargePosts.count).toBe(posted);
+    expect(stripe.taken()).toBe(0);
+    expect(isInvoicePayable(s.inv("a1"))).toBe(true);
+  }, 10000);
 });

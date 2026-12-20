@@ -359,8 +359,10 @@ export type OffSessionChargeResult =
        */
       stripeHasIt?: boolean;
       /**
-       * The request as sent, for an answer that wasn't one (network_error): asked again with the
-       * same key later, Stripe replays what it did with it (#659; keys last 24 hours).
+       * The request as sent, only when Stripe answered it (a stored 5xx, or 409 while it was still
+       * making it): asked again with the same key later, Stripe replays what it did, and can't make
+       * a new charge (#659; keys last 24 hours). Never for a request with no answer at all (a
+       * timeout or network error): Stripe may never have got it, and asking again would charge.
        */
       replay?: { key: string; body: string };
     };
@@ -406,7 +408,6 @@ export async function chargeSavedCard(
       paymentIntentId: null,
       code: "network_error",
       message: err instanceof Error ? err.message : String(err),
-      replay: { key: input.idempotencyKey, body: params.toString() },
     };
   }
   const { ok, status, json } = res;
@@ -420,7 +421,9 @@ export async function chargeSavedCard(
       code: "network_error",
       message: stripeError(status, json).message,
       ...(status === 409 ? { stripeHasIt: true } : {}),
-      replay: { key: input.idempotencyKey, body: params.toString() },
+      // Stripe answered: a 5xx is its stored answer for the key, a 409 means it's making it. A 429
+      // (rate limited) isn't stored, so asking again could charge: no replay for it.
+      ...(status === 429 ? {} : { replay: { key: input.idempotencyKey, body: params.toString() } }),
     };
   if (ok && json.id && (json.status === "succeeded" || json.status === "processing")) {
     return { outcome: "started", paymentIntentId: String(json.id), status: String(json.status) };
@@ -472,15 +475,23 @@ export async function chargeSavedCardPatiently(
 ): Promise<OffSessionChargeResult> {
   let result = await chargeSavedCard(config, input);
   let stripeHasIt = result.outcome === "failed" && result.stripeHasIt === true;
-  // Every try is the same request and key: any one of them replays the charge.
+  // Every try is the same request and key: one Stripe answered is evidence it has the key, so the
+  // request may be replayed later; the last try's lost answer doesn't take that away.
+  let replay = result.outcome === "failed" ? result.replay : undefined;
   for (const pause of CHARGE_RETRY_BACKOFF_MS) {
     if (!(result.outcome === "failed" && result.code === "network_error")) break;
     await new Promise((r) => setTimeout(r, pause));
     result = await chargeSavedCard(config, input);
     if (result.outcome === "failed" && result.stripeHasIt) stripeHasIt = true;
+    if (result.outcome === "failed" && result.replay) replay = result.replay;
   }
   // Any try that Stripe said it was still making: Stripe has the charge.
-  return result.outcome === "failed" && stripeHasIt ? { ...result, stripeHasIt } : result;
+  if (result.outcome !== "failed") return result;
+  return {
+    ...result,
+    ...(stripeHasIt ? { stripeHasIt } : {}),
+    ...(replay ? { replay } : { replay: undefined }),
+  };
 }
 
 /**
