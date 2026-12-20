@@ -1872,7 +1872,7 @@ describe("QA round 9 payments (#828, #829, #830)", () => {
       requestId: "req-stale001",
     });
     expect(res.status).toBe(400);
-    expect(JSON.stringify(res.json)).toMatch(/has \$?30\.00 due now/);
+    expect(JSON.stringify(res.json)).toMatch(/has 30\.00 [A-Z]{3} due now/);
     expect(stripe.intents.size).toBe(0);
   });
 
