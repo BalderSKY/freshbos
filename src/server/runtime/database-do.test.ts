@@ -242,6 +242,85 @@ describe("FreshbosDatabaseDO start-up", () => {
   });
 });
 
+// Reported on #290 by @tommyent: one hold for the whole bucket held back, and released, every business.
+describe("the migration hold is per business", () => {
+  const hold = (extra: Record<string, unknown> = {}) =>
+    JSON.stringify({
+      appVersion: APP_VERSION,
+      commit: APP_COMMIT,
+      schemaVersion: 16,
+      at: "",
+      ...extra,
+    });
+  const otherKey = `b/biz2/${MIGRATION_HOLD_KEY}`;
+
+  it("keeps a business's hold under its own prefix, and restoring it holds back no other", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const bucket = fakeBucket();
+    const database = oldDatabase();
+    MIGRATIONS[last]!.up = () => {
+      throw new Error("no such column: widgets.colour");
+    };
+    // Business #2's update fails; it is restored from /recovery.
+    const second = await start(database, { FILES: bucket }, {}, "business:biz2");
+    const restored = await second.object.recoveryRequest(
+      { action: "restore", code: "a-setup-token-123" },
+      meta,
+    );
+    expect(restored.status).toBe(200);
+    expect([...bucket.objects.keys()]).toEqual([otherKey]);
+    expect(JSON.parse(bucket.objects.get(otherKey)!)).toMatchObject({ businessId: "biz2" });
+    Object.assign(MIGRATIONS[last]!, savedMigrations[1]);
+
+    // Business #1, and a third business, start with the same update pending: they migrate.
+    const primary = await start(oldDatabase(), { FILES: bucket }, {}, "primary");
+    expect((await primary.object.call("system.health", undefined, meta)).ok).toBe(true);
+    const third = await start(oldDatabase(), { FILES: bucket }, {}, "business:biz3");
+    expect((await third.object.call("system.health", undefined, meta)).ok).toBe(true);
+
+    // Business #2 itself stays held back.
+    const again = await start(oldDatabase(), { FILES: bucket }, {}, "business:biz2");
+    expect((await again.object.call("system.health", undefined, meta)).status).toBe(503);
+    expect(
+      (await again.object.recoveryRequest({ action: "status", code: "a-setup-token-123" }, meta))
+        .body,
+    ).toMatchObject({ held: true });
+  });
+
+  it("'Try the update again' releases only that business's hold", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const bucket = fakeBucket();
+    bucket.objects.set(MIGRATION_HOLD_KEY, hold({ businessId: "primary" }));
+    bucket.objects.set(otherKey, hold({ businessId: "biz2" }));
+    const second = await start(oldDatabase(), { FILES: bucket }, {}, "business:biz2");
+    expect((await second.object.call("system.health", undefined, meta)).status).toBe(503);
+    const retry = await second.object.recoveryRequest(
+      { action: "retry", code: "a-setup-token-123" },
+      meta,
+    );
+    expect(retry.restart).toBe(true);
+    expect(bucket.objects.has(otherKey)).toBe(false);
+    expect(bucket.objects.has(MIGRATION_HOLD_KEY)).toBe(true);
+    const primary = await start(oldDatabase(), { FILES: bucket }, {}, "primary");
+    expect((await primary.object.call("system.health", undefined, meta)).status).toBe(503);
+  });
+
+  it("treats an old hold with no business as business #1's", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const bucket = fakeBucket();
+    bucket.objects.set(MIGRATION_HOLD_KEY, hold());
+    const primary = await start(oldDatabase(), { FILES: bucket }, {}, "primary");
+    expect((await primary.object.call("system.health", undefined, meta)).status).toBe(503);
+    const second = await start(oldDatabase(), { FILES: bucket }, {}, "business:biz2");
+    expect((await second.object.call("system.health", undefined, meta)).ok).toBe(true);
+    // A hold in business #1's place that names another business isn't business #1's.
+    bucket.objects.set(MIGRATION_HOLD_KEY, hold({ businessId: "biz2" }));
+    const later = await start(oldDatabase(), { FILES: bucket }, {}, "primary");
+    expect((await later.object.call("system.health", undefined, meta)).ok).toBe(true);
+  });
+});
+
 // Regression tests for #116 (bugs 2 and 3), reported with failing tests by @tommyent.
 describe("recovery offers only this update's restore point", () => {
   const code = "a-setup-token-123";

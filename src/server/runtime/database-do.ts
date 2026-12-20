@@ -69,6 +69,7 @@ import {
   enterRecovery,
   handleRecovery,
   holdApplies,
+  holdBusinessForDoName,
   r2HoldStore,
   RECOVERY_MESSAGE,
   recoveryOpResult,
@@ -143,7 +144,10 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
     configureAiBinding((env as { AI?: unknown }).AI as WorkersAiBinding | undefined);
     // The PDF writer's CJK fallback fonts are static assets (public/pdf-fonts).
     configurePdfFontAssets((env as { ASSETS?: Fetcher }).ASSETS);
-    this.hold = r2HoldStore((env as { FILES?: R2Bucket }).FILES);
+    // Each business has its own hold, so restoring one never holds back another (#290).
+    this.hold = r2HoldStore((env as { FILES?: R2Bucket }).FILES, () =>
+      holdBusinessForDoName(this.doName, PRIMARY_DO_NAME),
+    );
 
     // No request is delivered until start-up has finished (it awaits the restore point bookmark).
     void ctx.blockConcurrencyWhile(() => this.start());
