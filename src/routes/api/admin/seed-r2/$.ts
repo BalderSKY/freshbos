@@ -3,6 +3,7 @@ import { requestBucketKey } from "../../../../server/business-routing";
 import { env } from "cloudflare:workers";
 import { inferMediaType } from "../../../../server/app-helpers";
 import { MAX_UPLOAD_BYTES } from "../../../../server/file-storage";
+import { readLimitedBytes } from "../../../../server/request-body";
 import {
   ApiError,
   apiHandlers,
@@ -21,18 +22,26 @@ export const Route = createFileRoute("/api/admin/seed-r2/$")({
     handlers: apiHandlers({
       PUT: async ({ request, params }) => {
         requireAdminToken(request);
-        const key = decodeURIComponent(params._splat ?? "");
+        let key: string;
+        try {
+          key = decodeURIComponent(params._splat ?? "");
+        } catch {
+          throw new ApiError(400, "Invalid key");
+        }
         if (!key || key.includes("..") || key.startsWith("/"))
           throw new ApiError(400, "Invalid key");
-        const bytes = await request.arrayBuffer();
-        if (bytes.byteLength > MAX_UPLOAD_BYTES * 5) throw new ApiError(413, "File is too large");
-        const contentType = request.headers.get("content-type") || inferMediaType(key);
         const files = (env as { FILES?: R2Bucket }).FILES;
+        const bytes = await readLimitedBytes(
+          request,
+          files ? MAX_UPLOAD_BYTES * 5 : MAX_UPLOAD_BYTES,
+          "File is too large",
+        );
+        const contentType = request.headers.get("content-type") || inferMediaType(key);
         if (!files)
           return callDb(request, "admin.seedFile", {
             key,
             contentType,
-            bytes: new Uint8Array(bytes),
+            bytes,
           });
         // The business's own place in R2 (`--business` sends X-Freshbos-Business).
         await files.put(await requestBucketKey(request, key), bytes, {

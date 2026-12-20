@@ -540,4 +540,78 @@ describe("BACKUP_TOKEN", () => {
     expect(res.status).toBe(413);
     expect(sent).toBeLessThan(27);
   });
+
+  describe("seed-r2", () => {
+    const streamOfMb = (count: number) => {
+      const chunk = new Uint8Array(1024 * 1024);
+      let sent = 0;
+      const body = new ReadableStream(
+        {
+          pull(controller) {
+            if (sent >= count) {
+              controller.close();
+              return;
+            }
+            sent += 1;
+            controller.enqueue(chunk);
+          },
+        },
+        { highWaterMark: 0 },
+      );
+      return { body, sent: () => sent };
+    };
+
+    it("rejects a malformed percent-encoded key with 400", async () => {
+      const t = app();
+      await setUp(t);
+      const res = await t.app.request(
+        "https://books.example.com/api/admin/seed-r2/%25E0%25A4%25A",
+        {
+          method: "PUT",
+          headers: auth,
+          body: "hi",
+        },
+      );
+      expect(res.status).toBe(400);
+    });
+
+    it("caps uploads at MAX_UPLOAD_BYTES when R2 is not bound", async () => {
+      const t = app();
+      await setUp(t);
+      const noR2 = streamOfMb(12);
+      const res = await t.app.request("https://books.example.com/api/admin/seed-r2/big.bin", {
+        method: "PUT",
+        headers: auth,
+        body: noR2.body,
+        // @ts-expect-error Node's fetch needs this for a streamed body.
+        duplex: "half",
+      });
+      expect(res.status).toBe(413);
+      expect(noR2.sent()).toBeLessThan(12);
+    });
+
+    it("streams and caps R2 uploads at 5 * MAX_UPLOAD_BYTES", async () => {
+      const t = app();
+      await setUp(t);
+      let putCalled = false;
+      t.backend.bindings = {
+        FILES: {
+          put: async () => {
+            putCalled = true;
+          },
+        },
+      };
+      const withR2 = streamOfMb(52);
+      const res = await t.app.request("https://books.example.com/api/admin/seed-r2/huge.bin", {
+        method: "PUT",
+        headers: auth,
+        body: withR2.body,
+        // @ts-expect-error Node's fetch needs this for a streamed body.
+        duplex: "half",
+      });
+      expect(res.status).toBe(413);
+      expect(withR2.sent()).toBeLessThan(52);
+      expect(putCalled).toBe(false);
+    });
+  });
 });
