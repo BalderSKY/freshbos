@@ -231,11 +231,21 @@ export function titleCase(value: string): string {
     .replaceAll(/\b\w/g, (c) => c.toUpperCase());
 }
 
+/** The characters as people see them: an emoji (even 👩‍💻) or an accented letter is one (#834). */
+function graphemes(text: string): string[] {
+  if (typeof Intl !== "undefined" && "Segmenter" in Intl)
+    return Array.from(
+      new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(text),
+      (s) => s.segment,
+    );
+  return Array.from(text);
+}
+
 export function initials(name: string): string {
   const parts = name.trim().split(/\s+/).filter(Boolean);
   if (parts.length === 0) return "?";
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-  return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+  if (parts.length === 1) return graphemes(parts[0]).slice(0, 2).join("").toUpperCase();
+  return (graphemes(parts[0])[0] + graphemes(parts[parts.length - 1])[0]).toUpperCase();
 }
 
 /** A file size for people: "850 B", "12 KB", "3.4 MB". Empty for unknown sizes. */

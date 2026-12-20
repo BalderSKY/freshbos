@@ -173,6 +173,19 @@ function fmtMoney(amount: unknown, currency = R.currency): string {
 }
 
 /** A date in the business's date format (Settings → Business → Date Format, #586), in R.locale when Automatic. */
+/**
+ * The invoice's payment terms as FreshBooks prints them under the due date (#735, #834): "Net 15",
+ * or "Due on receipt", from the days between its issue and due dates. Null without a due date.
+ */
+function paymentTermsText(inv: { createDate?: string | null; dueDate?: string | null }) {
+  const issued = Date.parse(String(inv.createDate ?? "").slice(0, 10));
+  const due = Date.parse(String(inv.dueDate ?? "").slice(0, 10));
+  if (!Number.isFinite(issued) || !Number.isFinite(due)) return null;
+  const days = Math.round((due - issued) / 86_400_000);
+  if (days < 0 || days > 365) return null;
+  return days === 0 ? R.t("paymentTermsDueOnReceipt") : R.t("paymentTermsNet", { days });
+}
+
 function fmtDate(dateStr: string | null | undefined): string {
   if (!dateStr) return "—";
   return formatBusinessDate(dateStr.slice(0, 10), R.locale, R.dateFormat);
@@ -898,6 +911,14 @@ function invoicePaperParts(db: DatabaseClient, sourceId: string): PaperParts | n
           <div class="meta-label">${esc(R.t("dueDate"))}</div>
           <div class="meta-value">${esc(fmtDate(inv.dueDate || inv.createDate))}</div>
         </div>
+        ${
+          paymentTermsText(inv)
+            ? `<div class="meta-sub">
+          <div class="meta-label">${esc(R.t("paymentTermsLabel"))}</div>
+          <div class="meta-value">${esc(paymentTermsText(inv)!)}</div>
+        </div>`
+            : ""
+        }
       </div>
       <div>
         <div class="meta-label">${esc(R.t("invoiceNumber"))}</div>
@@ -2938,6 +2959,12 @@ function renderInvoicePdfBuffer(
       [
         { label: upper("dueDate"), value: fmtDate(inv.dueDate || inv.createDate) },
         inv.poNumber ? { label: upper("poNumber"), value: inv.poNumber } : null,
+      ],
+      [
+        paymentTermsText(inv)
+          ? { label: upper("paymentTermsLabel"), value: paymentTermsText(inv)! }
+          : null,
+        null,
       ],
     ],
     {

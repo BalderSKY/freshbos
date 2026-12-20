@@ -1400,17 +1400,26 @@ function refundMessages(ctx: Context, type: string, p: Record<string, unknown>):
           (r) => r.id === p.refundId,
         )
       : undefined;
+    const shared =
+      Array.isArray(p.sharedChargeInvoices) && p.sharedChargeInvoices.length > 1
+        ? p.sharedChargeInvoices.map(String)
+        : null;
     const email = composeClientEmail(ctx, "refund", {
       client,
-      builtIn: defaultClientEmail({ language, quotes, kind: "refund", refundOf: "invoice" }),
+      builtIn: defaultClientEmail({
+        language,
+        quotes,
+        kind: "refund",
+        refundOf: "invoice",
+        manyInvoices: shared !== null,
+      }),
       vars: {
         refund_amount: formatMoney(Number(p.amount) || 0, text(p.currencyCode), locale),
         refund_date: clientDate(ctx, text(refund?.date) || new Date().toISOString(), locale),
         // One charge for several invoices refunded in Stripe's dashboard: all of them (#766).
-        invoice_number:
-          Array.isArray(p.sharedChargeInvoices) && p.sharedChargeInvoices.length > 1
-            ? p.sharedChargeInvoices.map(String).join(", ")
-            : text(inv?.invoiceNumber) || text(p.invoiceNumber),
+        invoice_number: shared
+          ? shared.join(", ")
+          : text(inv?.invoiceNumber) || text(p.invoiceNumber),
         credit_number: "",
       },
     });
@@ -1774,9 +1783,9 @@ function autoBillFailureMessages(
   const draft = p.invoiceDraft === true;
   const out: QueuedEmail[] = [];
 
-  // The owner hears when the charge is declined; for a draft, also when it will be retried, as
-  // the client isn't told then.
-  if (!retrying || draft) {
+  // The owner hears when the charge is declined, the first time too, when it will be retried
+  // (#834): not only after the retry.
+  {
     const link = ctx.appLink(`/invoices/${inv.sourceId}`);
     // Stripe didn't answer: the charge is being confirmed, and may well have gone through (#659).
     const unknown = p.unknown === true;

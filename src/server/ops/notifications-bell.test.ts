@@ -248,6 +248,45 @@ describe("notification bell", () => {
     expect((await bell(employee)).data.some((i) => i.type === "clients.card_saved")).toBe(false);
   });
 
+  it("names who declined an invite and what a payment recorded as credit was (#834)", async () => {
+    const { t, ownerCookie, bell } = await setup();
+    t.services.recordEvent("team_members.invite_declined", "auth-api", {
+      userSourceId: "u-declined",
+      name: "Jane Doe",
+      email: "jane@example.com",
+    });
+    t.services.recordEvent("payments.recorded_as_credit", "stripe-webhook", {
+      creditNoteSourceId: "cn-1",
+      invoiceSourceId: "inv-1",
+      invoiceNumber: "0042",
+      invoiceDeleted: true,
+      clientSourceId: "c-acme",
+      organization: "Acme Inc.",
+      amount: "25.00",
+      currencyCode: "USD",
+      gateway: "Stripe",
+    });
+    t.services.recordEvent("paypal.order_reconciled", "paypal-reconcile", {
+      invoiceSourceId: "inv-1",
+      orderId: "ORDER-1",
+      status: "paid",
+    });
+    const items = (await bell(ownerCookie)).data;
+    expect(items.find((i) => i.type === "team_members.invite_declined")).toMatchObject({
+      title: "Invite declined",
+      message: "Jane Doe declined the invitation to join your team.",
+      linkUrl: "/team-members",
+    });
+    expect(items.find((i) => i.type === "payments.recorded_as_credit")).toMatchObject({
+      title: "Payment recorded as credit for invoice 0042",
+      linkUrl: "/clients/c-acme",
+    });
+    expect(items.find((i) => i.type === "payments.recorded_as_credit")?.message).toContain(
+      "Acme Inc. paid $25.00 for deleted invoice 0042",
+    );
+    expect(items.some((i) => i.type === "paypal.order_reconciled")).toBe(false);
+  });
+
   it("says what a declined portal charge was for (#696)", async () => {
     const { t, ownerCookie, bell } = await setup();
     t.services.recordEvent("client_portal.saved_method_charge_failed", "client-portal", {

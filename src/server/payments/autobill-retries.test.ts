@@ -467,7 +467,14 @@ describe("retrying failed automatic charges", () => {
       autoBillCharging: null,
     });
     await s.deliver();
-    expect(s.sends.map((m) => m.subject)).toEqual(["Failed Payment to Acme Inc."]);
+    // The owner hears now too, not only after the retry (#834).
+    expect(s.sends.map((m) => m.subject).sort()).toEqual([
+      "Failed Payment to Acme Inc.",
+      `Globex has had an unsuccessful payment on invoice ${s.invoice(inv).invoiceNumber}`,
+    ]);
+    expect(s.sends.find((m) => m.subject.startsWith("Globex"))!.text).toContain(
+      "It will be tried again within 24 hours",
+    );
 
     // Not due yet: nothing happens.
     await s.retries(later(60_000));

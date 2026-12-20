@@ -1083,6 +1083,26 @@ function fbTimestamp(date = new Date()): string {
   return date.toISOString().replace("T", " ").slice(0, 19);
 }
 
+/**
+ * A recurring template read from the API has its lines as `linesJson`: sent back that way, they are
+ * its lines, as `lines` are (#834). Before, they were ignored and an active 0.00 template saved.
+ */
+function linesJsonAlias(resource: ResourceName, body: Body): Body {
+  if (resource !== "recurringProfiles" || body.lines !== undefined) return body;
+  const sent = body.linesJson ?? body.lines_json;
+  if (sent === undefined || sent === null) return body;
+  let lines: unknown = sent;
+  if (typeof sent === "string") {
+    try {
+      lines = JSON.parse(sent);
+    } catch {
+      lines = null;
+    }
+  }
+  if (!Array.isArray(lines)) throw new Error("linesJson must be a list of lines");
+  return { ...body, lines };
+}
+
 function unwrapBody(body: Body): Body {
   const wrapperKeys = [
     "client",
@@ -7005,7 +7025,7 @@ function createTypedResourceImpl(
   rawBody: Body,
   options: ResourceWriteOptions,
 ) {
-  let body = unwrapBody(rawBody);
+  let body = linesJsonAlias(resource, unwrapBody(rawBody));
   const actor = options.actor ?? null;
   const nowIso = new Date().toISOString();
   const nowFb = fbTimestamp();
@@ -9124,7 +9144,7 @@ function updateTypedResourceImpl(
   const existing = getResource(db, resource, sourceId) as Record<string, unknown> | undefined;
   if (!existing) return null;
 
-  let body = unwrapBody(rawBody);
+  let body = linesJsonAlias(resource, unwrapBody(rawBody));
   assertRecordUpdatable(db, resource, sourceId, existing, body);
   const nowFb = fbTimestamp();
   const nowIso = new Date().toISOString();
