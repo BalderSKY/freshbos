@@ -1186,7 +1186,10 @@ export function AgreementDetailPage() {
             <div
               role="status"
               className="card pad"
-              style={{ borderLeft: `4px solid ${a.intact ? "#16a34a" : "#b91c1c"}`, fontSize: 13 }}
+              style={{
+                borderLeft: `4px solid ${a.intact ? "var(--success)" : "var(--danger)"}`,
+                fontSize: 13,
+              }}
             >
               {a.intact ? (
                 <>
@@ -1362,7 +1365,10 @@ export function AgreementDetailPage() {
             </dl>
             {a.onSignedResult
               ? Object.entries(a.onSignedResult).map(([k, r]) => (
-                  <div key={k} style={{ marginTop: 8, color: r.ok ? "#15803d" : "#b91c1c" }}>
+                  <div
+                    key={k}
+                    style={{ marginTop: 8, color: r.ok ? "var(--success)" : "var(--danger)" }}
+                  >
                     {k === "invoice" ? "Invoice" : "Recurring template"}:{" "}
                     {r.ok ? (k === "invoice" ? "sent" : "activated") : r.error}
                   </div>

@@ -345,7 +345,7 @@ export function RecentReceiptCard({
             <path
               d="M 0,0 L 0,2 L 7.5,10 L 15,2 L 22.5,10 L 30,2 L 37.5,10 L 45,2 L 52.5,10 L 60,2 L 67.5,10 L 75,2 L 82.5,10 L 90,2 L 97.5,10 L 105,2 L 112.5,10 L 120,2 L 127.5,10 L 135,2 L 142.5,10 L 150,2 L 157.5,10 L 165,2 L 172.5,10 L 180,2 L 187.5,10 L 195,2 L 202.5,10 L 210,2 L 210,0"
               fill="none"
-              stroke="#cfd7e3"
+              stroke="var(--border-strong)"
               strokeWidth="1.25"
               vectorEffect="non-scaling-stroke"
             />

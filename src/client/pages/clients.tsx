@@ -1276,7 +1276,7 @@ export function ClientsPage() {
                   className="btn"
                   style={{
                     color: "var(--accent)",
-                    borderColor: "#93c5fd",
+                    borderColor: "var(--accent-border)",
                     background: "var(--info-bg)",
                     fontWeight: 700,
                     textDecoration: "none",
@@ -2357,8 +2357,8 @@ export function ClientDetailPage() {
                     flexDirection: "column",
                     alignItems: "center",
                     gap: 3,
-                    borderLeft: "1px solid #eef2f6",
-                    borderRight: "1px solid #eef2f6",
+                    borderLeft: "1px solid var(--border-subtle)",
+                    borderRight: "1px solid var(--border-subtle)",
                   }}
                 >
                   <Clock size={16} style={{ color: "var(--text-muted)", marginBottom: 2 }} />
@@ -3234,7 +3234,7 @@ function ImportClientsModal({
               style={{
                 margin: "8px 0 0",
                 paddingLeft: 18,
-                color: "var(--danger, #b91c1c)",
+                color: "var(--danger)",
                 fontSize: 12.5,
               }}
             >
@@ -3724,7 +3724,7 @@ function NewCreditModal({
               <div
                 id="new-credit-amount-error"
                 role="alert"
-                style={{ color: "var(--danger, #b91c1c)", fontSize: 12.5, marginTop: 8 }}
+                style={{ color: "var(--danger)", fontSize: 12.5, marginTop: 8 }}
               >
                 {error}
               </div>

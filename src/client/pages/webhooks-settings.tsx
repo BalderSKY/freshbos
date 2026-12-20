@@ -79,10 +79,10 @@ const STATUS_LABEL: Record<DeliveryStatus, string> = {
 };
 
 const STATUS_COLOR: Record<DeliveryStatus, string> = {
-  pending: "#8a6100",
-  sending: "#8a6100",
-  succeeded: "#1f7a1f",
-  failed: "#b91c1c",
+  pending: "var(--amber)",
+  sending: "var(--amber)",
+  succeeded: "var(--success)",
+  failed: "var(--danger)",
 };
 
 function formatWhen(iso: string | null): string {
@@ -110,8 +110,8 @@ function SecretBox({ secret, onDone }: { secret: string; onDone: () => void }) {
             flex: 1,
             minWidth: 0,
             padding: "8px 10px",
-            background: "var(--surface-subtle, #f6f8fa)",
-            border: "1px solid var(--border, #d8dee4)",
+            background: "var(--surface-subtle)",
+            border: "1px solid var(--border)",
             borderRadius: 6,
             fontSize: 13,
             wordBreak: "break-all",
@@ -445,7 +445,7 @@ function DeliveryLog({ webhook }: { webhook: Webhook }) {
                               fontSize: 12,
                               maxHeight: 320,
                               overflow: "auto",
-                              background: "var(--surface-subtle, #f6f8fa)",
+                              background: "var(--surface-subtle)",
                               borderRadius: 6,
                             }}
                           >
@@ -488,7 +488,7 @@ function WebhookCard({ webhook, onSecret }: { webhook: Webhook; onSecret: (s: st
   return (
     <div
       style={{
-        border: "1px solid var(--border, #d8dee4)",
+        border: "1px solid var(--border)",
         borderRadius: 8,
         padding: 14,
         display: "grid",
@@ -699,7 +699,7 @@ export function WebhooksSettingsPage() {
           <WebhookCard key={h.id} webhook={h} onSecret={setSecret} />
         ))}
         {adding ? (
-          <div style={{ border: "1px solid var(--border, #d8dee4)", borderRadius: 8, padding: 14 }}>
+          <div style={{ border: "1px solid var(--border)", borderRadius: 8, padding: 14 }}>
             <WebhookForm
               submitLabel="Add webhook"
               onCancel={() => setAdding(false)}

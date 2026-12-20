@@ -595,7 +595,7 @@ export function ImportOtherIncomeCsvModal({ onClose }: { onClose: () => void }) 
           style={{
             margin: "8px 0 0",
             paddingLeft: 18,
-            color: "var(--danger, #b91c1c)",
+            color: "var(--danger)",
             fontSize: 12.5,
           }}
         >

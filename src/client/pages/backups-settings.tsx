@@ -185,7 +185,7 @@ export function BackupsSettingsPage() {
               display: "grid",
               gap: 8,
               padding: "12px",
-              border: "1px solid var(--border, #d8dee4)",
+              border: "1px solid var(--border)",
               borderRadius: 8,
             }}
           >
@@ -240,7 +240,7 @@ export function BackupsSettingsPage() {
                 justifyContent: "space-between",
                 gap: 12,
                 padding: "10px 12px",
-                border: "1px solid var(--border, #d8dee4)",
+                border: "1px solid var(--border)",
                 borderRadius: 8,
               }}
             >

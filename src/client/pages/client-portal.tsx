@@ -543,7 +543,7 @@ function Dashboard({
           role="status"
           style={{
             marginBottom: 16,
-            borderColor: checkoutResult === "success" ? "#16a34a" : undefined,
+            borderColor: checkoutResult === "success" ? "var(--success)" : undefined,
           }}
         >
           {checkoutResult === "success" ? t("portalCheckoutSuccess") : t("portalCheckoutCancelled")}
@@ -946,7 +946,7 @@ function InvoiceTable({
       {canSelect ? (
         <div
           className="pad"
-          style={{ padding: "12px 16px", borderBottom: "1px solid var(--border, #e5e7eb)" }}
+          style={{ padding: "12px 16px", borderBottom: "1px solid var(--border)" }}
         >
           {canPay ? <strong>{t("portalPayOutstanding")}</strong> : null}
           <p className="muted" style={{ margin: "4px 0 8px" }}>
@@ -1267,7 +1267,7 @@ function SavedCardSection({
       className="card pad"
       style={{
         marginTop: 16,
-        ...(param === "add" && card.canAdd ? { borderColor: "#2563eb" } : {}),
+        ...(param === "add" && card.canAdd ? { borderColor: "var(--accent)" } : {}),
       }}
     >
       <div className="label" style={{ fontWeight: 600, marginBottom: 4 }}>
@@ -1419,7 +1419,7 @@ function EstimateTable({
       {canSelect ? (
         <div
           className="pad"
-          style={{ padding: "12px 16px", borderBottom: "1px solid var(--border, #e5e7eb)" }}
+          style={{ padding: "12px 16px", borderBottom: "1px solid var(--border)" }}
         >
           <p className="muted" style={{ margin: "0 0 8px" }}>
             {t("portalSelectToDownload")}
@@ -2018,7 +2018,10 @@ function TeamSection({
       {message ? (
         <div
           role={message.tone === "error" ? "alert" : "status"}
-          style={{ color: message.tone === "error" ? "#b42318" : "#15803d", marginTop: 8 }}
+          style={{
+            color: message.tone === "error" ? "var(--danger)" : "var(--success)",
+            marginTop: 8,
+          }}
         >
           {message.text}
         </div>

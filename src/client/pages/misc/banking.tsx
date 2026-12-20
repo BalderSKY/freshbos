@@ -510,7 +510,7 @@ export function BankingPage() {
         <div className="card pad muted">Loading bank accounts…</div>
       ) : connections.length === 0 && !loadError ? (
         <section className="card pad" style={{ textAlign: "center", padding: "40px 24px" }}>
-          <Landmark size={36} color="#94a3b8" />
+          <Landmark size={36} color="var(--text-faint)" />
           <h2 style={{ margin: "12px 0 6px", fontSize: 18, color: "var(--ui-navy)" }}>
             No bank accounts connected
           </h2>
@@ -1001,7 +1001,7 @@ function ConnectionCard({
       {expanded && transactionCount > 0 ? (
         <div style={{ borderTop: "1px solid var(--border)" }}>
           <div style={{ padding: "12px 24px", display: "flex", alignItems: "center", gap: 8 }}>
-            <Search size={15} color="#64748b" />
+            <Search size={15} color="var(--text-muted)" />
             <input
               className="input"
               value={search}
@@ -1042,7 +1042,7 @@ function ConnectionCard({
                       style={{
                         textAlign: "right",
                         fontVariantNumeric: "tabular-nums",
-                        color: isCharge ? undefined : "#15803d",
+                        color: isCharge ? undefined : "var(--success)",
                       }}
                     >
                       {isCharge ? "" : "+"}
@@ -2092,7 +2092,10 @@ function ImportBankStatementModal({
                       <td>{r.merchant || r.description}</td>
                       <td className="muted">{r.categoryName || "—"}</td>
                       <td
-                        style={{ textAlign: "right", color: r.amount < 0 ? "#15803d" : undefined }}
+                        style={{
+                          textAlign: "right",
+                          color: r.amount < 0 ? "var(--success)" : undefined,
+                        }}
                       >
                         {r.amount < 0 ? "+" : "−"}
                         {money(Math.abs(r.amount), r.currencyCode || currencyForImport)}

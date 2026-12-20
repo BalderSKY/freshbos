@@ -290,7 +290,7 @@ const menuStyle: React.CSSProperties = {
   zIndex: 30,
   padding: "6px 0",
   display: "grid",
-  color: "var(--text, #1e293b)",
+  color: "var(--text)",
 };
 
 const itemStyle: React.CSSProperties = {

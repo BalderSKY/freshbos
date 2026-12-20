@@ -82,6 +82,8 @@
   --green-text-dark: #86efac;
   --green-border-light: #86efac;
   --green-border-dark: #235736;
+  --success-light: #166534;
+  --success-dark: #6ee787;
 
   --red-light: #c5221f;
   --red-dark: #f87171;
@@ -194,6 +196,11 @@
   --green-soft: var(--green-soft-light);
   --green-text: var(--green-text-light);
   --green-border: var(--green-border-light);
+  --success: var(--success-light);
+  /* Older inline styles name these; they follow the theme too. */
+  --danger: var(--red);
+  --line: var(--border);
+  --surface-2: var(--surface-muted);
   --red: var(--red-light);
   --red-soft: var(--red-soft-light);
   --red-text: var(--red-text-light);
@@ -284,6 +291,7 @@
     --green-soft: var(--green-soft-dark);
     --green-text: var(--green-text-dark);
     --green-border: var(--green-border-dark);
+    --success: var(--success-dark);
     --red: var(--red-dark);
     --red-soft: var(--red-soft-dark);
     --red-text: var(--red-text-dark);
@@ -378,6 +386,7 @@
     --green-soft: light-dark(var(--green-soft-light), var(--green-soft-dark));
     --green-text: light-dark(var(--green-text-light), var(--green-text-dark));
     --green-border: light-dark(var(--green-border-light), var(--green-border-dark));
+    --success: light-dark(var(--success-light), var(--success-dark));
     --red: light-dark(var(--red-light), var(--red-dark));
     --red-soft: light-dark(var(--red-soft-light), var(--red-soft-dark));
     --red-text: light-dark(var(--red-text-light), var(--red-text-dark));
@@ -2683,6 +2692,7 @@ table.ui-table tbody tr:focus-within .ui-row-hover-pill,
   --green: var(--green-light);
   --green-soft: var(--green-soft-light);
   --green-text: var(--green-text-light);
+  --success: var(--success-light);
   --amber: var(--amber-light);
   --amber-soft: var(--amber-soft-light);
   --amber-text: var(--amber-text-light);

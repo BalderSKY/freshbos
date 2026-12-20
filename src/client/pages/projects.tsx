@@ -425,7 +425,7 @@ export function ProjectsPage() {
           primary={
             <span
               style={{
-                borderBottom: "1px dashed #64748b",
+                borderBottom: "1px dashed var(--text-muted)",
                 paddingBottom: 1,
                 fontWeight: 500,
                 color: "var(--ui-navy)",
@@ -1547,10 +1547,7 @@ export function ProjectDetailPage() {
               : "No team members on this project yet."}
           </p>
           {foreignRates.length ? (
-            <p
-              role="alert"
-              style={{ margin: "6px 0 0", fontSize: 13, color: "var(--danger, #b91c1c)" }}
-            >
+            <p role="alert" style={{ margin: "6px 0 0", fontSize: 13, color: "var(--danger)" }}>
               {foreignRates.map((r) => r.name).join(", ")}
               {foreignRates.length === 1 ? " has a rate" : " have rates"} in{" "}
               {foreignRates[0].billableCurrency}, but this project bills in{" "}
@@ -1976,7 +1973,7 @@ export function ProjectDetailPage() {
                           <span
                             style={
                               (t?.loggedSeconds ?? 0) / 3600 > serviceBudgets[String(svc.id)]
-                                ? { color: "var(--danger, #b91c1c)", fontWeight: 600 }
+                                ? { color: "var(--danger)", fontWeight: 600 }
                                 : undefined
                             }
                           >

@@ -880,7 +880,10 @@ export function InvoicesPage() {
               {formatDate(i.createDate)}
             </div>
             {daysOverdue > 0 ? (
-              <div className="cell-sub" style={{ color: "#d92b2b", fontSize: 12, fontWeight: 500 }}>
+              <div
+                className="cell-sub"
+                style={{ color: "var(--danger)", fontSize: 12, fontWeight: 500 }}
+              >
                 Due {daysOverdue} {daysOverdue === 1 ? "day" : "days"} ago
               </div>
             ) : i.dueDate ? (
@@ -1953,7 +1956,10 @@ function ImportInvoicesCsvModal({
                               </td>
                               <td>{r.dueDate || "—"}</td>
                               <td
-                                style={{ color: r.problem ? "#b91c1c" : "#15803d", fontSize: 12 }}
+                                style={{
+                                  color: r.problem ? "var(--danger)" : "var(--success)",
+                                  fontSize: 12,
+                                }}
                               >
                                 {r.problem ?? "Ready"}
                               </td>
@@ -2698,7 +2704,7 @@ export function InvoiceDetailPage() {
             justifyContent: "space-between",
             gap: 12,
             background: "var(--accent-soft)",
-            border: "1px solid #99caff",
+            border: "1px solid var(--accent-border)",
             borderLeft: "4px solid var(--accent)",
             borderRadius: 6,
             padding: "12px 16px",
@@ -3017,7 +3023,8 @@ export function InvoiceDetailPage() {
                     gap: 12,
                     fontSize: 13,
                     paddingBottom: 10,
-                    borderBottom: idx < historyItems.length - 1 ? "1px solid #eef2f6" : "none",
+                    borderBottom:
+                      idx < historyItems.length - 1 ? "1px solid var(--border-subtle)" : "none",
                   }}
                 >
                   <span style={{ color: "var(--text-muted)" }}>{ev.date}</span>
@@ -3912,14 +3919,14 @@ function RetainerUsageCell({ period, currency }: { period: RetainerPeriod; curre
       {included != null && included > 0 && (
         <div
           aria-hidden
-          style={{ height: 4, borderRadius: 2, background: "var(--line, #e5e7eb)", maxWidth: 160 }}
+          style={{ height: 4, borderRadius: 2, background: "var(--border)", maxWidth: 160 }}
         >
           <div
             style={{
               width: `${pct}%`,
               height: "100%",
               borderRadius: 2,
-              background: over || pct >= 90 ? "var(--danger, #dc2626)" : "var(--accent, #2563eb)",
+              background: over || pct >= 90 ? "var(--danger)" : "var(--accent)",
             }}
           />
         </div>

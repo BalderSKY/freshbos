@@ -1862,11 +1862,11 @@ export function TimeTrackingPage() {
                 height: 38,
                 fontWeight: 700,
                 color: "var(--ui-navy)",
-                borderColor: "#8a99ad",
+                borderColor: "var(--control-border)",
               }}
               onClick={() => openFloatingTimer(true)}
             >
-              <Play size={14} style={{ fill: "#64748b", color: "var(--text-muted)" }} />
+              <Play size={14} style={{ fill: "var(--text-muted)", color: "var(--text-muted)" }} />
               <span>Start Timer</span>
             </button>
           </div>

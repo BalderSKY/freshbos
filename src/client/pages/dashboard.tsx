@@ -2044,7 +2044,14 @@ function SpendingCard({
                 viewBox="0 0 156 156"
                 aria-label="Spending by category donut chart"
               >
-                <circle cx="78" cy="78" r={radius} fill="none" stroke="#edf1f7" strokeWidth="22" />
+                <circle
+                  cx="78"
+                  cy="78"
+                  r={radius}
+                  fill="none"
+                  stroke="var(--border-subtle)"
+                  strokeWidth="22"
+                />
                 {breakdown.categories.map((cat) => {
                   const dash = (cat.pct / 100) * circumference;
                   const offset = -((cumulativePct / 100) * circumference);
@@ -2426,7 +2433,7 @@ function UnbilledTimeCard({
                         justifyContent: "space-between",
                         gap: 12,
                         padding: "6px 0",
-                        borderTop: "1px dashed #eef2f6",
+                        borderTop: "1px dashed var(--border-subtle)",
                         fontSize: 13.5,
                       }}
                     >

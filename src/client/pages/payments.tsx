@@ -758,7 +758,7 @@ export function PaymentsPage() {
                     display: "inline-flex",
                     alignItems: "center",
                     gap: 5,
-                    color: "#4f46e5",
+                    color: "var(--accent)",
                     fontWeight: 500,
                   }}
                 >
@@ -1494,7 +1494,7 @@ export function PaymentsPage() {
               alignItems: "center",
               justifyContent: "space-between",
               gap: 16,
-              background: "linear-gradient(90deg, #f0f9ff 0%, #ffffff 100%)",
+              background: "linear-gradient(90deg, var(--info-bg) 0%, var(--surface) 100%)",
             }}
           >
             <div>
@@ -2558,7 +2558,7 @@ function ApplyCreditToInvoiceModal({
             onChange={setAmount}
           />
           {amountError && (
-            <div style={{ color: "var(--danger, #b91c1c)", fontSize: 12.5, marginTop: 4 }}>
+            <div style={{ color: "var(--danger)", fontSize: 12.5, marginTop: 4 }}>
               {amountError}
             </div>
           )}
@@ -2699,7 +2699,7 @@ function ImportPaymentsCsvModal({
           style={{
             margin: "8px 0 0",
             paddingLeft: 18,
-            color: "var(--danger, #b91c1c)",
+            color: "var(--danger)",
             fontSize: 12.5,
           }}
         >

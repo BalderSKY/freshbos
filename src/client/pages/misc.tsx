@@ -1490,7 +1490,7 @@ function ImportItemsCsvModal({
         </Field>
 
         {blocked && (
-          <div role="alert" style={{ fontSize: 12.5, color: "var(--danger, #b91c1c)" }}>
+          <div role="alert" style={{ fontSize: 12.5, color: "var(--danger)" }}>
             <strong>
               Fix {parsed.problems.length} problem{parsed.problems.length === 1 ? "" : "s"} in the
               CSV; nothing will be imported until every row is valid.

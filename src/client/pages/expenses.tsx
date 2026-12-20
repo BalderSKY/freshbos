@@ -3557,7 +3557,7 @@ function ImportExpensesCsvModal({
   const errorList = errors.length > 0 && (
     <ul
       style={{
-        color: "var(--red, #b91c1c)",
+        color: "var(--danger)",
         fontSize: 12.5,
         margin: "8px 0 0",
         paddingLeft: 18,
@@ -3595,7 +3595,7 @@ function ImportExpensesCsvModal({
       >
         <div style={{ fontSize: 13, marginBottom: 10 }} role="status">
           {preview.checkFailed ? (
-            <span style={{ color: "var(--red, #b91c1c)" }}>
+            <span style={{ color: "var(--danger)" }}>
               Couldn&apos;t check these rows for duplicates. Look them over before importing.
             </span>
           ) : preview.sensitivity === "off" ? (
@@ -4081,8 +4081,8 @@ const REVIEW_BADGE_STYLE = {
   fontSize: 11,
   fontWeight: 600,
   background: "var(--warning-bg)",
-  color: "#c2410c",
-  border: "1px solid #fed7aa",
+  color: "var(--warning-text)",
+  border: "1px solid var(--warning-border)",
 } as const;
 
 function UploadReceiptToExpenseModal({

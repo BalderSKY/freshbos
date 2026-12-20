@@ -1327,7 +1327,7 @@ export function EstimateDetailPage() {
               display: "flex",
               alignItems: "center",
               gap: 10,
-              color: "#1d6f14",
+              color: "var(--success)",
               fontWeight: 600,
             }}
           >
@@ -1521,7 +1521,8 @@ export function EstimateDetailPage() {
                     gap: 12,
                     fontSize: 13,
                     paddingBottom: 10,
-                    borderBottom: idx < historyItems.length - 1 ? "1px solid #eef2f6" : "none",
+                    borderBottom:
+                      idx < historyItems.length - 1 ? "1px solid var(--border-subtle)" : "none",
                   }}
                 >
                   <span style={{ color: "var(--text-muted)" }}>{ev.date}</span>

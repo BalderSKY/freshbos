@@ -3386,7 +3386,7 @@ function ExpenseForm({
 
             <label
               style={{
-                border: "2px dashed #93c5fd",
+                border: "2px dashed var(--accent-border)",
                 borderRadius: 8,
                 background: "var(--info-bg)",
                 padding: "20px 16px",

@@ -327,7 +327,7 @@ function BankExpenseForm({
         </Field>
       </div>
       {error ? (
-        <div role="alert" style={{ color: "var(--danger, #b91c1c)", fontSize: 13 }}>
+        <div role="alert" style={{ color: "var(--danger)", fontSize: 13 }}>
           {error}
         </div>
       ) : null}

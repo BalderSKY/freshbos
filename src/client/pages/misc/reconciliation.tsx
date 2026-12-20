@@ -179,7 +179,7 @@ export function ReconciliationsPage() {
         <div className="card pad muted">Loading…</div>
       ) : accounts.length === 0 ? (
         <section className="card pad" style={{ textAlign: "center", padding: "40px 24px" }}>
-          <Landmark size={36} color="#94a3b8" />
+          <Landmark size={36} color="var(--text-faint)" />
           <p className="muted">
             Add a bank account and import its transactions first, on{" "}
             <Link to="/banking">Bank Connections</Link>.
@@ -764,7 +764,12 @@ function Figure({ label, value, tone }: { label: string; value: string; tone?: "
           fontWeight: 700,
           fontSize: 17,
           fontVariantNumeric: "tabular-nums",
-          color: tone === "good" ? "#15803d" : tone === "bad" ? "#b91c1c" : "var(--ui-navy)",
+          color:
+            tone === "good"
+              ? "var(--success)"
+              : tone === "bad"
+                ? "var(--danger)"
+                : "var(--ui-navy)",
         }}
       >
         {value}

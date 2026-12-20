@@ -30,7 +30,11 @@ export function RecordChangeHistory({
         {[...changes].reverse().map((c) => (
           <li
             key={c.id}
-            style={{ fontSize: 12.5, borderBottom: "1px solid #eef2f6", paddingBottom: 8 }}
+            style={{
+              fontSize: 12.5,
+              borderBottom: "1px solid var(--border-subtle)",
+              paddingBottom: 8,
+            }}
           >
             <div>
               <strong>{AUDIT_ACTION_LABELS[c.action]}</strong> by {c.actor} ·{" "}

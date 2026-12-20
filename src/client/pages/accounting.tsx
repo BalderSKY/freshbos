@@ -690,7 +690,7 @@ export function AccountingPage() {
                   <Star
                     size={16}
                     style={{
-                      color: isStarred ? "#b45309" : "var(--text-faint)",
+                      color: isStarred ? "var(--amber)" : "var(--text-faint)",
                       fill: isStarred ? "#f59e0b" : "transparent",
                     }}
                   />

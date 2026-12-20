@@ -93,7 +93,7 @@ export function BillPaymentsToReview({
               alignItems: "center",
               gap: 8,
               padding: "8px 0",
-              borderTop: "1px solid rgba(0,0,0,0.08)",
+              borderTop: "1px solid var(--border-subtle)",
             }}
           >
             <span style={{ flex: "1 1 260px" }}>

@@ -1995,7 +1995,7 @@ export function SettingsDetailPage() {
                     </thead>
                     <tbody>
                       {taxes.map((t) => (
-                        <tr key={t.id} style={{ borderBottom: "1px solid #e6ebf0" }}>
+                        <tr key={t.id} style={{ borderBottom: "1px solid var(--border-subtle)" }}>
                           <td
                             style={{ padding: "10px 14px", fontWeight: 600, color: "var(--text)" }}
                           >
@@ -2115,7 +2115,7 @@ export function SettingsDetailPage() {
                 <div
                   style={{
                     background: "var(--surface)",
-                    border: "1px dashed #b8c4d0",
+                    border: "1px dashed var(--border-strong)",
                     borderRadius: 8,
                     padding: 16,
                     display: "flex",
@@ -2301,7 +2301,7 @@ export function SettingsDetailPage() {
                     style={{
                       fontFamily: "monospace",
                       width: 120,
-                      borderColor: isValidHex(rawAccent) ? undefined : "#dc2626",
+                      borderColor: isValidHex(rawAccent) ? undefined : "var(--danger)",
                     }}
                     placeholder={DEFAULT_ACCENT}
                     aria-label="Accent color hex value"
@@ -3724,7 +3724,7 @@ function ToggleRow({
         alignItems: "center",
         justifyContent: "space-between",
         padding: "12px 0",
-        borderBottom: "1px solid #e6ebf0",
+        borderBottom: "1px solid var(--border-subtle)",
         gap: 16,
       }}
     >

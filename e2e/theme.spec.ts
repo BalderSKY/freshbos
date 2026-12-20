@@ -1,6 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import type { Page, TestInfo } from "@playwright/test";
-import { createClient, createInvoice, expect, test } from "./helpers";
+import { api, createClient, createInvoice, expect, test } from "./helpers";
 
 const TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
 const FAILING_IMPACTS = new Set(["serious", "critical"]);
@@ -129,6 +129,83 @@ test("login screen renders dark theme and passes WCAG 2.2 AA", async ({ browser 
     const bg = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
     expect(bg).toBe("rgb(17, 19, 22)");
     await expectDarkA11yClean(page, "/login", testInfo);
+  } finally {
+    await context.close();
+  }
+});
+
+test("the inline theme script carries the page's CSP nonce and runs on its own", async ({
+  browser,
+  request,
+}) => {
+  // The server sends a nonce-based CSP (src/server/document-headers.ts): the inline script in the
+  // head that applies a saved theme before first paint must carry that page's nonce, or it's blocked.
+  const res = await request.get("/login");
+  const csp = res.headers()["content-security-policy"] ?? "";
+  const nonce = /'nonce-([^']+)'/.exec(csp)?.[1];
+  expect(nonce, `CSP: ${csp}`).toBeTruthy();
+  const html = await res.text();
+  const themeScript =
+    /<script\b[^>]*>[^<]*localStorage\.getItem\("color-scheme"\)[^<]*<\/script>/.exec(html)?.[0];
+  expect(themeScript, "the theme script is in the page").toBeTruthy();
+  expect(themeScript).toContain(`nonce="${nonce}"`);
+
+  // In the browser, with the app's own scripts blocked, the inline script alone applies a saved
+  // Dark theme, and nothing on the page is refused by the CSP.
+  const context = await browser.newContext({
+    colorScheme: "light",
+    storageState: { cookies: [], origins: [] },
+  });
+  const page = await context.newPage();
+  try {
+    await page.addInitScript(() => {
+      localStorage.setItem("color-scheme", "dark");
+      const w = window as unknown as { cspViolations: string[] };
+      w.cspViolations = [];
+      document.addEventListener("securitypolicyviolation", (e) =>
+        w.cspViolations.push(`${e.violatedDirective} ${e.blockedURI}`),
+      );
+    });
+    await page.route(/\/assets\/.*\.js(\?.*)?$/, (route) => route.abort());
+    await page.goto("/login");
+    expect(await page.evaluate(() => document.documentElement.dataset.theme)).toBe("dark");
+    expect(await page.locator('meta[name="color-scheme"]').getAttribute("content")).toBe("dark");
+    expect(
+      await page.evaluate(() => (window as unknown as { cspViolations: string[] }).cspViolations),
+    ).toEqual([]);
+  } finally {
+    await context.close();
+  }
+});
+
+test("public invoice page follows dark mode with the invoice itself on white paper", async ({
+  page,
+  browser,
+}, testInfo) => {
+  const client = await createClient(page);
+  const invoice = await createInvoice(page, client.sourceId, 120);
+  const { url } = await api(page, "GET", `/api/invoices/${invoice.sourceId}/share-link`);
+  const context = await browser.newContext({
+    colorScheme: "dark",
+    storageState: { cookies: [], origins: [] },
+  });
+  const clientPage = await context.newPage();
+  try {
+    await clientPage.goto(url);
+    const paper = clientPage.locator(".ui-paper-sheet").first();
+    await expect(paper).toBeVisible();
+    expect(await paper.evaluate((el) => getComputedStyle(el).backgroundColor)).toBe(
+      "rgb(255, 255, 255)",
+    );
+    expect(await clientPage.evaluate(() => getComputedStyle(document.body).backgroundColor)).toBe(
+      "rgb(17, 19, 22)",
+    );
+    await expectDarkA11yClean(clientPage, "public invoice", testInfo);
+    // Printed, it's all light again.
+    await clientPage.emulateMedia({ media: "print" });
+    expect(
+      await clientPage.evaluate(() => getComputedStyle(document.documentElement).colorScheme),
+    ).toBe("light");
   } finally {
     await context.close();
   }
