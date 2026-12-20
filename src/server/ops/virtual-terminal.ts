@@ -32,6 +32,7 @@ import {
   claimSavedCharge,
   forgetMethodWithoutMandate,
   getSavedCard,
+  isSameSavedCharge,
   isSavedCardExpired,
   paypalCaptureUnknown,
   savedCardDto,
@@ -489,19 +490,27 @@ export async function chargeSavedMethod(
       409,
       `${cardLabel(card)} has expired. Use a different card, or ask the client to update it.`,
     );
-  const prior = cardChargeStateOf(inv);
-  const sameRequest = prior?.status === "pending" && prior.requestId === requestId;
-  const busy = () =>
-    new OpError(
-      409,
-      "The client's saved payment method is already being charged for this invoice.",
-    );
-  // A charge waiting on Stripe's answer (a double click): one request at a time per invoice.
-  const inFlight = inFlightOf(ctx.db);
-  if (inFlight.has(inv.sourceId) || (savedChargePending(inv) && !sameRequest)) throw busy();
   const currency = (inv.currencyCode || settingsOf(ctx).business?.currency || "USD").toUpperCase();
   // What Stripe charges (KWD 24.696 → 24.700): what staff see and what the debit's state says.
   const { amountMinor, chargeText: amountText } = chargeAmountMinor(inv, amount, currency);
+  const prior = cardChargeStateOf(inv);
+  // A retried request continues its own charge only for the same amount: Stripe's key carries the
+  // amount, so another amount would be a second charge while the first may have gone through (#895).
+  const sameRequest = isSameSavedCharge(inv, { requestId, amount: amountText });
+  const busy = () =>
+    prior?.status === "pending" && prior.requestId === requestId && !sameRequest
+      ? new OpError(
+          409,
+          `The charge of ${prior.amount} from this form isn't settled yet, so another amount can't be charged. Use Check with Stripe in Charge Card first, or charge ${prior.amount} again.`,
+          { code: "payment_in_progress" },
+        )
+      : new OpError(
+          409,
+          "The client's saved payment method is already being charged for this invoice.",
+        );
+  // A charge waiting on Stripe's answer (a double click): one request at a time per invoice.
+  const inFlight = inFlightOf(ctx.db);
+  if (inFlight.has(inv.sourceId) || (savedChargePending(inv) && !sameRequest)) throw busy();
   const label = cardLabel(card);
   const method = isBankMethodType(card.methodType) ? ("bank" as const) : ("card" as const);
   const state = {

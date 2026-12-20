@@ -415,6 +415,8 @@ function fakeStripe() {
     mode,
     intents,
     sessions,
+    /** Idempotency keys Stripe is still working on, with how many more times it says so. */
+    inProgress,
     /** Stops the next `method path` request until `release()`; `reached` settles when it arrives. */
     hold(method: string, path: RegExp) {
       let release!: () => void;
@@ -1181,6 +1183,46 @@ describe("A slow or lost answer is never taken for a decline (#659, second round
     const again = await s.charge("a1", { useSavedMethod: true, requestId: "req-slow0004" });
     expect(again.status).toBe(409);
     expect(stripe.taken()).toBe(10000);
+  }, 10000);
+
+  it("a retry from the same form with another amount waits until it's checked with Stripe (#895)", async () => {
+    const s = await setup();
+    const stripe = fakeStripe();
+    GATEWAY_TIMEOUT_MS.stripe = 50;
+    stripe.hooks.slowCharge = true;
+    stripe.hooks.inProgressAnswers = 99;
+    const res = await s.charge("a1", {
+      useSavedMethod: true,
+      requestId: "req-amt00001",
+      amount: "100.00",
+    });
+    expect(res.status).toBe(502);
+    // Staff change the amount and press Charge again in the same dialog: Stripe would get a new
+    // key (it carries the amount), so this would be a second charge.
+    const edited = await s.charge("a1", {
+      useSavedMethod: true,
+      requestId: "req-amt00001",
+      amount: "90.00",
+    });
+    expect(edited.status).toBe(409);
+    expect(JSON.stringify(edited.json)).toMatch(/Check with Stripe/);
+    expect(s.raw("a1").card_charge).toMatchObject({
+      status: "pending",
+      requestId: "req-amt00001",
+      amount: "100.00",
+    });
+    expect(stripe.taken()).toBe(10000);
+    // The same amount again is the same charge: Stripe, done now, answers with the first one.
+    stripe.inProgress.clear();
+    const same = await s.charge("a1", {
+      useSavedMethod: true,
+      requestId: "req-amt00001",
+      amount: "100.00",
+    });
+    expect(same.status, JSON.stringify(same.json)).toBe(200);
+    expect(same.json.data.status).toBe("succeeded");
+    expect(stripe.taken()).toBe(10000);
+    expect(s.paymentsOf("a1")).toHaveLength(1);
   }, 10000);
 
   it("the portal's charge for several invoices too", async () => {

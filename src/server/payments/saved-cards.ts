@@ -367,10 +367,26 @@ export function savedChargePending(inv: {
 }
 
 /**
+ * Whether the invoice's pending Charge Card state is this very charge asked again: the same request
+ * for the same amount. Stripe's idempotency key carries the amount, so the same request id with
+ * another amount (staff edited it after "not known yet") would be a second charge (#895): it waits,
+ * like any other charge, until the first is settled or checked with Stripe.
+ */
+export function isSameSavedCharge(
+  inv: { rawJson: unknown },
+  state: Pick<CardChargeState, "requestId" | "amount">,
+): boolean {
+  const mine = cardChargeStateOf(inv);
+  return (
+    mine?.status === "pending" && mine.requestId === state.requestId && mine.amount === state.amount
+  );
+}
+
+/**
  * Claims invoices for one saved-method charge (Charge Card, or the client portal for one invoice or
  * several): each is read fresh and, when none is already being charged (AutoPay, or another request's
  * charge), all are marked pending in one transaction, with no await between the check and the mark.
- * The same request may claim again (a retried request continues its own charge). Returns the first
+ * The same request for the same amount may claim again (a retried request continues its own charge). Returns the first
  * invoice that is already being charged, or null when every one is now claimed.
  */
 export function claimSavedCharge(
@@ -381,19 +397,14 @@ export function claimSavedCharge(
     for (const { invoiceSourceId, state } of claims) {
       const inv = db.select().from(invoices).where(eq(invoices.sourceId, invoiceSourceId)).get();
       if (!inv) continue;
-      const mine = cardChargeStateOf(inv);
-      const sameRequest = mine?.status === "pending" && mine.requestId === state.requestId;
-      if ((savedChargePending(inv) && !sameRequest) || paypalCaptureUnknown(inv))
+      if ((savedChargePending(inv) && !isSameSavedCharge(inv, state)) || paypalCaptureUnknown(inv))
         return invoiceSourceId;
     }
     for (const { invoiceSourceId, state } of claims) {
       const inv = db.select().from(invoices).where(eq(invoices.sourceId, invoiceSourceId)).get();
       const mine = inv ? cardChargeStateOf(inv) : null;
       // A retried request keeps the PaymentIntent its first try got.
-      const keep =
-        mine?.status === "pending" && mine.requestId === state.requestId
-          ? mine.paymentIntentId
-          : null;
+      const keep = inv && isSameSavedCharge(inv, state) ? (mine?.paymentIntentId ?? null) : null;
       setCardChargeState(db, invoiceSourceId, {
         ...state,
         paymentIntentId: state.paymentIntentId ?? keep,
