@@ -129,6 +129,16 @@ client" on them.
 
 ## Stripe
 
+The Stripe and PayPal keys in Settings → Payments decide where clients' payments
+go, so only the owner can change them, and saving a change asks for the owner's
+password (and two-factor code, when it's on). Admins see the page with the
+secrets masked and can turn payment methods on or off.
+
+A sale through a checkout link is never added to a client you made or imported
+just because the payer typed the same email: Stripe doesn't verify it. The sale
+gets its own client, flagged on its page as a possible duplicate, so you can
+merge it into yours (Clients → Merge).
+
 Payments are recorded from Stripe's signed webhook. In the Stripe
 dashboard, add a webhook endpoint at `<APP_URL>/api/webhooks/stripe` and send it
 these events:
