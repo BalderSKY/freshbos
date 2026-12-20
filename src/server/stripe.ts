@@ -999,7 +999,8 @@ export async function replayStripeCharge(
   if (typeof pi === "string" && pi) return { kind: "intent", paymentIntentId: pi };
   if (status === 409 && json.error?.code === "idempotency_key_in_use")
     return { kind: "in_progress" };
-  if (status === 429) return { kind: "unknown" };
+  // A 502, 503 or 504 is Stripe not answering now, not the key's stored answer (Stripe stores 500s).
+  if (status === 429 || status > 500) return { kind: "unknown" };
   return { kind: "no_charge", message: stripeError(status, json).message };
 }
 
