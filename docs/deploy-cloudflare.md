@@ -56,6 +56,12 @@ allowance. Without this, the first deploy stops with
    already exists, open the Worker → **Deployments** (Workers Builds) and retry
    the failed build. The deploy creates the `freshbos-receipts` bucket itself.
 
+**CLI deploy on an account that has never used Workers:** the first
+`pnpm run deploy` can stop with "You need to register a workers.dev subdomain
+before publishing to workers.dev". Open the link in the message (or the
+dashboard's **Workers & Pages** page), pick a `workers.dev` subdomain, then run
+`pnpm run deploy` again. The Deploy to Cloudflare button sets this up for you.
+
 **What it costs.** R2 includes 10 GB of storage, 1 million writes and
 10 million reads every month for free. Past that, storage is about $0.015 per
 GB per month ($0.0185 for new R2 subscriptions from January 2027), and
