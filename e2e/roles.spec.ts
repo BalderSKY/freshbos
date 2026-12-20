@@ -1,5 +1,5 @@
 import type { Browser, Page } from "@playwright/test";
-import { api, create, createClient, createInvoice, expect, test } from "./helpers";
+import { OWNER, api, create, createClient, createInvoice, expect, test, uniq } from "./helpers";
 
 /** Invites a team member (as the owner), accepts the invite in a fresh browser and signs them in. */
 async function signInAs(owner: Page, browser: Browser, role: "employee" | "accountant") {
@@ -29,7 +29,7 @@ async function signInAs(owner: Page, browser: Browser, role: "employee" | "accou
     await page.getByRole("button", { name: "Sign in" }).click();
   }
   await expect(menu).toBeVisible();
-  return { page, context };
+  return { page, context, email, password };
 }
 
 test("an employee can't see or use invoices, reports or settings", async ({ page, browser }) => {
@@ -111,5 +111,35 @@ test("an accountant sees the books but can't manage clients, the team or setting
     { financialLockDate: "" },
     { expectStatus: 403 },
   );
+  await context.close();
+});
+
+test("someone signing in on a tab whose session ended doesn't see the last person's records", async ({
+  page,
+  browser,
+}) => {
+  const vendor = uniq("Owner only vendor");
+  await create(page, "expenses", { vendor, amount: 123 });
+  const employee = await signInAs(page, browser, "employee");
+  await employee.context.close();
+
+  // The owner in a session of their own (ending it leaves the other tests' session alone).
+  const context = await browser.newContext({ storageState: { cookies: [], origins: [] } });
+  const tab = await context.newPage();
+  await api(tab, "POST", "/api/auth/login", { identifier: OWNER.email, password: OWNER.password });
+  await tab.goto("/expenses");
+  await expect(tab.getByText(vendor).first()).toBeVisible();
+
+  // Their session ends without this tab's Sign out (it expired, or was revoked elsewhere).
+  await api(tab, "POST", "/api/auth/logout");
+  const nav = tab.getByRole("navigation", { name: "Main" });
+  await nav.getByRole("link", { name: "Clients" }).click();
+  await tab.getByLabel("Email or username").fill(employee.email);
+  await tab.getByLabel("Password").fill(employee.password);
+  await tab.getByRole("button", { name: "Sign in" }).click();
+  await expect(tab.getByRole("button", { name: "Account menu" })).toBeVisible();
+  await nav.getByRole("link", { name: "Expenses" }).click();
+  await expect(tab.getByRole("heading", { name: "All Expenses" })).toBeVisible();
+  await expect(tab.getByText(vendor)).toHaveCount(0);
   await context.close();
 });

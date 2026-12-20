@@ -5206,7 +5206,8 @@ export function PaymentNotificationCheckbox({
 }
 
 export function AddPaymentPickerModal({ onClose }: { onClose: () => void }) {
-  const create = useCreateResource("payments");
+  // One payment per form: Add Payment clicked twice records it once.
+  const create = useCreateResource("payments", { idempotent: true });
   const toast = useToast();
   // Owed invoices are searched on the server as you type (#492).
   const [sel, setSel] = useState<InvoiceRow | undefined>();
@@ -5493,7 +5494,8 @@ export function PaymentModal({
   prefill?: PaymentPrefill;
   onClose: () => void;
 }) {
-  const create = useCreateResource("payments");
+  // One payment per form: Add Payment clicked twice records it once.
+  const create = useCreateResource("payments", { idempotent: true });
   const update = useUpdateResource("payments");
   const editing = Boolean(payment);
   const notesOnly = payment ? isNotesOnlyPayment(payment) : false;

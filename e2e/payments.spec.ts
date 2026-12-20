@@ -36,6 +36,30 @@ test("record a partial payment, then the rest", async ({ page }) => {
   await expect(page.getByRole("main")).toContainText(/paid/i);
 });
 
+test("a double click on Add Payment records one payment", async ({ page }) => {
+  const client = await createClient(page);
+  const invoice = await createInvoice(page, client.sourceId, 500);
+  const isCreate = (r: { method(): string; url(): string }) =>
+    r.method() === "POST" && r.url().endsWith("/api/resources/payments");
+  let sent = 0;
+  let done = 0;
+  page.on("request", (r) => {
+    if (isCreate(r)) sent++;
+  });
+  page.on("requestfinished", (r) => {
+    if (isCreate(r)) done++;
+  });
+
+  await page.goto(`/invoices/${invoice.sourceId}`);
+  await page.getByRole("button", { name: "Add a Payment" }).first().click();
+  const dialog = page.getByRole("dialog", { name: "Add a Payment" });
+  await dialog.getByLabel("Payment Amount (USD)").fill("100");
+  await dialog.getByRole("button", { name: "Add Payment" }).dblclick();
+  await expect(dialog).toBeHidden();
+  await expect.poll(() => done > 0 && done === sent).toBe(true);
+  expect((await invoiceRow(page, invoice.sourceId)).outstanding).toBe("400.00");
+});
+
 test("an overpayment becomes credit, and the credit is refunded", async ({ page }) => {
   const client = await createClient(page);
   const invoice = await createInvoice(page, client.sourceId, 100);
