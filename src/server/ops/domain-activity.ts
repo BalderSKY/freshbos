@@ -168,7 +168,15 @@ export const emailTemplates = defineOp({
 export const sendEmailOp = defineOp({
   access: "session",
   input: SendEmailBody,
-  run: async (ctx, payload) => {
+  run: async (ctx, body) => {
+    // Trimmed, as sendEmail reads them: the checks below see the record that's sent.
+    const trimmed = (value: string | null | undefined) => value?.trim() || null;
+    const payload = {
+      ...body,
+      entityType: trimmed(body.entityType),
+      entitySourceId: trimmed(body.entitySourceId),
+      clientSourceId: trimmed(body.clientSourceId),
+    };
     const auth = sessionOf(ctx);
     if (!rateLimit(ctx.sqlite, `email-send:${auth.userSourceId}`, 60, 60 * 60 * 1000)) {
       throw new OpError(429, "Too many emails sent. Try again later.");

@@ -293,6 +293,26 @@ describe("REST", () => {
         )
       ).status,
     ).toBe(404);
+    // A project with no client yet, invoiced to a hidden one.
+    const open = await as("owner").request("POST", "/api/resources/projects", { title: "Later" });
+    const openTime = await as("owner").request("POST", "/api/resources/timeEntries", {
+      projectSourceId: open.json.data.sourceId,
+      duration: 3600,
+    });
+    expect(
+      (
+        await as("admin").request(
+          "POST",
+          `/api/resources/projects/${open.json.data.sourceId}/actions/generate_invoice`,
+          {
+            clientSourceId: globex,
+            timeEntryIds: [openTime.json.data.sourceId],
+            rate: 100,
+            preview: true,
+          },
+        )
+      ).status,
+    ).toBe(404);
   });
 
   it("no credits, refunds or client emails for a hidden client", async () => {
@@ -336,6 +356,16 @@ describe("REST", () => {
           entityType: "statement",
           clientSourceId: "",
           entitySourceId: globex,
+        })
+      ).status,
+    ).toBe(404);
+    // An id with spaces around it, which sendEmail trims.
+    expect(
+      (
+        await as("admin").request("POST", "/api/emails/send", {
+          toEmail: "client@example.com",
+          entityType: "invoice",
+          entitySourceId: ` ${globexInvoice} `,
         })
       ).status,
     ).toBe(404);

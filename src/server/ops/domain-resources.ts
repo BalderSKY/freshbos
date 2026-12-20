@@ -1349,6 +1349,8 @@ export const action = defineOp({
         assertVisible(ctx, "timeEntries", getResource(ctx.db, "timeEntries", String(id)));
       }
     }
+    // The client an invoice is made out to (a project without one takes it from the body).
+    if (input.action === "generate_invoice") assertClientRefsVisible(ctx, body);
     if (input.action === "convert_to_project")
       return convertEstimateToProject(ctx, input.sourceId, body);
     if (input.action === "generate_now") {
