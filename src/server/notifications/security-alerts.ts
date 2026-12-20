@@ -15,6 +15,7 @@ import type { DatabaseClient, SqliteDatabase } from "../../db/client";
 import { APP_NAME, REPO_URL } from "../../shared/app-info";
 import { APP_VERSION, compareVersions } from "../../shared/version";
 import { updateChecksOff, updateLinks } from "../ops/system";
+import { listTeamMembers } from "../services/auth-service";
 import { getMeta, setMeta } from "../services/auth-store";
 import { isEmailConfigured } from "../services/email-service";
 import { hasPushSubscriptions } from "./push";
@@ -135,9 +136,28 @@ export async function runSecurityAlertsStep(deps: {
   }
 }
 
+/** Whether an active owner or admin with Settings access has a push subscription (mirrors toRecipients). */
+function hasRecipientPushSubscription(db: DatabaseClient, sqlite: SqliteDatabase): boolean {
+  if (!hasPushSubscriptions(sqlite)) return false;
+  const ids = new Set(
+    (
+      sqlite.prepare("SELECT DISTINCT user_source_id FROM push_subscriptions").all() as Array<{
+        user_source_id: string;
+      }>
+    ).map((r) => r.user_source_id),
+  );
+  return listTeamMembers(db).some(
+    (m) =>
+      m.status === "Active" &&
+      (m.role === "owner" || m.role === "admin") &&
+      m.permissions.modules.settings &&
+      ids.has(m.userSourceId),
+  );
+}
+
 /**
  * When the next check is due (now if never), or null when UPDATE_CHECK is off or nobody could be
- * told (no email or push set up), so an idle business stays idle. Never throws.
+ * told (no email or eligible push set up), so an idle business stays idle. Never throws.
  */
 export function securityAlertsPendingAt(
   deps: { db: DatabaseClient; sqlite: SqliteDatabase },
@@ -147,7 +167,8 @@ export function securityAlertsPendingAt(
   if (updateChecksOff(vars)) return null;
   try {
     // shortcut: email set up later is checked at the next alarm or start-up, not at once; fine for a daily check.
-    if (!isEmailConfigured(deps.db) && !hasPushSubscriptions(deps.sqlite)) return null;
+    if (!isEmailConfigured(deps.db) && !hasRecipientPushSubscription(deps.db, deps.sqlite))
+      return null;
     const next = Number(getMeta(deps.sqlite, NEXT_CHECK_KEY));
     return next > 0 ? next : now;
   } catch {

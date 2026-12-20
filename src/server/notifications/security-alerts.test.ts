@@ -5,7 +5,7 @@
  */
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { APP_NAME, REPO_URL } from "../../shared/app-info";
-import { createTeamMemberRecord } from "../services/auth-service";
+import { createTeamMemberRecord, listTeamMembers } from "../services/auth-service";
 import { configureEmailBinding } from "../services/email-service";
 import { writeSettingsSection } from "../settings-store";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
@@ -184,13 +184,54 @@ describe("security advisory emails", () => {
     expect(body).not.toContain("GHSA-8888-9999-bbbb");
   });
 
-  it("waits, without asking GitHub, until email is set up", async () => {
+  it("waits, without asking GitHub, until email or an eligible push subscription is set up", async () => {
     const { t, step } = await setup();
     configureEmailBinding(null);
     const fetch = github([advisory("GHSA-aaaa-bbbb-cccc", "high", "999.0.0")]);
     expect(securityAlertsPendingAt(t, {}, NOW)).toBeNull();
     expect(await step(fetch, NOW)).toBeNull();
     expect(fetch).not.toHaveBeenCalled();
+
+    const addPush = (id: string, userSourceId: string) =>
+      t.sqlite
+        .prepare(
+          `INSERT INTO push_subscriptions (id, user_source_id, endpoint, p256dh, auth, created_at)
+           VALUES (?, ?, ?, 'k', 'a', '2026-12-20')`,
+        )
+        .run(id, userSourceId, `https://fcm.googleapis.com/fcm/send/${id}`);
+    const members = listTeamMembers(t.db);
+    const employee = members.find((m) => m.email === "employee@example.com")!;
+    const admin = members.find((m) => m.email === "admin@example.com")!;
+    const restricted = createTeamMemberRecord(
+      t.db,
+      {
+        email: "restricted@example.com",
+        firstName: "restricted",
+        role: "admin",
+        customPermissions: { modules: { settings: false } },
+      },
+      { status: "Active" },
+    );
+    expect(restricted.permissions.modules.settings).toBe(false);
+
+    // Non-admins and admins without Settings can't receive security alerts, so they must not consume them.
+    addPush("push_emp", employee.userSourceId);
+    addPush("push_restricted", restricted.userSourceId);
+    expect(securityAlertsPendingAt(t, {}, NOW)).toBeNull();
+    expect(await step(fetch, NOW)).toBeNull();
+    expect(fetch).not.toHaveBeenCalled();
+    expect(t.sqlite.prepare("SELECT count(*) AS n FROM notification_alerts").get()).toEqual({
+      n: 0,
+    });
+
+    // An active admin with Settings access can receive a push notification.
+    addPush("push_admin", admin.userSourceId);
+    expect(securityAlertsPendingAt(t, {}, NOW)).toBe(NOW);
+    expect(await step(fetch, NOW)).toBe(NOW + DAY);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(t.sqlite.prepare("SELECT count(*) AS n FROM notification_pushes").get()).toEqual({
+      n: 1,
+    });
   });
 });
 
