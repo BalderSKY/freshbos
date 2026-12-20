@@ -894,6 +894,11 @@ export class DirectoryService {
     return peekUserToken(this.sqlite, token);
   }
 
+  /** Cancels every invite and password link the person has open (an invitee's email was corrected). */
+  revokeUserTokens(userId: string): void {
+    this.sqlite.prepare("DELETE FROM auth_tokens WHERE user_source_id = ?").run(userId);
+  }
+
   /**
    * An invite link was emailed to `email` (noted only when the email went out: a link the inviter
    * was shown, to pass on, proves nothing). Using it then proves the person gets mail there (#831).
@@ -1422,6 +1427,7 @@ export const DIRECTORY_METHODS = [
   "revokeSessions",
   "createUserToken",
   "peekUserToken",
+  "revokeUserTokens",
   "consumeUserToken",
   "createApiToken",
   "listApiTokens",

@@ -322,6 +322,7 @@ export function createIdentity(deps: Deps) {
     createUserToken: (userId: string, purpose: TokenPurpose) =>
       dir.createUserToken(userId, purpose),
     peekUserToken: (token: string) => dir.peekUserToken(token),
+    revokeUserTokens: (userId: string) => dir.revokeUserTokens(userId),
     consumeUserToken: (token: string) => dir.consumeUserToken(token),
     async createApiToken(
       userId: string,

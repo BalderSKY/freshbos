@@ -1986,6 +1986,12 @@ export function TeamMembersPage() {
           toast(`Invited ${fullName}. They'll get an email to set their password.`, "success");
         } else if (data.inviteUrl) {
           setInviteLink({ name: fullName || values.email, invite: data });
+        } else if (data.emailError) {
+          // The link isn't shown to an inviter it would give more access than they have.
+          toast(
+            `Added ${fullName}, but the invite email couldn't be sent: ${data.emailError}`,
+            "error",
+          );
         } else {
           toast(`Added ${fullName}`, "success");
         }
@@ -2001,7 +2007,12 @@ export function TeamMembersPage() {
           toast(data?.error || "Failed to update team member", "error");
           return;
         }
-        toast(`Updated team member ${fullName} (${values.role})`, "success");
+        toast(
+          data?.inviteCancelled
+            ? `Updated ${fullName}. The invite sent to the old address no longer works: resend the invite.`
+            : `Updated team member ${fullName} (${values.role})`,
+          "success",
+        );
       }
     } catch (e) {
       toast(`Couldn't save team member: ${errMsg(e)}`, "error");
@@ -2025,7 +2036,9 @@ export function TeamMembersPage() {
         return;
       }
       if (data.emailSent) toast(`Invite re-sent to ${member.email}`, "success");
-      else setInviteLink({ name: member.fullName || member.email, invite: data });
+      else if (data.inviteUrl)
+        setInviteLink({ name: member.fullName || member.email, invite: data });
+      else toast(data.emailError || "Couldn't send the invite email", "error");
     } catch (e) {
       toast(`Couldn't resend the invite: ${errMsg(e)}`, "error");
     }
