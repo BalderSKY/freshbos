@@ -43,6 +43,8 @@ export type GatewayInvoicePayment = {
   type: string;
   gateway: "Stripe" | "PayPal";
   transactionId: string;
+  /** The PayPal order the capture came from: kept on a credit, so its refunds can be re-read (#908). */
+  orderId?: string | null;
   note: string;
 };
 
@@ -132,6 +134,7 @@ export function recordGatewayInvoicePayment(
       unapplied_payment: {
         gateway: p.gateway,
         transaction_id: p.transactionId,
+        ...(p.orderId ? { order_id: p.orderId } : {}),
         invoice_source_id: inv.sourceId,
         invoice_number: number,
         reason,
@@ -316,6 +319,23 @@ const keptCreditWhere = (gateway: "Stripe" | "PayPal", transactionId: string) =>
     sql`json_extract(${creditNotes.rawJson}, '$.unapplied_payment.gateway') = ${gateway}`,
     sql`json_extract(${creditNotes.rawJson}, '$.unapplied_payment.transaction_id') = ${transactionId}`,
   );
+
+/** The PayPal order a kept credit's capture came from, when the credit names it (#908). */
+export function keptCreditOrderId(
+  db: DatabaseClient,
+  gateway: "Stripe" | "PayPal",
+  transactionId: string,
+): string | null {
+  for (const cn of db
+    .select()
+    .from(creditNotes)
+    .where(keptCreditWhere(gateway, transactionId))
+    .all()) {
+    const kept = isRecord(cn.rawJson) ? cn.rawJson.unapplied_payment : null;
+    if (isRecord(kept) && typeof kept.order_id === "string" && kept.order_id) return kept.order_id;
+  }
+  return null;
+}
 
 /** The refunds placed on a kept credit, by the gateway's refund id. */
 function placedRefunds(cn: typeof creditNotes.$inferSelect): Record<string, PlacedRefund> {

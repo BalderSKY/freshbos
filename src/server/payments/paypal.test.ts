@@ -113,6 +113,15 @@ function fakePayPal(
       }
       const get = /^\/v2\/checkout\/orders\/([^/]+)$/.exec(u.pathname);
       if (method === "GET" && get) return Response.json(orderJson(orders.get(get[1])!));
+      const capGet = /^\/v2\/payments\/captures\/([^/]+)$/.exec(u.pathname);
+      if (method === "GET" && capGet) {
+        const order = [...orders.values()].find((o) => o.captures[0]?.id === capGet[1]);
+        if (!order) return Response.json({ name: "RESOURCE_NOT_FOUND" }, { status: 404 });
+        return Response.json({
+          ...order.captures[0],
+          supplementary_data: { related_ids: { order_id: order.id } },
+        });
+      }
       const ref = /^\/v2\/payments\/captures\/([^/]+)\/refund$/.exec(u.pathname);
       if (method === "POST" && ref) {
         const order = [...orders.values()].find((o) => o.captures[0]?.id === ref[1])!;
@@ -609,6 +618,134 @@ describe("PayPal", () => {
     // Delivered twice: taken off once.
     expect((await s.webhook({ ...refunded, id: "WH-EVT-TIP-REF-2" })).status).toBe(200);
     expect(credit()).toMatchObject({ remainingAmount: "70.00" });
+  });
+
+  it("puts the credit back once when PayPal reverses a refund of a kept credit (#908)", async () => {
+    const s = await setup();
+    const paypal = fakePayPal({ captureStatus: "PENDING" });
+    const inv = s.sentInvoice(100);
+    const p = s.portal(inv);
+    expect((await p.pay()).status).toBe(200);
+    expect((await p.capture("ORDER1")).json).toMatchObject({ status: "pending", recorded: 0 });
+    expect((await s.t.request("DELETE", `/api/resources/invoices/${inv}`)).status).toBe(200);
+    expect(
+      (
+        await s.webhook({
+          id: "WH-EVT-908",
+          event_type: "PAYMENT.CAPTURE.COMPLETED",
+          resource: {
+            id: "CAPORDER1",
+            status: "COMPLETED",
+            custom_id: inv,
+            amount: { currency_code: "USD", value: "100.00" },
+            supplementary_data: { related_ids: { order_id: "ORDER1" } },
+          },
+        })
+      ).status,
+    ).toBe(200);
+    const credit = () => s.t.db.select().from(schema.creditNotes).get()!;
+    expect(credit()).toMatchObject({ amount: "100.00", remainingAmount: "100.00" });
+
+    // A refund made in PayPal's dashboard: PayPal has it on the order too.
+    const refund = {
+      id: "REF-908",
+      status: "COMPLETED",
+      amount: { currency_code: "USD", value: "40.00" },
+      create_time: "2027-01-05T10:00:00Z",
+      links: [{ rel: "up", href: "https://api.sandbox.paypal.com/v2/payments/captures/CAPORDER1" }],
+    };
+    paypal.orders.get("ORDER1")!.refunds.push(refund);
+    const refunded = {
+      id: "WH-EVT-908-REF",
+      event_type: "PAYMENT.CAPTURE.REFUNDED",
+      resource: { ...refund },
+    };
+    expect((await s.webhook(refunded)).status).toBe(200);
+    expect(credit()).toMatchObject({ remainingAmount: "60.00" });
+
+    // The bank couldn't pay it out: PayPal fails the refund, and the money is the client's credit again.
+    refund.status = "FAILED";
+    const failed = {
+      id: "WH-EVT-908-FAIL",
+      event_type: "PAYMENT.REFUND.FAILED",
+      resource: { ...refund },
+    };
+    expect((await s.webhook(failed)).status).toBe(200);
+    expect(credit()).toMatchObject({ amount: "100.00", remainingAmount: "100.00" });
+    // Delivered twice: given back once.
+    expect((await s.webhook({ ...failed, id: "WH-EVT-908-FAIL-2" })).status).toBe(200);
+    expect(credit()).toMatchObject({ remainingAmount: "100.00" });
+    // A late copy of the first event: PayPal's list says it failed, so it isn't taken off again.
+    expect((await s.webhook({ ...refunded, id: "WH-EVT-908-REF-2" })).status).toBe(200);
+    expect(credit()).toMatchObject({ remainingAmount: "100.00" });
+  });
+
+  it("re-reads a kept credit's refunds through its capture when the credit doesn't name the order (#908)", async () => {
+    const s = await setup();
+    const paypal = fakePayPal({ captureStatus: "PENDING" });
+    const inv = s.sentInvoice(100);
+    const p = s.portal(inv);
+    expect((await p.pay()).status).toBe(200);
+    expect((await p.capture("ORDER1")).json).toMatchObject({ status: "pending", recorded: 0 });
+    expect((await s.t.request("DELETE", `/api/resources/invoices/${inv}`)).status).toBe(200);
+    expect(
+      (
+        await s.webhook({
+          id: "WH-EVT-908B",
+          event_type: "PAYMENT.CAPTURE.COMPLETED",
+          resource: {
+            id: "CAPORDER1",
+            status: "COMPLETED",
+            custom_id: inv,
+            amount: { currency_code: "USD", value: "100.00" },
+            supplementary_data: { related_ids: { order_id: "ORDER1" } },
+          },
+        })
+      ).status,
+    ).toBe(200);
+    // A credit kept before #908 didn't keep its PayPal order id.
+    const cn = s.t.db.select().from(schema.creditNotes).get()!;
+    const raw = cn.rawJson as Record<string, any>;
+    const { order_id: _dropped, ...kept } = raw.unapplied_payment;
+    s.t.db
+      .update(schema.creditNotes)
+      .set({ rawJson: { ...raw, unapplied_payment: kept } })
+      .where(eq(schema.creditNotes.sourceId, cn.sourceId))
+      .run();
+    const credit = () => s.t.db.select().from(schema.creditNotes).get()!;
+
+    const refund = {
+      id: "REF-908B",
+      status: "COMPLETED",
+      amount: { currency_code: "USD", value: "25.00" },
+      create_time: "2027-01-05T10:00:00Z",
+      links: [{ rel: "up", href: "https://api.sandbox.paypal.com/v2/payments/captures/CAPORDER1" }],
+    };
+    paypal.orders.get("ORDER1")!.refunds.push(refund);
+    expect(
+      (
+        await s.webhook({
+          id: "WH-EVT-908B-REF",
+          event_type: "PAYMENT.CAPTURE.REFUNDED",
+          resource: { ...refund },
+        })
+      ).status,
+    ).toBe(200);
+    expect(credit()).toMatchObject({ remainingAmount: "75.00" });
+    refund.status = "FAILED";
+    expect(
+      (
+        await s.webhook({
+          id: "WH-EVT-908B-FAIL",
+          event_type: "PAYMENT.REFUND.FAILED",
+          resource: { ...refund },
+        })
+      ).status,
+    ).toBe(200);
+    expect(credit()).toMatchObject({ remainingAmount: "100.00" });
+    expect(
+      paypal.calls.some((c) => c.method === "GET" && c.path === "/v2/payments/captures/CAPORDER1"),
+    ).toBe(true);
   });
 
   it("tells a client who paid for an invoice deleted meanwhile that it became their credit", async () => {

@@ -338,6 +338,22 @@ export async function getPayPalOrder(config: PayPalConfig, orderId: string): Pro
   return parsePayPalOrder(json);
 }
 
+/** A capture, as PayPal has it now (GET /v2/payments/captures/{id}), with the order it came from. */
+export async function getPayPalCapture(
+  config: PayPalConfig,
+  captureId: string,
+): Promise<PayPalCapture> {
+  const { ok, status, json } = await paypalCall(
+    config,
+    "GET",
+    `/v2/payments/captures/${encodeURIComponent(captureId)}`,
+  );
+  if (!ok) throw paypalError(status, json);
+  const capture = parsePayPalCapture(json);
+  if (!capture) throw new PayPalError(`PayPal returned no capture ${captureId}`, status);
+  return capture;
+}
+
 /** Refunds (part of) a capture. `requestId` makes a retried call return the first refund. */
 export async function refundPayPalCapture(
   config: PayPalConfig,
