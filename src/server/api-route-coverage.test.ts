@@ -29,6 +29,7 @@ const API_DIR = fileURLToPath(new URL("../routes/api", import.meta.url));
 /** Routes that never read a staff session, and why. */
 const PUBLIC_ROUTES: Record<string, string> = {
   "admin/export": "ADMIN_SEED_TOKEN or BACKUP_TOKEN bearer only",
+  "admin/export-file": "ADMIN_SEED_TOKEN or BACKUP_TOKEN bearer only",
   "admin/restore": "ADMIN_SEED_TOKEN bearer only",
   "admin/seed-r2/$": "ADMIN_SEED_TOKEN bearer only",
   "admin/seed-sql": "ADMIN_SEED_TOKEN bearer only",

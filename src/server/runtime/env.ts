@@ -193,7 +193,7 @@ export type RuntimeConfig = {
   /** Runtime settings the ops read (ctx.env). */
   runtimeEnv: RuntimeEnv;
   adminSeedToken: string | null;
-  /** BACKUP_TOKEN: only /api/admin/export accepts it. */
+  /** BACKUP_TOKEN: only /api/admin/export and /api/admin/export-file accept it. */
   backupToken: string | null;
   settingsEncryptionKey: string | null;
   /** String vars/secrets for optional integrations (email). Never sent to the browser. */

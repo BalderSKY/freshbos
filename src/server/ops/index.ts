@@ -45,6 +45,7 @@ export const ops = {
   "admin.seedFile": admin.seedFile,
   "admin.exportTables": admin.exportTables,
   "admin.exportTable": admin.exportTable,
+  "admin.exportFile": admin.exportFile,
   "admin.restore": adminRestore.restore,
   "backups.status": backups.status,
   "backups.authorize": backups.authorize,

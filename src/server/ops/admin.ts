@@ -252,3 +252,41 @@ export function exportTablePage(
       : undefined;
   return { ok: true as const, table, rows: out, nextAfterRowid, tableRows };
 }
+
+export const ExportFileInput = z.object({
+  /** A stored file's key, as the backup lists it (`files.local_path`). */
+  key: z
+    .string()
+    .min(1)
+    .max(500)
+    .refine((k) => !k.includes("..") && !k.startsWith("/") && !k.includes("\\"), "Invalid key"),
+});
+
+/**
+ * One stored file for `pnpm run backup` (BACKUP_TOKEN works), so a backup gets the files with the
+ * same token as the database instead of a Cloudflare login (#911). Only a key a `files` row of
+ * this business names is served; any other key, or another business's `b/…` key, answers 404.
+ *
+ * A file kept in the database comes back as its bytes. A file in R2 comes back as
+ * `{ storedIn: "bucket" }`: the route streams it from the FILES bucket under this business's own
+ * prefix (src/routes/api/admin/export-file.ts), as a project file can be bigger than the 32 MiB one
+ * Durable Object call may return.
+ */
+export const exportFile = defineOp({
+  access: "admin",
+  backupToken: true,
+  input: ExportFileInput,
+  run: async ({ sqlite, storage }, { key }) => {
+    const known = sqlite.prepare("SELECT 1 FROM files WHERE local_path = ? LIMIT 1").get(key);
+    if (!known) throw new OpError(404, "No stored file has that key");
+    const inDatabase = sqlite.prepare("SELECT 1 FROM file_blobs WHERE key = ? LIMIT 1").get(key);
+    if (!inDatabase) return { ok: true as const, key, storedIn: "bucket" as const };
+    const stored = await storage.get(key);
+    if (!stored) throw new OpError(404, "No stored file has that key");
+    const bytes =
+      stored.body instanceof Uint8Array
+        ? stored.body
+        : new Uint8Array(await new Response(stored.body).arrayBuffer());
+    return { ok: true as const, key, storedIn: "database" as const, bytes };
+  },
+});

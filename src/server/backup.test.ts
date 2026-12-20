@@ -8,6 +8,8 @@ import {
   sortTablesForRestore,
 } from "../scripts/lib/backup-file";
 import type { ParsedBackup, Row } from "../scripts/lib/backup-file";
+import path from "node:path";
+import { fileDestination } from "../scripts/lib/backup-download";
 import { appTables, exportTablePage, listExportTables, MAX_SQL_STATEMENT_BYTES } from "./ops/admin";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "./test-utils";
 
@@ -551,6 +553,103 @@ describe("BACKUP_TOKEN", () => {
     });
     expect(res.status).toBe(413);
     expect(sent).toBeLessThan(27);
+  });
+
+  describe("export-file", () => {
+    const addFileRow = (t: TestApp, key: string) =>
+      t.sqlite
+        .prepare(
+          "INSERT INTO files (source_id, local_path, storage_status, raw_json) VALUES (?, ?, 'stored', '{}')",
+        )
+        .run(`file-${key}`, key);
+    const fetchFile = (t: TestApp, key: string, headers: Record<string, string>) =>
+      t.app.request(
+        `https://books.example.com/api/admin/export-file?key=${encodeURIComponent(key)}`,
+        { headers },
+      );
+
+    it("streams a file from R2 with the backup token", async () => {
+      const t = app({ backupToken: BACKUP });
+      await setUp(t);
+      addFileRow(t, "receipts/r-1.pdf");
+      const asked: string[] = [];
+      const bytes = new TextEncoder().encode("%PDF-1.4 receipt");
+      t.backend.bindings = {
+        FILES: {
+          get: async (key: string) => {
+            asked.push(key);
+            return key === "receipts/r-1.pdf"
+              ? { body: new Response(bytes).body, size: bytes.byteLength }
+              : null;
+          },
+        },
+      };
+      const res = await fetchFile(t, "receipts/r-1.pdf", backupAuth);
+      expect(res.status).toBe(200);
+      expect(res.headers.get("content-type")).toBe("application/octet-stream");
+      expect(new Uint8Array(await res.arrayBuffer())).toEqual(bytes);
+      expect(asked).toEqual(["receipts/r-1.pdf"]);
+    });
+
+    it("returns a file kept in the database", async () => {
+      const t = app({ backupToken: BACKUP, fileStorage: "database" });
+      await setUp(t);
+      addFileRow(t, "logos/logo.png");
+      const bytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]);
+      await t.backend.services.storage.put("logos/logo.png", bytes, "image/png");
+      const res = await fetchFile(t, "logos/logo.png", backupAuth);
+      expect(res.status).toBe(200);
+      expect(new Uint8Array(await res.arrayBuffer())).toEqual(bytes);
+    });
+
+    it("refuses keys no file record names, and other businesses' keys", async () => {
+      const t = app({ backupToken: BACKUP });
+      await setUp(t);
+      addFileRow(t, "b/biz_0123456789/receipts/theirs.pdf");
+      let reads = 0;
+      t.backend.bindings = {
+        FILES: {
+          get: async () => {
+            reads++;
+            return { body: new Response("secret").body, size: 6 };
+          },
+        },
+      };
+      for (const key of [
+        "receipts/unknown.pdf",
+        "../etc/passwd",
+        "/receipts/r-1.pdf",
+        "b/biz_0123456789/receipts/theirs.pdf",
+      ])
+        expect([400, 404], key).toContain((await fetchFile(t, key, backupAuth)).status);
+      expect(reads).toBe(0);
+    });
+
+    it("needs the backup or admin token", async () => {
+      const t = app({ backupToken: BACKUP, fileStorage: "database" });
+      await setUp(t);
+      addFileRow(t, "logos/logo.png");
+      await t.backend.services.storage.put("logos/logo.png", new Uint8Array([1]), "image/png");
+      expect((await fetchFile(t, "logos/logo.png", {})).status).toBe(401);
+      expect(
+        (await fetchFile(t, "logos/logo.png", { Authorization: `Bearer ${BACKUP}x` })).status,
+      ).toBe(401);
+      expect((await fetchFile(t, "logos/logo.png", auth)).status).toBe(200);
+      // Signed in as the owner isn't enough: it's a token-only endpoint.
+      await signIn(t);
+      expect((await t.request("GET", "/api/admin/export-file?key=logos%2Flogo.png")).status).toBe(
+        401,
+      );
+    });
+  });
+
+  describe("backup download destinations", () => {
+    it("keeps every file key inside the backup folder", () => {
+      const dir = path.resolve("/tmp/backup/files");
+      expect(fileDestination(dir, "receipts/a.pdf")).toBe(path.join(dir, "receipts/a.pdf"));
+      for (const key of ["../a.pdf", "receipts/../../a.pdf", "/etc/passwd", ""])
+        expect(() => fileDestination(dir, key), key).toThrow(/outside the backup folder/);
+    });
   });
 
   describe("seed-r2", () => {

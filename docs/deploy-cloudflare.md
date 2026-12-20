@@ -261,16 +261,16 @@ or one of your backup codes, which is then used up):
   backup. Anyone who also belongs to another business keeps their sign-in as it is (password, two-factor, sessions and access tokens).
 
 Every download and restore is written to the activity log. **Files in R2
-(receipts, logos, attachments) are not in `database.sql`**: copy them with the
-`download-files.sh` script `pnpm run backup` writes (below), or turn on
-versioning for the bucket.
+(receipts, logos, attachments) are not in `database.sql`**: `pnpm run backup`
+(below) downloads them too, or turn on versioning for the bucket.
 
 **From the command line:** take your own backups with the export endpoint. It
 takes either of two secrets on the Worker, with the same value in your shell:
 
-- `BACKUP_TOKEN` (16+ characters) works for `/api/admin/export` and nothing
-  else: it can read the database but not restore over it, seed it or set
-  passwords. Use it for anything that runs on a schedule.
+- `BACKUP_TOKEN` (16+ characters) works for `/api/admin/export` and
+  `/api/admin/export-file` and nothing else: it can read the database and the
+  stored files but not restore over them, seed them or set passwords. Use it for
+  anything that runs on a schedule.
 - `ADMIN_SEED_TOKEN` works for every `/api/admin/*` endpoint, including
   `pnpm run restore`.
 
@@ -295,10 +295,13 @@ If a table's exported rows don't add up to its row count, the backup stops with
 `The backup is incomplete` and writes nothing. Run it again (rows added or
 deleted while it ran can cause this too).
 
-- `download-files.sh`: one `npx cf r2 objects get` per file stored in R2
-  (receipts, logos, attachments). Run it from that directory, logged in with
-  `npx cf auth login`, to copy the files. Without an R2 bucket, files are
-  stored in the database and are already inside `database.sql`.
+- `files/`: every file stored in R2 (receipts, logos, attachments), saved under
+  its key, downloaded with the same token from `GET /api/admin/export-file?key=`.
+  It needs no Cloudflare login. Only keys the business's own file records name
+  are served. If any file can't be downloaded, the backup lists it in
+  `missing-files.txt` and exits with an error (the database part is complete).
+  Without an R2 bucket, files are stored in the database and are already inside
+  `database.sql`.
 
 To restore into the same or a new deployment (this replaces ALL of the
 business's data, business #1 unless you add `--business biz_...`, and signs out
@@ -385,9 +388,7 @@ jobs:
 
 Decrypt a download with `gpg -d backup.tar.gz.gpg | tar -xz`. Artifacts expire;
 for longer history, copy the encrypted file to storage you control instead.
-Neither example copies the files in R2: run the `download-files.sh` each backup
-writes (it needs a Cloudflare login, not the backup token), or turn on
-versioning for the bucket.
+Both copy the files in R2 too (`files/`), with the same backup token.
 
 ## Local development
 
