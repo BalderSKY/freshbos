@@ -155,3 +155,74 @@ it("refuses Tax Payments to members whose Client Access hides clients", () => {
       /client access is limited/,
     );
 });
+
+// Review of #999: totals of Taxable Expenses count each taxed line once, on bills and expenses.
+it("adds up a bill's lines with different taxes in the Taxable Expenses total", async () => {
+  const vendor = await api("POST", "resources/billVendors", {
+    name: "Acme Inc.",
+    currencyCode: "CAD",
+  });
+  // Line 1: 100 + GST 5. Line 2: 200 + PST 14. Total 319.
+  const bill = await api("POST", "resources/bills", {
+    vendorSourceId: vendor.sourceId,
+    billNumber: "B-1",
+    issueDate: "2025-06-10",
+    dueDate: "2025-06-10",
+    currencyCode: "CAD",
+    status: "unpaid",
+    lines: [
+      { category: "Supplies", amount: "100", taxName: "GST" },
+      { category: "Supplies", amount: "200", taxName: "PST" },
+    ],
+  });
+  const period = { ...year, start: "2025-01-01", end: "2025-12-31" };
+  const totalOf = (r: Report) =>
+    r.rows.find((x) => x.kind === "total")!.cells[col(r, "taxableExpenses")];
+  const accrual = runReport(app.db, "tax-summary", period);
+  expect(rowOf(accrual, "GST")!.cells[col(accrual, "taxableExpenses")]).toBe(100);
+  expect(rowOf(accrual, "PST")!.cells[col(accrual, "taxableExpenses")]).toBe(200);
+  expect(totalOf(accrual)).toBe(300);
+
+  // Half paid on the cash basis: half of each.
+  await api("POST", "resources/billPayments", {
+    billSourceId: bill.sourceId,
+    amount: "159.50",
+    date: "2025-07-01",
+    currencyCode: "CAD",
+  });
+  const cash = runReport(app.db, "tax-summary", { ...period, method: "cash" });
+  expect(rowOf(cash, "GST")!.cells[col(cash, "taxableExpenses")]).toBe(50);
+  expect(rowOf(cash, "PST")!.cells[col(cash, "taxableExpenses")]).toBe(100);
+  expect(totalOf(cash)).toBe(150);
+});
+
+it("counts an expense with a compound tax once, at its amount before tax", async () => {
+  await api("POST", "resources/taxes", { name: "QST", amount: "9.975", compound: true });
+  // 100 + GST 5.00 + QST 9.975% of 105 = 10.47, with QST sent first.
+  await api("POST", "resources/expenses", {
+    vendor: "Example Supplier",
+    currencyCode: "CAD",
+    date: "2025-03-10",
+    amount: 100,
+    taxInclusive: false,
+    taxName1: "QST",
+    taxPercent1: "9.975",
+    taxName2: "GST",
+    taxPercent2: "5",
+  });
+  const r = runReport(app.db, "tax-summary", { ...year, start: "2025-01-01", end: "2025-12-31" });
+  const total = r.rows.find((x) => x.kind === "total")!;
+  expect(total.cells[col(r, "taxableExpenses")]).toBe(100);
+});
+
+it("gives Tax Payments one subtotal per tax, whatever the case of its name", async () => {
+  await api("POST", "tax-payments", { taxName: "GST", date: "2026-04-15", amount: "10" });
+  await api("POST", "tax-payments", { taxName: "gst", date: "2026-04-16", amount: "5" });
+  for (const params of [year, { ...year, tax: "GST" }]) {
+    const r = runReport(app.db, "tax-payments", params);
+    const totals = r.rows.filter(
+      (x) => x.label.startsWith("Total ") && !/Tax Payments/.test(x.label),
+    );
+    expect(totals.map((x) => [x.label, x.cells[col(r, "amount")]])).toEqual([["Total GST", 15]]);
+  }
+});

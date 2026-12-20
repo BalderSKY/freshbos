@@ -73,7 +73,7 @@ export const REPORT_FILTER_PARAMS = {
   groupBy: /^[\w-]{1,40}$/,
   client: /^[\w.-]{1,100}$/,
   period: /^[\w.-]{1,100}:\d{4}-\d{2}-\d{2}$/,
-  tax: /^[^,<>"]{1,100}$/,
+  tax: /^[^<>"]{1,100}$/,
 } as const satisfies Partial<Record<keyof ReportSearch, RegExp>>;
 export type ReportFilterParam = keyof typeof REPORT_FILTER_PARAMS;
 

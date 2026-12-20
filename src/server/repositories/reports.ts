@@ -2771,9 +2771,15 @@ function buildReport(
       // Taxable sales in total: each taxed line once, even with two taxes on it (each tax's row
       // shows the line's full amount, as FreshBooks does).
       let totalTaxableMinor = 0;
-      let totalPurchasesMinor = 0;
       const countedTaxable = new Set<string>();
-      const countedPurchases = new Set<string>();
+      /**
+       * Taxable Expenses in total (#970), per expense or bill (and per payment of it on the cash
+       * basis): its taxed amount before tax, once, in the share of its tax that counts here.
+       */
+      const purchaseDocs = new Map<
+        string,
+        { taxedMinor: number; fullOwed: number; owed: number }
+      >();
       /**
        * What an expense or bill's tax was paid on (#970): the base tax-lines.ts works out, else (an
        * amount entered by hand on part of an expense) the base that amount implies at its rate.
@@ -2799,11 +2805,15 @@ function buildReport(
               ? full
               : Math.round((full * owedMinor) / tl.owedMinor);
           b.purchasesMinor += base;
-          const key = `${tl.lineKey}|${stepId}`;
-          if (!countedPurchases.has(key)) {
-            countedPurchases.add(key);
-            totalPurchasesMinor += base;
-          }
+          const key = `${tl.source}:${tl.sourceId}|${stepId}`;
+          const doc = purchaseDocs.get(key) ?? {
+            taxedMinor: tl.docTaxedMinor,
+            fullOwed: 0,
+            owed: 0,
+          };
+          doc.fullOwed += tl.owedMinor;
+          doc.owed += owedMinor;
+          purchaseDocs.set(key, doc);
         } else {
           const taxableMinor = salesShare(tl.taxableMinor);
           b.billedMinor += owedMinor;
@@ -2974,6 +2984,12 @@ function buildReport(
       const sumBuckets = (pick: (b: TaxBucket) => number) =>
         fromMinor(allBuckets.reduce((sum, b) => sum + pick(b), 0));
       const totTaxable = fromMinor(totalTaxableMinor);
+      let totalPurchasesMinor = 0;
+      for (const d of purchaseDocs.values())
+        totalPurchasesMinor +=
+          d.owed === d.fullOwed || d.fullOwed === 0
+            ? d.taxedMinor
+            : Math.round((d.taxedMinor * d.owed) / d.fullOwed);
       const totPurchases = fromMinor(totalPurchasesMinor);
       const totBilled = sumBuckets((b) => b.billedMinor);
       const totPaid = sumBuckets((b) => b.paidMinor);
@@ -3076,7 +3092,9 @@ function buildReport(
       const byTax = new Map<string, number>();
       let totalMinor = 0;
       const rows: ReportRow[] = list.map((tp) => {
-        byTax.set(tp.taxName, (byTax.get(tp.taxName) ?? 0) + tp.amountMinor);
+        // One subtotal per tax, whatever the case its payments were written in.
+        const key = taxKeyOf(tp.taxName);
+        byTax.set(key, (byTax.get(key) ?? 0) + tp.amountMinor);
         totalMinor += tp.amountMinor;
         return {
           label: tp.date,
@@ -3101,11 +3119,12 @@ function buildReport(
           pinned: true,
         });
       }
-      for (const [name, minor] of Array.from(byTax.entries()).sort((a, b) =>
-        a[0].localeCompare(b[0]),
+      const taxNameOf = (key: string) => taxOptions.get(key) ?? key;
+      for (const [key, minor] of Array.from(byTax.entries()).sort((a, b) =>
+        taxNameOf(a[0]).localeCompare(taxNameOf(b[0])),
       )) {
         rows.push({
-          label: `Total ${name}`,
+          label: `Total ${taxNameOf(key)}`,
           cells: ["", "", "", "", "", amt(minor)],
           kind: "subtotal",
         });
