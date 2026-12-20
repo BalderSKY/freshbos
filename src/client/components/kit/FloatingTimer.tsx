@@ -16,6 +16,7 @@ import { useClientNames } from "../../lib/client-picker";
 import { useBusinessProfile } from "../../lib/business";
 import { useSession } from "../../lib/session";
 import { readStorage, writeStorage } from "../../lib/storage";
+import { tabBusiness } from "../../lib/tab-business";
 import { isFlatRateProject } from "../../../shared/time-rates";
 import { timerMinuteSeconds } from "../../../shared/time-entry-times";
 import { ClientPicker } from "../client-picker";
@@ -23,6 +24,11 @@ import { useToast } from "../toast";
 
 const STORAGE_KEY = "freshbos:timer:v2";
 const LEGACY_STORAGE_KEY = "fb:floating-timer:v1";
+/** One timer per business: its client, project and entry ids are that business's (#747). */
+const storageKey = () => {
+  const business = tabBusiness();
+  return business ? `${STORAGE_KEY}:${business}` : STORAGE_KEY;
+};
 const OPEN_EVENT = "freshbos:open-timer";
 
 type StoredTimerState = {
@@ -74,7 +80,9 @@ const DEFAULT_STATE: StoredTimerState = {
 };
 
 function loadTimerState(): StoredTimerState {
-  const raw = readStorage(STORAGE_KEY, LEGACY_STORAGE_KEY);
+  // A timer saved before timers were per business moves to the first business that opens.
+  const raw =
+    readStorage(storageKey(), STORAGE_KEY) ?? readStorage(STORAGE_KEY, LEGACY_STORAGE_KEY);
   if (!raw) return DEFAULT_STATE;
   try {
     const parsed = JSON.parse(raw) as Partial<StoredTimerState> & { serviceName?: string };
@@ -214,14 +222,14 @@ export function FloatingTimer({ popout = false }: { popout?: boolean } = {}) {
 
   // Persist state changes
   useEffect(() => {
-    writeStorage(STORAGE_KEY, JSON.stringify(state));
+    writeStorage(storageKey(), JSON.stringify(state));
   }, [state]);
 
   // One timer across tabs: another tab starting, pausing or logging it updates this one, so two
   // tabs never each keep their own running timer and log the same time twice (#275).
   useEffect(() => {
     const onStorage = (e: StorageEvent) => {
-      if (e.key !== STORAGE_KEY) return;
+      if (e.key !== storageKey()) return;
       setState(loadTimerState());
     };
     window.addEventListener("storage", onStorage);
