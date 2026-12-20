@@ -99,6 +99,7 @@ import {
   assertStripeCurrency,
   billTo,
   documentClient,
+  learnedStripeMinimumMinor,
   checkoutFailure,
   checkoutLinkPricing,
   findEstimateByToken,
@@ -136,6 +137,7 @@ import {
   FIRST_CHECK_MS,
   isCheckoutRecorded,
   rememberedCheckout,
+  healStripeCheckoutOnView,
   settlePriorCheckout,
 } from "../payments/checkout-reconcile";
 import { defineOp, OpError } from "./types";
@@ -303,6 +305,9 @@ export const getInvoice = defineOp({
     // so the page shows the payment (src/server/ops/paypal.ts). Loaded lazily: paypal.ts imports this file.
     const { healPayPalOrderOnView } = await import("./paypal");
     await healPayPalOrderOnView(ctx, found.sourceId);
+    // The same for a Stripe Checkout whose webhook hasn't come (#830): back from its success page,
+    // the client sees the payment.
+    await healStripeCheckoutOnView(ctx, getStripeCheckoutConfig(ctx), found.sourceId);
     const inv = findInvoiceByToken(ctx, token);
     if (!inv) throw new OpError(404, "Invoice not found");
     const lines = db
@@ -569,7 +574,9 @@ export function invoicePaymentChoices(ctx: OpContext, inv: InvoiceRow): PaymentC
   return chargeableChoices(
     chargeStepOfChoices(ctx, currency),
     // Stripe's smallest charge in the currency when Stripe takes it (¥50, not ¥0.50; #764).
-    stripeTakesPayments(ctx) ? stripeMinimumChargeMinor(currency) : 0,
+    stripeTakesPayments(ctx)
+      ? Math.max(stripeMinimumChargeMinor(currency), learnedStripeMinimumMinor(ctx, currency))
+      : 0,
     paymentChoices({
       outstandingMinor: invoiceOutstandingMinor(inv),
       paidMinor: currencyMinor(inv.paidAmount ?? 0, inv.currencyCode),

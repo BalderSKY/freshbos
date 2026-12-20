@@ -409,7 +409,9 @@ export function ChargeCardModal({
     setBusy(true);
     try {
       const res = await apiSend<SavedChargeResponse>(path, "POST", {
-        amount: amount.trim() || null,
+        // The amount on the button, never "whatever is due now": a balance that changed since the
+        // dialog opened is refused, not charged instead (#829).
+        amount: amount.trim() || info.outstanding,
         useSavedMethod: true,
         requestId,
       });
@@ -433,6 +435,8 @@ export function ChargeCardModal({
       setError(`${r.card} was declined: ${r.message ?? "the payment failed"}`);
     } catch (err) {
       setError(errorMessage(err, "The payment method wasn't charged"));
+      // What's due may have changed (another tab, the client): the dialog shows it now (#829).
+      void q.refetch();
       void q.refetch();
     } finally {
       setBusy(false);
@@ -507,7 +511,7 @@ export function ChargeCardModal({
       const res = await apiSend<{ data: { clientSecret: string; paymentIntentId: string } }>(
         path,
         "POST",
-        { amount: amount.trim() || null, saveCard, requestId },
+        { amount: amount.trim() || info.outstanding, saveCard, requestId },
       );
       // Stripe.js can report an error (or throw) for a charge that went through: the PaymentIntent is
       // read back from Freshbos before any error is shown, so it's never charged again (#659).
@@ -577,6 +581,7 @@ export function ChargeCardModal({
       throw new Error(`The charge is ${status.replaceAll("_", " ")}.`);
     } catch (err) {
       setError(errorMessage(err, "The card wasn't charged"));
+      void q.refetch();
       // The next click is a new charge: Stripe would hand a canceled PaymentIntent back for this
       // request's idempotency key (#659). The server cancels this one when it makes the next. Not
       // when it's unknown whether this one went through: the same request gets it back instead.

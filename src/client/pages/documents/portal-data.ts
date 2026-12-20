@@ -310,6 +310,8 @@ const CLIENT_ERROR_KEYS: Record<string, DocumentStringKey> = {
   invalid_tip: "enterValidTip",
   mixed_currency: "portalOneCurrency",
   payment_unavailable: "payError",
+  // Below Stripe's smallest charge: a larger amount works, trying later never will (#828).
+  amount_too_small: "amountTooSmallOnline",
   rate_limited: "tooManyAttempts",
   no_saved_method: "payError",
 };
