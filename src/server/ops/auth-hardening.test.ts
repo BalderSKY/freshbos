@@ -71,6 +71,56 @@ describe("durable sign-in limits", () => {
     expect(events.n).toBe(1);
   });
 
+  it("count only failures: many sign-ins from one IP never lock anyone out (#833)", async () => {
+    const { t } = await setup();
+    const office = { "cf-connecting-ip": "203.0.113.7" };
+    const signIn = (identifier: string, password: string) => {
+      t.setCookie("");
+      return t.request("POST", "/api/auth/login", { identifier, password }, office);
+    };
+    for (let i = 0; i < 40; i++)
+      expect((await signIn(TEST_OWNER.email, TEST_OWNER.password)).status).toBe(200);
+    // A mistyped email from the same office is just a failure.
+    expect((await signIn("nobody@example.com", "wrong-password-123")).status).toBe(401);
+    expect((await signIn(TEST_OWNER.email, TEST_OWNER.password)).status).toBe(200);
+
+    // Failures still lock: 30 from one IP, whatever the accounts.
+    for (let i = 0; i < 29; i++)
+      expect((await signIn(`nobody${i}@example.com`, "wrong-password-123")).status).toBe(401);
+    expect((await signIn(TEST_OWNER.email, TEST_OWNER.password)).status).toBe(429);
+    // Another IP isn't affected.
+    t.setCookie("");
+    const elsewhere = await t.request(
+      "POST",
+      "/api/auth/login",
+      { identifier: TEST_OWNER.email, password: TEST_OWNER.password },
+      { "cf-connecting-ip": "203.0.113.8" },
+    );
+    expect(elsewhere.status).toBe(200);
+  }, 60_000);
+
+  it("lock an account after 10 failures from any IPs", async () => {
+    const { t } = await setup();
+    for (let i = 0; i < 10; i++) {
+      t.setCookie("");
+      const res = await t.request(
+        "POST",
+        "/api/auth/login",
+        { identifier: TEST_OWNER.email, password: "wrong-password-123" },
+        { "cf-connecting-ip": `198.51.100.${i + 1}` },
+      );
+      expect(res.status).toBe(401);
+    }
+    t.setCookie("");
+    const locked = await t.request(
+      "POST",
+      "/api/auth/login",
+      { identifier: TEST_OWNER.email, password: TEST_OWNER.password },
+      { "cf-connecting-ip": "198.51.100.99" },
+    );
+    expect(locked.status).toBe(429);
+  });
+
   it("count in the database across checks and purge once the window ends", () => {
     const app = createTestApp();
     t = app;

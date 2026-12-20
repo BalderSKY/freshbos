@@ -174,7 +174,9 @@ export function createFreshbosAuth(deps: AuthDeps) {
       window: 60,
       max: 120,
       customRules: {
-        "/sign-in/email": { window: 60, max: 10 },
+        // A backstop per IP that counts every sign-in, right or wrong: wide enough for an office
+        // behind one address (#833). Wrong passwords are limited by the login op (failures only).
+        "/sign-in/email": { window: 60, max: 60 },
         "/two-factor/verify-totp": { window: 300, max: 10 },
         "/two-factor/verify-backup-code": { window: 300, max: 10 },
         "/two-factor/enable": { window: 300, max: 10 },
