@@ -393,6 +393,15 @@ export function createIdentity(deps: Deps) {
     profileOf: (userId: string) => dir.profileOf(userId),
     updateProfile: (userId: string, profile: Parameters<DirectoryClient["updateProfile"]>[1]) =>
       dir.updateProfile(userId, profile),
+    /**
+     * Tells the directory this business's name (#861), for the business menu in the person's
+     * other businesses. The name is also sent on each start, but that can be before setup names it.
+     */
+    async setBusinessName(name: string) {
+      const trimmed = name.trim();
+      if (!trimmed) return;
+      await dir.registerBusiness(deps.doName ?? PRIMARY_DO_NAME, trimmed);
+    },
     async otherBusinessesOf(userId: string) {
       return dir.otherBusinessesOf(userId, await businessId());
     },

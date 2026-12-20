@@ -56,7 +56,7 @@ export const BusinessProfileUpdateInput = z.object({
 export const updateProfile = defineOp({
   access: "session",
   input: BusinessProfileUpdateInput,
-  run: (ctx, body) => {
+  run: async (ctx, body) => {
     const auth = ctx.session!;
     if (auth.member.level < ROLE_DEFINITIONS.admin.level) {
       throw new OpError(403, "Only owners and admins can change the business profile");
@@ -66,6 +66,8 @@ export const updateProfile = defineOp({
     if (body.timezone && !isValidTimezone(body.timezone))
       throw new OpError(400, "Unknown timezone");
     const profile = updateBusinessProfile(ctx.db, body as Record<string, string>);
+    // Other businesses' menus list this one by name (#861).
+    if (body.name) await ctx.services.identity.setBusinessName(profile.name);
     ctx.services.recordEvent("business_profile.update", "settings-api", {
       userSourceId: auth.userSourceId,
       fields: Object.keys(body),
@@ -85,6 +87,10 @@ export const listBusinesses = defineOp({
     const current = await ctx.services.identity.businessId();
     const list = await ctx.services.identity.listBusinessesOf(auth.userSourceId);
     const name = getBusinessProfile(ctx.db).name;
+    // The directory's copy of this business's name can be stale (named at its first start, before
+    // setup, or renamed since): put it right, so the person's other businesses list it too (#861).
+    const listed = list.find((b) => b.businessId === current);
+    if (name && listed && listed.name !== name) await ctx.services.identity.setBusinessName(name);
     const data = list.map((b) => ({
       ...b,
       name: b.businessId === current ? name || b.name : b.name,
@@ -216,6 +222,7 @@ export const initializeBusiness = defineOp({
     const owner = establishBusiness(ctx.db, input, { userSourceId: userId });
     if (owner.userSourceId !== userId) throw new OpError(409, "This business is already set up.");
     markHasPassword(ctx.sqlite, userId);
+    await ctx.services.identity.setBusinessName(input.business.name);
     if (input.emails) {
       // Replies reach this business (its email: the owner's), not the one whose From it copied.
       const replyTo = input.emails.smtpFrom ? getBusinessProfile(ctx.db).email : "";

@@ -191,6 +191,7 @@ async function completeSetupRun(ctx: OpContext, input: z.infer<typeof SetupInput
     setupCodeOf(sqlite).code = null;
     const fresh = getTeamMemberByUserId(db, owner.userSourceId)!;
     await ctx.startSession(fresh);
+    await services.identity.setBusinessName(input.business.name);
     services.recordEvent("setup.completed", "auth-api", { userSourceId: owner.userSourceId });
     return {
       ...(await buildSessionPayload(services, fresh)),
