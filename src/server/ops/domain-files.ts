@@ -20,7 +20,7 @@ import {
   linkFileToEntity,
 } from "../repositories/files";
 import { checkApiEndpointPermission } from "../../shared/api-permissions";
-import { assertClientRefsVisible, assertVisible, scopeOf } from "./record-scope";
+import { assertClientRefsVisible, assertVisible, canSeeClient, scopeOf } from "./record-scope";
 import { canSeeProject, ownsExpense } from "../services/record-scope";
 import { asClientError, PathId, stringOrNull } from "./domain-shared";
 import { deleteDocumentLogoCopy } from "../services/document-logo";
@@ -154,6 +154,16 @@ function linksAllowed(ctx: OpContext, links: LinkRef[], access: FileAccess): boo
     } else if (link.entityType === "bill") {
       const path = `/api/bills/${encodeURIComponent(link.entitySourceId)}/files`;
       if (!checkApiEndpointPermission(ACCESS_METHOD[access], path, perms).allowed) return false;
+    } else if (link.entityType === "agreement" || link.entityType === "agreement_template") {
+      // An image in an agreement's (or template's) text: the permission to open the agreement.
+      if (!checkApiEndpointPermission(ACCESS_METHOD[access], "/api/agreements", perms).allowed)
+        return false;
+      if (link.entityType === "agreement") {
+        const row = ctx.sqlite
+          .prepare("SELECT client_source_id FROM agreements WHERE source_id = ?")
+          .get(link.entitySourceId) as { client_source_id: string | null } | undefined;
+        if (!row || !canSeeClient(ctx, row.client_source_id)) return false;
+      }
     } else if (link.entityType === "business" || link.entityType === "logo") {
       // The business profile and its logo: anyone on the team reads them (the logo is on every
       // document); only those who may change Settings (owners and admins) attach or change them.

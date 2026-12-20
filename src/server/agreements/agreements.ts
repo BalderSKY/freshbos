@@ -75,6 +75,7 @@ import { isRecord } from "../app-helpers";
 import type { FileStorage } from "../file-storage";
 import { addDays, resumeTemplateSchedule, zonedTime } from "../recurring/recurring";
 import { businessToday, loadReportBusinessInfo } from "../repositories/business-info";
+import { syncInlineImageLinks } from "../repositories/files";
 import {
   executeResourceAction,
   inTransaction,
@@ -456,6 +457,7 @@ export function saveTemplate(
       .set({ name, title, bodyHtml, updatedAt: now })
       .where(eq(agreementTemplates.sourceId, sourceId))
       .run();
+    syncInlineImageLinks(db, "agreement_template", sourceId, bodyHtml);
     return { ...existing, name, title, bodyHtml, updatedAt: now };
   }
   const row = {
@@ -469,6 +471,7 @@ export function saveTemplate(
     deletedAt: null,
   };
   db.insert(agreementTemplates).values(row).run();
+  syncInlineImageLinks(db, "agreement_template", row.sourceId, bodyHtml);
   return row;
 }
 
@@ -760,6 +763,7 @@ export function createAgreement(db: DatabaseClient, input: AgreementInput, actor
       })
       .run();
     if (input.signers) replaceSigners(db, sourceId, input.signers);
+    syncInlineImageLinks(db, "agreement", sourceId, values.bodyHtml);
     addEvent(db, { agreementSourceId: sourceId, action: "created", actor: actor.name });
     return requireAgreement(db, sourceId);
   });
@@ -781,7 +785,9 @@ export function updateAgreement(
   return inTransaction(db, () => {
     setAgreement(db, sourceId, values);
     if (input.signers) replaceSigners(db, sourceId, input.signers);
-    return requireAgreement(db, sourceId);
+    const saved = requireAgreement(db, sourceId);
+    syncInlineImageLinks(db, "agreement", sourceId, saved.bodyHtml);
+    return saved;
   });
 }
 

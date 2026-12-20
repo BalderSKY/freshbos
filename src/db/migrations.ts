@@ -1,6 +1,6 @@
 import { storedEmailBody } from "../shared/account-emails";
 import { formatMinor, moneyDecimals, parseScaled } from "../shared/money";
-import { proposalSectionFileIds } from "../shared/rich-text";
+import { proposalSectionFileIds, richTextFileIds } from "../shared/rich-text";
 import { simplefinConnectionId, simplefinTransactionId } from "../shared/simplefin-ids";
 import { mergeUncategorizedCategories } from "./merge-uncategorized";
 import { INVOICE_REMINDERS_WHERE_SQL } from "./invoice-reminders-index";
@@ -1995,6 +1995,38 @@ export const MIGRATIONS: Migration[] = [
            WHERE currency_code = ?`,
         ).run(code);
       }
+    },
+  },
+  {
+    id: 59,
+    name: "link_agreement_images",
+    // Images pasted into agreements and agreement templates were left unlinked, so the unlinked
+    // image purge deleted them a week later and sent agreements no longer matched their
+    // fingerprint. Saving now links them (relation `inline-image`); this links the ones still
+    // stored. Existing links are kept; safe to re-run.
+    up(db) {
+      const rows = db
+        .prepare(
+          `SELECT 'agreement' AS type, source_id, body_html || COALESCE(content_html, '') AS html
+             FROM agreements WHERE deleted_at IS NULL AND body_html || COALESCE(content_html, '') LIKE '%data-file-id%'
+           UNION ALL
+           SELECT 'agreement_template', source_id, body_html
+             FROM agreement_templates WHERE deleted_at IS NULL AND body_html LIKE '%data-file-id%'`,
+        )
+        .all() as Array<{ type: string; source_id: string; html: string }>;
+      const fileExists = db.prepare("SELECT 1 FROM files WHERE source_id = ?");
+      const linked = db.prepare(
+        "SELECT 1 FROM file_links WHERE file_source_id = ? AND entity_type = ? AND entity_source_id = ? AND relation = 'inline-image'",
+      );
+      const link = db.prepare(
+        "INSERT INTO file_links (file_source_id, entity_type, entity_source_id, relation) VALUES (?, ?, ?, 'inline-image')",
+      );
+      for (const row of rows)
+        for (const id of richTextFileIds(row.html)) {
+          if (fileExists.all(id).length === 0) continue;
+          if (linked.all(id, row.type, row.source_id).length > 0) continue;
+          link.run(id, row.type, row.source_id);
+        }
     },
   },
 ];
