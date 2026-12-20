@@ -5481,8 +5481,6 @@ function buildReport(
       const today = businessToday(business);
       const isDetails = type === "recurring-revenue-details";
       const inCurrency = (code: string | null) => (code || baseCurrency).toUpperCase() === currency;
-      const annualOf = (s: { amount: string | null; frequency: string | null }) =>
-        Math.round(toMinor(n(s.amount)) * occurrencesPerYear(s.frequency));
       // A deleted client's templates are stopped (#342): they leave MRR from the day the client was
       // deleted until it's restored (#691).
       const deletedClientSince = new Map(
@@ -5493,19 +5491,104 @@ function buildReport(
           .all()
           .map((c) => [c.sourceId, c.updatedAt ?? null] as const),
       );
-      const activeNow = (p: typeof recurringProfiles.$inferSelect) =>
-        isRecurringActive(p) && !deletedClientSince.has(p.clientSourceId ?? "");
+      /**
+       * A recurring template or a retainer: both bill a client on a schedule (FreshBooks' Recurring
+       * Revenue Details lists templates and retainers). `netShare` is the part of an invoice that is
+       * revenue: a template's total includes its sales tax, which FreshBooks leaves out (#972).
+       */
+      type Source = {
+        sourceId: string;
+        clientSourceId: string | null;
+        label: string;
+        status: string | null;
+        createDate: string | null;
+        nextDate: string | null;
+        frequency: string | null;
+        amount: string | null;
+        currencyCode: string | null;
+        visibilityState: number | null;
+        updatedAt: string | null;
+        active: boolean;
+        netShare: number;
+        /** Template events (recurring_profile_events) are keyed by the template's id. */
+        eventsKey: string | null;
+      };
+      /** A template's amount before tax over its total: its lines' amounts less its discount. */
+      const netShareOf = (p: typeof recurringProfiles.$inferSelect): number => {
+        const lines = Array.isArray(p.linesJson)
+          ? (p.linesJson as Array<Record<string, unknown>>)
+          : [];
+        const totalMinor = toMinor(n(p.amount));
+        if (lines.length === 0 || totalMinor <= 0) return 1;
+        const code = p.currencyCode || baseCurrency;
+        const subtotalMinor = lines.reduce((sum, l) => {
+          const cost = l.unitCost ?? l.unit_cost ?? l.rate ?? 0;
+          const unitCost = isRecord(cost) ? cost.amount : cost;
+          return (
+            sum +
+            toMinor(lineAmountIn(n(l.qty ?? l.quantity ?? 1), n(unitCost as string | number), code))
+          );
+        }, 0);
+        const netMinor = subtotalMinor - toMinor(n(p.discountTotal));
+        if (subtotalMinor <= 0 || netMinor >= totalMinor) return 1;
+        return Math.max(0, netMinor) / totalMinor;
+      };
+      const deletedClients = new Set(deletedClientSince.keys());
       // Every template the member may see, deleted ones too: they count in the months they billed.
-      const all = visible(db.select().from(recurringProfiles).all());
+      const all: Source[] = [
+        ...visible(db.select().from(recurringProfiles).all()).map((p): Source => ({
+          sourceId: p.sourceId,
+          clientSourceId: p.clientSourceId,
+          label: p.profileNumber || p.description || "—",
+          status: p.status,
+          createDate: p.createDate,
+          nextDate: p.nextDate,
+          frequency: p.frequency,
+          amount: p.amount,
+          currencyCode: p.currencyCode,
+          visibilityState: p.visibilityState,
+          updatedAt: p.updatedAt,
+          active: isRecurringActive(p) && !deletedClients.has(p.clientSourceId ?? ""),
+          netShare: netShareOf(p),
+          eventsKey: p.sourceId,
+        })),
+        // Retainers count as the Retainer Summary does: active, not archived, client not deleted.
+        // Their fee carries no tax.
+        ...visible(db.select().from(retainers).all()).map((r): Source => ({
+          sourceId: `retainer:${r.sourceId}`,
+          clientSourceId: r.clientSourceId,
+          label: r.title || "Retainer",
+          status: r.status,
+          createDate: r.startDate,
+          nextDate: r.nextIssueDate,
+          frequency: r.frequency,
+          amount: r.amount,
+          currencyCode: r.currencyCode,
+          visibilityState: r.visibilityState,
+          updatedAt: r.updatedAt,
+          active:
+            isRecurringActive(r) &&
+            !/archiv/i.test(r.status ?? "") &&
+            !deletedClients.has(r.clientSourceId ?? ""),
+          netShare: 1,
+          eventsKey: null,
+        })),
+      ];
+      const shareOf = new Map(all.map((p) => [p.sourceId, p.netShare]));
+      const annualOf = (sourceId: string, s: { amount: string | null; frequency: string | null }) =>
+        Math.round(
+          toMinor(n(s.amount)) * (shareOf.get(sourceId) ?? 1) * occurrencesPerYear(s.frequency),
+        );
       const profiles = all.filter(
         (p) =>
-          activeNow(p) &&
+          p.active &&
           inCurrency(p.currencyCode) &&
           // A profile counts when it was created on or before the end of the period.
           (!p.createDate || p.createDate.slice(0, 10) <= period.end),
       );
-      // MRR at each month end of the period, up to this month (#635), from each template's history.
-      const months = monthEnds(period.start, minDay(period.end, today));
+      // MRR at each month end of the period (#635), from each template's history. Months after
+      // today are projected from the templates and retainers running today (#972).
+      const months = monthEnds(period.start, period.end);
       const events = months.length ? loadRecurringEvents(db) : new Map();
       const monthlyByProfile = new Map<string, number[]>();
       for (const p of all) {
@@ -5513,17 +5596,16 @@ function buildReport(
         const timeline = recurringTimeline(
           {
             ...p,
-            active: activeNow(p),
             // Stopped when its client was deleted, not at the template's own last edit.
             ...(deletedAt && isRecurringActive(p)
               ? { updatedAt: deletedAt > (p.updatedAt ?? "") ? deletedAt : p.updatedAt }
               : {}),
           },
-          events.get(p.sourceId) ?? [],
+          (p.eventsKey && events.get(p.eventsKey)) || [],
           today,
         );
         const annual = statesAt(timeline, months).map((st) =>
-          st && st.active && inCurrency(st.currencyCode) ? annualOf(st) : 0,
+          st && st.active && inCurrency(st.currencyCode) ? annualOf(p.sourceId, st) : 0,
         );
         if (annual.some((a) => a !== 0)) monthlyByProfile.set(p.sourceId, annual);
       }
@@ -5534,6 +5616,8 @@ function buildReport(
       const monthCells = (annual: number[] | undefined) =>
         showMonths ? months.map((_, i) => fromMinor(Math.round((annual?.[i] ?? 0) / 12))) : [];
       const emptyMonths = showMonths ? months.map(() => "") : [];
+      // Details has a Status column after Annualized, so Monthly and Annualized keep their places.
+      const statusCell = (s: string): string[] => (isDetails ? [s] : []);
 
       const rows: ReportRow[] = [];
       let annualMinor = 0;
@@ -5544,17 +5628,24 @@ function buildReport(
         for (const p of [...profiles, ...(showMonths ? past : [])]) {
           const active = current.has(p.sourceId);
           const perYear = active ? occurrencesPerYear(p.frequency) : 0;
-          const amt = n(p.amount);
-          annualMinor += Math.round(toMinor(amt) * perYear);
+          const amt = roundAmount(n(p.amount) * p.netShare);
+          annualMinor += active ? annualOf(p.sourceId, p) : 0;
+          const status =
+            p.visibilityState === 1
+              ? "Deleted"
+              : deletedClients.has(p.clientSourceId ?? "")
+                ? "Client deleted"
+                : p.status || (active ? "active" : "—");
           rows.push({
             label: clientName(p.clientSourceId),
             cells: [
-              p.profileNumber || p.description || "—",
+              p.label,
               frequencyLabel(p.frequency),
-              active ? p.nextDate || "—" : p.visibilityState === 1 ? "Deleted" : p.status || "—",
+              active ? p.nextDate || "—" : "—",
               amt,
               roundAmount((amt * perYear) / 12),
               roundAmount(amt * perYear),
+              ...statusCell(status),
               ...monthCells(monthlyByProfile.get(p.sourceId)),
             ],
             kind: "line",
@@ -5577,7 +5668,7 @@ function buildReport(
         for (const p of profiles) {
           const cur = entry(clientName(p.clientSourceId));
           cur.count += 1;
-          cur.annualMinor += annualOf(p);
+          cur.annualMinor += annualOf(p.sourceId, p);
         }
         if (showMonths)
           for (const p of all) {
@@ -5610,7 +5701,7 @@ function buildReport(
       if (rows.length === 0)
         rows.push({
           label: "No active recurring invoice profiles in this currency",
-          cells: ["", "", "", "", "", "", ...emptyMonths],
+          cells: ["", "", "", "", "", "", ...statusCell(""), ...emptyMonths],
           kind: "line",
         });
       rows.push({
@@ -5622,6 +5713,7 @@ function buildReport(
           "",
           fromMinor(Math.round(annualMinor / 12)),
           fromMinor(annualMinor),
+          ...statusCell(""),
           ...monthCells(monthTotals),
         ],
         kind: "total",
@@ -5639,6 +5731,7 @@ function buildReport(
           { key: "amount", label: "Amount per Invoice", num: true },
           { key: "mrr", label: "Monthly", num: true },
           { key: "arr", label: "Annualized", num: true },
+          ...(isDetails ? [{ key: "status", label: "Status" }] : []),
           ...(showMonths
             ? months.map((m) => ({
                 key: `mrr-${m.slice(0, 7)}`,
@@ -5656,10 +5749,15 @@ function buildReport(
           mrr: fromMinor(Math.round(monthTotals[i] / 12)),
         })),
         footnotes: [
-          "Annualized revenue is each active profile's invoice amount multiplied by how often it is issued in a year.",
+          "Annualized revenue is each active template's and retainer's invoice amount before sales tax, multiplied by how often it is issued in a year.",
           ...(showMonths
             ? [
                 "Monthly columns are MRR at each month end, from when each template started, changed, paused or stopped. Templates from before this history was kept count from their create date at their current amount.",
+                ...(months.some((m) => m.slice(0, 7) > today.slice(0, 7))
+                  ? [
+                      "Months after this one are projected from the templates and retainers running today, at their current amounts.",
+                    ]
+                  : []),
               ]
             : []),
         ],
