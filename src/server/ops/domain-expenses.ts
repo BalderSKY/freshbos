@@ -244,6 +244,7 @@ export const list = defineOp({
       params.push(...own.params);
     }
     if (!includeArchived) clauses.push("(COALESCE(e.visibility_state, 0) = 0)");
+    else clauses.push("(COALESCE(e.visibility_state, 0) != 1)");
     if (vendor) {
       clauses.push("e.vendor LIKE ?");
       params.push(`%${vendor}%`);
