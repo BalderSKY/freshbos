@@ -5,6 +5,7 @@
  * can be undeleted. Inviting a deleted member's email again brings the same member back.
  */
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
+import { projects } from "../../db/schema";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
 
 type App = ReturnType<typeof createTestApp>;
@@ -74,21 +75,18 @@ afterAll(() => t?.close());
 describe("team member profile", () => {
   it("records every newly assigned project even beyond 100", async () => {
     const { member } = await inviteAndAccept("many-projects@example.com", 0);
-    const ids: string[] = [];
-    for (let i = 1; i <= 105; i++) {
-      const p = await call(ownerCookie, "POST", "/api/resources/projects", {
-        title: `Project ${i}`,
-        clientSourceId: clientId,
-      });
-      expect(p.status).toBe(201);
-      ids.push(p.json.data.sourceId);
-    }
+    const ids = Array.from({ length: 105 }, (_, i) => `project-${i}`);
+    for (const sourceId of ids)
+      t.db
+        .insert(projects)
+        .values({ sourceId, title: sourceId, clientSourceId: clientId, rawJson: {} })
+        .run();
     const events = () =>
       t.sqlite
         .prepare(
           `SELECT json_extract(payload_json, '$.projectSourceId') AS id FROM app_events
-       WHERE type = 'project.member_added' AND json_extract(payload_json, '$.recipientUserSourceId') = ?
-       ORDER BY app_events.id`,
+           WHERE type = 'project.member_added' AND json_extract(payload_json, '$.recipientUserSourceId') = ?
+           ORDER BY app_events.id`,
         )
         .all(member.userSourceId);
     const before = events();
