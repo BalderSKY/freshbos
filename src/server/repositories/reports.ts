@@ -113,7 +113,7 @@ import {
 } from "../../shared/fiscal-year";
 import type { FiscalStart, MonthBucket as SharedMonthBucket } from "../../shared/fiscal-year";
 import {
-  currencyDecimals,
+  moneyDecimals,
   formatMinor,
   lineAmountIn,
   moneyScale,
@@ -2668,10 +2668,10 @@ function buildReport(
         b.remittedMinor += tp.amountMinor;
         if (tp.periodEnd && tp.periodEnd < period.start)
           earlierPeriodPayments.push(
-            `${tp.taxName} ${formatMinor(tp.amountMinor, currencyDecimals(currency))} on ${humanDate(tp.date, locale)} (for ${tp.periodStart ? humanDate(tp.periodStart, locale) : "…"} – ${humanDate(tp.periodEnd, locale)})`,
+            `${tp.taxName} ${formatMinor(tp.amountMinor, moneyDecimals(currency))} on ${humanDate(tp.date, locale)} (for ${tp.periodStart ? humanDate(tp.periodStart, locale) : "…"} – ${humanDate(tp.periodEnd, locale)})`,
           );
       }
-      const decimals = currencyDecimals(currency);
+      const decimals = moneyDecimals(currency);
       const remitted = (minor: number) => Number(formatMinor(minor, decimals));
 
       // Sort: active taxes first, then taxes with a registration number, then the rest
@@ -2765,7 +2765,7 @@ function buildReport(
           taxPaymentReportDate(a).localeCompare(taxPaymentReportDate(b)) ||
           a.date.localeCompare(b.date),
       );
-      const decimals = currencyDecimals(currency);
+      const decimals = moneyDecimals(currency);
       const amt = (minor: number) => Number(formatMinor(minor, decimals));
       const byTax = new Map<string, number>();
       let totalMinor = 0;
@@ -3575,7 +3575,7 @@ function buildReport(
           ];
           if (tax !== 0) {
             // In the currency's own decimals: whole yen for JPY (#660).
-            const text = (v: number) => v.toFixed(currencyDecimals(currency));
+            const text = (v: number) => v.toFixed(moneyDecimals(currency));
             notes.push(
               `${text(tax)} ${currency} of that is recoverable sales tax. Profit and Loss and the dashboard's Spending count these expenses without it (${text(addMoney(grandTotal, -tax))} ${currency}).`,
             );

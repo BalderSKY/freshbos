@@ -38,7 +38,7 @@ import {
   payments,
   taxPayments,
 } from "../../db/schema";
-import { currencyDecimals, formatMinor, moneyScale } from "../../shared/money";
+import { moneyDecimals, formatMinor, moneyScale } from "../../shared/money";
 import { fromMinor, toMinor } from "../../shared/business";
 import {
   creditRefunds,
@@ -1021,7 +1021,7 @@ export function loadLedgerLines(db: DatabaseClient, opts: DerivedLedgerOptions):
   // agency (negative amount) is the reverse: Dr Cash / Cr Sales Taxes Payable. ----
   for (const tp of db.select().from(taxPayments).all()) {
     if (!tp.date || tp.amountMinor === 0) continue;
-    const amount = Number(formatMinor(Math.abs(tp.amountMinor), currencyDecimals(tp.currencyCode)));
+    const amount = Number(formatMinor(Math.abs(tp.amountMinor), moneyDecimals(tp.currencyCode)));
     const refund = tp.amountMinor < 0;
     const label = `${refund ? "Sales tax refund" : "Sales tax payment"} — ${tp.taxName}${
       tp.reference ? ` (${tp.reference})` : ""

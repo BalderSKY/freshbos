@@ -1,5 +1,5 @@
 import { storedEmailBody } from "../shared/account-emails";
-import { formatMinor, parseScaled } from "../shared/money";
+import { formatMinor, moneyDecimals, parseScaled } from "../shared/money";
 import { proposalSectionFileIds } from "../shared/rich-text";
 import { simplefinConnectionId, simplefinTransactionId } from "../shared/simplefin-ids";
 import { mergeUncategorizedCategories } from "./merge-uncategorized";
@@ -14,6 +14,23 @@ function scaledQuantity(value: string | null): bigint {
 
 function formatScaledQuantity(value: bigint): string {
   return formatMinor(value, 4).replace(/\.?0+$/, "");
+}
+
+/**
+ * The decimals the runtime's Intl reports for a currency (JPY 0, KWD 3, HUF and IQD 0): how tax
+ * payments and bank reconciliations kept integer amounts before migration 58.
+ */
+export function intlCurrencyDecimals(currencyCode?: string | null): number {
+  if (!currencyCode) return 2;
+  try {
+    const digits = new Intl.NumberFormat("en", {
+      style: "currency",
+      currency: currencyCode,
+    }).resolvedOptions().maximumFractionDigits;
+    return typeof digits === "number" ? digits : 2;
+  } catch {
+    return 2;
+  }
 }
 
 /**
@@ -1929,6 +1946,56 @@ export const MIGRATIONS: Migration[] = [
     // Indexes client_source_id on linked tables that lacked one (also in ./schema.ts). Safe to re-run.
     up(db) {
       db.exec(CLIENT_SOURCE_ID_INDEXES_SQL);
+    },
+  },
+  {
+    id: 58,
+    name: "minor_units_from_currency_table",
+    // Tax payments and bank reconciliations kept integer amounts in the decimals the runtime's Intl
+    // reports, which for HUF, IQD, COP, IDR and others (0) aren't the ones invoices keep (2, IQD 3).
+    // They now use the currency table (moneyDecimals), so each stored integer is rescaled from what
+    // this runtime read it as: every amount shows as it did before the upgrade.
+    up(db) {
+      const rescale = (minor: number, code: string) =>
+        Number(parseScaled(formatMinor(minor, intlCurrencyDecimals(code)), moneyDecimals(code)));
+      const changed = (code: string) => intlCurrencyDecimals(code) !== moneyDecimals(code);
+      const payments = db
+        .prepare("SELECT source_id, amount_minor, currency_code FROM tax_payments")
+        .all() as Array<{ source_id: string; amount_minor: number; currency_code: string }>;
+      const setPayment = db.prepare("UPDATE tax_payments SET amount_minor = ? WHERE source_id = ?");
+      for (const p of payments)
+        if (changed(p.currency_code))
+          setPayment.run(rescale(p.amount_minor, p.currency_code), p.source_id);
+      const recs = db
+        .prepare(
+          "SELECT source_id, currency_code, opening_balance_minor, ending_balance_minor FROM bank_reconciliations",
+        )
+        .all() as Array<{
+        source_id: string;
+        currency_code: string;
+        opening_balance_minor: number;
+        ending_balance_minor: number;
+      }>;
+      const setRec = db.prepare(
+        "UPDATE bank_reconciliations SET opening_balance_minor = ?, ending_balance_minor = ? WHERE source_id = ?",
+      );
+      const items = db.prepare(
+        "SELECT bank_transaction_source_id AS tx, amount_minor FROM bank_reconciliation_items WHERE reconciliation_source_id = ?",
+      );
+      const setItem = db.prepare(
+        "UPDATE bank_reconciliation_items SET amount_minor = ? WHERE reconciliation_source_id = ? AND bank_transaction_source_id = ?",
+      );
+      for (const r of recs) {
+        const code = r.currency_code;
+        if (!changed(code)) continue;
+        setRec.run(
+          rescale(r.opening_balance_minor, code),
+          rescale(r.ending_balance_minor, code),
+          r.source_id,
+        );
+        for (const i of items.all(r.source_id) as Array<{ tx: string; amount_minor: number }>)
+          setItem.run(rescale(i.amount_minor, code), r.source_id, i.tx);
+      }
     },
   },
 ];

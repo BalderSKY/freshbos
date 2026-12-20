@@ -123,6 +123,36 @@ describe("amounts", () => {
     expectStatus(() => parseTaxPaymentAmount("0", "USD"), 400, /zero/);
     expectStatus(() => parseTaxPaymentAmount("abc", "USD"), 400);
   });
+
+  // Intl reports no decimals for HUF and IQD; invoices keep 2 and 3 (src/shared/currencies.ts).
+  it.each([
+    ["HUF", "100.04"],
+    ["IQD", "100.040"],
+  ])("pays %s tax to the last unit invoices keep, in the reports and the ledger", (code, tax) => {
+    t = createTestApp();
+    const db = t.db;
+    db.insert(schema.businessSettings)
+      .values({ businessSourceId: "b1", companyName: "Acme Inc.", baseCurrency: code, rawJson: {} })
+      .run();
+    createTypedResource(db, "taxes", { name: "VAT", amount: "10" });
+    const c = any(
+      createTypedResource(db, "clients", { organization: "Acme Inc.", email: "jane@example.com" }),
+    );
+    createTypedResource(db, "invoices", {
+      clientSourceId: c.sourceId,
+      status: "sent",
+      createDate: "2026-02-10",
+      lines: [{ name: "Design", qty: 1, unitCost: 1000.4, taxName1: "VAT", taxPercent1: 10 }],
+    });
+    expect(card(runReport(db, "tax-summary", Q1), "Balance Owing")).toBe(Number(tax));
+
+    expect(createTaxPayment(db, { taxName: "VAT", date: "2026-03-15", amount: tax }).amount).toBe(
+      tax,
+    );
+    expect(card(runReport(db, "tax-summary", Q1), "Balance Owing")).toBe(0);
+    expect(card(runReport(db, "tax-payments", Q1), "Tax Payments")).toBe(Number(tax));
+    expect(taxPayable(db, "2026-03-31")).toBe(0);
+  });
 });
 
 describe("recording tax payments", () => {

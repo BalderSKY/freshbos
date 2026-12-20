@@ -10,7 +10,7 @@ import {
   normalizeHourlyRate,
   withMarkupMinor,
   parseLocalizedAmount,
-  currencyDecimals,
+  moneyDecimals,
   formatMinor,
   inclusiveTaxMinor,
   lineTaxesMinor,
@@ -43,10 +43,13 @@ describe("parseMinor / formatMinor", () => {
   });
 
   it("supports zero- and three-decimal currencies", () => {
-    expect(currencyDecimals("JPY")).toBe(0);
-    expect(currencyDecimals("KWD")).toBe(3);
-    expect(currencyDecimals("EUR")).toBe(2);
-    expect(currencyDecimals("not-a-code")).toBe(2);
+    expect(moneyDecimals("JPY")).toBe(0);
+    expect(moneyDecimals("KWD")).toBe(3);
+    expect(moneyDecimals("EUR")).toBe(2);
+    // The currency table, not the runtime: Intl reports no decimals for HUF and IQD.
+    expect(moneyDecimals("HUF")).toBe(2);
+    expect(moneyDecimals("IQD")).toBe(3);
+    expect(moneyDecimals("not-a-code")).toBe(2);
     expect(parseMinor("1234.5", 0)).toBe(1235);
     expect(formatMinor(1235, 0)).toBe("1235");
     expect(formatMinor(1005, 3)).toBe("1.005");

@@ -1,7 +1,9 @@
 import Database from "better-sqlite3";
 import { getTableConfig, SQLiteTable } from "drizzle-orm/sqlite-core";
 import { afterEach, describe, expect, it } from "vite-plus/test";
+import { formatMinor, moneyDecimals } from "../shared/money";
 import {
+  intlCurrencyDecimals,
   latestSchemaVersion,
   migrateDatabase,
   MIGRATIONS,
@@ -274,6 +276,45 @@ describe("migrateDatabase", () => {
       { userSourceId: "u1" },
     ]);
   });
+  it("keeps every tax payment and reconciliation amount as it read before (migration 58)", () => {
+    const db = new Database(":memory:");
+    sqlite = db;
+    migrateDatabase(db);
+    db.exec(`
+      DELETE FROM schema_migrations WHERE id = 58;
+      INSERT INTO tax_payments (source_id, tax_name, date, amount_minor, currency_code, created_at, updated_at)
+        VALUES ('HUF', 'VAT', '2026-01-15', 1000, 'HUF', 'x', 'x'),
+               ('IQD', 'VAT', '2026-01-15', -1000, 'IQD', 'x', 'x'),
+               ('USD', 'VAT', '2026-01-15', 1000, 'USD', 'x', 'x'),
+               ('JPY', 'VAT', '2026-01-15', 1000, 'JPY', 'x', 'x');
+      INSERT INTO bank_reconciliations (source_id, bank_connection_source_id, statement_end_date,
+          opening_balance_minor, ending_balance_minor, currency_code, status, created_at, updated_at)
+        VALUES ('HUF', 'a1', '2026-01-31', 5000, 2999, 'HUF', 'completed', 'x', 'x'),
+               ('USD', 'a2', '2026-01-31', 5000, 2999, 'USD', 'completed', 'x', 'x');
+      INSERT INTO bank_reconciliation_items (reconciliation_source_id, bank_transaction_source_id, amount_minor)
+        VALUES ('HUF', 't1', 2001), ('USD', 't2', 2001);
+    `);
+    const read = (sql: string) => db.prepare(sql).all() as Array<{ code: string; minor: number }>;
+    const amounts = (decimals: (code: string) => number) =>
+      [
+        ...read("SELECT currency_code AS code, amount_minor AS minor FROM tax_payments"),
+        ...read(
+          "SELECT currency_code AS code, opening_balance_minor AS minor FROM bank_reconciliations",
+        ),
+        ...read(
+          "SELECT currency_code AS code, ending_balance_minor AS minor FROM bank_reconciliations",
+        ),
+        ...read(`SELECT r.currency_code AS code, i.amount_minor AS minor
+          FROM bank_reconciliation_items i JOIN bank_reconciliations r
+          ON r.source_id = i.reconciliation_source_id`),
+      ].map(({ code, minor }) => `${code} ${Number(formatMinor(minor, decimals(code)))}`);
+    const before = amounts(intlCurrencyDecimals);
+
+    expect(migrateDatabase(db)).toEqual(["58_minor_units_from_currency_table"]);
+    // Read with the currency table now (HUF 2 decimals, IQD 3), each amount is what Intl read.
+    expect(amounts(moneyDecimals)).toEqual(before);
+  });
+
   it("copies members' current rates onto the projects they're on (migration 50)", () => {
     sqlite = new Database(":memory:");
     migrateDatabase(sqlite);
