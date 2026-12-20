@@ -1274,10 +1274,11 @@ function ProfitAndLossCard({
               style={{
                 position: "absolute",
                 top: "calc(100% + 6px)",
-                left: 90,
+                left: 0,
                 zIndex: 40,
                 padding: 14,
-                minWidth: 290,
+                minWidth: "min(290px, calc(100vw - 48px))",
+                maxWidth: "calc(100vw - 32px)",
                 boxShadow: "var(--shadow-pop)",
                 display: "flex",
                 flexDirection: "column",
@@ -1305,8 +1306,9 @@ function ProfitAndLossCard({
                 </select>
               </div>
               <div className="field">
-                <label>Accounting Method</label>
+                <label htmlFor="pl-method">Accounting Method</label>
                 <select
+                  id="pl-method"
                   className="select"
                   value={method}
                   onChange={(e) => onMethodChange(e.target.value as "accrual" | "cash")}
@@ -1316,8 +1318,9 @@ function ProfitAndLossCard({
                 </select>
               </div>
               <div className="field">
-                <label>Currency</label>
+                <label htmlFor="pl-currency">Currency</label>
                 <select
+                  id="pl-currency"
                   className="select"
                   value={currency}
                   onChange={(e) => onCurrencyChange(e.target.value as CurrencyCode)}
