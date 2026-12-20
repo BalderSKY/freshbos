@@ -23,7 +23,7 @@ logs (`pnpm exec cf observability tail --worker freshbos`).
 | `RESEND_API_KEY`, `POSTMARK_SERVER_TOKEN`                         | secret | The Resend key or the Postmark token, used for that provider when `EMAIL_API_KEY` is unset. Either one is used instead of a key saved in Settings → Email                                                                                                                                   |
 | `EMAIL_FROM` / `SMTP_FROM`                                        | var    | Sender address. Defaults to the business email in Settings                                                                                                                                                                                                                                  |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS` | secret | SMTP server. Can also be set in Settings → Email                                                                                                                                                                                                                                            |
-| `SMTP_ALLOW_INSECURE`                                             | var    | `1` or `true` sends mail, and the SMTP password, unencrypted when the server doesn't offer STARTTLS. For local test servers (a `localhost` server is always allowed). It applies in production too                                                                                          |
+| `SMTP_ALLOW_INSECURE`                                             | var    | `1` or `true` sends mail, and the SMTP password, unencrypted when the server doesn't offer STARTTLS. For local test servers (`localhost`, `127.0.0.1` and `::1` are always allowed). It applies in production too                                                                           |
 | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`                      | secret | Stripe Checkout ("Pay now") on the client portal, and charging saved cards for recurring invoices. Both are required, and Stripe must be switched on in Settings → Payments. Webhook: `/api/webhooks/stripe` (see [Stripe](#stripe) for the events). Can also be set in Settings → Payments |
 | `STRIPE_PUBLISHABLE_KEY`                                          | var    | `pk_live_…` or `pk_test_…`. Turns on [Charge card](#charge-card-virtual-terminal). Not secret. Overrides the key in Settings → Payments, which then shows it read-only. Use the same mode (live or test) as the secret key                                                                  |
 | `PLAID_CLIENT_ID`, `PLAID_SECRET`                                 | secret | Plaid bank feeds. Can also be set in Settings → Payments                                                                                                                                                                                                                                    |
@@ -63,8 +63,8 @@ Choose a provider in Settings → Email (or with `EMAIL_PROVIDER`).
   no API key. Onboard your From address's domain in the Cloudflare dashboard
   under Email Service → Email Sending (it must use Cloudflare DNS). Sending to
   customers needs the Workers Paid plan.
-- **Resend** or **Postmark** over their HTTP APIs, with `EMAIL_API_KEY` or the
-  key entered in Settings.
+- **Resend** or **Postmark** over their HTTP APIs, with `EMAIL_API_KEY` (or
+  `RESEND_API_KEY` / `POSTMARK_SERVER_TOKEN`) or the key entered in Settings.
 
 Without any email configuration, sending is disabled and the app says so;
 nothing is marked as sent.
