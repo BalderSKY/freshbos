@@ -8973,13 +8973,18 @@ function createTypedResourceImpl(
       if (!parent) throw new Error("Parent account not found");
       const name = str(body.name ?? body.account_sub_name ?? body.title);
       if (!name) throw new Error("Sub-account name is required");
-      const siblingCount = db
-        .select({ id: journalEntrySubAccounts.id })
+      const siblingNumbers = db
+        .select({ number: journalEntrySubAccounts.subAccountNumber })
         .from(journalEntrySubAccounts)
         .where(eq(journalEntrySubAccounts.parentAccountSourceId, parent.sourceId))
-        .all().length;
+        .all()
+        .map((r) => r.number);
+      // Without a number of its own, the next one no sibling has: after a sub-account is removed
+      // the count is lower than the highest number, and count + 1 can be taken.
+      let nextNumber = siblingNumbers.length + 1;
+      while (siblingNumbers.some((n) => sameAccountNumber(n, String(nextNumber)))) nextNumber++;
       const subAccountNumber =
-        str(body.subAccountNumber ?? body.account_sub_number) ?? String(siblingCount + 1);
+        str(body.subAccountNumber ?? body.account_sub_number) ?? String(nextNumber);
       assertSubAccountNumberFree(db, parent.sourceId, subAccountNumber);
       const accountType =
         normalizeAccountType(parent.accountType) ??

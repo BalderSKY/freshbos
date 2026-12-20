@@ -669,7 +669,8 @@ export function ChargeCardModal({
             <div
               role="radiogroup"
               aria-label="Payment method"
-              style={{ display: "grid", gap: 6, margin: "10px 0", fontSize: 13.5 }}
+              // Far enough apart that each radio has a 24px target (WCAG 2.5.8).
+              style={{ display: "grid", gap: 12, margin: "10px 0", fontSize: 13.5 }}
             >
               <label style={{ display: "flex", gap: 8, alignItems: "center" }}>
                 <input

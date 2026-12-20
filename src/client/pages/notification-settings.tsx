@@ -183,7 +183,8 @@ export function NotificationSettings({ emailConfigured }: { emailConfigured: boo
       }}
     >
       <span style={{ fontSize: 13.5, color: "var(--text)" }}>{label}</span>
-      <Toggle checked={values[key]} onChange={(v) => update(key, v)} />
+      {/* Named by its row's text, so a screen reader says which switch it is. */}
+      <Toggle checked={values[key]} onChange={(v) => update(key, v)} ariaLabel={label} />
     </div>
   );
 

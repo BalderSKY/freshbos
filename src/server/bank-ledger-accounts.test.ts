@@ -490,6 +490,28 @@ describe("a new bank account or card (#832)", () => {
     expect(changed.accountSourceId).toMatch(/^sub:/);
   });
 
+  it("gets one after another bank account's was removed, whose number is then free", async () => {
+    const created = (accountName: string) =>
+      add("bankConnections", { institutionName: "Example Bank", accountName }) as Promise<{
+        sourceId: string;
+        accountSourceId: string | null;
+      }>;
+    // Cash's sub-accounts 1 and 2; turning the first into a card removes sub-account 1.
+    const first = await created("First");
+    await created("Second");
+    await api("PUT", `resources/bankConnections/${first.sourceId}`, { accountType: "credit card" });
+    // There's one left under Cash (number 2): the next is number 3, not a taken 2.
+    const third = await created("Third");
+    expect(third.accountSourceId).toMatch(/^sub:/);
+    const [cash] = (await api("GET", "resources/journalEntryAccounts")) as Array<{
+      subAccounts: Array<{ name: string; subAccountNumber: string }>;
+    }>;
+    expect(cash!.subAccounts.map((a) => [a.name, a.subAccountNumber])).toEqual([
+      ["Second", "2"],
+      ["Third", "3"],
+    ]);
+  });
+
   it("gets one when it comes from an uploaded statement", async () => {
     const r = await app.request("POST", "/api/banking/import-statement", {
       content: "Date,Description,Amount\n2026-03-04,Coffee,-4.50\n",
