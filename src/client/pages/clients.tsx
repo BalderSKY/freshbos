@@ -301,6 +301,8 @@ export function ClientsPage() {
   // Balances come from invoices and credit notes: members without Invoices don't see them (#681).
   const seesBalances = useCanRequest()("GET", "/api/resources/invoices");
   const seesSentEmails = useCanRequest()("GET", "/api/emails");
+  // A statement lists invoices (and their payments): it needs Invoices, as the server checks (#968).
+  const canSeeStatements = seesBalances;
   const canMerge = useCanMergeClients();
   const [mergePair, setMergePair] = useState<[string, string] | null>(null);
 
@@ -984,7 +986,7 @@ export function ClientsPage() {
               {
                 label: "Generate Statement",
                 icon: <FileSpreadsheet size={14} />,
-                isVisible: (c) => tableVisibility(c) !== 2,
+                isVisible: (c) => canSeeStatements && tableVisibility(c) !== 2,
                 onClick: (c) => setStatementClient(c),
               },
               {
@@ -1020,14 +1022,21 @@ export function ClientsPage() {
                   clear();
                 },
               },
-              {
-                label: "Generate Statement",
-                icon: <FileSpreadsheet size={13} />,
-                onClick: (rows, clear) => {
-                  if (rows[0]) setStatementClient(rows[0]);
-                  clear();
-                },
-              },
+              // One client's statement at a time: with more selected, the action would open only
+              // the first one's (#968).
+              ...(canSeeStatements
+                ? [
+                    {
+                      label: "Generate Statement",
+                      icon: <FileSpreadsheet size={13} />,
+                      isVisible: (rows: ClientRow[]) => rows.length === 1,
+                      onClick: (rows: ClientRow[], clear: () => void) => {
+                        if (rows.length === 1) setStatementClient(rows[0]);
+                        clear();
+                      },
+                    },
+                  ]
+                : []),
               ...(canMerge
                 ? [
                     {
@@ -1348,6 +1357,8 @@ export function ClientDetailPage() {
   const canSeeAgreements = can("GET", "/api/agreements");
   // Outstanding Revenue comes from invoices: members without Invoices don't see it (#681, #728).
   const canSeeRevenue = can("GET", "/api/resources/invoices");
+  // A statement lists invoices (and their payments): it needs Invoices, as the server checks (#968).
+  const canSeeStatements = canSeeRevenue;
   const [invitingToPortal, setInvitingToPortal] = useState(false);
   const canMerge = useCanMergeClients();
   const [mergeOpen, setMergeOpen] = useState(false);
@@ -1772,9 +1783,11 @@ export function ClientDetailPage() {
               <Dropdown label="More Actions">
                 {clientDeleted ? null : (
                   <>
-                    <button type="button" onClick={() => setStatementOpen(true)}>
-                      <FileSpreadsheet size={15} /> Generate Statement
-                    </button>
+                    {canSeeStatements ? (
+                      <button type="button" onClick={() => setStatementOpen(true)}>
+                        <FileSpreadsheet size={15} /> Generate Statement
+                      </button>
+                    ) : null}
                     <Link to="/invoices/new" search={{ clientId: effectiveClientId }}>
                       <FileText size={15} /> New Invoice
                     </Link>
