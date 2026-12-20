@@ -140,6 +140,29 @@ export function billTaxBases(
   return bases;
 }
 
+/**
+ * The amount before tax of a bill's lines that carry any of `taxNames` (lower case), each line
+ * once (#970): what the Sales Tax Summary's Taxable Expenses total counts for the bill.
+ */
+export function billTaxedNetMinor(
+  rawJson: unknown,
+  currency: string | null | undefined,
+  taxNames: ReadonlySet<string>,
+): number {
+  const raw = asRecord(rawJson);
+  const { lines } = raw;
+  if (!Array.isArray(lines)) return 0;
+  const cur = currency ?? rawCurrency(raw);
+  let total = 0;
+  for (const l of lines.filter(isRecord)) {
+    const taxed = [1, 2].some((i) =>
+      taxNames.has((text(l[`tax_name${i}`] ?? l[`taxName${i}`]) ?? "").trim().toLowerCase()),
+    );
+    if (taxed) total += moneyMinor(l.amount ?? l.subtotal, cur);
+  }
+  return total;
+}
+
 export type BillCostLine = {
   category: BillLineCategory;
   description: string | null;

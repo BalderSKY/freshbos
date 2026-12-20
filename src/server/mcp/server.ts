@@ -354,6 +354,10 @@ const TOOLS: ToolDef[] = [
           description:
             'Retainer Summary: one retainer period, as "<retainerSourceId>:<periodStart>" (the report\'s retainerPeriods list them; default: the current period)',
         },
+        tax: {
+          type: "string",
+          description: "Tax Payments: one tax's payments only, by its name (e.g. GST)",
+        },
         cursor: {
           type: "string",
           description: "Audit Log: the nextCursor of the previous page, for older events",

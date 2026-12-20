@@ -2039,6 +2039,17 @@ export const MIGRATIONS: Migration[] = [
       db.exec(SECURITY_ADVISORY_INDEX_SQL);
     },
   },
+  {
+    id: 61,
+    name: "tax_payment_due_date",
+    // A tax payment's filing due date (#970), shown in the Tax Payments report. Optional; for
+    // information only, like the period it covers.
+    up(db) {
+      const cols = db.prepare("PRAGMA table_info(tax_payments)").all() as Array<{ name: string }>;
+      if (!cols.some((c) => c.name === "due_date"))
+        db.exec("ALTER TABLE tax_payments ADD COLUMN due_date TEXT");
+    },
+  },
 ];
 
 /** Migration 60's partial index (also in ./schema.ts). */

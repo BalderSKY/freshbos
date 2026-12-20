@@ -218,6 +218,8 @@ export type Report = {
   /** Time Entry Details: the team members it can be filtered to, and the one applied (#588). */
   teamMembers?: Array<{ value: string; label: string; status: string }>;
   teamMember?: string;
+  /** Tax Payments: the taxes it can be filtered to (#970). */
+  taxes?: Array<{ value: string; label: string }>;
   generatedAt: string;
   /**
    * Retainer Summary (#973): the clients with a retainer and every period of their retainers (the
@@ -267,6 +269,8 @@ export type Params = {
   client?: string;
   /** Retainer Summary (#973): one retainer period, as "<retainerSourceId>:<periodStart>". */
   period?: string;
+  /** Tax Payments: one tax's payments only, by name (case doesn't matter, #970). */
+  tax?: string;
 };
 
 /**
@@ -1510,6 +1514,8 @@ export const BUSINESS_WIDE_REPORTS: ReadonlySet<string> = new Set([
   "manual-journal-entry",
   "profit-loss",
   "tax-summary",
+  // Its Net Tax Owing is the whole business's Sales Tax Summary (#970).
+  "tax-payments",
   "team-utilization",
   "trial-balance",
 ]);
@@ -2714,6 +2720,8 @@ function buildReport(
         paidMinor: number;
         /** Tax payments (remittances) for the period, net of refunds, in minor units. */
         remittedMinor: number;
+        /** The amount of expenses and bills the recoverable tax was paid on, minor units (#970). */
+        purchasesMinor: number;
       };
       const buckets = new Map<string, TaxBucket>();
 
@@ -2731,6 +2739,7 @@ function buildReport(
             billedMinor: 0,
             paidMinor: 0,
             remittedMinor: 0,
+            purchasesMinor: 0,
           };
           buckets.set(key, b);
         } else if (!b.rate && fallbackRate) {
@@ -2771,6 +2780,23 @@ function buildReport(
       // shows the line's full amount, as FreshBooks does).
       let totalTaxableMinor = 0;
       const countedTaxable = new Set<string>();
+      /**
+       * Taxable Expenses in total (#970), per expense or bill (and per payment of it on the cash
+       * basis): its taxed amount before tax, once, in the share of its tax that counts here.
+       */
+      const purchaseDocs = new Map<
+        string,
+        { taxedMinor: number; fullOwed: number; owed: number }
+      >();
+      /**
+       * What an expense or bill's tax was paid on (#970): the base tax-lines.ts works out, else (an
+       * amount entered by hand on part of an expense) the base that amount implies at its rate.
+       */
+      const purchaseBaseMinor = (tl: TaxLine): number => {
+        if (tl.taxableMinor !== null) return tl.taxableMinor;
+        const rate = Number(tl.rate);
+        return rate > 0 ? Math.round((-tl.owedMinor * 100) / rate) : 0;
+      };
       const addTaxLine = (
         tl: TaxLine,
         owedMinor: number,
@@ -2780,6 +2806,22 @@ function buildReport(
         const b = ensureBucket(tl.taxName, tl.rate);
         if (tl.source === "expense" || tl.source === "bill") {
           b.paidMinor -= owedMinor;
+          // On the cash basis a bill payment carries the share of the base its tax share is.
+          const full = purchaseBaseMinor(tl);
+          const base =
+            owedMinor === tl.owedMinor || tl.owedMinor === 0
+              ? full
+              : Math.round((full * owedMinor) / tl.owedMinor);
+          b.purchasesMinor += base;
+          const key = `${tl.source}:${tl.sourceId}|${stepId}`;
+          const doc = purchaseDocs.get(key) ?? {
+            taxedMinor: tl.docTaxedMinor,
+            fullOwed: 0,
+            owed: 0,
+          };
+          doc.fullOwed += tl.owedMinor;
+          doc.owed += owedMinor;
+          purchaseDocs.set(key, doc);
         } else {
           const taxableMinor = salesShare(tl.taxableMinor);
           b.billedMinor += owedMinor;
@@ -2904,16 +2946,28 @@ function buildReport(
       const decimals = moneyDecimals(currency);
       const remitted = (minor: number) => Number(formatMinor(minor, decimals));
 
-      // Sort: active taxes first, then taxes with a registration number, then the rest
-      const allBuckets = Array.from(buckets.values()).sort((a, b) => {
-        const aActive = a.billedMinor !== 0 || a.paidMinor !== 0 || a.remittedMinor !== 0 ? 1 : 0;
-        const bActive = b.billedMinor !== 0 || b.paidMinor !== 0 || b.remittedMinor !== 0 ? 1 : 0;
-        if (aActive !== bActive) return bActive - aActive;
-        const aReg = a.number ? 1 : 0;
-        const bReg = b.number ? 1 : 0;
-        if (aReg !== bReg) return bReg - aReg;
-        return a.name.localeCompare(b.name);
-      });
+      // Taxes with nothing in the period are left out (#970): a configured tax that was never
+      // charged, paid or remitted would only add a row of zeros. A named 0% tax with taxable
+      // sales stays.
+      const allBuckets = Array.from(buckets.values())
+        .filter(
+          (b) =>
+            b.taxableMinor !== 0 ||
+            b.billedMinor !== 0 ||
+            b.paidMinor !== 0 ||
+            b.remittedMinor !== 0 ||
+            b.purchasesMinor !== 0,
+        )
+        // Taxes with tax first, then taxes with a registration number, then the rest.
+        .sort((a, b) => {
+          const aActive = a.billedMinor !== 0 || a.paidMinor !== 0 || a.remittedMinor !== 0 ? 1 : 0;
+          const bActive = b.billedMinor !== 0 || b.paidMinor !== 0 || b.remittedMinor !== 0 ? 1 : 0;
+          if (aActive !== bActive) return bActive - aActive;
+          const aReg = a.number ? 1 : 0;
+          const bReg = b.number ? 1 : 0;
+          if (aReg !== bReg) return bReg - aReg;
+          return a.name.localeCompare(b.name);
+        });
 
       const rows: ReportRow[] = allBuckets.map((b) => {
         const netOwing = fromMinor(b.billedMinor - b.paidMinor);
@@ -2925,6 +2979,7 @@ function buildReport(
             `${b.rate}%`,
             fromMinor(b.taxableMinor),
             fromMinor(b.billedMinor),
+            fromMinor(b.purchasesMinor),
             fromMinor(b.paidMinor),
             netOwing,
             paid,
@@ -2937,6 +2992,13 @@ function buildReport(
       const sumBuckets = (pick: (b: TaxBucket) => number) =>
         fromMinor(allBuckets.reduce((sum, b) => sum + pick(b), 0));
       const totTaxable = fromMinor(totalTaxableMinor);
+      let totalPurchasesMinor = 0;
+      for (const d of purchaseDocs.values())
+        totalPurchasesMinor +=
+          d.owed === d.fullOwed || d.fullOwed === 0
+            ? d.taxedMinor
+            : Math.round((d.taxedMinor * d.owed) / d.fullOwed);
+      const totPurchases = fromMinor(totalPurchasesMinor);
       const totBilled = sumBuckets((b) => b.billedMinor);
       const totPaid = sumBuckets((b) => b.paidMinor);
       const totNet = addMoney(totBilled, -totPaid);
@@ -2957,12 +3019,21 @@ function buildReport(
           };
       rows.push({
         label: `${w.total} (Including Tax-Exempt)`,
-        cells: ["—", totalInvoiced, totBilled, totPaid, totNet, totRemitted, totBalance],
+        cells: [
+          "—",
+          totalInvoiced,
+          totBilled,
+          totPurchases,
+          totPaid,
+          totNet,
+          totRemitted,
+          totBalance,
+        ],
         kind: "subtotal",
       });
       rows.push({
         label: `Net Tax Owing (${currency})`,
-        cells: ["", totTaxable, totBilled, totPaid, totNet, totRemitted, totBalance],
+        cells: ["", totTaxable, totBilled, totPurchases, totPaid, totNet, totRemitted, totBalance],
         kind: "total",
         currencySuffix: true,
       });
@@ -2976,6 +3047,7 @@ function buildReport(
           { key: "taxRate", label: "Tax Rate" },
           { key: "taxableInvoiced", label: w.taxable, num: true },
           { key: "taxesBilled", label: w.sales, num: true },
+          { key: "taxableExpenses", label: "Taxable Expenses", num: true },
           { key: "taxesPaid", label: "Taxes Paid (Expenses)", num: true },
           { key: "netTaxOwing", label: "Net Tax Owing", num: true },
           { key: "taxPayments", label: "Tax Payments", num: true },
@@ -2991,6 +3063,7 @@ function buildReport(
           { label: "Balance Owing", value: totBalance, isMoney: true },
         ],
         footnotes: [
+          "Taxable Expenses is the amount of expenses and bills the recoverable tax in Taxes Paid (Expenses) was paid on. Taxes with nothing in these dates are left out.",
           "Tax Payments are the sales tax you paid to (or got back from) the tax agency in these dates: payments recorded in Accounting → Tax Payments, counted on their payment date as in the ledger. Balance Owing is Net Tax Owing less those payments; a payment for an earlier period settles tax owed from that period.",
           ...(earlierPeriodPayments.length
             ? [`Paid in these dates for earlier periods: ${earlierPeriodPayments.join("; ")}.`]
@@ -3001,24 +3074,42 @@ function buildReport(
 
     case "tax-payments": {
       // Every sales tax payment (remittance) and refund for the period, by date, with a total per
-      // tax, reconciled with the Sales Tax Summary for the same period, method and currency.
-      const list = taxPaymentsForPeriod(db, currency, period.start, period.end).sort(
-        (a, b) =>
-          taxPaymentReportDate(a).localeCompare(taxPaymentReportDate(b)) ||
-          a.date.localeCompare(b.date),
-      );
+      // tax, reconciled with the Sales Tax Summary for the same period, method and currency. The
+      // Tax filter (#970) narrows it to one tax, and its Net Tax Owing to that tax's.
+      const taxKeyOf = (name: string) => name.trim().toLowerCase();
+      const wanted = params.tax?.trim() ? taxKeyOf(params.tax) : null;
+      const inPeriod = taxPaymentsForPeriod(db, currency, period.start, period.end);
+      // The taxes it can be filtered to: every configured tax, and any other a payment names.
+      const taxOptions = new Map<string, string>();
+      for (const t of db.select({ name: taxes.name }).from(taxes).all())
+        if (t.name?.trim() && !taxOptions.has(taxKeyOf(t.name)))
+          taxOptions.set(taxKeyOf(t.name), t.name.trim());
+      for (const tp of db.select({ taxName: taxPayments.taxName }).from(taxPayments).all())
+        if (tp.taxName.trim() && !taxOptions.has(taxKeyOf(tp.taxName)))
+          taxOptions.set(taxKeyOf(tp.taxName), tp.taxName.trim());
+      const taxLabel = wanted ? (taxOptions.get(wanted) ?? params.tax!.trim()) : null;
+      const list = inPeriod
+        .filter((tp) => !wanted || taxKeyOf(tp.taxName) === wanted)
+        .sort(
+          (a, b) =>
+            taxPaymentReportDate(a).localeCompare(taxPaymentReportDate(b)) ||
+            a.date.localeCompare(b.date),
+        );
       const decimals = moneyDecimals(currency);
       const amt = (minor: number) => Number(formatMinor(minor, decimals));
       const byTax = new Map<string, number>();
       let totalMinor = 0;
       const rows: ReportRow[] = list.map((tp) => {
-        byTax.set(tp.taxName, (byTax.get(tp.taxName) ?? 0) + tp.amountMinor);
+        // One subtotal per tax, whatever the case its payments were written in.
+        const key = taxKeyOf(tp.taxName);
+        byTax.set(key, (byTax.get(key) ?? 0) + tp.amountMinor);
         totalMinor += tp.amountMinor;
         return {
           label: tp.date,
           cells: [
             tp.taxName,
             tp.periodEnd ? `${tp.periodStart ?? "…"} – ${tp.periodEnd}` : "—",
+            tp.dueDate ?? "",
             tp.reference || (tp.amountMinor < 0 ? "Refund" : "—"),
             tp.notes || "",
             amt(tp.amountMinor),
@@ -3028,23 +3119,27 @@ function buildReport(
       });
       if (rows.length === 0) {
         rows.push({
-          label: "No tax payments for this period",
-          cells: ["", "", "", "", 0],
+          label: taxLabel
+            ? `No ${taxLabel} payments for this period`
+            : "No tax payments for this period",
+          cells: ["", "", "", "", "", 0],
           kind: "line",
+          pinned: true,
         });
       }
-      for (const [name, minor] of Array.from(byTax.entries()).sort((a, b) =>
-        a[0].localeCompare(b[0]),
+      const taxNameOf = (key: string) => taxOptions.get(key) ?? key;
+      for (const [key, minor] of Array.from(byTax.entries()).sort((a, b) =>
+        taxNameOf(a[0]).localeCompare(taxNameOf(b[0])),
       )) {
         rows.push({
-          label: `Total ${name}`,
-          cells: ["", "", "", "", amt(minor)],
+          label: `Total ${taxNameOf(key)}`,
+          cells: ["", "", "", "", "", amt(minor)],
           kind: "subtotal",
         });
       }
       rows.push({
         label: `Total Tax Payments (${currency})`,
-        cells: ["", "", "", "", amt(totalMinor)],
+        cells: ["", "", "", "", "", amt(totalMinor)],
         kind: "total",
         currencySuffix: true,
       });
@@ -3054,18 +3149,29 @@ function buildReport(
         currency,
         method: accountingMethod,
       });
-      const owing = n(summary.summaryCards?.find((c) => c.label === "Net Tax Owing")?.value);
+      const netCol = summary.columns.findIndex((c) => c.key === "netTaxOwing") - 1;
+      // One tax: its row of the summary (none when it had no activity).
+      const taxRow = wanted
+        ? summary.rows.find(
+            (r) =>
+              r.kind === "line" &&
+              (taxKeyOf(r.label) === wanted || taxKeyOf(r.label).startsWith(`${wanted} (#`)),
+          )
+        : undefined;
+      const owing = wanted
+        ? n(taxRow?.cells[netCol] ?? 0)
+        : n(summary.summaryCards?.find((c) => c.label === "Net Tax Owing")?.value);
       const paid = amt(totalMinor);
       // The figures the method changes, as rows: the report page doesn't show summary cards.
       rows.push(
         {
           label: `Net Tax Owing (${accountingMethod === "cash" ? "cash" : "accrual"} basis)`,
-          cells: ["", "", "", "", owing],
+          cells: ["", "", "", "", "", owing],
           kind: "subtotal",
         },
         {
           label: `Balance Owing (${currency})`,
-          cells: ["", "", "", "", addMoney(owing, -paid)],
+          cells: ["", "", "", "", "", addMoney(owing, -paid)],
           kind: "total",
           currencySuffix: true,
         },
@@ -3073,24 +3179,30 @@ function buildReport(
       return {
         ...base,
         title: "Tax Payments",
-        subtitle: `Sales tax paid and refunded (${currency})`,
+        subtitle: taxLabel
+          ? `${taxLabel} paid and refunded (${currency})`
+          : `Sales tax paid and refunded (${currency})`,
         columns: [
           { key: "date", label: "Date" },
           { key: "tax", label: "Tax" },
           { key: "period", label: "Period Covered" },
+          { key: "dueDate", label: "Due Date" },
           { key: "reference", label: "Reference" },
           { key: "notes", label: "Notes" },
           { key: "amount", label: "Amount", num: true },
         ],
         rows,
+        taxes: Array.from(taxOptions.values())
+          .sort((a, b) => a.localeCompare(b))
+          .map((name) => ({ value: name, label: name })),
         summaryCards: [
           { label: "Net Tax Owing", value: owing, isMoney: true },
           { label: "Tax Payments", value: paid, isMoney: true },
           { label: "Balance Owing", value: addMoney(owing, -paid), isMoney: true },
         ],
         footnotes: [
-          "Payments to the tax agency are positive, refunds from it negative. A payment counts on its payment date. The period it covers is for information only.",
-          `Net Tax Owing is the Sales Tax Summary for the same dates (${accountingMethod === "cash" ? "cash" : "accrual"} basis). Balance Owing is what is left to pay for the period.`,
+          "Payments to the tax agency are positive, refunds from it negative. A payment counts on its payment date. The period it covers is for information only, and so is its due date.",
+          `Net Tax Owing is the Sales Tax Summary for the same dates (${accountingMethod === "cash" ? "cash" : "accrual"} basis)${taxLabel ? `, for ${taxLabel} only` : ""}. Balance Owing is what is left to pay for the period.`,
         ],
       };
     }

@@ -233,10 +233,10 @@ describe("sales tax summary", () => {
     const { db } = books();
     const tax = runReport(db, "tax-summary", YEAR);
     const vat = row(tax, "VAT");
-    // cells: rate, taxable invoiced, taxes billed, taxes paid, net owing
+    // cells: rate, taxable invoiced, taxes billed, taxable expenses, taxes paid, net owing
     expect(vat[2]).toBe(18);
-    expect(vat[3]).toBe(13);
-    expect(vat[4]).toBe(5);
+    expect(vat[4]).toBe(13);
+    expect(vat[5]).toBe(5);
     expect(card(tax, "Net Tax Owing")).toBe(5);
     // Total invoiced includes the untaxed invoice: 198 + 50.
     expect(card(tax, "Total Invoiced")).toBe(248);

@@ -100,3 +100,7 @@ describe("report presets and filters (#962)", () => {
     expect(validateReportSearch({ order: "desc" })).toEqual({});
   });
 });
+
+it("keeps a Tax Payments tax name with a comma (#970)", () => {
+  expect(validateReportSearch({ tax: "GST, PST" }).tax).toBe("GST, PST");
+});

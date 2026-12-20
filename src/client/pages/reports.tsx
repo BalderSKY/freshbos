@@ -103,6 +103,8 @@ type Report = {
   /** Retainer Summary: the Client and Period filters' choices (#973). */
   retainerClients?: Array<{ value: string; label: string }>;
   retainerPeriods?: Array<{ value: string; label: string; client: string }>;
+  /** Tax Payments: the taxes it can be filtered to (#970). */
+  taxes?: Array<{ value: string; label: string }>;
   generatedAt: string;
 };
 

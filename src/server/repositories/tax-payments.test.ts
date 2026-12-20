@@ -235,8 +235,8 @@ describe("reports", () => {
   it("the Sales Tax Summary and the Tax Payments report agree on what is left to pay", () => {
     const db = books();
     const summary0 = runReport(db, "tax-summary", Q1);
-    // rate, taxable, billed, paid, net owing, tax payments, balance owing
-    expect(row(summary0, /^GST/)).toEqual(["13%", 1000, 130, 26, 104, 0, 104]);
+    // rate, taxable, billed, taxable expenses, paid, net owing, tax payments, balance owing
+    expect(row(summary0, /^GST/)).toEqual(["13%", 1000, 130, 200, 26, 104, 0, 104]);
 
     // Paid in April for Q1 (counted in April, its date), a partial payment dated in Q1 with no
     // period, and Q4 2025's payment made in January (counted in Q1, its date).
@@ -258,14 +258,14 @@ describe("reports", () => {
 
     // Q1: 104 owing on its own activity, 85 paid in it (20 + Q4's 65): 19.
     const summary = runReport(db, "tax-summary", Q1);
-    expect(row(summary, /^GST/)).toEqual(["13%", 1000, 130, 26, 104, 85, 19]);
+    expect(row(summary, /^GST/)).toEqual(["13%", 1000, 130, 200, 26, 104, 85, 19]);
     expect(card(summary, "Tax Payments")).toBe(85);
     expect(card(summary, "Balance Owing")).toBe(19);
     expect(summary.footnotes?.join(" ")).toMatch(/for 10\/01\/2025 – 12\/31\/2025/);
 
     const report = runReport(db, "tax-payments", Q1);
     expect(report.rows.filter((r) => r.kind === "line")).toHaveLength(2);
-    expect(row(report, "Total GST")[4]).toBe(85);
+    expect(row(report, "Total GST")[5]).toBe(85);
     expect(card(report, "Net Tax Owing")).toBe(card(summary, "Net Tax Owing"));
     expect(card(report, "Tax Payments")).toBe(card(summary, "Tax Payments"));
     expect(card(report, "Balance Owing")).toBe(19);
@@ -286,9 +286,9 @@ describe("reports", () => {
     createTaxPayment(db, { taxName: "GST", date: "2026-03-15", amount: "20.00" });
     const balances = (["accrual", "cash"] as const).map((method) => {
       const report = runReport(db, "tax-payments", { ...Q1, method });
-      expect(row(report, `Net Tax Owing (${method} basis)`)[4]).toBe(card(report, "Net Tax Owing"));
-      expect(row(report, "Balance Owing (USD)")[4]).toBe(card(report, "Balance Owing"));
-      return row(report, "Balance Owing (USD)")[4];
+      expect(row(report, `Net Tax Owing (${method} basis)`)[5]).toBe(card(report, "Net Tax Owing"));
+      expect(row(report, "Balance Owing (USD)")[5]).toBe(card(report, "Balance Owing"));
+      return row(report, "Balance Owing (USD)")[5];
     });
     // Accrual: 104 owing less 20 paid. Cash: the invoice isn't paid, so only the expense's 26.
     expect(balances).toEqual([84, -46]);

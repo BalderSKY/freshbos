@@ -55,6 +55,7 @@ export type ReportFilterData = {
   retainerPeriods?: Array<{ value: string; label: string; client: string }>;
   /** Payments Collected: the payment methods in its data (#969). */
   paymentMethods?: Array<{ value: string; label: string }>;
+  taxes?: Array<{ value: string; label: string }>;
 };
 
 /** The drawer's filter values as being edited (before Apply). */
@@ -151,6 +152,17 @@ export const REPORT_FILTERS: Record<string, ReportFilterDecl> = {
   // (days since issue). Overdue stays the default, so Current keeps what isn't due yet.
   "accounts-aging": { fields: [{ kind: "groupBy", options: AGING_GROUP_BY }] },
   "accounts-payable-aging": { fields: [{ kind: "groupBy", options: AGING_GROUP_BY }] },
+  "tax-payments": {
+    fields: [
+      {
+        kind: "select",
+        param: "tax",
+        label: "Tax",
+        allLabel: "All Taxes",
+        options: (report) => report?.taxes ?? [],
+      },
+    ],
+  },
   "team-utilization": { presets: TIME_RANGE_PRESETS, currency: false },
   // FreshBooks' Recurring Revenue Annual and Details (#972): rolling months, and from today.
   "recurring-revenue": {

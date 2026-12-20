@@ -47,6 +47,8 @@ export type TaxPayment = {
   currencyCode: string;
   periodStart: string | null;
   periodEnd: string | null;
+  /** When the tax was due to the agency (the filing due date), for information (#970). */
+  dueDate: string | null;
   reference: string | null;
   notes: string | null;
   /** Matched to a bank transaction in bank reconciliation. */
@@ -66,6 +68,7 @@ export type TaxPaymentInput = {
   currencyCode?: string;
   periodStart?: string | null;
   periodEnd?: string | null;
+  dueDate?: string | null;
   reference?: string | null;
   notes?: string | null;
 };
@@ -152,6 +155,7 @@ function describe(db: DatabaseClient, row: TaxPaymentRow): TaxPayment {
     currencyCode: row.currencyCode,
     periodStart: row.periodStart,
     periodEnd: row.periodEnd,
+    dueDate: row.dueDate ?? null,
     reference: row.reference,
     notes: row.notes,
     matched,
@@ -222,6 +226,7 @@ function normalize(db: DatabaseClient, input: TaxPaymentInput, existing?: TaxPay
     currencyCode,
     periodStart,
     periodEnd,
+    dueDate: has("dueDate") ? optionalDate(input.dueDate, "Due date") : (existing?.dueDate ?? null),
     reference: has("reference")
       ? optionalText(input.reference, 200)
       : (existing?.reference ?? null),

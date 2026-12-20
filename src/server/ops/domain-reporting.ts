@@ -164,6 +164,8 @@ export const ReportInput = z.object({
   client: z.string().max(100).optional(),
   /** Retainer Summary (#973): one period, as "<retainerSourceId>:<periodStart>". */
   period: z.string().max(120).optional(),
+  /** Tax Payments: one tax's payments, by name (#970). */
+  tax: z.string().max(100).optional(),
   /** Audit Log: the previous page's `nextCursor`, for older events. */
   cursor: z.string().max(300).optional(),
 });
