@@ -16,6 +16,7 @@ import { PortalShell } from "./public-portal";
 import {
   businessToCompany,
   clientPortalHref,
+  withPageBusiness,
   PublicFetchError,
   publicGet,
   publicPost,
@@ -354,7 +355,7 @@ function AgreementSigning({ url, portal }: { url: string; portal?: string }) {
           ) : null}
           {/* The portal offers the signed PDF only. */}
           {!portal || status === "completed" ? (
-            <a className="btn" href={`${url}/pdf`}>
+            <a className="btn" href={withPageBusiness(`${url}/pdf`)}>
               {status === "completed" ? t("downloadSigned") : t("downloadPdf")}
             </a>
           ) : null}

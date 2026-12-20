@@ -1,4 +1,6 @@
+import { createHmac } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { clientBrowser, MOCK_STRIPE, NO_MOCK_STRIPE } from "./stripe-helpers";
 import { expect, test, uniq } from "./helpers";
 import {
   apiIn,
@@ -536,4 +538,124 @@ test("Backups work on the business you're in; BACKUP_TOKEN exports the business 
   await anon.close();
 
   await owner.context.close();
+});
+
+test("checkout links keep their business through both Stripe returns", async ({
+  page,
+  browser,
+}) => {
+  test.skip(!MOCK_STRIPE, NO_MOCK_STRIPE);
+  const primary = await primaryBusinessId(page);
+  const beta = await createBusiness(page, uniq("Studio"));
+  const secret = "whsec_beta_test";
+  await apiIn(page, beta, "PUT", "/api/settings/payments", {
+    stripe: true,
+    stripeSecretKey: "sk_test_beta",
+    stripeWebhookSecret: secret,
+  });
+  const slug = `consultation-${beta}`;
+  const links = "/api/resources/checkoutLinks";
+  const { data: link } = await apiIn(page, beta, "POST", links, {
+    name: "Consultation",
+    amount: "60.00",
+    currencyCode: "USD",
+    urlSlug: slug,
+    active: true,
+  });
+  const { url } = await apiIn(page, beta, "GET", `/api/checkout-links/${link.sourceId}/share-link`);
+  await page.goto(`/payments/checkout-links?business=${beta}`);
+  const direct = `${new URL(page.url()).origin}/checkout/${slug}?business=${beta}`;
+  await expect(page.locator("main code").filter({ hasText: slug }).first()).toHaveText(direct);
+  await page.getByText("Consultation", { exact: true }).first().click();
+  await expect(page.getByRole("dialog").locator("input[readonly]")).toHaveValue(direct);
+  expect(new URL(url).searchParams.get("business")).toBe(beta);
+  const buyer = await clientBrowser(browser);
+  const p = buyer.page;
+  for (const destination of [direct, url]) {
+    await p.goto(destination);
+    await expect(p.getByRole("heading", { name: "Consultation" })).toBeVisible();
+    await p.getByLabel("Full name").fill("Jane Client");
+    await p.getByLabel("Email").fill("buyer@example.com");
+    await p.getByRole("button", { name: /Continue to payment/ }).click();
+    await expect(p.getByRole("heading", { name: "Mock Stripe Checkout" })).toBeVisible();
+    if (destination === direct) await p.getByRole("link", { name: "Cancel" }).click();
+    else await p.getByRole("button", { name: "Pay", exact: true }).click();
+    await expect(
+      p.getByText(destination === direct ? /Checkout was cancelled/ : /payment was submitted/),
+    ).toBeVisible();
+    expect(new URL(p.url()).searchParams.get("business")).toBe(beta);
+  }
+  // The mock delivers to the primary endpoint. Deliver the same event to the second business too.
+  const { events } = await (await page.request.get(`${MOCK_STRIPE}/__mock/state`)).json();
+  const event = events.find(
+    (e: { data: { object: { metadata?: Record<string, string> } } }) =>
+      e.data.object.metadata?.checkout_link_source_id === link.sourceId,
+  );
+  const ts = Math.floor(Date.now() / 1000);
+  const signature = createHmac("sha256", secret)
+    .update(`${ts}.${JSON.stringify(event)}`)
+    .digest("hex");
+  const result = await page.request.post(`/api/webhooks/stripe/${beta}`, {
+    data: event,
+    headers: { "Stripe-Signature": `t=${ts},v1=${signature}` },
+  });
+  expect(result.status()).toBe(200);
+  const { data } = await apiIn(page, beta, "GET", `${links}/${link.sourceId}`);
+  expect(data).toMatchObject({ paymentsCount: 1, totalCollected: "60.00" });
+
+  const homeSlug = `workshop-${primary}-${beta}`;
+  await apiIn(page, primary, "POST", links, {
+    name: "Workshop",
+    amount: "25.00",
+    currencyCode: "USD",
+    urlSlug: homeSlug,
+    active: true,
+  });
+  await p.goto(`/c/${homeSlug}`);
+  await expect(p.getByRole("heading", { name: "Workshop" })).toBeVisible();
+  await buyer.context.close();
+});
+
+test("a portal sign-in keeps its business through cleanup, sign-out and expired agreement links", async ({
+  page,
+  browser,
+}) => {
+  const beta = await createBusiness(page, uniq("Studio"));
+  const email = `buyer-${beta}@example.com`;
+  await apiIn(page, beta, "PUT", "/api/settings/emails", { provider: "cloudflare" });
+  const { data: client } = await apiIn(page, beta, "POST", "/api/resources/clients", {
+    organization: "Studio Client",
+    email,
+  });
+  const { data: project } = await apiIn(page, beta, "POST", "/api/resources/projects", {
+    title: "Brand refresh",
+    clientSourceId: client.sourceId,
+    clientAccess: true,
+  });
+  const buyer = await clientBrowser(browser);
+  const p = buyer.page;
+  const portal = `/portal?business=${beta}`;
+  await p.goto(portal);
+  await p.getByLabel("Email").fill(email);
+  const since = Date.now() - 1000;
+  await p.getByRole("button", { name: "Email me a sign-in link" }).click();
+  const link = linkIn(
+    await waitForEmail(since, (text) => text.includes(portal + "#token=")),
+    portal,
+  );
+  const invite = new URL(link);
+  invite.searchParams.set("project", project.sourceId);
+  await p.goto(invite.href);
+  await p.getByRole("button", { name: "Continue" }).click();
+  await expect(p.getByRole("heading", { name: "Brand refresh" })).toBeVisible();
+  await expect(p).toHaveURL(portal);
+  await p.goto(portal + "&card=add");
+  await expect(p.getByRole("main")).toContainText("Studio Client");
+  await expect(p).toHaveURL(portal);
+  await p.getByRole("button", { name: "Sign out" }).click();
+  await expect(p.getByLabel("Email")).toBeVisible();
+  await expect(p).toHaveURL(portal);
+  await p.goto(`/portal/agreements/expired?business=${beta}`);
+  await expect(p).toHaveURL(portal);
+  await buyer.context.close();
 });

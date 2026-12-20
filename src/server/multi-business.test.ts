@@ -114,6 +114,33 @@ describe("which business a request is for", () => {
 });
 
 describe("two businesses on one install", { timeout: 60_000 }, () => {
+  it("routes checkout share tokens to the issuing business", async () => {
+    const { acme, globex, globexId } = await twoBusinesses();
+    for (const app of [acme, globex]) {
+      const name = app === acme ? "Design" : "Workshop";
+      const created = await app.request("POST", "/api/resources/checkoutLinks", {
+        name,
+        amount: "60.00",
+        currencyCode: "USD",
+        active: true,
+      });
+      expect(created.status).toBe(201);
+      const share = await app.request(
+        "GET",
+        `/api/checkout-links/${created.json.data.sourceId}/share-link`,
+      );
+      const url = new URL(share.json.url);
+      expect(url.searchParams.get("business")).toBe(app === acme ? null : globexId);
+      const opened = await acme.request(
+        "GET",
+        `/api/public/checkout-links/${share.json.token}${url.search}`,
+        undefined,
+        { Cookie: "" },
+      );
+      expect(opened.json.data.name).toBe(name);
+    }
+  });
+
   it("refuses every staff route of a business its member doesn't belong to", async () => {
     const { acme, globexId } = await twoBusinesses();
     expect(staffRoutes.length).toBeGreaterThan(150);
