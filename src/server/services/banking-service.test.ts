@@ -219,10 +219,53 @@ describe("statement import", () => {
 
   it.each([
     'Date,Description,Amount\n2026-01-01,Shop,"-12,345"',
+    'Date,Description,Amount\n2026-01-01,Shop,"KD. 12,345 CR."',
+    "Date\tDebit\tCredit\n2026-01-01\t12,345 DR.\tN.A.",
+    "Date\tAmount\n2026-01-01\t12,345\n2026-01-02\t1.234",
+    "Date\tAmount\n2026-01-01\t12,34\n2026-01-02\t1.23",
     "Date\tDescription\tDebit\tCredit\tCurrency\n2026-01-01\tShop\t12,345\t\tKWD",
     ofx("1111", [["a", "20260101", "-12,345", "Shop"]]).replace("USD", "KWD"),
   ])("flags an ambiguous dinar amount before posting (%#)", (content) => {
     rejectsStatement(content, /ambiguous/i);
+  });
+
+  it.each(["45.00 DR", "(45.00)", "45.00-"])("uses the parsed OFX sign of %s", (debit) => {
+    const content = ofx("1111", [
+      ["a", "20260101", debit, "Shop"],
+      ["b", "20260102", "100.00 CR", "Deposit"],
+    ]);
+    expect(parseStatementRaw(db, { content }).transactions.map((tx) => tx.isCharge)).toEqual([
+      true,
+      false,
+    ]);
+    expect(parseAndImportBankStatement(db, { content }).createdExpensesCount).toBe(1);
+  });
+
+  it.each([
+    ["20260415[-5:EST]", "2026-04-15"],
+    ["202604151200", "2026-04-15"],
+    ["20260415120000.000[-5:EST]", "2026-04-15"],
+    ["12/04/2026 09:15:00", "2026-12-04"],
+    ["02.12.2026 14:30", "2026-12-02"],
+    ["2026-12-04 9:15:00", "2026-12-04"],
+    ["2026.02.28", "2026-02-28"],
+    ["15-Jan-26", "2026-01-15"],
+    ["04-Dec-26", "2026-12-04"],
+    ["Feb 29, 24", "2024-02-29"],
+    ["15/Jan/2026", "2026-01-15"],
+    ["Feb. 29, 2024", "2024-02-29"],
+    ["Sept 15, 2026", "2026-09-15"],
+    ["15 Sept 2026", "2026-09-15"],
+    ["Tue, 15 Sep 2026 12:00:00 GMT", "2026-09-15"],
+    ["2026-Jan-15", "2026-01-15"],
+    ["15-Jan-99", "1999-01-15"],
+  ])("keeps the posting day %s in CSV and OFX", (date, expected) => {
+    for (const content of [
+      'Date,Description,Amount\n"' + date + '",Shop,-1',
+      ofx("1111", [["a", date, "-1", "Shop"]]),
+    ]) {
+      expect(parseStatementRaw(db, { content }).transactions[0].date).toBe(expected);
+    }
   });
 
   it.each([
@@ -232,6 +275,9 @@ describe("statement import", () => {
     "2026/02/31",
     "Feb 31 2026",
     "31 February 2026",
+    "29-Feb-26",
+    "2026.02.29 9:15",
+    "31 Sept 2026",
     "unknown",
     "",
   ])("rejects invalid date %s before writing any rows", (date) => {

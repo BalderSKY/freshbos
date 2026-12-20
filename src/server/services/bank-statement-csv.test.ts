@@ -21,6 +21,11 @@ describe("parseMoneyCell", () => {
     ["45.00-", -45],
     ["45.00 DR", -45],
     ["45.00 CR", 45],
+    ["(USD) 45.00", 45],
+    ["Rs. 1,234", 1234],
+    ["Rs. 500", 500],
+    ["Fr. 1,234.50", 1234.5],
+    [".50", 0.5],
     ["1.234,56", 1234.56],
     ["1,234", 1234],
     ["12,50", 12.5],
@@ -48,10 +53,26 @@ describe("bank statement CSV layouts", () => {
       ["in", 1234],
       ["out", 45],
     ]);
-    expect(rows("-45,00")).toEqual([
+    expect(rows("45,00 DR.")).toEqual([
       ["in", 1.234],
       ["out", 45],
     ]);
+  });
+
+  it("reads dot groups on whole amounts with a decimal comma", () => {
+    const content =
+      "Date;Description;Amount\n02.12.2026;Big;1.234.567\n03.12.2026;Shop;1.234\n04.12.2026;Coffee;-45,50";
+    expect(parseCsvStatement(content).rows.map((r) => r.amount)).toEqual([1234567, 1234, 45.5]);
+    expect(
+      parseCsvStatement("Date;Amount\n02.12.2026;1.234\n03.12.2026;-4,500", "auto", "KWD").rows.map(
+        (r) => r.amount,
+      ),
+    ).toEqual([1234, 4.5]);
+  });
+
+  it("ignores punctuation in empty credit columns", () => {
+    const content = "Date\tDebit\tCredit\n2026-12-02\t1,234\tnone, pending";
+    expect(parseCsvStatement(content).rows[0].amount).toBe(1234);
   });
 
   it("reads a signed Amount column as positive = money in", () => {

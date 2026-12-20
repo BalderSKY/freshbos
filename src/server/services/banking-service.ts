@@ -1172,22 +1172,35 @@ function statementDate(raw: string, line: number): string {
       `Row ${line} has an invalid date (${s || "missing"}). Fix it before importing.`,
     );
   }
-  const compact = s.match(/^(\d{4})(\d{2})(\d{2})(?:\d{6}(?:\.\d+)?(?:\[[^\]]+\])?)?$/);
+  // OFX may append a partial time, fractional seconds or just a timezone to the posting day.
+  const compact = s.match(/^(\d{4})(\d{2})(\d{2})(?:\d{2}){0,3}(?:\.\d+)?(?:\[[^\]]+\])?$/);
   if (compact) return checked(compact[1], compact[2], compact[3]);
-  const iso = s.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:[T ]\d{2}:\d{2}.*)?$/);
+  const date = s.replace(/[T\s]\d{1,2}:\d{2}.*$/i, "").trim();
+  const iso = date.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/);
   if (iso) return checked(iso[1], iso[2], iso[3]);
-  const numeric = s.match(/^(\d{1,2})([./-])(\d{1,2})\2(\d{2}|\d{4})$/);
+  const numeric = date.match(/^(\d{1,2})([./-])(\d{1,2})\2(\d{2}|\d{4})$/);
   if (numeric) {
     const [, first, sep, second, year] = numeric;
     return sep === "." || Number(first) > 12
       ? checked(year, second, first)
       : checked(year, first, second);
   }
-  const named = s.toLowerCase().match(/^([a-z]+|\d{1,2})[ -]+([a-z]+|\d{1,2}),?[ -]+(\d{4})$/);
+  const named = date
+    .toLowerCase()
+    .replace(/^(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*,?\s+/, "")
+    .replace(/\bsept\b/, "sep")
+    .match(/^([a-z]+|\d{1,4})[\s./-]+([a-z]+|\d{1,2}),?[\s./-]+(\d{1,4})$/);
   if (named) {
-    const [name, day] = /^\d/.test(s) ? [named[2], named[1]] : [named[1], named[2]];
+    const [, first, second, last] = named;
+    const yearFirst = /^\d{4}$/.test(first);
+    const [name, day] = /^\d/.test(first) ? [second, yearFirst ? last : first] : [first, second];
     const month = MONTHS.findIndex((m) => m === name || m.slice(0, 3) === name);
-    return checked(named[3], String(month + 1), day);
+    const year = yearFirst ? first : last;
+    return checked(
+      year.length === 2 && Number(year) >= 50 ? "19" + year : year,
+      String(month + 1),
+      day,
+    );
   }
   return invalid();
 }
@@ -1316,14 +1329,18 @@ export function parseStatementRaw(
     const decimalComma = detectDecimalComma([...amounts, balStr ?? ""]);
     const ledgerBalance = parseMoneyCell(balStr ?? "", decimalComma, currencyCode);
     const transactions: ParsedStatementTransaction[] = [];
-    const ofxSigned = parts.some((part) => /<TRNAMT>\s*-/i.test(part));
+    const parsedAmounts = amounts.map((amount, idx) => {
+      const value = parseMoneyCell(amount, decimalComma, currencyCode);
+      if (value === null) throw new Error(`Row ${idx + 1} has an invalid amount.`);
+      return value;
+    });
+    const ofxSigned = parsedAmounts.some((amount) => amount < 0);
 
     for (let idx = 0; idx < parts.length; idx++) {
       const rawBlock = parts[idx];
       const trnType = (extractOfxTag(rawBlock, "TRNTYPE") || "DEBIT").toUpperCase();
       const dtPosted = statementDate(extractOfxTag(rawBlock, "DTPOSTED") ?? "", idx + 1);
-      const trnAmtRaw = parseMoneyCell(amounts[idx], decimalComma, currencyCode);
-      if (trnAmtRaw === null) throw new Error(`Row ${idx + 1} has an invalid amount.`);
+      const trnAmtRaw = parsedAmounts[idx];
       // A made-up id when the bank gives none: the amount in the currency's decimals, so two lines
       // that differ by a fils differ (#601). The id older imports made, at 2 decimals, still
       // matches the line they stored.

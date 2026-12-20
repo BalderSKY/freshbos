@@ -65,20 +65,33 @@ export function splitCsvLine(line: string, delimiter = ","): string[] {
   return cols;
 }
 
-// A single comma in "12,345" can be grouping or a decimal. "0,345", "012,345"
+function moneyDigits(cell: string | undefined): string {
+  // Drop punctuation on labels like "Rs." and "DR.", but keep a leading decimal in ".50".
+  return (cell ?? "").replaceAll(/[a-z]\./gi, "").replaceAll(/[^0-9.,]/g, "");
+}
+
+// One separator before three digits can be grouping or a decimal. "0,345", "012,345"
 // and "1 234,567" aren't grouped that way and settle the convention for other rows.
 function decimalCommaFor(digits: string): boolean | undefined {
-  if (digits.includes(".")) return digits.lastIndexOf(",") > digits.lastIndexOf(".");
-  if (!digits.includes(",") || /^[1-9]\d{0,2},\d{3}$/.test(digits)) return undefined;
-  return digits.indexOf(",") === digits.lastIndexOf(",");
+  if (!/\d/.test(digits) || /^[1-9]\d{0,2}[.,]\d{3}$/.test(digits)) return undefined;
+  const comma = digits.lastIndexOf(",");
+  const dot = digits.lastIndexOf(".");
+  if (comma >= 0 && dot >= 0) return comma > dot;
+  if (comma >= 0) return digits.indexOf(",") === comma;
+  if (dot >= 0) return digits.indexOf(".") !== dot;
+  return undefined;
 }
 
 export function detectDecimalComma(cells: Array<string | undefined>): boolean | undefined {
   let convention: boolean | undefined;
   for (const cell of cells) {
-    const hint = decimalCommaFor((cell ?? "").replaceAll(/[^0-9.,]/g, ""));
+    const hint = decimalCommaFor(moneyDigits(cell));
     if (hint === undefined) continue;
-    if (convention !== undefined && convention !== hint) return undefined;
+    if (convention !== undefined && convention !== hint) {
+      throw new Error(
+        "Ambiguous amounts. Use the same decimal separator throughout the statement.",
+      );
+    }
     convention = hint;
   }
   return convention;
@@ -95,19 +108,16 @@ export function parseMoneyCell(
   currency?: string,
 ): number | null {
   const cell = (raw ?? "").trim();
-  const negative = /-|^\(|(?:^|[^a-z])DR\.?$/i.test(cell);
-  let s = cell.replace(/(?:DR|CR)\.?$/i, "").replaceAll(/[^0-9.,]/g, "");
+  const negative = /-|^\(.*\)$|(?:^|[^a-z])DR\.?$/i.test(cell);
+  const s = moneyDigits(cell);
   if (!/\d/.test(s)) return null;
-  if (s.includes(",")) {
-    const comma = decimalCommaFor(s) ?? decimalComma;
-    if (comma === undefined && moneyDecimals(currency) === 3) {
-      throw new Error(
-        `Ambiguous ${currency} amount (${cell}). Use a decimal point or remove grouping commas.`,
-      );
-    }
-    s = comma ? s.replaceAll(".", "").replace(",", ".") : s.replaceAll(",", "");
+  const comma = decimalComma ?? decimalCommaFor(s);
+  if (comma === undefined && s.includes(",") && moneyDecimals(currency) === 3) {
+    throw new Error(
+      `Ambiguous ${currency} amount (${cell}). Use a decimal point or remove grouping commas.`,
+    );
   }
-  const n = Number(s);
+  const n = Number(comma ? s.replaceAll(".", "").replace(",", ".") : s.replaceAll(",", ""));
   if (!Number.isFinite(n)) return null;
   return negative ? -n : n;
 }
