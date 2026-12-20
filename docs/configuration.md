@@ -267,7 +267,7 @@ are on, they choose on the invoice page. PayPal uses its Orders v2 REST API.
 1. In the [PayPal Developer Dashboard](https://developer.paypal.com/dashboard/), under Apps &
    Credentials, create an app (or open yours) and copy its **client ID** and **secret**. Use the
    Sandbox tab for test payments and the Live tab for real ones.
-2. In the app, add a webhook for `<APP_URL>/api/webhooks/paypal` and subscribe it to **all four of
+2. In the app, add a webhook for `<APP_URL>/api/webhooks/paypal` and subscribe it to **all five of
    these events**. PayPal doesn't pick them for you, and Freshbos can't see which ones you chose:
 
 | Event                       | Used for                                                                     | Without it                                                                                                                                                                                |
@@ -276,6 +276,7 @@ are on, they choose on the invoice page. PayPal uses its Orders v2 REST API.
 | `PAYMENT.CAPTURE.COMPLETED` | Recording a payment, including one PayPal finished later (an eCheck)         | A payment that PayPal completes later (an eCheck) is never recorded.                                                                                                                      |
 | `PAYMENT.CAPTURE.REFUNDED`  | Refunds made in PayPal                                                       | Refunds made in PayPal's dashboard show up only when you open the payment's **Refund** form, which re-reads them from PayPal.                                                             |
 | `PAYMENT.CAPTURE.REVERSED`  | Payments PayPal took back                                                    | Freshbos isn't told when PayPal takes a payment back (a chargeback): the payment stays as recorded.                                                                                       |
+| `PAYMENT.REFUND.FAILED`     | Refunds PayPal couldn't pay out after all                                    | A refund that fails after it went through (the bank couldn't pay it out) stays recorded until the next refund event or a look at the payment's **Refund** form.                           |
 
 To check that events arrive, watch the Worker's log (`pnpm exec cf observability tail --worker freshbos`). Each PayPal webhook logs one line with its event type, its id and whether it was verified, for example `[webhook] paypal CHECKOUT.ORDER.APPROVED WH-… verified: processed`. Nothing from the payload is logged. In the Developer Dashboard, the app's webhook page can send a test event, and Webhooks Events lists each delivery.
 

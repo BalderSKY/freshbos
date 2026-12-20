@@ -38,6 +38,7 @@ import {
   createPayPalOrder,
   parsePayPalCustomId,
   paypalCustomId,
+  getPayPalCapture,
   getPayPalOrder,
   PayPalError,
   parsePayPalCapture,
@@ -45,9 +46,11 @@ import {
   refundStatusOf,
   verifyPayPalWebhook,
 } from "../paypal";
-import type { PayPalCapture, PayPalConfig, PayPalOrder } from "../paypal";
+import type { PayPalCapture, PayPalConfig, PayPalOrder, PayPalRefund } from "../paypal";
+import type { StripeRefund } from "../stripe";
 import { createTypedResource, inTransaction } from "../repositories/resources";
 import {
+  keptCreditOrderId,
   recordGatewayInvoicePayment,
   refundUnappliedPaymentCredit,
 } from "../payments/unapplied-payment";
@@ -495,6 +498,7 @@ function recordPayPalCaptureOnce(ctx: PayPalRecorder, capture: PayPalCapture): b
       type: "PayPal",
       gateway: "PayPal",
       transactionId: capture.id,
+      orderId: capture.orderId,
       note: `Paid online (PayPal ${capture.id})`,
     });
     // The invoice was deleted (or can't take it): the money is the client's credit, the owner is told.
@@ -862,7 +866,12 @@ async function handleWebhookEvent(
     const recorded = recordPayPalCapture(ctx, capture);
     return { ok: true as const, ...(recorded ? {} : { duplicate: true }) };
   }
-  if (type === "PAYMENT.CAPTURE.REFUNDED" || type === "PAYMENT.CAPTURE.REVERSED") {
+  if (
+    type === "PAYMENT.CAPTURE.REFUNDED" ||
+    type === "PAYMENT.CAPTURE.REVERSED" ||
+    // A refund that went through and then didn't (the bank couldn't pay it out, #908).
+    type === "PAYMENT.REFUND.FAILED"
+  ) {
     return refundEvent(ctx, paypal, type, resource);
   }
   return { ok: true as const, ignored: true };
@@ -883,35 +892,10 @@ async function refundEvent(
   const payment = order?.paymentSourceId
     ? db.select().from(payments).where(eq(payments.sourceId, order.paymentSourceId)).get()
     : undefined;
-  if (!order || !payment) {
-    // A capture kept as the client's credit (its invoice was deleted or couldn't take it, #896):
-    // the refund comes off that credit. PayPal sends one event per refund.
-    const kept =
-      refund &&
-      inTransaction(db, () =>
-        refundUnappliedPaymentCredit(db, services.recordEvent, "paypal-webhook", {
-          gateway: "PayPal",
-          transactionId: captureId,
-          incoming: [
-            {
-              id: refund.id,
-              paymentIntentId: captureId,
-              amount: Number(formatMinor(refund.amountMinor)),
-              currency: refund.currency,
-              status: refundStatusOf(refund.status),
-              reason: null,
-              created: refund.created,
-            },
-          ],
-          authoritative: false,
-          timeZone: getBusinessProfile(db).timezone,
-        }),
-      );
-    return kept
-      ? { ok: true as const, refunded: kept.refunded, type }
-      : { ok: true as const, ignored: true };
-  }
-  const orderId = isRecord(order.rawJson) ? stringOrNull(order.rawJson.paypal_order_id) : null;
+  const orderId =
+    order && isRecord(order.rawJson) ? stringOrNull(order.rawJson.paypal_order_id) : null;
+  const fromEvent = refund ? [asIncomingRefund(refund, captureId)] : [];
+  if (!order || !payment) return refundKeptCredit(ctx, paypal, type, captureId, orderId, fromEvent);
   let incoming;
   let authoritative = false;
   try {
@@ -919,19 +903,7 @@ async function refundEvent(
     incoming = await listPayPalRefunds(paypal, orderId, captureId);
     authoritative = true;
   } catch {
-    incoming = refund
-      ? [
-          {
-            id: refund.id,
-            paymentIntentId: captureId,
-            amount: Number(formatMinor(refund.amountMinor)),
-            currency: refund.currency,
-            status: refundStatusOf(refund.status),
-            reason: null,
-            created: refund.created,
-          },
-        ]
-      : [];
+    incoming = fromEvent;
   }
   try {
     const { newlyRefunded } = applyStripeRefunds(db, services.recordEvent, {
@@ -956,6 +928,71 @@ async function refundEvent(
     return { ok: true as const, ignored: true };
   }
 }
+
+/** A refund from a webhook event, in the refunds module's shape. */
+function asIncomingRefund(refund: PayPalRefund, captureId: string): StripeRefund {
+  return {
+    id: refund.id,
+    paymentIntentId: captureId,
+    amount: Number(formatMinor(refund.amountMinor)),
+    currency: refund.currency,
+    status: refundStatusOf(refund.status),
+    reason: null,
+    created: refund.created,
+  };
+}
+
+/**
+ * A refund of a capture kept as the client's credit (its invoice was deleted or couldn't take it,
+ * #896): it comes off that credit. PayPal's full list of the capture's refunds is read, as for a
+ * payment, so a refund PayPal later fails or cancels puts the credit back, once (#908), and a late
+ * copy of an earlier event doesn't take it off again. Other captures on the account: ignored.
+ */
+async function refundKeptCredit(
+  ctx: OpContext,
+  paypal: PayPalConfig,
+  type: string,
+  captureId: string,
+  orderId: string | null,
+  fromEvent: StripeRefund[],
+) {
+  const { db, services } = ctx;
+  const apply = (incoming: StripeRefund[], authoritative: boolean) =>
+    inTransaction(db, () =>
+      refundUnappliedPaymentCredit(db, services.recordEvent, "paypal-webhook", {
+        gateway: "PayPal",
+        transactionId: captureId,
+        incoming,
+        authoritative,
+        timeZone: getBusinessProfile(db).timezone,
+      }),
+    );
+  // Nothing is asked of PayPal for a capture that isn't a kept credit.
+  if (!apply([], false)) return { ok: true as const, ignored: true };
+  let incoming = fromEvent;
+  let authoritative = false;
+  try {
+    // A credit kept before #908 doesn't name its order: the capture does.
+    const order =
+      orderId ??
+      keptCreditOrderId(db, "PayPal", captureId) ??
+      (await getPayPalCapture(paypal, captureId)).orderId;
+    if (!order) throw new Error("PayPal didn't say which order the capture came from");
+    incoming = await listPayPalRefunds(paypal, order, captureId);
+    // The event's refund may not be on PayPal's order yet.
+    for (const r of fromEvent) if (!incoming.some((x) => x.id === r.id)) incoming.push(r);
+    authoritative = true;
+  } catch (err) {
+    // A refund that didn't go through is only given back from PayPal's own list: PayPal retries.
+    if (fromEvent.length === 0 || fromEvent.some((r) => !COUNTED_REFUND.has(r.status)))
+      throw new OpError(502, err instanceof Error ? err.message : "Couldn't read the refunds");
+  }
+  const result = apply(incoming, authoritative);
+  return { ok: true as const, refunded: result?.refunded ?? 0, type };
+}
+
+/** Refund statuses that hold money: anything else can't be placed without PayPal's full list. */
+const COUNTED_REFUND = new Set(["succeeded", "pending"]);
 
 export const PayPalHoldInput = z.object({ sourceId: z.string().min(1).max(200) });
 
