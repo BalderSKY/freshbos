@@ -695,7 +695,7 @@ export const portalDocuments = defineOp({
           description: p.description ?? "",
           dueDate: p.dueDate ?? "",
           complete: Boolean(p.complete),
-          files: portalFiles(ctx, p.sourceId, session.email),
+          files: portalFiles(ctx, p, session.email),
         })),
       },
     };
@@ -719,6 +719,7 @@ export const portalProjectFile = defineOp({
     const { client } = requireFullPortalAccess(ctx);
     const project = clientProject(ctx, client.sourceId, projectSourceId);
     if (!project) throw new OpError(404, "Project not found");
+    assertClientSeesFile(ctx, project, fileSourceId);
     return readDocumentAttachment(ctx, "project", project.sourceId, fileSourceId);
   },
 });
@@ -732,13 +733,44 @@ export const portalProjectFileLocate = defineOp({
     const { client } = requireFullPortalAccess(ctx);
     const project = clientProject(ctx, client.sourceId, projectSourceId);
     if (!project) throw new OpError(404, "Project not found");
+    assertClientSeesFile(ctx, project, fileSourceId);
     return locateDocumentAttachment(ctx, "project", project.sourceId, fileSourceId);
   },
 });
 
+/**
+ * The project's files a client sees: the team's, and the ones this client shared. A file another
+ * client shared (before the project moved to this one) stays with the team.
+ */
+function clientProjectFiles(
+  ctx: Pick<OpContext, "db">,
+  projectSourceId: string,
+  clientSourceId: string,
+) {
+  return listDocumentAttachments(ctx.db, "project", projectSourceId).filter(
+    (a) => !a.uploadedByClient || a.uploadedByClient === clientSourceId,
+  );
+}
+
+/** 404 for a file of the project the client doesn't see (see `clientProjectFiles`). */
+function assertClientSeesFile(
+  ctx: Pick<OpContext, "db">,
+  project: { sourceId: string; clientSourceId: string | null },
+  fileSourceId: string,
+) {
+  const seen = clientProjectFiles(ctx, project.sourceId, project.clientSourceId ?? "").some(
+    (a) => a.fileSourceId === fileSourceId,
+  );
+  if (!seen) throw new OpError(404, "File not found");
+}
+
 /** The client-facing list of a project's files: which ones this person shared (and may remove). */
-function portalFiles(ctx: Pick<OpContext, "db">, projectSourceId: string, email: string) {
-  return listDocumentAttachments(ctx.db, "project", projectSourceId).map((a) => ({
+function portalFiles(
+  ctx: Pick<OpContext, "db">,
+  project: { sourceId: string; clientSourceId: string | null },
+  email: string,
+) {
+  return clientProjectFiles(ctx, project.sourceId, project.clientSourceId ?? "").map((a) => ({
     ...attachmentDto(a),
     mine: Boolean(a.uploadedByClient) && a.uploadedByEmail === email,
   }));
@@ -806,11 +838,11 @@ function clientFileAdded(
 /** The portal's answer to an upload: the project's files, and the one just added. */
 function portalUploadResult(
   ctx: OpContext,
-  projectSourceId: string,
+  project: { sourceId: string; clientSourceId: string | null },
   email: string,
   fileSourceId: string,
 ) {
-  const list = portalFiles(ctx, projectSourceId, email);
+  const list = portalFiles(ctx, project, email);
   return {
     ok: true as const,
     data: list,
@@ -852,7 +884,7 @@ export const portalProjectFileUpload = defineOp({
       forPost,
     );
     ctx.setStatus(201);
-    return portalUploadResult(ctx, project.sourceId, session.email, fileSourceId);
+    return portalUploadResult(ctx, project, session.email, fileSourceId);
   },
 });
 
@@ -890,7 +922,7 @@ export const portalProjectFileUploadFinish = defineOp({
       forPost,
     );
     ctx.setStatus(201);
-    return portalUploadResult(ctx, project.sourceId, session.email, fileSourceId);
+    return portalUploadResult(ctx, project, session.email, fileSourceId);
   },
 });
 
@@ -906,7 +938,7 @@ export const portalProjectFileDelete = defineOp({
     const { client, session } = requireFullPortalAccess(ctx);
     const project = clientProject(ctx, client.sourceId, projectSourceId);
     if (!project) throw new OpError(404, "Project not found");
-    const file = listDocumentAttachments(ctx.db, "project", project.sourceId).find(
+    const file = clientProjectFiles(ctx, project.sourceId, client.sourceId).find(
       (a) => a.fileSourceId === fileSourceId,
     );
     if (!file) throw new OpError(404, "File not found");
@@ -927,7 +959,7 @@ export const portalProjectFileDelete = defineOp({
       // Named in the owner's bell ("Acme Inc. removed a file from Website").
       filename: file.filename,
     });
-    return { ok: true as const, data: portalFiles(ctx, project.sourceId, session.email) };
+    return { ok: true as const, data: portalFiles(ctx, project, session.email) };
   },
 });
 

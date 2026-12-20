@@ -62,6 +62,7 @@ import {
   transferCounterpart,
 } from "../repositories/reconciliation-lock";
 import { assertAccountTypeChangeable } from "../services/reconciliation-service";
+import { revokePublicToken } from "../services/auth-store";
 import {
   BLOCKED_GENERIC_RESOURCES,
   isValidEmail,
@@ -93,6 +94,7 @@ import {
   clientFilterOf,
   filterVisible,
   scopeOf,
+  PROJECT_CLIENT_KEYS,
   scopeWriteBody,
   assertTimeEntryMember,
   visibleSentEmail,
@@ -613,6 +615,52 @@ function assertClientBillable(db: DatabaseClient, body: Record<string, unknown>)
     });
 }
 
+/**
+ * A project's client must be a client of the business: a made-up id would leave the project on no
+ * real client. Checked when the client is set or changed; a project already on a client keeps it.
+ */
+function assertProjectClientExists(
+  db: DatabaseClient,
+  body: Record<string, unknown>,
+  existing?: Record<string, unknown>,
+): void {
+  // A new internal project has no client, whatever else the body says.
+  if (!existing && body.internal === true) return;
+  const current = existing ? stringOrNull(existing.clientSourceId) : null;
+  for (const key of PROJECT_CLIENT_KEYS) {
+    const value = body[key];
+    if (value === undefined || value === null) continue;
+    const clientSourceId = String(value).trim();
+    if (!clientSourceId || clientSourceId === current) continue;
+    const row = db
+      .select({ sourceId: clients.sourceId })
+      .from(clients)
+      .where(eq(clients.sourceId, clientSourceId))
+      .get();
+    if (!row) throw new OpError(400, "Choose one of your clients for this project");
+  }
+}
+
+/**
+ * An invoice or estimate moved to another client gets a new share link: the link emailed to the
+ * first client stops working, and the new client's next email or client account carries the new
+ * one. FreshBooks ties a sent document's link to the client it was sent to in the same way.
+ */
+function rotateShareLinkOnNewClient(
+  ctx: OpContext,
+  resource: string,
+  sourceId: string,
+  before: Record<string, unknown>,
+  after: unknown,
+): void {
+  if (resource !== "invoices" && resource !== "estimates") return;
+  if (!isRecord(after)) return;
+  const was = stringOrNull(before.clientSourceId);
+  const now = stringOrNull(after.clientSourceId);
+  if (was === now) return;
+  revokePublicToken(ctx.sqlite, resource === "invoices" ? "invoice" : "estimate", sourceId);
+}
+
 function recordNewItems(ctx: OpContext, sourceIds: string[]) {
   for (const sourceId of sourceIds)
     ctx.services.recordEvent("items.create", "local-api", {
@@ -640,7 +688,10 @@ async function createResource(ctx: OpContext, input: z.infer<typeof CreateResour
   if (resource === "estimates") assertProposalImagesReadable(ctx, body);
   if (resource === "invoices" || resource === "estimates") assertClientBillable(ctx.db, body);
   if (resource === "clients") assertClientEmail(body);
-  if (resource === "projects") checkProjectManager(ctx, body);
+  if (resource === "projects") {
+    assertProjectClientExists(ctx.db, body);
+    checkProjectManager(ctx, body);
+  }
   // A new project's services: the ones sent, else Settings → Time Tracking's defaults.
   const projectServiceList =
     resource === "projects"
@@ -768,7 +819,10 @@ async function updateResource(ctx: OpContext, input: z.infer<typeof UpdateResour
   const sendClientInvite = resource === "projects" && takeSendClientInvite(body);
   if (resource === "estimates") assertProposalImagesReadable(ctx, body);
   if (resource === "expenses") assertReceiptAllowed(ctx, body);
-  if (resource === "projects") checkProjectManager(ctx, body, existing as Record<string, unknown>);
+  if (resource === "projects") {
+    assertProjectClientExists(db, body, existing as Record<string, unknown>);
+    checkProjectManager(ctx, body, existing as Record<string, unknown>);
+  }
   const projectServiceList = resource === "projects" ? takeProjectServiceIds(ctx, body) : null;
   if (setsDeleted(body)) {
     requirePermission(ctx, "DELETE", `/api/resources/${resource}/${encodeURIComponent(sourceId)}`);
@@ -970,6 +1024,7 @@ async function updateResource(ctx: OpContext, input: z.infer<typeof UpdateResour
           row = rest as typeof row;
         }
         assertTransactionUnlocked(db, resource, sourceId);
+        rotateShareLinkOnNewClient(ctx, resource, sourceId, existingRecord, row);
         newItems = addedItems(db, resource, sourceId, body);
         if (projectServiceList) {
           setProjectServices(ctx, sourceId, projectServiceList);
