@@ -330,16 +330,19 @@ export function DashboardPage() {
   const reorder = (order: string[]) => dashboardLayout.set({ ...layout, order });
 
   // Each widget's card, shown in the member's order (#567).
+  const outstandingSummary =
+    widgets.data?.outstanding.currency === outstandingCurrency ? widgets.data.outstanding : null;
+  const spendingSummary =
+    widgets.data?.spending.currency === spendingCurrency &&
+    widgets.data.spending.period === spending.key
+      ? widgets.data.spending
+      : null;
   const widgetCards: Record<string, ReactNode> = {
     outstanding: canSeeInvoices ? (
       <OutstandingInvoicesCard
-        summary={
-          widgets.data?.outstanding.currency === outstandingCurrency
-            ? widgets.data.outstanding
-            : null
-        }
-        loading={widgets.isLoading}
-        loadError={widgets.data ? undefined : widgets.error}
+        summary={outstandingSummary}
+        loading={widgets.isLoading || (widgets.isFetching && !outstandingSummary)}
+        loadError={outstandingSummary ? undefined : widgets.error}
         onRetry={() => void widgets.refetch()}
         currency={outstandingCurrency}
         currencyOptions={currencyOptions}
@@ -395,14 +398,9 @@ export function DashboardPage() {
     ) : null,
     spending: canSeeExpenses ? (
       <SpendingCard
-        spending={
-          widgets.data?.spending.currency === spendingCurrency &&
-          widgets.data.spending.period === spending.key
-            ? widgets.data.spending
-            : null
-        }
-        loading={widgets.isLoading}
-        loadError={widgets.data ? undefined : widgets.error}
+        spending={spendingSummary}
+        loading={widgets.isLoading || (widgets.isFetching && !spendingSummary)}
+        loadError={spendingSummary ? undefined : widgets.error}
         onRetry={() => void widgets.refetch()}
         currency={spendingCurrency}
         currencyOptions={currencyOptions}
