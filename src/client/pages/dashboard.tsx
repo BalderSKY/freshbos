@@ -769,7 +769,7 @@ function OutstandingInvoicesCard({
       </div>
 
       {/* Card Body */}
-      <div className="card" style={{ padding: "22px 24px" }}>
+      <div className="card" style={{ padding: "22px 24px", position: "relative" }}>
         {loading ? (
           <Loading />
         ) : loadError ? (
@@ -826,7 +826,6 @@ function OutstandingInvoicesCard({
                           height: "100%",
                           transition: "width 0.25s ease",
                         }}
-                        title={`Overdue: ${money(stats.overdue, currency)}`}
                         onMouseEnter={() => setHover("overdue")}
                         onMouseLeave={() => setHover((h) => (h === "overdue" ? null : h))}
                       />
@@ -839,7 +838,6 @@ function OutstandingInvoicesCard({
                           height: "100%",
                           transition: "width 0.25s ease",
                         }}
-                        title={`Outstanding: ${money(stats.notYetOverdue, currency)}`}
                         onMouseEnter={() => setHover("notYetOverdue")}
                         onMouseLeave={() => setHover((h) => (h === "notYetOverdue" ? null : h))}
                       />
@@ -932,19 +930,6 @@ function OutstandingInvoicesCard({
                   </strong>
                 </Link>
               </div>
-              {hovered && hover ? (
-                <OwedInvoicesList
-                  title={
-                    hover === "overdue"
-                      ? "Overdue"
-                      : hover === "notYetOverdue"
-                        ? "Not yet overdue"
-                        : (stats.buckets.find((b) => b.key === hover)?.label ?? "")
-                  }
-                  group={hovered}
-                  currency={currency}
-                />
-              ) : null}
             </div>
 
             {/* Right Column: Vertical List of Clickable Aging Buckets */}
@@ -972,6 +957,19 @@ function OutstandingInvoicesCard({
             </div>
           </div>
         )}
+        {hovered && hover ? (
+          <OwedInvoicesList
+            title={
+              hover === "overdue"
+                ? "Overdue"
+                : hover === "notYetOverdue"
+                  ? "Not yet overdue"
+                  : (stats.buckets.find((b) => b.key === hover)?.label ?? "")
+            }
+            group={hovered}
+            currency={currency}
+          />
+        ) : null}
       </div>
     </section>
   );
@@ -991,7 +989,12 @@ function OwedInvoicesList({
     <div
       role="tooltip"
       style={{
-        marginTop: 12,
+        position: "absolute",
+        top: "calc(100% + 6px)",
+        left: 24,
+        maxWidth: "calc(100% - 48px)",
+        zIndex: 25,
+        pointerEvents: "none",
         padding: "10px 12px",
         background: "var(--toast-bg)",
         color: "#fff",
