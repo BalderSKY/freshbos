@@ -149,6 +149,35 @@ describe("one login across businesses", { timeout: 60_000 }, () => {
     );
   });
 
+  it("names every business in the menu of the others, after a rename too (#861)", async () => {
+    const { acme } = await install();
+    const created = await acme.request("POST", "/api/businesses", {
+      name: "Initech LLC",
+      country: "US",
+      currency: "USD",
+      timezone: "UTC",
+    });
+    const there = { "x-freshbos-business": created.json.businessId as string };
+    const names = async () =>
+      (await acme.request("GET", "/api/businesses", undefined, there)).json.data.map(
+        (b: any) => b.name,
+      );
+    expect(await names()).toEqual(["Acme Inc.", "Initech LLC"]);
+    const renamed = await acme.request("PUT", "/api/business-profile", { name: "Acme Holdings" });
+    expect(renamed.status, JSON.stringify(renamed.json)).toBe(200);
+    expect(await names()).toEqual(["Acme Holdings", "Initech LLC"]);
+    const renamedThere = await acme.request(
+      "PUT",
+      "/api/business-profile",
+      { name: "Initech Group" },
+      there,
+    );
+    expect(renamedThere.status).toBe(200);
+    expect(
+      (await acme.request("GET", "/api/businesses")).json.data.map((b: any) => b.name),
+    ).toEqual(["Acme Holdings", "Initech Group"]);
+  });
+
   it("lets an owner of one business create another from a business where they're a contractor", async () => {
     const { acme, globex, globexId } = await install();
     // Jane owns Acme and joins Globex as a contractor.
