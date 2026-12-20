@@ -660,6 +660,14 @@ function pointInTimeLines(
 }
 
 /** How many times a year a recurring frequency occurs ("m", "2w", "monthly", "quarterly", "y", ...). */
+/** A retainer's invoices made so far and in total (0 = no end), from its raw JSON. */
+function retainerOccurrences(raw: unknown): { occurrences: number; totalOccurrences: number } {
+  const r = isRecord(raw) ? raw : {};
+  const count = (v: unknown) =>
+    Number.isFinite(Number(v)) ? Math.max(0, Math.floor(Number(v))) : 0;
+  return { occurrences: count(r.occurrences), totalOccurrences: count(r.total_occurrences) };
+}
+
 function occurrencesPerYear(freq: string | null | undefined): number {
   const f = (freq ?? "").trim().toLowerCase();
   if (!f) return 12;
@@ -6086,8 +6094,9 @@ function buildReport(
             !deletedClients.has(r.clientSourceId ?? ""),
           netShare: 1,
           eventsKey: null,
-          occurrences: 0,
-          totalOccurrences: 0,
+          // A retainer's "Number of invoices" lives in its raw JSON, as the retainer engine reads
+          // it (src/server/recurring/retainers.ts).
+          ...retainerOccurrences(r.rawJson),
           href: "/retainers",
         })),
       ];
@@ -6131,6 +6140,8 @@ function buildReport(
       const projectionEnd = (p: Source): string | null => {
         if (!current.has(p.sourceId) || p.totalOccurrences <= 0 || !p.nextDate) return null;
         const remaining = p.totalOccurrences - p.occurrences;
+        // None left: it stops at its next issue date, with no further interval to count.
+        if (remaining <= 0) return p.nextDate.slice(0, 10);
         const anchorDay = scheduleAnchorDay({ nextDate: p.nextDate, frequency: p.frequency });
         let last: string | null = p.nextDate.slice(0, 10);
         for (let i = 1; i < remaining && last; i++)
@@ -6213,13 +6224,14 @@ function buildReport(
           const perYear = active ? occurrencesPerYear(p.frequency) : 0;
           const amt = roundAmount(n(p.amount) * p.netShare);
           annualMinor += active ? annualOf(p.sourceId, p) : 0;
-          const remaining = p.totalOccurrences > 0 ? p.totalOccurrences - p.occurrences : null;
+          const remaining =
+            p.totalOccurrences > 0 ? Math.max(0, p.totalOccurrences - p.occurrences) : null;
           const status =
             p.visibilityState === 1
               ? "Deleted"
               : deletedClients.has(p.clientSourceId ?? "")
                 ? "Client deleted"
-                : active && remaining !== null
+                : active && remaining !== null && remaining > 0
                   ? `${p.status || "active"} (${remaining} left)`
                   : p.status || (active ? "active" : "—");
           rows.push({
