@@ -85,6 +85,10 @@ type Row = {
   kind?: "section" | "subtotal" | "total" | "line";
   indentLevel?: 0 | 1 | 2;
   badgeCells?: boolean;
+  /** Tells apart lines with the same label (two clients both named "Acme Inc."). */
+  key?: string;
+  href?: string;
+  cellHrefs?: Array<string | null>;
   [key: string]: unknown;
 };
 
@@ -117,7 +121,7 @@ function keyed(rows: Row[]): Array<{ key: string; row: Row }> {
         ? "total"
         : level === 2
           ? `${parent}>${row.label}`
-          : `${row.kind ?? "line"}|${row.label}`;
+          : `${row.kind ?? "line"}|${row.key ?? row.label}`;
     return { key, row };
   });
 }
@@ -155,8 +159,12 @@ export function mergeComparisonRows<R extends Row>(current: R[], previous: R[]):
     }
     const a = total(c);
     const b = total(p);
+    // Each period's figure opens that period's records; the change opens nothing.
+    const linkOf = (r: Row | undefined) => r?.cellHrefs?.at(-1) ?? r?.href ?? null;
+    const links = template.href || template.cellHrefs ? [linkOf(c), linkOf(p), null, null] : null;
     out.push({
       ...template,
+      ...(links ? { cellHrefs: links } : {}),
       cells: [a, b, fromMinor(toMinor(a) - toMinor(b)), percentChange(a, b)],
     } as R);
   }

@@ -229,6 +229,45 @@ test("Recurring Revenue Details: This Year (From Today) for one client", async (
   await expect(page).toHaveURL(/\/recurring-templates\/.+\/edit/);
 });
 
+// #964: Revenue by Client's Clients filter, Break Down Totals and quick filters.
+test("Revenue by Client: Clients filter, Break Down Totals and quick filters", async ({ page }) => {
+  const [mine, other] = [uniq("Chosen Co"), uniq("Other Co")];
+  const chosen = await createClient(page, mine);
+  const skipped = await createClient(page, other);
+  for (const [client, amount] of [
+    [chosen, 120],
+    [skipped, 80],
+  ] as const)
+    await createInvoice(page, client.sourceId, amount, { createDate: today(), dueDate: today() });
+
+  await page.goto(`/reports/revenue-by-client?preset=thisYear&clients=${chosen.sourceId}`);
+  const main = page.getByRole("main");
+  await expect(main).toContainText(mine);
+  await expect(main).not.toContainText(other);
+
+  // The drawer shows the chosen client, and Break Down Totals → By Year gives one year column.
+  await page.getByRole("button", { name: "Report Settings" }).click();
+  const drawer = page.getByRole("dialog", { name: "Report Settings" });
+  await expect(drawer.getByRole("button", { name: `Remove ${mine}` })).toBeVisible();
+  await drawer.getByLabel("Break Down Totals").selectOption({ label: "By Year" });
+  await drawer.getByRole("button", { name: "Apply" }).click();
+  await expect(page).toHaveURL(/groupBy=year/);
+  // The router quotes an id that looks like a number (clients=%2264%22); both read back the same.
+  await expect(page).toHaveURL(new RegExp(`clients=(%22)?${chosen.sourceId}\\b`));
+  const year = today().slice(0, 4);
+  await expect(main.getByRole("columnheader", { name: year, exact: true })).toBeVisible();
+
+  // A quick filter compares with last year, keeping the client.
+  await page
+    .getByRole("group", { name: "Quick filters" })
+    .getByRole("button", { name: "This Year vs Last Year" })
+    .click();
+  await expect(page).toHaveURL(/compare=previous-year/);
+  await expect(main.getByRole("columnheader", { name: "% Change" })).toBeVisible();
+  await expect(main).toContainText(mine);
+  await expect(main).not.toContainText(other);
+});
+
 // #970: Tax Payments' Tax filter and Due Date column.
 test("Tax Payments filters to one tax and shows each payment's due date", async ({ page }) => {
   const [first, second] = [uniq("Sales Tax A"), uniq("Sales Tax B")];

@@ -129,6 +129,12 @@ import {
 import { stripeConvertedFeeNote } from "../../shared/gateway-amounts";
 import { spreadDiscountMinor } from "../../shared/document-math";
 import { comparisonPeriod, mergeComparisonRows, parseCompareMode } from "./report-compare";
+import {
+  breakdownBuckets,
+  percentOf,
+  pickChangeColumns,
+  withPercentOfIncome,
+} from "./report-breakdown";
 import { taxPaymentReportDate } from "./tax-payments";
 import { daysOverdue, isReceivableInvoice } from "../../shared/receivables";
 import { booksCached, memoOn, requestCached } from "./request-cache";
@@ -187,6 +193,10 @@ export type ReportRow = {
   labelHref?: string;
   /** The row's money is in this currency, not the report's (All Currencies, #969). */
   currency?: string;
+  /** A second, quieter line under the label: Revenue by Client's primary contact (#964). */
+  sublabel?: string;
+  /** Tells apart rows with the same label when two periods are compared (a client's id). */
+  key?: string;
 };
 
 export type Report = {
@@ -271,6 +281,12 @@ export type Params = {
   period?: string;
   /** Tax Payments: one tax's payments only, by name (case doesn't matter, #970). */
   tax?: string;
+  /** Profit and Loss and Revenue by Client: "show" adds FreshBooks' % of Income column (#964). */
+  percentOfIncome?: string;
+  /** Compared reports: which change columns to keep, "amount", "percent" or "none" (both when unset). */
+  changes?: string;
+  /** Revenue by Client: "outstanding" for FreshBooks' Total Outstanding instead of revenue (#964). */
+  revenueType?: string;
 };
 
 /**
@@ -1555,6 +1571,40 @@ const PAYMENT_FOR = ["invoice", "credit", "other-income", "checkout-links"] as c
 /** Payments Collected: the Payment Method of money received with none recorded (a prepayment). */
 const UNSPECIFIED_METHOD = "Unspecified";
 
+/**
+ * A compared report's rows without a "nothing in this period" notice when the other period has
+ * lines: the notice (a pinned zero row) would sit among real clients.
+ */
+function dropEmptyNotices<R extends ReportRow>(rows: R[]): R[] {
+  const notice = (r: R) =>
+    r.pinned && (r.kind ?? "line") === "line" && r.cells.slice(0, 2).every((c) => c === 0);
+  const hasLines = rows.some((r) => (r.kind ?? "line") === "line" && !notice(r));
+  return hasLines ? rows.filter((r) => !notice(r)) : rows;
+}
+
+/** Reports whose Clients filter (`?clients=id1,id2`, #962) the server applies. */
+export const CLIENTS_FILTER_REPORTS: ReadonlySet<string> = new Set(["revenue-by-client"]);
+
+/**
+ * The clients a report counts: with a Clients filter, only the chosen ones the member may see (rows
+ * with no client drop out too); otherwise what Client Access allows.
+ */
+export function chosenClientsFilter(
+  type: string,
+  clientsParam: string | undefined,
+  allow: ((clientSourceId: string | null) => boolean) | null,
+): ((clientSourceId: string | null) => boolean) | null {
+  if (!CLIENTS_FILTER_REPORTS.has(baseReportType(type))) return allow;
+  const ids = new Set(
+    (clientsParam ?? "")
+      .split(",")
+      .map((id) => id.trim())
+      .filter(Boolean),
+  );
+  if (!ids.size) return allow;
+  return (id) => id != null && ids.has(id) && (!allow || allow(id));
+}
+
 export type ReportOptions = {
   /** Client Access: only rows of clients this allows are counted (rows with no client pass). */
   allowClient?: ((clientSourceId: string | null) => boolean) | null;
@@ -1642,13 +1692,15 @@ function buildReport(
 
   // Shared data is loaded lazily, only by the reports that need it, and at most once
   // per request (a Chart of Accounts or ledger report never loads every invoice).
-  const allowClient = options.allowClient ?? null;
-  if (allowClient && BUSINESS_WIDE_REPORTS.has(baseReportType(type))) {
+  const memberAllows = options.allowClient ?? null;
+  if (memberAllows && BUSINESS_WIDE_REPORTS.has(baseReportType(type))) {
     throw Object.assign(
       new Error("This report covers every client, and your client access is limited"),
       { status: 403 },
     );
   }
+  // The report's Clients filter narrows what the member may see, never widens it.
+  const allowClient = chosenClientsFilter(type, params.clients, memberAllows);
   const ownExpenses = options.ownExpenses ?? null;
   /** Expenses and trips the member may see: their own, for members who see only those. */
   const ownedBy = <T extends { staffSourceId?: string | null }>(rows: T[]): T[] =>
@@ -1962,59 +2014,125 @@ function buildReport(
     };
   })();
 
-  switch (type) {
-    case "profit-loss": {
-      const compareMode = parseCompareMode(params.compare);
-      if (compareMode) {
-        const single = { ...params, compare: undefined, currency, method: accountingMethod };
-        const current = runReport(db, "profit-loss", { ...single, ...period });
-        const open = period.start <= OPEN_START || period.end >= OPEN_END;
-        if (open) {
-          return {
-            ...current,
-            footnotes: [
-              ...(current.footnotes ?? []),
-              "A period with no start or no end date can't be compared with an earlier period.",
-            ],
-          };
-        }
-        const prevPeriod = comparisonPeriod(period.start, period.end, compareMode);
-        const previous = runReport(db, "profit-loss", { ...single, ...prevPeriod });
-        const prevLabel = formatRangeHuman(prevPeriod.start, prevPeriod.end, locale).replace(
-          /^For /,
-          "",
-        );
-        const curLabel = formatRangeHuman(period.start, period.end, locale).replace(/^For /, "");
-        const netCard = (r: Report) =>
-          n(r.summaryCards?.find((c) => c.label.startsWith("Net Profit"))?.value);
-        return {
+  /**
+   * Profit and Loss and Revenue by Client options (#964, ./report-breakdown.ts): `% of Income`, and
+   * which change columns a comparison keeps. `income` finds the row whose total is the income.
+   */
+  const withIncomeOptions = (
+    report: Report,
+    income: (r: ReportRow) => boolean,
+    totalCell: "first" | "last",
+  ): Report => {
+    let { columns, rows } = report;
+    if (totalCell === "first")
+      ({ columns, rows } = pickChangeColumns(columns, rows, params.changes));
+    if (params.percentOfIncome === "show") {
+      const row = rows.find(income);
+      const v = row?.cells[totalCell === "first" ? 0 : row.cells.length - 1];
+      ({ columns, rows } = withPercentOfIncome(
+        columns,
+        rows,
+        typeof v === "number" ? v : 0,
+        totalCell,
+      ));
+    }
+    return { ...report, columns, rows };
+  };
+  /**
+   * Compare Totals (FreshBooks: to the previous period or the previous year): the report for this
+   * period and the earlier one side by side, with the change. Null when not comparing. `net` names
+   * the summary card whose change gets its own card.
+   */
+  const comparedReport = (
+    income: (r: ReportRow) => boolean,
+    net: { card: string; label: string },
+  ): Report | null => {
+    const compareMode = parseCompareMode(params.compare);
+    if (!compareMode) return null;
+    const single = {
+      ...params,
+      compare: undefined,
+      percentOfIncome: undefined,
+      changes: undefined,
+      currency,
+      method: accountingMethod,
+    };
+    const current = runReport(db, type, { ...single, ...period }, options);
+    const open = period.start <= OPEN_START || period.end >= OPEN_END;
+    if (open) {
+      return withIncomeOptions(
+        {
           ...current,
-          comparePeriod: { ...prevPeriod, mode: compareMode },
-          subtitle: `${current.subtitle} · Compared with ${compareMode === "previous-year" ? "the previous year" : "the previous period"}`,
-          columns: [
-            { key: "label", label: "" },
-            { key: "current", label: curLabel, num: true },
-            { key: "previous", label: prevLabel, num: true },
-            { key: "change", label: "Change", num: true },
-            { key: "changePercent", label: "% Change", align: "right" },
-          ],
-          rows: mergeComparisonRows(current.rows, previous.rows),
-          summaryCards: [
-            ...(current.summaryCards ?? []),
-            {
-              label: "Net Profit Change",
-              value: addMoney(netCard(current), -netCard(previous)),
-              isMoney: true,
-            },
-          ],
           footnotes: [
             ...(current.footnotes ?? []),
-            `Compared with ${prevLabel}${compareMode === "previous-year" ? " (the same dates a year earlier)" : " (the period of the same length just before)"}. % Change is the change as a share of the earlier period.`,
+            "A period with no start or no end date can't be compared with an earlier period.",
           ],
-        };
-      }
+        },
+        income,
+        "last",
+      );
+    }
+    const prevPeriod = comparisonPeriod(period.start, period.end, compareMode);
+    const previous = runReport(db, type, { ...single, ...prevPeriod }, options);
+    const prevLabel = formatRangeHuman(prevPeriod.start, prevPeriod.end, locale).replace(
+      /^For /,
+      "",
+    );
+    const curLabel = formatRangeHuman(period.start, period.end, locale).replace(/^For /, "");
+    const netCard = (r: Report) =>
+      n(r.summaryCards?.find((c) => c.label.startsWith(net.card))?.value);
+    return withIncomeOptions(
+      {
+        ...current,
+        comparePeriod: { ...prevPeriod, mode: compareMode },
+        subtitle: `${current.subtitle} · Compared with ${compareMode === "previous-year" ? "the previous year" : "the previous period"}`,
+        columns: [
+          { key: "label", label: current.columns[0]?.label ?? "" },
+          { key: "current", label: curLabel, num: true },
+          { key: "previous", label: prevLabel, num: true },
+          { key: "change", label: "Change", num: true },
+          { key: "changePercent", label: "% Change", align: "right" },
+        ],
+        rows: dropEmptyNotices(mergeComparisonRows(current.rows, previous.rows)),
+        summaryCards: [
+          ...(current.summaryCards ?? []),
+          {
+            label: net.label,
+            value: addMoney(netCard(current), -netCard(previous)),
+            isMoney: true,
+          },
+        ],
+        footnotes: [
+          ...(current.footnotes ?? []),
+          `Compared with ${prevLabel}${compareMode === "previous-year" ? " (the same dates a year earlier)" : " (the period of the same length just before)"}. % Change is the change as a share of the earlier period.`,
+        ],
+      },
+      income,
+      "first",
+    );
+  };
+  /** Break Down Totals (#964): the report's period columns, and a note when there are too many. */
+  const breakdown = () => {
+    const { buckets, tooLong } = breakdownBuckets(period.start, period.end, params.groupBy);
+    return {
+      buckets,
+      notes: tooLong
+        ? [
+            `This period is too long to break down by ${params.groupBy}, so it shows totals only. Choose a shorter period or a longer breakdown.`,
+          ]
+        : [],
+    };
+  };
+
+  switch (type) {
+    case "profit-loss": {
+      const compared = comparedReport((r) => r.label === "Total Income", {
+        card: "Net Profit",
+        label: "Net Profit Change",
+      });
+      if (compared) return compared;
       const isCash = accountingMethod === "cash";
-      const monthBuckets = getMonthBuckets(period.start, period.end);
+      const { buckets: monthBuckets, notes: breakdownNotes } = breakdown();
       const colCount = monthBuckets ? monthBuckets.length : 0;
 
       // Strictly filter by currencyCode === currency and visibilityState !== 1
@@ -2062,7 +2180,6 @@ function buildReport(
       const expenseTaxMinor = loadRecoverableExpenseTaxMinor(db, business.expenseTaxRecoverable);
       const costOf = (e: (typeof periodExpenses)[number]): number =>
         expenseCost(n(e.amount), expenseTaxMinor.get(e.sourceId) ?? 0, currency);
-      const invoiceById = new Map(getInvoiceData().invoices.map((i) => [i.sourceId, i]));
 
       // An expense is a cost of goods sold when it posts to a COGS account, as the ledger (and so
       // the Trial Balance) has it: a category mapped to Cost of Goods Sold, a COGS category on the
@@ -2308,31 +2425,11 @@ function buildReport(
           incomeMonthly[i] = addMoney(incomeMonthly[i], g.monthly[i]);
       }
 
-      let totalCogs = 0;
-      for (const e of cogsExpenses) {
-        const amt = costOf(e);
-        totalCogs = addMoney(totalCogs, amt);
-        const idx = bucketIndex(e.date);
-        if (idx >= 0) cogsMonthly[idx] = addMoney(cogsMonthly[idx], amt);
-      }
-      for (const x of extraLines.filter((l) => l.kind === "cogs")) {
-        totalCogs = addMoney(totalCogs, x.amount);
-        const idx = bucketIndex(x.date);
-        if (idx >= 0) cogsMonthly[idx] = addMoney(cogsMonthly[idx], x.amount);
-      }
+      const cellsFor = (monthly: number[], tot: number): Array<string | number> =>
+        monthBuckets ? [...monthly.map(roundAmount), roundAmount(tot)] : [roundAmount(tot)];
 
-      const grossProfitMonthly = incomeMonthly.map((inc, i) => addMoney(inc, -cogsMonthly[i]));
-      const totalGrossProfit = addMoney(totalIncome, -totalCogs);
-
-      const fmtMarginPct = (inc: number, cogs: number): string => {
-        if (inc <= 0) return "0%";
-        const pct = Math.round(((inc - cogs) / inc) * 100);
-        return `${pct}%`;
-      };
-      const grossMarginMonthly = incomeMonthly.map((inc, i) => fmtMarginPct(inc, cogsMonthly[i]));
-      const totalGrossMargin = fmtMarginPct(totalIncome, totalCogs);
-
-      // Build hierarchical Expense Categories
+      // Rows by expense category (under its parent category), or by ledger account for lines with
+      // no category. Expenses use one; Cost of Goods Sold another, for its breakdown (#964).
       type CatNode = {
         id: string;
         name: string;
@@ -2340,154 +2437,187 @@ function buildReport(
         total: number;
         children: Map<string, { id: string; name: string; monthly: number[]; total: number }>;
       };
-      const parentGroups = new Map<string, CatNode>();
-      const expMonthlyTotal = makeSeries();
-      let totalExpenses = 0;
-
-      /** Adds an amount to an expense category's row (under its parent category). */
-      const addToCategory = (
-        cat: CategorySetting | undefined,
-        catById: Map<string, CategorySetting>,
-        amt: number,
-        idx: number,
-      ) => {
-        const parentCat =
-          cat?.parentSourceId && catById.has(cat.parentSourceId)
-            ? catById.get(cat.parentSourceId)!
-            : cat;
-        // An expense with no category and one in a category named "Uncategorized Expenses" (FreshBooks
-        // has one, so imports bring it in) share one row, like the Expense Report (#315).
-        // The "Uncategorized" category bank imports create and a Reconcile expense refund with no
-        // category join that row too: one Uncategorized line.
-        const uncategorized = !parentCat || isUncategorizedName(parentCat.category);
-        const parentId = uncategorized ? "uncategorized" : parentCat.sourceId;
-        const parentName = uncategorized
-          ? UNCATEGORIZED_LABEL
-          : (parentCat.category ?? UNCATEGORIZED_LABEL);
-
-        let group = parentGroups.get(parentId);
-        if (!group) {
-          group = {
-            id: parentId,
-            name: parentName,
-            monthly: makeSeries(),
-            total: 0,
-            children: new Map(),
-          };
-          parentGroups.set(parentId, group);
-        }
-        group.total = addMoney(group.total, amt);
-        if (idx >= 0) group.monthly[idx] = addMoney(group.monthly[idx], amt);
-
-        if (cat && parentCat && cat.sourceId !== parentCat.sourceId) {
-          let child = group.children.get(cat.sourceId);
-          if (!child) {
-            child = {
-              id: cat.sourceId,
-              name: cat.category ?? "Subcategory",
-              monthly: makeSeries(),
-              total: 0,
-            };
-            group.children.set(cat.sourceId, child);
+      const categoryTree = () => {
+        const groups = new Map<string, CatNode>();
+        const nodeFor = (id: string, name: string): CatNode => {
+          let group = groups.get(id);
+          if (!group) {
+            group = { id, name, monthly: makeSeries(), total: 0, children: new Map() };
+            groups.set(id, group);
           }
-          child.total = addMoney(child.total, amt);
-          if (idx >= 0) child.monthly[idx] = addMoney(child.monthly[idx], amt);
-        }
+          return group;
+        };
+        const addTo = (
+          node: { monthly: number[]; total: number },
+          amt: number,
+          idx: number,
+        ): void => {
+          node.total = addMoney(node.total, amt);
+          if (idx >= 0) node.monthly[idx] = addMoney(node.monthly[idx], amt);
+        };
+        const childOf = (group: CatNode, id: string, name: string) => {
+          let child = group.children.get(id);
+          if (!child) {
+            child = { id, name, monthly: makeSeries(), total: 0 };
+            group.children.set(id, child);
+          }
+          return child;
+        };
+        /** Adds an amount to an expense category's row (under its parent category). */
+        const addCategory = (
+          cat: CategorySetting | undefined,
+          catById: Map<string, CategorySetting>,
+          amt: number,
+          idx: number,
+        ) => {
+          const parentCat =
+            cat?.parentSourceId && catById.has(cat.parentSourceId)
+              ? catById.get(cat.parentSourceId)!
+              : cat;
+          // An expense with no category and one in a category named "Uncategorized Expenses"
+          // (FreshBooks has one, so imports bring it in) share one row, like the Expense Report
+          // (#315). The "Uncategorized" category bank imports create and a Reconcile expense refund
+          // with no category join that row too: one Uncategorized line.
+          const uncategorized = !parentCat || isUncategorizedName(parentCat.category);
+          const group = uncategorized
+            ? nodeFor("uncategorized", UNCATEGORIZED_LABEL)
+            : nodeFor(parentCat.sourceId, parentCat.category ?? UNCATEGORIZED_LABEL);
+          addTo(group, amt, idx);
+          if (cat && parentCat && cat.sourceId !== parentCat.sourceId)
+            addTo(childOf(group, cat.sourceId, cat.category ?? "Subcategory"), amt, idx);
+        };
+        /** A ledger line with no category: its account's row (and sub-account's). */
+        const addAccount = (name: string, child: string | undefined, amt: number, idx: number) => {
+          const group = nodeFor(`ledger:${name}`, name);
+          addTo(group, amt, idx);
+          if (child) addTo(childOf(group, child, child), amt, idx);
+        };
+        /** A cost line: its category's row, else its account's. */
+        const addLine = (x: ExtraLine, idx: number) => {
+          // A bill line in an expense category shows with that category's expenses (#204).
+          const catById = x.categorySourceId ? categoriesAt(x.date) : null;
+          const cat = catById && x.categorySourceId ? catById.get(x.categorySourceId) : undefined;
+          if (catById && cat) addCategory(cat, catById, x.amount, idx);
+          else if (x.expenseRefund) addCategory(undefined, new Map(), x.amount, idx);
+          else addAccount(x.group, x.child, x.amount, idx);
+        };
+        /** The rows, parents at `level` sorted by name, each followed by its children (or not). */
+        const rows = (level: 1 | 2, withChildren: boolean): ReportRow[] =>
+          Array.from(groups.values())
+            .sort((x, y) => x.name.localeCompare(y.name))
+            .flatMap((g) => [
+              {
+                label: g.name,
+                cells: cellsFor(g.monthly, g.total),
+                kind: "line" as const,
+                indent: true,
+                indentLevel: level,
+              },
+              ...(withChildren
+                ? Array.from(g.children.values())
+                    .sort((x, y) => x.name.localeCompare(y.name))
+                    .map((ch) => ({
+                      label: ch.name,
+                      cells: cellsFor(ch.monthly, ch.total),
+                      kind: "line" as const,
+                      indent: true,
+                      indentLevel: 2 as const,
+                    }))
+                : []),
+            ]);
+        return { groups, addCategory, addLine, rows };
       };
 
-      for (const e of opExpenses) {
+      // Cost of Goods Sold, and its breakdown by category (or account) under it (#964).
+      const cogsTree = categoryTree();
+      let totalCogs = 0;
+      for (const e of cogsExpenses) {
         const amt = costOf(e);
-        totalExpenses = addMoney(totalExpenses, amt);
+        totalCogs = addMoney(totalCogs, amt);
         const idx = bucketIndex(e.date);
-        if (idx >= 0) expMonthlyTotal[idx] = addMoney(expMonthlyTotal[idx], amt);
+        if (idx >= 0) cogsMonthly[idx] = addMoney(cogsMonthly[idx], amt);
         const catById = categoriesAt(e.date);
-        addToCategory(
+        cogsTree.addCategory(
           e.categorySourceId ? catById.get(e.categorySourceId) : undefined,
           catById,
           amt,
           idx,
         );
       }
+      for (const x of extraLines.filter((l) => l.kind === "cogs")) {
+        totalCogs = addMoney(totalCogs, x.amount);
+        const idx = bucketIndex(x.date);
+        if (idx >= 0) cogsMonthly[idx] = addMoney(cogsMonthly[idx], x.amount);
+        cogsTree.addLine(x, idx);
+      }
+      // Under Cost of Goods Sold: each category (or account), and each subcategory as
+      // "Parent › Child". A lone parent named like the total itself shows only its subcategories.
+      const cogsGroups = [...cogsTree.groups.values()].sort((x, y) => x.name.localeCompare(y.name));
+      const loneCogsParent = cogsGroups.length === 1 && cogsGroups[0].name === "Cost of Goods Sold";
+      const cogsRows: ReportRow[] = cogsGroups.flatMap((g) => {
+        const children = Array.from(g.children.values())
+          .sort((x, y) => x.name.localeCompare(y.name))
+          .map((ch) => ({
+            label: loneCogsParent ? ch.name : `${g.name} › ${ch.name}`,
+            cells: cellsFor(ch.monthly, ch.total),
+            kind: "line" as const,
+            indent: true,
+            indentLevel: 2 as const,
+          }));
+        if (loneCogsParent) return children;
+        return [
+          {
+            label: g.name,
+            cells: cellsFor(g.monthly, g.total),
+            kind: "line" as const,
+            indent: true,
+            indentLevel: 2 as const,
+          },
+          ...children,
+        ];
+      });
 
+      const grossProfitMonthly = incomeMonthly.map((inc, i) => addMoney(inc, -cogsMonthly[i]));
+      const totalGrossProfit = addMoney(totalIncome, -totalCogs);
+
+      // Margins to a tenth of a percent; "—" with no income to take a margin of (#964).
+      const grossMarginMonthly = grossProfitMonthly.map((gp, i) => percentOf(gp, incomeMonthly[i]));
+      const totalGrossMargin = percentOf(totalGrossProfit, totalIncome);
+
+      const expTree = categoryTree();
+      const expMonthlyTotal = makeSeries();
+      let totalExpenses = 0;
+      for (const e of opExpenses) {
+        const amt = costOf(e);
+        totalExpenses = addMoney(totalExpenses, amt);
+        const idx = bucketIndex(e.date);
+        if (idx >= 0) expMonthlyTotal[idx] = addMoney(expMonthlyTotal[idx], amt);
+        const catById = categoriesAt(e.date);
+        expTree.addCategory(
+          e.categorySourceId ? catById.get(e.categorySourceId) : undefined,
+          catById,
+          amt,
+          idx,
+        );
+      }
       for (const x of extraLines.filter((l) => l.kind === "expense")) {
         totalExpenses = addMoney(totalExpenses, x.amount);
         const idx = bucketIndex(x.date);
         if (idx >= 0) expMonthlyTotal[idx] = addMoney(expMonthlyTotal[idx], x.amount);
-        // A bill line in an expense category shows with that category's expenses (#204).
-        const catById = x.categorySourceId ? categoriesAt(x.date) : null;
-        const cat = catById && x.categorySourceId ? catById.get(x.categorySourceId) : undefined;
-        if (catById && cat) {
-          addToCategory(cat, catById, x.amount, idx);
-          continue;
-        }
-        if (x.expenseRefund) {
-          addToCategory(undefined, new Map(), x.amount, idx);
-          continue;
-        }
-        const parentId = `ledger:${x.group}`;
-        let group = parentGroups.get(parentId);
-        if (!group) {
-          group = {
-            id: parentId,
-            name: x.group,
-            monthly: makeSeries(),
-            total: 0,
-            children: new Map(),
-          };
-          parentGroups.set(parentId, group);
-        }
-        group.total = addMoney(group.total, x.amount);
-        if (idx >= 0) group.monthly[idx] = addMoney(group.monthly[idx], x.amount);
-        if (x.child) {
-          let child = group.children.get(x.child);
-          if (!child) {
-            child = { id: x.child, name: x.child, monthly: makeSeries(), total: 0 };
-            group.children.set(x.child, child);
-          }
-          child.total = addMoney(child.total, x.amount);
-          if (idx >= 0) child.monthly[idx] = addMoney(child.monthly[idx], x.amount);
-        }
+        expTree.addLine(x, idx);
       }
 
-      const cellsFor = (monthly: number[], tot: number): Array<string | number> =>
-        monthBuckets ? [...monthly.map(roundAmount), roundAmount(tot)] : [roundAmount(tot)];
-
-      const expRows: ReportRow[] = [];
-      const sortedParents = Array.from(parentGroups.values()).sort((a, b) =>
-        a.name.localeCompare(b.name),
-      );
-
-      if (sortedParents.length === 0) {
-        expRows.push({
-          label: "Expenses",
-          cells: cellsFor(makeSeries(), 0),
-          kind: "line",
-          indent: true,
-          indentLevel: 1,
-        });
-      } else {
-        for (const pGroup of sortedParents) {
-          expRows.push({
-            label: pGroup.name,
-            cells: cellsFor(pGroup.monthly, pGroup.total),
-            kind: "line",
-            indent: true,
-            indentLevel: 1,
-          });
-          const childrenSorted = Array.from(pGroup.children.values()).sort((a, b) =>
-            a.name.localeCompare(b.name),
-          );
-          for (const ch of childrenSorted) {
-            expRows.push({
-              label: ch.name,
-              cells: cellsFor(ch.monthly, ch.total),
+      const expRows: ReportRow[] = expTree.groups.size
+        ? expTree.rows(1, true)
+        : [
+            {
+              label: "Expenses",
+              cells: cellsFor(makeSeries(), 0),
               kind: "line",
               indent: true,
-              indentLevel: 2,
-            });
-          }
-        }
-      }
+              indentLevel: 1,
+            },
+          ];
 
       const netProfitMonthly = grossProfitMonthly.map((gp, i) => addMoney(gp, -expMonthlyTotal[i]));
       const totalNetProfit = addMoney(totalGrossProfit, -totalExpenses);
@@ -2501,6 +2631,20 @@ function buildReport(
       ];
 
       const sectionBlankCells: Array<string | number> = new Array(columns.length - 1).fill("");
+      // Drill-downs keep the period and currency (#964). An open end isn't a filter.
+      const linkQuery = (pairs: Array<[string, string | false]>) =>
+        pairs
+          .filter((p): p is [string, string] => Boolean(p[1]))
+          .map(([k, v]) => `${k}=${encodeURIComponent(v)}`)
+          .join("&");
+      // Invoice Details counts the invoices P&L does (no drafts or deleted ones, archived ones
+      // kept), unlike the /invoices list. Payments: Payments Collected, every payment of the period.
+      const salesLink = (start: string, end: string) =>
+        `/reports/${isCash ? "payments-collected" : "invoice-details"}?${linkQuery([
+          ["start", start],
+          ["end", end],
+          ["currency", currency],
+        ])}`;
 
       const rows: ReportRow[] = [
         {
@@ -2522,7 +2666,16 @@ function buildReport(
           indent: true,
           indentLevel: 2,
           clickable: true,
-          href: isCash ? "/payments" : "/invoices",
+          // The period's invoices or payments (#964); each broken-down column opens its own dates.
+          href: salesLink(period.start, period.end),
+          ...(monthBuckets
+            ? {
+                cellHrefs: [
+                  ...monthBuckets.map((b) => salesLink(b.start, b.end)),
+                  salesLink(period.start, period.end),
+                ],
+              }
+            : {}),
         },
         ...(totalCreditNotes !== 0
           ? [
@@ -2568,6 +2721,7 @@ function buildReport(
           indentLevel: 1,
           icon: "cogs",
         },
+        ...cogsRows,
         {
           label: "Gross Profit",
           cells: cellsFor(grossProfitMonthly, totalGrossProfit),
@@ -2596,30 +2750,46 @@ function buildReport(
           kind: "total",
           currencySuffix: true,
         },
+        {
+          label: "Net Profit Margin",
+          cells: monthBuckets
+            ? [
+                ...netProfitMonthly.map((np, i) => percentOf(np, incomeMonthly[i])),
+                percentOf(totalNetProfit, totalIncome),
+              ]
+            : [percentOf(totalNetProfit, totalIncome)],
+          kind: "subtotal",
+          badgeCells: true,
+        },
       ];
 
-      return {
-        ...base,
-        title: "Profit and Loss",
-        subtitle: isCash ? `Payments Collected (${currency})` : `Income Billed (${currency})`,
-        columns,
-        rows,
-        summaryCards: [
-          { label: "Total Income", value: totalIncome, isMoney: true },
-          { label: "Cost of Goods Sold", value: totalCogs, isMoney: true },
-          { label: "Total Expenses", value: totalExpenses, isMoney: true },
-          { label: `Net Profit (${currency})`, value: totalNetProfit, isMoney: true },
-        ],
-        footnotes: [
-          isCash
-            ? "*Income is counted when a payment is received (cash basis). Amounts exclude the sales tax share of each payment."
-            : "*Income is counted when an invoice is issued (accrual basis). Amounts exclude sales tax.",
-          "Expenses exclude recoverable sales tax recorded on them; tax that isn't recoverable is part of their cost.",
-          isCash
-            ? "Also includes other income, bills when paid, and manual journal entries to income and expense accounts."
-            : "Also includes credit notes, other income, bills, and manual journal entries to income and expense accounts, so net profit matches Current Year Earnings on the Balance Sheet.",
-        ],
-      };
+      return withIncomeOptions(
+        {
+          ...base,
+          title: "Profit and Loss",
+          subtitle: isCash ? `Payments Collected (${currency})` : `Income Billed (${currency})`,
+          columns,
+          rows,
+          summaryCards: [
+            { label: "Total Income", value: totalIncome, isMoney: true },
+            { label: "Cost of Goods Sold", value: totalCogs, isMoney: true },
+            { label: "Total Expenses", value: totalExpenses, isMoney: true },
+            { label: `Net Profit (${currency})`, value: totalNetProfit, isMoney: true },
+          ],
+          footnotes: [
+            isCash
+              ? "*Income is counted when a payment is received (cash basis). Amounts exclude the sales tax share of each payment."
+              : "*Income is counted when an invoice is issued (accrual basis). Amounts exclude sales tax.",
+            "Expenses exclude recoverable sales tax recorded on them; tax that isn't recoverable is part of their cost.",
+            isCash
+              ? "Also includes other income, bills when paid, and manual journal entries to income and expense accounts. Payments opens Payments Collected, which lists each payment with its sales tax; an overpayment credit counts here when it is applied to an invoice."
+              : "Also includes credit notes, other income, bills, and manual journal entries to income and expense accounts, so net profit matches Current Year Earnings on the Balance Sheet.",
+            ...breakdownNotes,
+          ],
+        },
+        (r) => r.label === "Total Income",
+        "last",
+      );
     }
 
     case "tax-summary": {
@@ -3961,8 +4131,18 @@ function buildReport(
     }
 
     case "revenue-by-client": {
+      const compared = comparedReport((r) => r.kind === "total", {
+        card: "Total ",
+        label:
+          params.revenueType === "outstanding"
+            ? "Total Outstanding Change"
+            : "Total Revenue Change",
+      });
+      if (compared) return compared;
       const isCash = accountingMethod === "cash";
-      const monthBuckets = getMonthBuckets(period.start, period.end);
+      // FreshBooks' legacy Type: Total Outstanding — what is still owed on the period's invoices.
+      const outstandingMode = params.revenueType === "outstanding";
+      const { buckets: monthBuckets, notes: breakdownNotes } = breakdown();
       const colCount = monthBuckets ? monthBuckets.length : 0;
 
       const bucketIndex = (dateStr: string | null | undefined): number => {
@@ -3972,14 +4152,26 @@ function buildReport(
       };
       const makeSeries = (): number[] => new Array(colCount).fill(0);
 
-      const byClient = new Map<string, { name: string; monthly: number[]; total: number }>();
+      // One row per client (by id; a deleted client's by the name its documents kept).
+      const byClient = new Map<
+        string,
+        { name: string; clientSourceId: string | null; monthly: number[]; total: number }
+      >();
       const monthlyTotals = makeSeries();
       let grandTotal = 0;
-      const add = (name: string, amt: number, date: string | null | undefined) => {
-        let entry = byClient.get(name);
+      const add = (
+        clientSourceId: string | null | undefined,
+        fallbackName: string | undefined,
+        amt: number,
+        date: string | null | undefined,
+      ) => {
+        const known = clientSourceId && getClientById().has(clientSourceId) ? clientSourceId : null;
+        const name = clientName(clientSourceId, fallbackName);
+        const key = known ? `id:${known}` : `name:${name}`;
+        let entry = byClient.get(key);
         if (!entry) {
-          entry = { name, monthly: makeSeries(), total: 0 };
-          byClient.set(name, entry);
+          entry = { name, clientSourceId: known, monthly: makeSeries(), total: 0 };
+          byClient.set(key, entry);
         }
         entry.total = addMoney(entry.total, amt);
         grandTotal = addMoney(grandTotal, amt);
@@ -3990,107 +4182,91 @@ function buildReport(
         }
       };
 
-      // Credit notes reduce a client's revenue as they reduce Sales on the P&L, so the total is
-      // the P&L's income from sales: accrual, a credit note's pre-tax amount on its date; cash,
-      // what is refunded from it (overpayment credits aren't revenue either way).
-      if (isCash) {
-        for (const r of getCreditSettlements()) {
-          if (r.currencyCode !== currency || !inRange(r.date, period.start, period.end)) continue;
-          if (allowClient && !allowClient(r.clientSourceId)) continue;
-          add(
-            clientName(r.clientSourceId),
-            receiptIncome(getInvoiceCash().byEntry, r.id, r.amount, currency),
-            r.date,
-          );
-        }
-      } else {
-        for (const d of getLedger(revenueView)) {
-          if (d.detailType !== "credit-note" || d.accountType !== "income") continue;
-          if (d.currencyCode !== currency || !inRange(d.userEnteredDate, period.start, period.end))
-            continue;
-          if (allowClient && !allowClient(d.clientSourceId)) continue;
-          add(
-            clientName(d.clientSourceId),
-            addMoney(d.creditAmount, -d.debitAmount),
-            d.userEnteredDate,
-          );
-        }
-      }
-
-      if (isCash) {
-        const periodPays = getPayments().filter(
-          (p) =>
-            p.visibilityState !== 1 &&
-            settlesInCash(p) &&
-            p.currencyCode === currency &&
-            inRange(p.date, period.start, period.end),
-        );
-        const invoiceById = new Map(getInvoiceData().invoices.map((i) => [i.sourceId, i]));
-        // A refund of an online payment takes the client's income back on its date (#712); a
-        // zero-total exchange invoice counts its signed net on its date (#872).
-        for (const r of [...getPaymentRefundReceipts(), ...getZeroSettlements()]) {
-          if (r.currencyCode !== currency || !inRange(r.date, period.start, period.end)) continue;
-          if (allowClient && !allowClient(r.clientSourceId)) continue;
-          add(
-            clientName(r.clientSourceId, r.clientFallbackName),
-            receiptIncome(getInvoiceCash().byEntry, r.id, r.amount, currency),
-            r.date,
-          );
-        }
-        for (const p of periodPays) {
-          const name = clientName(p.clientSourceId, p.clientFallbackName);
-          const amt = receiptIncome(
-            getInvoiceCash().byEntry,
-            p.sourceId,
-            receivedAmount(p),
-            currency,
-          );
-          let entry = byClient.get(name);
-          if (!entry) {
-            entry = { name, monthly: makeSeries(), total: 0 };
-            byClient.set(name, entry);
-          }
-          entry.total = addMoney(entry.total, amt);
-          grandTotal = addMoney(grandTotal, amt);
-          const idx = bucketIndex(p.date);
-          if (idx >= 0) {
-            entry.monthly[idx] = addMoney(entry.monthly[idx], amt);
-            monthlyTotals[idx] = addMoney(monthlyTotals[idx], amt);
-          }
-        }
-      } else {
-        const periodInvs = getInvoiceData().invoices.filter(
-          (i) =>
-            i.visibilityState !== 1 &&
-            i.status !== "1" &&
-            i.status !== "draft" &&
-            i.currencyCode === currency &&
-            inRange(i.createDate, period.start, period.end),
-        );
-        for (const inv of periodInvs) {
-          const name = clientName(inv.clientSourceId, inv.clientFallbackName);
-          let entry = byClient.get(name);
-          if (!entry) {
-            entry = { name, monthly: makeSeries(), total: 0 };
-            byClient.set(name, entry);
-          }
-          const amt = invoiceIncome(inv);
-          entry.total = addMoney(entry.total, amt);
-          grandTotal = addMoney(grandTotal, amt);
-          const idx = bucketIndex(inv.createDate);
-          if (idx >= 0) {
-            entry.monthly[idx] = addMoney(entry.monthly[idx], amt);
-            monthlyTotals[idx] = addMoney(monthlyTotals[idx], amt);
-          }
-        }
-      }
-
-      // Other income (and income journal entries) isn't billed to a client, but it is income on
-      // the P&L on both bases: one row for it, so the total equals the P&L's Total Income (QA
-      // round 3). A member who sees only some clients doesn't get the business-wide figure.
-      // Other income assigned to a client (FreshBooks' "Assign to Client") is that client's.
       const otherIncome = { monthly: makeSeries(), total: 0 };
-      {
+      if (outstandingMode) {
+        // Each invoice issued in the period, at what is still owed on it (tax included).
+        for (const inv of getInvoiceData().invoices) {
+          // What Accounts Aging counts as owed: no drafts (by any status field) or deleted ones.
+          if (!isReceivableInvoice(inv)) continue;
+          if (inv.currencyCode !== currency || !inRange(inv.createDate, period.start, period.end))
+            continue;
+          if (inv.outstanding === 0) continue;
+          add(inv.clientSourceId, inv.clientFallbackName, inv.outstanding, inv.createDate);
+        }
+      } else {
+        // Credit notes reduce a client's revenue as they reduce Sales on the P&L, so the total is
+        // the P&L's income from sales: accrual, a credit note's pre-tax amount on its date; cash,
+        // what is refunded from it (overpayment credits aren't revenue either way).
+        if (isCash) {
+          for (const r of getCreditSettlements()) {
+            if (r.currencyCode !== currency || !inRange(r.date, period.start, period.end)) continue;
+            if (allowClient && !allowClient(r.clientSourceId)) continue;
+            add(
+              r.clientSourceId,
+              undefined,
+              receiptIncome(getInvoiceCash().byEntry, r.id, r.amount, currency),
+              r.date,
+            );
+          }
+        } else {
+          for (const d of getLedger(revenueView)) {
+            if (d.detailType !== "credit-note" || d.accountType !== "income") continue;
+            if (
+              d.currencyCode !== currency ||
+              !inRange(d.userEnteredDate, period.start, period.end)
+            )
+              continue;
+            if (allowClient && !allowClient(d.clientSourceId)) continue;
+            add(
+              d.clientSourceId,
+              undefined,
+              addMoney(d.creditAmount, -d.debitAmount),
+              d.userEnteredDate,
+            );
+          }
+        }
+
+        if (isCash) {
+          // A refund of an online payment takes the client's income back on its date (#712); a
+          // zero-total exchange invoice counts its signed net on its date (#872).
+          for (const r of [...getPaymentRefundReceipts(), ...getZeroSettlements()]) {
+            if (r.currencyCode !== currency || !inRange(r.date, period.start, period.end)) continue;
+            if (allowClient && !allowClient(r.clientSourceId)) continue;
+            add(
+              r.clientSourceId,
+              r.clientFallbackName,
+              receiptIncome(getInvoiceCash().byEntry, r.id, r.amount, currency),
+              r.date,
+            );
+          }
+          for (const p of getPayments()) {
+            if (
+              p.visibilityState === 1 ||
+              !settlesInCash(p) ||
+              p.currencyCode !== currency ||
+              !inRange(p.date, period.start, period.end)
+            )
+              continue;
+            add(
+              p.clientSourceId,
+              p.clientFallbackName,
+              receiptIncome(getInvoiceCash().byEntry, p.sourceId, receivedAmount(p), currency),
+              p.date,
+            );
+          }
+        } else {
+          for (const inv of getInvoiceData().invoices) {
+            if (inv.visibilityState === 1 || inv.status === "1" || inv.status === "draft") continue;
+            if (inv.currencyCode !== currency || !inRange(inv.createDate, period.start, period.end))
+              continue;
+            add(inv.clientSourceId, inv.clientFallbackName, invoiceIncome(inv), inv.createDate);
+          }
+        }
+
+        // Other income (and income journal entries) isn't billed to a client, but it is income on
+        // the P&L on both bases: one row for it, so the total equals the P&L's Total Income (QA
+        // round 3). A member who sees only some clients, or a Clients filter, leaves it out.
+        // Other income assigned to a client (FreshBooks' "Assign to Client") is that client's.
         for (const d of getLedger(revenueView)) {
           if (d.accountType !== "income" || d.detailType === "credit-note") continue;
           if (d.invoiceSourceId || d.paymentSourceId || d.expenseSourceId) continue;
@@ -4099,7 +4275,7 @@ function buildReport(
           const amt = addMoney(d.creditAmount, -d.debitAmount);
           if (d.detailType === "other-income" && d.clientSourceId) {
             if (!allowClient || allowClient(d.clientSourceId))
-              add(clientName(d.clientSourceId), amt, d.userEnteredDate);
+              add(d.clientSourceId, undefined, amt, d.userEnteredDate);
             continue;
           }
           if (allowClient) continue;
@@ -4116,12 +4292,29 @@ function buildReport(
       const cellsFor = (monthly: number[], tot: number): Array<string | number> =>
         monthBuckets ? [...monthly.map(roundAmount), roundAmount(tot)] : [roundAmount(tot)];
 
+      /** A client's primary contact, under its name (FreshBooks shows it there). */
+      const primaryContact = (id: string | null): string | undefined => {
+        const c = id ? getClientById().get(id) : undefined;
+        if (!c) return undefined;
+        const person = [c.firstName, c.lastName].filter(Boolean).join(" ");
+        const contact = person || c.email || "";
+        return contact && contact !== clientName(id) ? contact : undefined;
+      };
+
       const rows: ReportRow[] = Array.from(byClient.values())
-        .sort((a, b) => b.total - a.total)
+        .sort((a, b) => b.total - a.total || a.name.localeCompare(b.name))
         .map((c) => ({
           label: c.name,
           cells: cellsFor(c.monthly, c.total),
           kind: "line" as const,
+          ...(c.clientSourceId
+            ? {
+                key: `client:${c.clientSourceId}`,
+                sublabel: primaryContact(c.clientSourceId),
+                clickable: true,
+                href: `/clients/${c.clientSourceId}`,
+              }
+            : {}),
         }));
 
       if (otherIncome.total !== 0)
@@ -4133,14 +4326,18 @@ function buildReport(
 
       if (rows.length === 0) {
         rows.push({
-          label: "No client revenue for this currency in the selected period",
+          label: outstandingMode
+            ? "Nothing outstanding for this currency on the period's invoices"
+            : "No client revenue for this currency in the selected period",
           cells: cellsFor(makeSeries(), 0),
           kind: "line",
+          pinned: true,
         });
       }
 
+      const totalLabel = outstandingMode ? "Total Outstanding" : "Total Revenue";
       rows.push({
-        label: `Total Revenue (${currency})`,
+        label: `${totalLabel} (${currency})`,
         cells: cellsFor(monthlyTotals, grandTotal),
         kind: "total",
         currencySuffix: true,
@@ -4154,24 +4351,35 @@ function buildReport(
         { key: "amount", label: "Total", num: true },
       ];
 
-      return {
-        ...base,
-        title: "Revenue by Client",
-        subtitle: `${isCash ? "Payments Collected" : "Revenue Billed"} (${currency})`,
-        columns,
-        rows,
-        summaryCards: [
-          { label: "Total Revenue", value: grandTotal, isMoney: true },
-          { label: "Active Clients", value: byClient.size },
-        ],
+      const footnotes = [
+        ...(outstandingMode
+          ? [
+              "Total Outstanding is what is still owed today on the invoices issued in the period, sales tax included, by the month each was issued.",
+            ]
+          : []),
         ...(otherIncome.total !== 0
-          ? {
-              footnotes: [
-                `${OTHER_INCOME_ROW} is income recorded under Other Income (or a journal entry) with no client assigned. It is included so the total equals Total Income on the Profit and Loss.`,
-              ],
-            }
-          : {}),
-      };
+          ? [
+              `${OTHER_INCOME_ROW} is income recorded under Other Income (or a journal entry) with no client assigned. It is included so the total equals Total Income on the Profit and Loss.`,
+            ]
+          : []),
+        ...breakdownNotes,
+      ];
+      return withIncomeOptions(
+        {
+          ...base,
+          title: "Revenue by Client",
+          subtitle: `${outstandingMode ? "Total Outstanding" : isCash ? "Payments Collected" : "Revenue Billed"} (${currency})`,
+          columns,
+          rows,
+          summaryCards: [
+            { label: totalLabel, value: grandTotal, isMoney: true },
+            { label: "Active Clients", value: byClient.size },
+          ],
+          ...(footnotes.length ? { footnotes } : {}),
+        },
+        (r) => r.kind === "total",
+        "last",
+      );
     }
 
     case "invoice-details": {
