@@ -257,8 +257,8 @@ function assertNotInvoiced(row: Record<string, unknown>) {
 }
 
 export const ListTripsInput = z.object({
-  start: z.string().max(10).optional(),
-  end: z.string().max(10).optional(),
+  start: isoDateField("start must be YYYY-MM-DD").optional(),
+  end: isoDateField("end must be YYYY-MM-DD").optional(),
 });
 
 export const list = defineOp({

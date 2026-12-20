@@ -27,6 +27,7 @@ import { and, asc, eq } from "drizzle-orm";
 import { z } from "zod";
 import { clients, documentComments, estimates, files, invoices, projects } from "../../db/schema";
 import { listDocumentAttachments } from "../repositories/files";
+import { inTransaction } from "../repositories/resources";
 import { MAX_POST_FILES } from "../../shared/project-files";
 import type { DocumentAttachment } from "../repositories/files";
 import { getOrCreatePublicToken, rateLimit } from "../services/auth-store";
@@ -287,8 +288,10 @@ function insertComment(
     createdAt: new Date().toISOString(),
     parentSourceId: parent?.sourceId ?? null,
   };
-  ctx.db.insert(documentComments).values(row).run();
-  attachFilesToPost(ctx, row.sourceId, shared);
+  inTransaction(ctx.db, () => {
+    ctx.db.insert(documentComments).values(row).run();
+    attachFilesToPost(ctx, row.sourceId, shared);
+  });
   ctx.services.recordEvent("document.comment_added", via, {
     commentSourceId: row.sourceId,
     entityType: kind,

@@ -407,6 +407,15 @@ export const get = defineOp({
 
 export const UpdateExpenseInput = z.object({ sourceId: PathId, body: ExpenseWriteSchema });
 
+/** Saving an expense made from an emailed receipt completes its review. */
+function clearReceiptReview(ctx: OpContext, sourceId: string) {
+  ctx.sqlite
+    .prepare(
+      `UPDATE expenses SET raw_json = json_remove(raw_json, '$.${REVIEW_FLAG}') WHERE source_id = ? AND json_extract(raw_json, '$.${REVIEW_FLAG}') IS NOT NULL`,
+    )
+    .run(sourceId);
+}
+
 export const update = defineOp({
   access: "session",
   input: UpdateExpenseInput,
@@ -419,15 +428,10 @@ export const update = defineOp({
       inTransaction(ctx.db, () => {
         const row = updateTypedResource(ctx.db, "expenses", sourceId, body);
         assertTransactionUnlocked(ctx.db, "expenses", sourceId);
+        clearReceiptReview(ctx, sourceId);
         return row;
       }),
     );
-    // An expense made from an emailed receipt waits for review until someone saves it.
-    ctx.sqlite
-      .prepare(
-        `UPDATE expenses SET raw_json = json_remove(raw_json, '$.${REVIEW_FLAG}') WHERE source_id = ? AND json_extract(raw_json, '$.${REVIEW_FLAG}') IS NOT NULL`,
-      )
-      .run(sourceId);
     ctx.services.recordEvent("expenses.update", "domain-api", {
       userSourceId: ctx.session?.userSourceId ?? null,
       sourceId,
@@ -523,15 +527,13 @@ export const bulkUpdate = defineOp({
     const before = new Map(ids.map((id) => [id, auditSnapshot(ctx.db, "expenses", id)]));
     await asClientError(() =>
       inTransaction(ctx.db, () => {
-        for (const id of ids) updateTypedResource(ctx.db, "expenses", id, body);
+        for (const id of ids) {
+          updateTypedResource(ctx.db, "expenses", id, body);
+          clearReceiptReview(ctx, id);
+        }
       }),
     );
     for (const id of ids) {
-      ctx.sqlite
-        .prepare(
-          `UPDATE expenses SET raw_json = json_remove(raw_json, '$.${REVIEW_FLAG}') WHERE source_id = ? AND json_extract(raw_json, '$.${REVIEW_FLAG}') IS NOT NULL`,
-        )
-        .run(id);
       ctx.services.recordEvent("expenses.update", "domain-api", {
         userSourceId: ctx.session?.userSourceId ?? null,
         sourceId: id,

@@ -6,7 +6,7 @@
  * (nobody assigns a role above their own, only owners touch owners, the last owner stays).
  */
 import { diffValues } from "../../shared/audit-changes";
-import { inArray } from "drizzle-orm";
+import { inJsonArray } from "../../db/sql-lists";
 import { projects } from "../../db/schema";
 import { z } from "zod";
 import { APP_NAME } from "../../shared/app-info";
@@ -55,13 +55,13 @@ function recordProjectsAdded(
   if (member.status !== "Active" && member.status !== "Invited") return;
   if (member.userSourceId === auth.userSourceId) return;
   const had = new Set(before);
-  const added = member.assignedProjectIds.filter((id) => !had.has(id));
+  const added = [...new Set(member.assignedProjectIds)].filter((id) => !had.has(id));
   if (!added.length) return;
   const found = new Map(
     ctx.db
       .select({ sourceId: projects.sourceId, title: projects.title })
       .from(projects)
-      .where(inArray(projects.sourceId, added.slice(0, 100)))
+      .where(inJsonArray(projects.sourceId, added))
       .all()
       .map((p) => [p.sourceId, p.title]),
   );

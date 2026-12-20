@@ -382,6 +382,27 @@ describe("project files up to 50 MB, streamed to R2", () => {
 });
 
 describe("files on project discussion posts", () => {
+  it("rolls back a post and its first file if linking the second fails", async () => {
+    const s = await setup();
+    const path = `/api/projects/${s.id}`;
+    const first = await s.upload(`${path}/files`, PDF, "brief.pdf");
+    const second = await s.upload(`${path}/files`, PDF, "notes.pdf");
+    const fileSourceIds = [first.json.data.fileSourceId, second.json.data.fileSourceId];
+    const files = await s.call("GET", `${path}/files`);
+    s.t.sqlite
+      .prepare(`CREATE TRIGGER fail_link BEFORE UPDATE OF raw_json ON files
+      WHEN EXISTS (SELECT 1 FROM files WHERE json_extract(raw_json, '$.commentSourceId') IS NOT NULL)
+      BEGIN SELECT RAISE(ABORT, 'link failed'); END`)
+      .run();
+    const res = await s.call("POST", `${path}/comments`, { body: "Attached", fileSourceIds });
+    expect(res.status).toBe(500);
+    expect((await s.call("GET", `${path}/comments`)).json.data).toEqual([]);
+    expect((await s.call("GET", `${path}/files`)).json.data).toEqual(files.json.data);
+    expect(
+      s.t.sqlite.prepare("SELECT 1 FROM app_events WHERE type = 'document.comment_added'").all(),
+    ).toEqual([]);
+  });
+
   it("shares the team's files with a post; the client sees and downloads them", async () => {
     const s = await setup();
     const fileId = (await s.upload(`/api/projects/${s.id}/files`, PDF, "brief.pdf")).json.data
