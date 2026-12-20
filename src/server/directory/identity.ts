@@ -313,14 +313,14 @@ export function createIdentity(deps: Deps) {
     async setPassword(
       userId: string,
       password: string,
-      opts: { revokeSessions: boolean; keepToken?: string | null },
+      opts: { revokeSessions: boolean; keepToken?: string | null; join?: boolean },
     ) {
       return dir.setPassword(await businessId(), userId, profile(userId), password, opts);
     },
     revokeSessions: (userId: string, exceptToken: string | null = null) =>
       dir.revokeSessions(userId, exceptToken),
-    createUserToken: (userId: string, purpose: TokenPurpose) =>
-      dir.createUserToken(userId, purpose),
+    createUserToken: (userId: string, purpose: TokenPurpose, sentBy: string | null = null) =>
+      dir.createUserToken(userId, purpose, sentBy),
     peekUserToken: (token: string) => dir.peekUserToken(token),
     revokeUserTokens: (userId: string) => dir.revokeUserTokens(userId),
     consumeUserToken: (token: string) => dir.consumeUserToken(token),
@@ -351,6 +351,14 @@ export function createIdentity(deps: Deps) {
     async disconnectAllApps(userId: string) {
       return dir.disconnectAllApps(await businessId(), userId);
     },
+    accessEverywhere: (userId: string) => dir.accessEverywhere(userId),
+    revokeAccessEverywhere: (userId: string) => dir.revokeAccessEverywhere(userId),
+    markAccessReview: (userId: string) => dir.markAccessReview(userId),
+    accessReviewSince: (userId: string) => dir.accessReviewSince(userId),
+    clearAccessReview: (userId: string) => dir.clearAccessReview(userId),
+    async accountMailFacts(userId: string) {
+      return dir.accountMailFacts(await businessId(), userId);
+    },
     async removeMember(userId: string) {
       return dir.removeMember(await businessId(), userId);
     },
@@ -362,7 +370,8 @@ export function createIdentity(deps: Deps) {
     findUserByEmail: (email: string) => dir.findUserByEmail(email),
     listBusinessesOf: (userId: string) => dir.listBusinessesOf(userId),
     nameOf: (userId: string) => dir.nameOf(userId),
-    noteInviteEmailed: (token: string, email: string) => dir.noteInviteEmailed(token, email),
+    noteInviteEmailed: (token: string, email: string, sentBy: string) =>
+      dir.noteInviteEmailed(token, email, sentBy),
     async inviteMember(userId: string, roleLabel: string | null) {
       return dir.inviteMember(await businessId(), userId, roleLabel);
     },
@@ -379,14 +388,19 @@ export function createIdentity(deps: Deps) {
       return dir.touchMembership(await businessId(), userId, roleLabel);
     },
     whoIs: (meta: CredentialMeta) => dir.whoIs(meta),
-    isEmailVerified: (userId: string) => dir.isEmailVerified(userId),
+    /** Confirmed through this business's mail or the install's: what joining this business needs. */
+    async isEmailVerified(userId: string) {
+      return dir.isEmailVerified(userId, await businessId());
+    },
     rateLimit: (key: string, limit: number, windowMs: number) =>
       dir.rateLimit(key, limit, windowMs),
     rateLimitReached: (key: string, limit: number) => dir.rateLimitReached(key, limit),
     resetRateLimit: (key: string) => dir.resetRateLimit(key),
-    startEmailVerification: (userId: string) => dir.startEmailVerification(userId),
+    startEmailVerification: (userId: string, sentBy: string) =>
+      dir.startEmailVerification(userId, sentBy),
     confirmEmailVerification: (token: string) => dir.confirmEmailVerification(token),
-    startEmailChange: (userId: string, newEmail: string) => dir.startEmailChange(userId, newEmail),
+    startEmailChange: (userId: string, newEmail: string, sentBy: string) =>
+      dir.startEmailChange(userId, newEmail, sentBy),
     confirmEmailChange: (token: string) => dir.confirmEmailChange(token),
     loginEmailOf: (userId: string) => dir.loginEmailOf(userId),
     async hasEstablishedLogin(userId: string) {
@@ -445,8 +459,14 @@ export async function forwardAuthRequest(
 ): Promise<SerializedResponse> {
   const { response, events } = await services.identity.authRequest(request);
   for (const event of events) {
-    services.recordEvent(event.type, event.source, event.payload);
     const userId = event.payload.userSourceId;
+    // The request may name any business (a header, ?business=, the cookie): a person's events go
+    // only into the audit log of a business they're on the team of.
+    if (typeof userId === "string") {
+      const member = getTeamMemberByUserId(services.db, userId);
+      if (!member || member.status === "Deleted") continue;
+    }
+    services.recordEvent(event.type, event.source, event.payload);
     if (event.type === "auth.login" && typeof userId === "string")
       touchLastLogin(services.db, userId);
   }

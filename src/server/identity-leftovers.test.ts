@@ -62,6 +62,9 @@ describe("identity leftovers (#831)", () => {
   it("a business doesn't send a reset link to someone who belongs to another business", async () => {
     const { acme, globex, globexId } = await install();
     setUpEmail(globex);
+    // Globex's own Resend account, which its owner reads (Cloudflare Email Service is the
+    // install's: a reset through it is fine, see account-links-mail.test.ts).
+    writeSettingsSection(globex.db, "emails", { provider: "resend", apiKey: "re_globex" });
     const invited = await globex.request("POST", "/api/team-members", {
       firstName: "Jane",
       email: TEST_OWNER.email,
@@ -78,8 +81,8 @@ describe("identity leftovers (#831)", () => {
     expect(reset.json.error).toMatch(/Forgot password/);
   });
 
-  it("uses the person's own name, not the one typed in the invite", async () => {
-    const { acme, globex } = await install();
+  it("uses the person's own name once they accept, the one typed until then", async () => {
+    const { acme, globex, globexId } = await install();
     const janeId = userIdOf(acme, TEST_OWNER.email);
     await globex.request("POST", "/api/team-members", {
       firstName: "Someone",
@@ -87,6 +90,11 @@ describe("identity leftovers (#831)", () => {
       email: TEST_OWNER.email,
       role: "contractor",
     });
+    // The invite doesn't show the inviter whose login the address is.
+    const invited = getTeamMemberByUserId(globex.db, janeId)!;
+    expect([invited.firstName, invited.lastName]).toEqual(["Someone", "Else"]);
+    acme.verifySignInEmail(TEST_OWNER.email);
+    expect((await acme.request("POST", `/api/businesses/${globexId}/accept`, {})).status).toBe(200);
     const there = getTeamMemberByUserId(globex.db, janeId)!;
     expect([there.firstName, there.lastName]).toEqual([TEST_OWNER.firstName, TEST_OWNER.lastName]);
   });

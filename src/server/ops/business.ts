@@ -11,6 +11,7 @@ import {
   getTeamMemberByUserId,
   ROLE_DEFINITIONS,
   TeamMemberError,
+  updateTeamMemberRecord,
 } from "../services/auth-service";
 import { markHasPassword } from "../services/auth-store";
 import { sendSignInEmailConfirmation } from "./auth";
@@ -283,12 +284,25 @@ export const acceptInvitation = defineOp({
     }
     if (!accepted) throw new OpError(404, "No invitation to this business.");
     activateInvitedMember(ctx.db, member.userSourceId);
+    // Until now the member had the name the inviter typed; from here on, their own (My Account).
+    await adoptOwnName(ctx, member.userSourceId);
     ctx.services.recordEvent("auth.invite_accepted", "auth-api", {
       userSourceId: member.userSourceId,
     });
     return { ok: true as const, businessId: await ctx.services.identity.businessId() };
   },
 });
+
+/** The person's own name (My Account, else their login's) on their member record here. */
+async function adoptOwnName(ctx: OpContext, userSourceId: string): Promise<void> {
+  const own = await ctx.services.identity.nameOf(userSourceId);
+  if (!own) return;
+  try {
+    updateTeamMemberRecord(ctx.db, userSourceId, own);
+  } catch (err) {
+    console.warn("Couldn't take the member's own name:", err);
+  }
+}
 
 /** POST /api/businesses/:id/decline: turns an invitation down. */
 export const declineInvitation = defineOp({

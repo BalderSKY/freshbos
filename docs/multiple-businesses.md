@@ -38,25 +38,49 @@ on first run is business #1. Every other business has an id like
 - Add them in **Team Members** with the email they sign in with. They don't
   get a second login: the invitation waits in their business menu (and on
   **My Account**) to **Accept** or **Decline**.
-- **Accepting needs a confirmed sign-in email.** If theirs isn't confirmed
-  yet, Accept emails them a link, using the inviting business's email
-  settings. They open it, then accept again. Setting a password from an
-  emailed invite or password reset link also confirms the address.
-- **Without email set up** in the inviting business, that link can't be sent,
-  so they can't join yet. The owner is told when inviting (with a link to
-  **Settings → Email**), and their Accept says the install can't send email
-  yet and to ask the owner to set it up. See
+- The invite answers the same whether or not the address already has a login,
+  and the team list shows the name typed in the invite until they accept.
+- **Accepting needs a sign-in email confirmed by this business or the
+  install.** If theirs isn't, Accept emails them a link (through the install's
+  email, else the inviting business's). They open it, then accept again. An
+  address confirmed only through another business's own email doesn't count:
+  that business could have read the link. Setting a password from an emailed
+  invite or password reset link also confirms the address, for whoever's email
+  carried it.
+- **Without email set up** in the inviting business or the install, that link
+  can't be sent, so they can't join yet. Their Accept says the install can't
+  send email yet and to ask the owner to set it up. See
   [configuration.md](configuration.md#email).
-- Their name and sign-in email are their own (My Account), in every business:
-  the name typed in the invite isn't used, and a business can't change them.
-- A business can't change their password or send them a set-password or reset
-  link once they belong to another business too: they reset it themselves
-  with **Forgot password?** on the sign-in page.
+- Once they accept, their name and sign-in email are their own (My Account),
+  in every business, and a business can't change them.
+- A password reset link never makes someone a member of a business they're
+  only invited to: they accept the invitation themselves, signed in.
+- A business can't change their password, and sends them a reset link only
+  through mail it can't read (the install's), once they belong to another
+  business too. Otherwise they reset it themselves with **Forgot password?**
+  on the sign-in page.
 - **Changing your sign-in email** (My Account, with your current password)
   emails a link to the new address. The change happens only when that link is
   opened, in every business at once; until then you keep signing in with the
-  old address, which is told about the request and the change. This needs
-  email set up in the business you're in.
+  old address, which is told about the request and the change.
+
+## Email for sign-in links
+
+A login is shared by all of its person's businesses, so a link that resets a
+password or changes or confirms a sign-in email goes only through mail no
+other member could read for them. A business's own email (its SMTP server or
+Resend/Postmark key, which only its Owners can change) sends them for people
+who belong to that business alone. For everyone else Freshbos uses the
+install's email (the Worker's `EMAIL_PROVIDER` / `SMTP_*` / `EMAIL_API_KEY`
+variables, or Cloudflare Email Service), else the email of a business the
+person owns, else sends nothing ("Forgot password?" still answers the same).
+**Set up install-level email on a multi-business install.** See
+[configuration.md](configuration.md#several-businesses-set-up-install-level-email).
+
+After a password reset or change, the review of personal access tokens and
+connected apps covers every business you belong to, and **Revoke all**
+revokes them in every business.
+
 - **Leave** (on My Account) takes you out of a business. To join it again you
   need a new invitation.
 
@@ -146,5 +170,9 @@ set up before you added a business keeps working.
   **Switch & Manage Multiple Businesses** (on for every role) can be turned off
   for a member: that business's menu then lists only itself.
 - Env Stripe keys are business #1's only (above).
-- Inviting someone who already has a login needs email set up, unless their
-  sign-in email is already confirmed.
+- Inviting someone who already has a login needs email set up in that business
+  or the install, unless their sign-in email was already confirmed through
+  it.
+- Without install-level email, someone who belongs to several businesses and
+  owns none of them gets no password reset email: whoever runs the install
+  sets their password with `pnpm run auth:set-password`.

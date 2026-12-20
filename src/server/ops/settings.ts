@@ -229,6 +229,36 @@ function validateEmailTemplates(value: unknown): Record<string, SavedEmailTempla
   return out;
 }
 
+/** Settings → Email fields that decide where mail goes and whose account sends it. */
+const EMAIL_TRANSPORT_FIELDS = [
+  "provider",
+  "smtpHost",
+  "smtpPort",
+  "smtpSecure",
+  "smtpUser",
+  "smtpPass",
+  "smtpFrom",
+  "apiKey",
+] as const;
+const EMAIL_SECRET_FIELDS = new Set<string>(["smtpPass", "apiKey"]);
+
+/** The transport fields `body` would change (a secret: any value but empty, which keeps it). */
+function changedEmailTransportFields(db: OpContext["db"], body: Record<string, unknown>): string[] {
+  const current = (readSettings(db) as Record<string, any>).emails ?? {};
+  const norm = (field: string, value: unknown) => {
+    const text = value === null || value === undefined ? "" : String(value).trim();
+    if (field === "provider") return text.toLowerCase() || "smtp";
+    if (field === "smtpSecure") return String(value === true || text === "true");
+    return field === "smtpFrom" ? text.toLowerCase() : text;
+  };
+  return EMAIL_TRANSPORT_FIELDS.filter((field) => {
+    if (!(field in body)) return false;
+    const next = body[field];
+    if (EMAIL_SECRET_FIELDS.has(field)) return next === null || (next !== undefined && next !== "");
+    return norm(field, next) !== norm(field, current[field]);
+  });
+}
+
 /** PUT /api/settings/:section. An empty or missing secret means "unchanged"; `null` clears it. */
 export const updateSection = defineOp({
   access: "session",
@@ -374,6 +404,19 @@ export const updateSection = defineOp({
             `Fiscal year end: that month has no day ${Number(dayText[1])}. Choose a day it has.`,
           );
       }
+    }
+    // Where the business's email goes (provider, server, sign-in, key, From address) is the Owner's
+    // to change: that mail also carries sign-in links for the business's people, so whoever
+    // controls it could read them (src/server/services/account-mail.ts). Admins still edit the
+    // templates, reply-to and signature. The page saves the whole section: unchanged values pass.
+    if (section === "emails" && !Array.isArray(body) && auth.member.role !== "owner") {
+      const changed = changedEmailTransportFields(ctx.db, body);
+      if (changed.length)
+        throw new OpError(
+          403,
+          "Only an owner can change how this business sends email (provider, server, API key and From address).",
+          { fields: changed },
+        );
     }
     // Email templates (Settings → Email → Email templates): only known types, checked, trimmed.
     if (section === "emails" && !Array.isArray(body) && body.templates !== undefined) {

@@ -69,13 +69,43 @@ Choose a provider in Settings → Email (or with `EMAIL_PROVIDER`).
 Without any email configuration, sending is disabled and the app says so;
 nothing is marked as sent.
 
-Several businesses: email is set up per business. Someone who already has a
-login and is invited to another business confirms their sign-in email before
-they can accept, with a link the inviting business emails them. Until that
-business has email set up, they can't accept: the invite says so to the owner
-(with a link to Settings → Email), and Accept tells the person to ask the owner
-to set up email. People whose email is already confirmed aren't affected. See
-[multiple-businesses.md](multiple-businesses.md).
+Only an **Owner** can change how a business sends email: the provider, the
+SMTP server and its sign-in, the API key and the From address. Admins can
+still edit the templates, reply-to address and signature.
+
+### Several businesses: set up install-level email
+
+On an install with more than one business, set up email for the whole install
+with the Worker's variables: `EMAIL_PROVIDER` with `SMTP_HOST` / `SMTP_USER` /
+`SMTP_PASS`, or `EMAIL_API_KEY` (Resend or Postmark), and `EMAIL_FROM`. Or use
+Cloudflare Email Service (the Worker's `EMAIL` binding), which no business can
+read either.
+
+Why: a login is shared by every business its person belongs to, and a
+password reset or sign-in email link acts on that login everywhere. A
+business's own SMTP server or API key is its Owner's, who could read what goes
+through it. So a business's own email sends these links only for people who
+belong to that business alone. For anyone else, Freshbos sends them through:
+
+1. the install's email (above), when it's set up;
+2. otherwise the email of a business the person owns;
+3. otherwise nothing. **Forgot password?** answers the same as always (so it
+   never tells whether an address has an account), and no email arrives. The
+   person can ask whoever runs the install to set up install-level email, or
+   to reset it with `pnpm run auth:set-password`.
+
+Changing the sign-in email (My Account) follows the same rule: someone who
+belongs to several businesses changes it from a business they own, or once
+the install has its own email.
+
+Someone with a login who is invited to another business confirms their
+sign-in email before they can accept, with a link the inviting business (or
+the install) emails them. An address confirmed through one business's own
+email doesn't count for another. Until the inviting business (or the install)
+has email set up, they can't accept: Accept tells them to ask the owner to set
+up email. See [multiple-businesses.md](multiple-businesses.md).
+
+A single-business install works as before with the business's own email.
 
 ### Email templates
 

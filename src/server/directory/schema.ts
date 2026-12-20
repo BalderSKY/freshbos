@@ -361,6 +361,25 @@ export const DIRECTORY_MIGRATIONS: DirectoryMigration[] = [
       )`,
     ],
   },
+  {
+    id: 8,
+    name: "where a sign-in email was confirmed",
+    sql: [
+      // Whose mail carried the link that confirmed an address: a business id, or "install" (the
+      // install's own email, or mail no business can read). Joining a business needs an address
+      // confirmed by that business or the install: a business that reads its own mail can't vouch
+      // for an address to the others. Addresses confirmed before this have no row here.
+      `CREATE TABLE IF NOT EXISTS email_confirmations (
+        user_id TEXT NOT NULL REFERENCES auth_user(id) ON DELETE CASCADE,
+        email TEXT NOT NULL,
+        confirmed_by TEXT NOT NULL,
+        confirmed_at TEXT NOT NULL,
+        PRIMARY KEY (user_id, email, confirmed_by)
+      )`,
+      `ALTER TABLE email_verification_tokens ADD COLUMN sent_by TEXT`,
+      `ALTER TABLE email_change_tokens ADD COLUMN sent_by TEXT`,
+    ],
+  },
 ];
 
 /**

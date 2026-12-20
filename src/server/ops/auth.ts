@@ -25,6 +25,12 @@ import {
   retryAfterText,
 } from "../services/auth-store";
 import { EmailNotConfiguredError, isEmailConfigured, sendEmail } from "../services/email-service";
+import {
+  accountMailRoute,
+  canSendAccountEmail,
+  confirmationMailRoute,
+  sendAccountEmail,
+} from "../services/account-mail";
 import { getBusinessProfile, isValidTimezone } from "../settings-store";
 import { buildSessionPayload, emailLinkBase, INACTIVE_STATUSES, toSessionUser } from "./session";
 import { accessItems, markAccessReview } from "./access-review";
@@ -306,8 +312,10 @@ export function applyPersonalProfile(
 
 /**
  * This business takes the signed-in person's profile from the directory (after a My Account save,
- * src/routes/api/auth/profile.ts). Also where they're only invited, or their member record isn't
- * active (#753): it is their own record, so the copy here never drifts.
+ * src/routes/api/auth/profile.ts). Also where their member record isn't active (#753): it is their
+ * own record, so the copy here never drifts. Not where they're only invited: until they accept,
+ * the business keeps the name it typed, and learns nothing about the login (they take their own
+ * on accepting).
  */
 export const syncProfile = defineOp({
   access: "public",
@@ -320,7 +328,7 @@ export const syncProfile = defineOp({
     });
     if (!who) throw new OpError(401, "unauthorized");
     const member = getTeamMemberByUserId(ctx.db, who.userId);
-    if (!member) return { ok: true as const, changed: false };
+    if (!member || member.status === "Invited") return { ok: true as const, changed: false };
     const profile = await ctx.services.identity.profileOf(who.userId);
     const changed = profile ? applyPersonalProfile(ctx, member, profile) : false;
     return { ok: true as const, changed };
@@ -364,17 +372,25 @@ export const ForgotPasswordInput = z.object({
   username: looseText,
 });
 
-/** POST /api/auth/forgot-password (and its alias /api/auth/magic-link). Never reveals whether an account exists. */
+export const FORGOT_PASSWORD_ANSWER =
+  "If an account exists for that address, a reset link has been emailed.";
+
+/**
+ * POST /api/auth/forgot-password (and its alias /api/auth/magic-link). Never reveals whether an
+ * account exists. The link goes out only through mail allowed to carry it
+ * (src/server/services/account-mail.ts). `relayTo` (never sent to the browser): ask that business,
+ * which the person owns, to send it (src/routes/api/auth/forgot-password.ts).
+ */
 export const forgotPassword = defineOp({
   access: "public",
   input: ForgotPasswordInput,
-  run: async (ctx, input) => {
+  run: async (
+    ctx,
+    input,
+  ): Promise<{ ok: true; message: string; relayTo?: { businessId: string; email: string } }> => {
     const { db, sqlite } = ctx;
     const identifier = firstIdentifier(input.email, input.identifier, input.username);
-    const generic = {
-      ok: true as const,
-      message: "If an account exists for that address, a reset link has been emailed.",
-    };
+    const generic = { ok: true as const, message: FORGOT_PASSWORD_ANSWER };
     if (!identifier) throw new OpError(400, "Email is required");
 
     if (
@@ -387,7 +403,7 @@ export const forgotPassword = defineOp({
 
     // Install-wide configuration problems are reported the same way for every address, so they
     // reveal nothing about which accounts exist.
-    if (!isEmailConfigured(db)) throw new EmailNotConfiguredError(db);
+    if (!canSendAccountEmail(ctx)) throw new EmailNotConfiguredError(db);
     const base = emailLinkBase(ctx.env, ctx.request, false);
     if (!base) {
       console.warn(
@@ -406,6 +422,13 @@ export const forgotPassword = defineOp({
     const loginEmail = await ctx.services.identity.loginEmailOf(member.userSourceId);
     if (loginEmail?.endsWith("@users.invalid")) return generic;
     const toEmail = loginEmail ?? member.email;
+    // A login shared with other businesses: only mail this business can't read carries the link.
+    const route = await accountMailRoute(ctx, member.userSourceId);
+    if (route.via === "none") return generic;
+    if (route.via === "relay")
+      return loginEmail
+        ? { ...generic, relayTo: { businessId: route.businessId, email: loginEmail } }
+        : generic;
     // Per address, install-wide: whatever business or identifier (email, username, any case) asks,
     // one inbox gets at most 3 reset emails an hour.
     if (
@@ -416,7 +439,11 @@ export const forgotPassword = defineOp({
       ))
     )
       return generic;
-    const { token } = await ctx.services.identity.createUserToken(member.userSourceId, "reset");
+    const { token } = await ctx.services.identity.createUserToken(
+      member.userSourceId,
+      "reset",
+      route.sentBy,
+    );
     const url = `${base}/login?reset=${encodeURIComponent(token)}${businessLinkParam(sqlite)}`;
     const businessName = getBusinessProfile(db).name;
     // Sent after the response, so a request for a real account answers as fast as one for an
@@ -425,7 +452,7 @@ export const forgotPassword = defineOp({
       businessName ? ` at ${businessName}` : ""
     }. Use this link to choose a new password:\n\n${url}\n\nThe link works once and expires in 30 minutes. If you didn't ask for this, you can ignore this email.\n\n${APP_NAME}`;
     runAfterResponse(ctx.services, "Password reset email", () =>
-      sendEmail(db, {
+      sendAccountEmail(ctx, route, {
         entityType: "auth_password_reset",
         entitySourceId: member.userSourceId,
         toEmail,
@@ -508,15 +535,29 @@ export const resetPassword = defineOp({
     if (!consumed || consumed.userSourceId !== found.userSourceId)
       throw new OpError(400, INVALID_LINK);
     const member = found;
-    await identity.setPassword(member.userSourceId, policy.password, { revokeSessions: true });
+    // Only an invite link (for a new login) joins the business. A reset link opened where the
+    // person is only invited sets the password and nothing else: they accept the invitation
+    // themselves, signed in.
+    const viaInvite = consumed.purpose === "invite";
+    // A reset link for a new login this business alone knows (invited here, nowhere else) works
+    // as the invite link would: the business already controls that login.
+    const invitedHere = !viaInvite && member.status === "Invited";
+    const joining =
+      viaInvite || (invitedHere && (await identity.accountMailFacts(member.userSourceId)).onlyHere);
+    await identity.setPassword(member.userSourceId, policy.password, {
+      revokeSessions: true,
+      join: joining,
+    });
     markHasPassword(sqlite, member.userSourceId);
-    if (consumed.purpose === "invite") activateInvitedMember(db, member.userSourceId);
-    else await afterPasswordReset(ctx, member);
+    if (viaInvite) activateInvitedMember(db, member.userSourceId);
+    else await afterPasswordChange(ctx, member, "reset");
     // With two-factor authentication on, a reset link alone doesn't sign in: the member signs in
-    // with the new password and their second factor.
-    const payload = (await identity.hasTwoFactor(member.userSourceId))
-      ? { ...(await buildSessionPayload(ctx.services, null)), ok: true as const }
-      : await signedInPayload(ctx, member);
+    // with the new password and their second factor. Nor does one for a business they're only
+    // invited to.
+    const payload =
+      (await identity.hasTwoFactor(member.userSourceId)) || (invitedHere && !joining)
+        ? { ...(await buildSessionPayload(ctx.services, null)), ok: true as const }
+        : await signedInPayload(ctx, member);
     ctx.services.recordEvent(
       consumed.purpose === "invite" ? "auth.invite_accepted" : "auth.password_reset",
       "auth-api",
@@ -529,29 +570,45 @@ export const resetPassword = defineOp({
 });
 
 /**
- * A reset signs out every session, but API tokens and connected apps keep working. When the member
- * has any, the app asks them once whether to revoke them all (src/server/ops/access-review.ts),
- * and the "password changed" email lists them, in case the reset wasn't theirs.
+ * A reset or change signs out every other session, but API tokens and connected apps keep working,
+ * in every business the person belongs to. When they have any, the app asks them once whether to
+ * revoke them all (src/server/ops/access-review.ts), and the "password changed" email lists them,
+ * in case the change wasn't theirs.
  */
-async function afterPasswordReset(ctx: OpContext, member: TeamMemberRecord): Promise<void> {
+async function afterPasswordChange(
+  ctx: OpContext,
+  member: TeamMemberRecord,
+  how: "reset" | "changed",
+): Promise<void> {
   const { tokens, apps } = await accessItems(ctx, member.userSourceId);
-  if (tokens.length || apps.length) markAccessReview(ctx.sqlite, member.userSourceId);
-  if (!member.email || !isEmailConfigured(ctx.db)) return;
+  if (tokens.length || apps.length) await markAccessReview(ctx, member.userSourceId);
+  const loginEmail = await ctx.services.identity.loginEmailOf(member.userSourceId);
+  const toEmail = loginEmail ?? member.email;
+  if (!toEmail || toEmail.endsWith("@users.invalid")) return;
+  const route = await accountMailRoute(ctx, member.userSourceId);
+  if (route.via !== "business" && route.via !== "install") return;
   const base = emailLinkBase(ctx.env, ctx.request, false);
+  const where = (name: string) => (name ? ` in ${name}` : "");
   const access = [
-    ...tokens.map((t) => `- API token "${t.name}" (${t.tokenPrefix}…)`),
+    ...tokens.map(
+      (t) => `- API token "${t.name}" (${t.tokenPrefix}…)${where(t.businessName ?? "")}`,
+    ),
     ...apps.map(
-      (a) => `- Connected app "${a.clientName}"${a.redirectHost ? ` (${a.redirectHost})` : ""}`,
+      (a) =>
+        `- Connected app "${a.clientName}"${a.redirectHost ? ` (${a.redirectHost})` : ""}${where(a.businessNames.join(", "))}`,
     ),
   ];
-  const body = `Hi ${member.firstName || "there"},\n\nThe password for your ${APP_NAME} account was just reset, and every signed-in browser was signed out.\n\n${
+  const what =
+    how === "reset"
+      ? "was just reset, and every signed-in browser was signed out"
+      : "was just changed, and every other signed-in browser was signed out";
+  const body = `Hi ${member.firstName || "there"},\n\nThe password for your ${APP_NAME} account ${what}.\n\n${
     access.length
-      ? `These still have access to your account:\n\n${access.join("\n")}\n\nIf you didn't reset your password, or you don't recognise one of them, revoke them under AI Assistants${base ? ` (${base}/settings/mcp)` : ""}.`
+      ? `These still have access to your account:\n\n${access.join("\n")}\n\nIf you didn't ${how === "reset" ? "reset" : "change"} your password, or you don't recognise one of them, revoke them under AI Assistants${base ? ` (${base}/settings/mcp)` : ""}.`
       : "No API tokens or connected apps have access to your account."
-  }\n\nIf you didn't reset your password, reset it again now and tell the account owner.\n\n${APP_NAME}`;
-  const toEmail = member.email;
+  }\n\nIf you didn't ${how === "reset" ? "reset" : "change"} your password, reset it again now and tell the account owner.\n\n${APP_NAME}`;
   runAfterResponse(ctx.services, "Password changed email", () =>
-    sendEmail(ctx.db, {
+    sendAccountEmail(ctx, route, {
       entityType: "auth_password_changed",
       entitySourceId: member.userSourceId,
       toEmail,
@@ -585,19 +642,22 @@ export async function sendSignInEmailConfirmation(
   userId: string,
   firstName: string,
 ): Promise<{ sentTo: string }> {
-  if (!isEmailConfigured(ctx.db))
+  const route = confirmationMailRoute(ctx, await ctx.services.identity.businessId());
+  if (!route || (route.via !== "business" && route.via !== "install"))
     throw new OpError(503, CANT_CONFIRM_EMAIL, { code: "email_not_configured" });
   if (!durableRateLimit(ctx.sqlite, `verify-email:${userId}`, 5, 60 * 60 * 1000).allowed)
     throw new OpError(429, "Too many verification emails. Try again later.");
   const base = emailLinkBase(ctx.env, ctx.request, true);
-  const started = await ctx.services.identity.startEmailVerification(userId);
+  // The link confirms the address for whoever's mail carries it (this business, or the install).
+  const started = await ctx.services.identity.startEmailVerification(userId, route.sentBy);
   if (!base || !started) throw new OpError(400, "There's no sign-in email to confirm.");
-  await sendEmail(ctx.db, {
+  await sendAccountEmail(ctx, route, {
     entityType: "auth_email_verification",
     entitySourceId: userId,
     toEmail: started.email,
     subject: `Confirm your ${APP_NAME} email address`,
-    body: `Hi ${firstName || "there"},\n\nConfirm that you sign in to ${APP_NAME} with this address:\n\n${base}/account?verify=${encodeURIComponent(started.token)}\n\nThe link works once and expires in an hour. If you didn't ask for this, you can ignore this email.\n\n${APP_NAME}`,
+    // Their own name (My Account): an inviting business may have typed another.
+    body: `Hi ${(await ctx.services.identity.nameOf(userId))?.firstName || firstName || "there"},\n\nConfirm that you sign in to ${APP_NAME} with this address:\n\n${base}/account?verify=${encodeURIComponent(started.token)}\n\nThe link works once and expires in an hour. If you didn't ask for this, you can ignore this email.\n\n${APP_NAME}`,
     attachPdf: false,
   });
   return { sentTo: maskEmail(started.email) };
@@ -681,6 +741,7 @@ export const changePassword = defineOp({
       keepToken: auth.token,
     });
     markHasPassword(sqlite, auth.userSourceId);
+    await afterPasswordChange(ctx, auth.member, "changed");
     ctx.services.recordEvent("auth.change_password", "auth-api", {
       userSourceId: auth.userSourceId,
     });
@@ -735,7 +796,7 @@ function notifyEmailChanged(
  */
 async function startEmailChange(ctx: OpContext, me: TeamMemberRecord, newEmail: string) {
   if (!isValidEmail(newEmail)) throw new OpError(400, "A valid email address is required");
-  if (!isEmailConfigured(ctx.db))
+  if (!canSendAccountEmail(ctx))
     throw new OpError(
       503,
       "This install can't send email yet, so a new sign-in email can't be confirmed. Ask the owner to set up email.",
@@ -743,12 +804,34 @@ async function startEmailChange(ctx: OpContext, me: TeamMemberRecord, newEmail: 
     );
   if (!durableRateLimit(ctx.sqlite, `email-change:${me.userSourceId}`, 5, 60 * 60 * 1000).allowed)
     throw new OpError(429, "Too many email changes. Try again later.");
+  // The link changes the sign-in for every business: it goes only through mail allowed to carry it.
+  const route = await accountMailRoute(ctx, me.userSourceId);
+  if (route.via === "relay") {
+    const owned = (await ctx.services.identity.listBusinessesOf(me.userSourceId)).find(
+      (b) => b.businessId === route.businessId,
+    );
+    throw new OpError(
+      409,
+      `Change your sign-in email from ${owned?.name || "a business you own"}: it's the one whose email sends the confirmation.`,
+      { code: "change_email_elsewhere", businessId: route.businessId },
+    );
+  }
+  if (route.via === "none")
+    throw new OpError(
+      409,
+      "Your sign-in email is used by several businesses, so it can only be changed once this install has its own email set up. Ask whoever runs it.",
+      { code: "install_email_needed" },
+    );
   const base = emailLinkBase(ctx.env, ctx.request, true);
-  const started = await ctx.services.identity.startEmailChange(me.userSourceId, newEmail);
+  const started = await ctx.services.identity.startEmailChange(
+    me.userSourceId,
+    newEmail,
+    route.sentBy,
+  );
   if (!started)
     throw new OpError(400, "That email is already used by another account on this site.");
   if (!base) throw new OpError(503, "APP_URL is not set, so no confirmation link can be emailed.");
-  await sendEmail(ctx.db, {
+  await sendAccountEmail(ctx, route, {
     entityType: "auth_email_change",
     entitySourceId: me.userSourceId,
     toEmail: started.newEmail,
@@ -852,6 +935,7 @@ export const updateProfile = defineOp({
         keepToken: auth.token,
       });
       markHasPassword(sqlite, auth.userSourceId);
+      await afterPasswordChange(ctx, updated, "changed");
     }
     // One profile across the person's businesses (#729): kept in the directory, and the route
     // brings it to their other businesses (syncProfile).
@@ -903,8 +987,10 @@ export const adminSetPassword = defineOp({
     if (!member) throw new OpError(404, `No user found for "${input.identifier}".`);
     const policy = validatePasswordPolicy(input.password);
     if (!policy.ok) throw new OpError(400, policy.error);
+    // The install's operator (ADMIN_SEED_TOKEN) may also make an invited member a member.
     await ctx.services.identity.setPassword(member.userSourceId, policy.password, {
       revokeSessions: true,
+      join: member.status === "Invited",
     });
     markHasPassword(ctx.sqlite, member.userSourceId);
     if (member.status === "Invited") activateInvitedMember(ctx.db, member.userSourceId);
