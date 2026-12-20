@@ -137,6 +137,8 @@ import {
 } from "./report-breakdown";
 import { taxPaymentReportDate } from "./tax-payments";
 import { daysOverdue, isReceivableInvoice } from "../../shared/receivables";
+import { invoiceListStatus } from "../../shared/invoice-list";
+import type { DepositSettings } from "../../shared/invoice-list";
 import { booksCached, memoOn, requestCached } from "./request-cache";
 import { IMPORT_ADJUSTMENT_KEY } from "../../shared/late-payments";
 import {
@@ -239,6 +241,8 @@ export type Report = {
   retainerPeriods?: Array<{ value: string; label: string; client: string }>;
   retainerClient?: string;
   retainerPeriod?: string;
+  /** Choices for a report's own filters, by URL param, when they come from its data (#966). */
+  filterOptions?: Record<string, Array<{ value: string; label: string }>>;
   /** Recurring Revenue: MRR at each month end of the period (#635). */
   mrrByMonth?: Array<{ month: string; end: string; label: string; mrr: number }>;
 };
@@ -287,6 +291,14 @@ export type Params = {
   changes?: string;
   /** Revenue by Client: "outstanding" for FreshBooks' Total Outstanding instead of revenue (#964). */
   revenueType?: string;
+  /** Item Sales: one item, by the name its rows show (#966). */
+  item?: string;
+  /** Invoice Details and Item Sales: one invoice status, e.g. "paid" or "draft" (#966). */
+  invoiceStatus?: string;
+  /** Invoice Details: the date the range applies to, "issue" (default) or "paid" (#966). */
+  dateField?: string;
+  /** Reports with a Detail view: "details" lists the records behind each summary row (#966). */
+  view?: string;
 };
 
 /**
@@ -473,6 +485,36 @@ const OTHER_INCOME_ROW = "Other Income (not billed to a client)";
 
 /** Transactions listed per account on the Bank Reconciliation Summary. */
 const BANK_REC_ROW_LIMIT = 100;
+/**
+ * Invoice Details and Item Sales' Invoice Status filter (#966), as FreshBooks names the statuses:
+ * the status an invoice has today, as the invoice list shows it (src/shared/invoice-list.ts).
+ */
+const INVOICE_STATUS_LABELS = {
+  draft: "Draft",
+  sent: "Sent",
+  viewed: "Viewed",
+  partial: "Partially Paid",
+  overdue: "Overdue",
+  paid: "Paid",
+  "auto-paid": "Auto-Paid",
+} as const;
+type InvoiceStatusFilter = keyof typeof INVOICE_STATUS_LABELS;
+const invoiceStatusFilterOf = (value: string | undefined): InvoiceStatusFilter | null =>
+  value && Object.hasOwn(INVOICE_STATUS_LABELS, value) ? (value as InvoiceStatusFilter) : null;
+function invoiceStatusMatches(
+  i: EnrichedInvoice,
+  status: InvoiceStatusFilter,
+  today: string,
+): boolean {
+  if (i.visibilityState === 1) return false;
+  if (!isReceivableInvoice(i)) return status === "draft";
+  if (status === "draft") return false;
+  const shown = invoiceListStatus(i, today, i.deposit).toLowerCase();
+  if (status === "auto-paid") return shown === "paid" && i.autoPaid;
+  if (status === "partial") return shown === "partially paid" || shown === "deposit paid";
+  return shown === status;
+}
+
 /** Items listed on the Item Sales report; its totals cover every item. */
 const ITEM_SALES_ROW_LIMIT = 200;
 
@@ -830,6 +872,13 @@ type EnrichedInvoice = {
   poNumber: string | null;
   description: string | null;
   visibilityState: number;
+  /** "paid", "auto-paid", "partial" or "unpaid" (FreshBooks' payment_status). */
+  paymentStatus: string | null;
+  displayStatus: string | null;
+  /** Paid by an automatic charge: FreshBooks' Auto-Paid, or Freshbos's own auto-bill (#966). */
+  autoPaid: boolean;
+  /** Its deposit, if it asks for one: the invoice list's Deposit Paid status needs it. */
+  deposit: DepositSettings;
 };
 
 type EnrichedInvoiceLine = {
@@ -914,6 +963,10 @@ function loadEnrichedInvoicesAndLinesUncached(
       poNumber: invoices.poNumber,
       description: invoices.description,
       visibilityState: invoices.visibilityState,
+      paymentStatus: invoices.paymentStatus,
+      depositPercent: sql<unknown>`case when json_valid(${invoices.rawJson}) then coalesce(json_extract(${invoices.rawJson}, '$.depositPercent'), json_extract(${invoices.rawJson}, '$.deposit_percentage'), json_extract(${invoices.rawJson}, '$.deposit_percent')) end`,
+      depositAmount: sql<unknown>`case when json_valid(${invoices.rawJson}) then coalesce(json_extract(${invoices.rawJson}, '$.depositAmount'), json_extract(${invoices.rawJson}, '$.deposit_amount')) end`,
+      autoPaid: sql<number>`case when lower(coalesce(${invoices.paymentStatus}, '')) = 'auto-paid' or lower(coalesce(${invoices.autobillStatus}, '')) = 'success' or (json_valid(${invoices.rawJson}) and json_extract(${invoices.rawJson}, '$.autobill.status') = 'paid') then 1 else 0 end`,
     })
     .from(invoices)
     .all();
@@ -1025,6 +1078,10 @@ function loadEnrichedInvoicesAndLinesUncached(
       poNumber: i.poNumber,
       description: i.description,
       visibilityState: i.visibilityState ?? 0,
+      paymentStatus: i.paymentStatus,
+      displayStatus: i.displayStatus,
+      autoPaid: Boolean(i.autoPaid),
+      deposit: { percent: i.depositPercent, amount: i.depositAmount },
     });
   }
 
@@ -1728,6 +1785,11 @@ function buildReport(
     return chosen
       ? rows.filter((r) => r.clientSourceId != null && chosen.has(r.clientSourceId))
       : rows;
+  };
+  /** Whether a client is one of those chosen in the Clients filter (every client when none are). */
+  const inChosenClients = (id: string | null | undefined): boolean => {
+    const chosen = chosenClients();
+    return !chosen || (id != null && chosen.has(id));
   };
   const getClients = lazy(() =>
     db
@@ -4383,80 +4445,157 @@ function buildReport(
     }
 
     case "invoice-details": {
+      // FreshBooks' filters (#966): Clients, Invoice Status (drafts only when asked for), and the
+      // date the range applies to, Issue Date or Paid Date.
+      const byPaidDate = params.dateField === "paid";
+      const status = invoiceStatusFilterOf(params.invoiceStatus);
+      const today = businessToday(business);
+      const dateOf = (i: EnrichedInvoice) => (byPaidDate ? i.datePaid : i.createDate);
       const invs = getInvoiceData()
         .invoices.filter(
           (i) =>
-            // Archived invoices still count; drafts and deleted ones don't (src/shared/receivables.ts).
-            isReceivableInvoice(i) &&
+            i.visibilityState !== 1 &&
+            // Archived invoices still count; drafts only when Draft is chosen (src/shared/receivables.ts).
+            (status ? invoiceStatusMatches(i, status, today) : isReceivableInvoice(i)) &&
             i.currencyCode === currency &&
-            inRange(i.createDate, period.start, period.end),
+            inChosenClients(i.clientSourceId) &&
+            inRange(dateOf(i), period.start, period.end),
         )
-        .sort((a, b) => (b.createDate ?? "").localeCompare(a.createDate ?? ""));
+        .sort((a, b) => (dateOf(b) ?? "").localeCompare(dateOf(a) ?? ""));
+      const details = params.view === "details";
+      const linesOf = lazy(() => {
+        const map = new Map<string, EnrichedInvoiceLine[]>();
+        for (const l of getInvoiceData().lines) {
+          const list = map.get(l.invoiceSourceId) ?? [];
+          list.push(l);
+          map.set(l.invoiceSourceId, list);
+        }
+        return map;
+      });
 
       // Group invoices by client
-      const byClient = new Map<string, EnrichedInvoice[]>();
+      // By client, not by name: two clients can share one.
+      const byClient = new Map<string, { cname: string; invs: EnrichedInvoice[] }>();
       for (const i of invs) {
         const cname = clientName(i.clientSourceId, i.clientFallbackName);
-        const list = byClient.get(cname) ?? [];
-        list.push(i);
-        byClient.set(cname, list);
+        const key = i.clientSourceId ?? `name:${cname}`;
+        const group = byClient.get(key) ?? { cname, invs: [] };
+        group.invs.push(i);
+        byClient.set(key, group);
       }
 
       const rows: ReportRow[] = [];
       let totAmount = 0;
       let totPaid = 0;
       let totOut = 0;
+      let totTax1 = 0;
+      let totTax2 = 0;
+      const statusText = (i: EnrichedInvoice) =>
+        invoiceListStatus(i, today, i.deposit).toUpperCase();
+      const dateText = (i: EnrichedInvoice) => (dateOf(i) ?? "").slice(0, 10);
 
-      for (const [cname, clientInvs] of byClient.entries()) {
+      for (const { cname, invs: clientInvs } of byClient.values()) {
         rows.push({
           label: cname,
-          cells: ["", "", "", "", "", ""],
+          cells: details ? ["", "", "", "", "", "", ""] : ["", "", "", "", "", "", ""],
           kind: "section",
         });
         let cAmt = 0;
         let cPaid = 0;
         let cOut = 0;
+        let cTax1 = 0;
+        let cTax2 = 0;
         for (const i of clientInvs) {
           cAmt = addMoney(cAmt, i.amount);
           cPaid = addMoney(cPaid, i.paidAmount);
           cOut = addMoney(cOut, i.outstanding);
+          const label = `#${i.invoiceNumber ?? i.sourceId}`;
+          const link = { clickable: true, href: `/invoices/${i.sourceId}` };
+          if (!details) {
+            rows.push({
+              label,
+              cells: [
+                dateText(i),
+                (i.dueDate ?? "").slice(0, 10),
+                i.poNumber ?? "",
+                statusText(i),
+                i.amount,
+                i.paidAmount,
+                i.outstanding,
+              ],
+              kind: "line",
+              indent: true,
+              indentLevel: 1,
+              ...link,
+            });
+            continue;
+          }
+          // Detail: the invoice, then its line items, its discount and its total.
+          const lines = linesOf().get(i.sourceId) ?? [];
+          const tax1 = sumMoney(lines.map((l) => l.taxAmount1));
+          const tax2 = sumMoney(lines.map((l) => l.taxAmount2));
+          cTax1 = addMoney(cTax1, tax1);
+          cTax2 = addMoney(cTax2, tax2);
+          // Short enough for the emailed PDF's Description column (20 ems).
+          const facts = [
+            i.dueDate ? `Due ${i.dueDate.slice(0, 10)}` : "",
+            i.poNumber ? `PO# ${i.poNumber}` : "",
+            statusText(i),
+          ].filter(Boolean);
           rows.push({
-            label: `#${i.invoiceNumber ?? i.sourceId}`,
-            cells: [
-              cname,
-              i.createDate ?? "",
-              (i.v3Status ?? i.status ?? "sent").toUpperCase(),
-              i.amount,
-              i.paidAmount,
-              i.outstanding,
-            ],
+            label,
+            cells: [dateText(i), facts.join(" · "), "", "", tax1, tax2, i.amount],
             kind: "line",
             indent: true,
             indentLevel: 1,
-            clickable: true,
-            href: `/invoices/${i.sourceId}`,
+            ...link,
           });
+          for (const l of lines) {
+            rows.push({
+              label: l.name || l.description || "Item",
+              cells: [
+                "",
+                l.name ? l.description : "",
+                l.unitCostAmount,
+                l.quantity,
+                l.taxAmount1,
+                l.taxAmount2,
+                l.amount,
+              ],
+              kind: "line",
+              indentLevel: 2,
+            });
+          }
+          const discount = sumMoney(lines.map((l) => addMoney(l.amount, -l.discountedAmount)));
+          if (discount !== 0) {
+            rows.push({
+              label: "Discount",
+              cells: ["", "", "", "", "", "", -discount],
+              kind: "line",
+              indentLevel: 2,
+            });
+          }
         }
         totAmount = addMoney(totAmount, cAmt);
         totPaid = addMoney(totPaid, cPaid);
         totOut = addMoney(totOut, cOut);
+        totTax1 = addMoney(totTax1, cTax1);
+        totTax2 = addMoney(totTax2, cTax2);
+        const count = `${clientInvs.length} invoice${clientInvs.length === 1 ? "" : "s"}`;
         rows.push({
           label: `Total ${cname}`,
-          cells: [
-            "",
-            "",
-            `${clientInvs.length} invoice${clientInvs.length === 1 ? "" : "s"}`,
-            cAmt,
-            cPaid,
-            cOut,
-          ],
+          cells: details
+            ? ["", count, "", "", cTax1, cTax2, cAmt]
+            : ["", "", "", count, cAmt, cPaid, cOut],
           kind: "subtotal",
         });
       }
 
       rows.push({
         label: `Total (${currency})`,
-        cells: ["", "", "", totAmount, totPaid, totOut],
+        cells: details
+          ? ["", "", "", "", totTax1, totTax2, totAmount]
+          : ["", "", "", "", totAmount, totPaid, totOut],
         kind: "total",
         currencySuffix: true,
       });
@@ -4464,16 +4603,29 @@ function buildReport(
       return {
         ...base,
         title: "Invoice Details",
-        subtitle: `Billed Invoices Summary (${currency})`,
-        columns: [
-          { key: "num", label: "Invoice #" },
-          { key: "client", label: "Client" },
-          { key: "date", label: "Issue Date" },
-          { key: "status", label: "Status" },
-          { key: "amount", label: "Total", num: true },
-          { key: "paid", label: "Paid", num: true },
-          { key: "out", label: "Amount Due", num: true },
-        ],
+        subtitle: `${status ? `${INVOICE_STATUS_LABELS[status]} Invoices` : "Billed Invoices"} by ${byPaidDate ? "Paid Date" : "Issue Date"} (${currency})`,
+        columns: details
+          ? [
+              { key: "num", label: "Invoice # / Item" },
+              { key: "date", label: byPaidDate ? "Paid Date" : "Issue Date" },
+              { key: "description", label: "Description" },
+              { key: "rate", label: "Rate", num: true },
+              // A count, not money: no currency format (#1001 review).
+              { key: "qty", label: "Qty" },
+              { key: "tax1", label: "Tax 1", num: true },
+              { key: "tax2", label: "Tax 2", num: true },
+              { key: "amount", label: "Line Total", num: true },
+            ]
+          : [
+              { key: "num", label: "Invoice #" },
+              { key: "date", label: byPaidDate ? "Paid Date" : "Issue Date" },
+              { key: "due", label: "Due Date" },
+              { key: "po", label: "PO #" },
+              { key: "status", label: "Status" },
+              { key: "amount", label: "Total", num: true },
+              { key: "paid", label: "Paid", num: true },
+              { key: "out", label: "Amount Due", num: true },
+            ],
         rows,
         summaryCards: [
           { label: "Total Invoiced", value: totAmount, isMoney: true },
@@ -5065,63 +5217,124 @@ function buildReport(
     }
 
     case "item-sales": {
+      // FreshBooks' filters (#966): Clients, Items and Invoice Status (Paid or Auto-Paid).
+      const status = invoiceStatusFilterOf(params.invoiceStatus);
+      const today = businessToday(business);
       const validInvs = new Map(
         getInvoiceData()
           .invoices.filter(
             (i) =>
-              i.visibilityState !== 1 &&
-              i.status !== "1" &&
-              i.status !== "draft" &&
+              // Issued, not deleted (archived counts), as on Invoice Details.
+              isReceivableInvoice(i) &&
               i.currencyCode === currency &&
-              inRange(i.createDate, period.start, period.end),
+              inRange(i.createDate, period.start, period.end) &&
+              inChosenClients(i.clientSourceId) &&
+              (!status || invoiceStatusMatches(i, status, today)),
           )
           .map((i) => [i.sourceId, i]),
       );
+      const itemKey = (l: EnrichedInvoiceLine) =>
+        (l.name || l.description || "General Item").trim();
+      const periodLines = getInvoiceData().lines.filter((l) => validInvs.has(l.invoiceSourceId));
+      // The Items filter's choices: every item sold in the period, whichever is chosen.
+      const itemNames = Array.from(new Set(periodLines.map(itemKey))).sort((a, b) =>
+        a.localeCompare(b),
+      );
+      const item = params.item?.trim() || "";
+      if (item && !itemNames.includes(item)) itemNames.unshift(item);
 
-      const byItem = new Map<
-        string,
-        { qty: number; unitTotal: number; count: number; tax: number; amount: number }
-      >();
-
-      for (const l of getInvoiceData().lines) {
-        if (!validInvs.has(l.invoiceSourceId)) continue;
-        const key = (l.name || l.description || "General Item").trim();
-        const cur = byItem.get(key) ?? { qty: 0, unitTotal: 0, count: 0, tax: 0, amount: 0 };
+      type ItemTotals = {
+        qty: number;
+        unitTotal: number;
+        count: number;
+        tax: number;
+        discount: number;
+        amount: number;
+        lines: EnrichedInvoiceLine[];
+      };
+      const byItem = new Map<string, ItemTotals>();
+      for (const l of periodLines) {
+        const key = itemKey(l);
+        if (item && key !== item) continue;
+        const cur = byItem.get(key) ?? {
+          qty: 0,
+          unitTotal: 0,
+          count: 0,
+          tax: 0,
+          discount: 0,
+          amount: 0,
+          lines: [],
+        };
         cur.qty = round2(cur.qty + l.quantity);
         cur.unitTotal = addMoney(cur.unitTotal, l.unitCostAmount);
         cur.count += 1;
         cur.tax = addMoney(cur.tax, l.taxAmount1, l.taxAmount2);
+        // Its share of the invoice discount, shown on its own (Total Revenue is after it).
+        cur.discount = addMoney(cur.discount, l.amount, -l.discountedAmount);
         cur.amount = addMoney(cur.amount, l.discountedAmount);
+        cur.lines.push(l);
         byItem.set(key, cur);
       }
 
       const sorted = Array.from(byItem.entries()).sort((a, b) => b[1].amount - a[1].amount);
-
-      const rows: ReportRow[] = sorted.slice(0, ITEM_SALES_ROW_LIMIT).map(([label, v]) => {
+      const details = params.view === "details";
+      const rows: ReportRow[] = [];
+      for (const [label, v] of sorted.slice(0, ITEM_SALES_ROW_LIMIT)) {
         const avgPrice =
-          v.qty > 0 ? roundAmount(v.amount / v.qty) : roundAmount(v.unitTotal / v.count);
-        return {
-          label,
-          cells: [v.qty, avgPrice, v.tax, v.amount],
-          kind: "line",
-        };
-      });
+          v.qty > 0
+            ? roundAmount(addMoney(v.amount, v.discount) / v.qty)
+            : roundAmount(v.unitTotal / v.count);
+        if (!details) {
+          rows.push({ label, cells: [v.qty, avgPrice, v.discount, v.tax, v.amount], kind: "line" });
+          continue;
+        }
+        // Detail: the item, then each invoice line it was sold on.
+        rows.push({ label, cells: ["", "", "", "", "", "", ""], kind: "section" });
+        for (const l of v.lines) {
+          const inv = validInvs.get(l.invoiceSourceId)!;
+          rows.push({
+            label: `#${inv.invoiceNumber ?? inv.sourceId}`,
+            cells: [
+              clientName(inv.clientSourceId, inv.clientFallbackName),
+              (inv.createDate ?? "").slice(0, 10),
+              l.quantity,
+              l.unitCostAmount,
+              addMoney(l.amount, -l.discountedAmount),
+              addMoney(l.taxAmount1, l.taxAmount2),
+              l.discountedAmount,
+            ],
+            kind: "line",
+            indent: true,
+            indentLevel: 1,
+            clickable: true,
+            href: `/invoices/${inv.sourceId}`,
+          });
+        }
+        rows.push({
+          label: `Total ${label}`,
+          cells: ["", "", v.qty, "", v.discount, v.tax, v.amount],
+          kind: "subtotal",
+        });
+      }
 
       const totQty = sumMoney(sorted.map(([, v]) => v.qty));
       const totTax = sumMoney(sorted.map(([, v]) => v.tax));
+      const totDiscount = sumMoney(sorted.map(([, v]) => v.discount));
       const totAmt = sumMoney(sorted.map(([, v]) => v.amount));
 
       if (sorted.length > ITEM_SALES_ROW_LIMIT) {
         rows.push({
           label: `Showing the top ${ITEM_SALES_ROW_LIMIT} of ${sorted.length} items`,
-          cells: ["", "", "", ""],
+          cells: details ? ["", "", "", "", "", "", ""] : ["", "", "", "", ""],
           kind: "line",
           pinned: true,
         });
       }
       rows.push({
         label: `Total Item Sales (${currency})`,
-        cells: [totQty, "", totTax, totAmt],
+        cells: details
+          ? ["", "", totQty, "", totDiscount, totTax, totAmt]
+          : [totQty, "", totDiscount, totTax, totAmt],
         kind: "total",
         currencySuffix: true,
       });
@@ -5130,19 +5343,33 @@ function buildReport(
         ...base,
         title: "Item Sales",
         subtitle: `Sales Breakdown by Line Item (${currency})`,
-        columns: [
-          { key: "item", label: "Item / Line Name" },
-          { key: "qty", label: "Qty Sold" },
-          { key: "avg", label: "Avg Price", num: true },
-          { key: "tax", label: "Taxes", num: true },
-          { key: "amount", label: "Total Revenue", num: true },
-        ],
+        columns: details
+          ? [
+              { key: "item", label: "Item / Invoice" },
+              { key: "client", label: "Client Name" },
+              { key: "date", label: "Invoice Date" },
+              // A count, not money: no currency format (#1001 review).
+              { key: "qty", label: "Qty" },
+              { key: "unit", label: "Unit Cost", num: true },
+              { key: "discount", label: "Discount", num: true },
+              { key: "tax", label: "Taxes", num: true },
+              { key: "amount", label: "Total Revenue", num: true },
+            ]
+          : [
+              { key: "item", label: "Item / Line Name" },
+              { key: "qty", label: "Qty Sold" },
+              { key: "avg", label: "Avg Price", num: true },
+              { key: "discount", label: "Discount", num: true },
+              { key: "tax", label: "Taxes", num: true },
+              { key: "amount", label: "Total Revenue", num: true },
+            ],
         rows,
         summaryCards: [
           { label: "Total Revenue", value: totAmt, isMoney: true },
           { label: "Total Units Sold", value: totQty },
           { label: "Distinct Items", value: byItem.size },
         ],
+        filterOptions: { item: itemNames.map((name) => ({ value: name, label: name })) },
       };
     }
 

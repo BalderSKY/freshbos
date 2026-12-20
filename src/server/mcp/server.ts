@@ -377,6 +377,28 @@ const TOOLS: ToolDef[] = [
           type: "string",
           description: "Tax Payments: one tax's payments only, by its name (e.g. GST)",
         },
+        item: {
+          type: "string",
+          description: "Item Sales: one item, by the name its rows show",
+        },
+        invoiceStatus: {
+          type: "string",
+          enum: ["draft", "sent", "viewed", "partial", "overdue", "paid", "auto-paid"],
+          description:
+            "Invoice Details (any status) and Item Sales (paid, auto-paid): only invoices with this status today",
+        },
+        dateField: {
+          type: "string",
+          enum: ["issue", "paid"],
+          description:
+            "Invoice Details: apply the date range to the issue date (default) or the paid date",
+        },
+        view: {
+          type: "string",
+          enum: ["summary", "details"],
+          description:
+            'Invoice Details and Item Sales: "details" lists the line items behind each row (default summary)',
+        },
         cursor: {
           type: "string",
           description: "Audit Log: the nextCursor of the previous page, for older events",
