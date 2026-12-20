@@ -16,7 +16,7 @@ logs (`pnpm exec cf observability tail --worker freshbos`).
 | `APP_URL`                                                         | var    | Public URL, e.g. `https://books.example.com`. Used for links in emails, share links and Stripe redirects                                                                                                                                                                                    |
 | `ENVIRONMENT`                                                     | var    | `development` locally (relaxes origin checks, shows error details). Anything else is production                                                                                                                                                                                             |
 | `ALLOWED_ORIGINS`                                                 | var    | Extra origins allowed to call the API with credentials (comma separated)                                                                                                                                                                                                                    |
-| `APP_EVENTS_RETENTION_DAYS`                                       | var    | Days to keep the activity log. Default 365, `0` keeps it forever. Changes to financial records (the audit trail) are kept at least 7 years (2,562 days) whatever this says, and the log's 100,000-row cap never removes them                                                                |
+| `APP_EVENTS_RETENTION_DAYS`                                       | var    | Days to keep the activity log. Default 365, `0` keeps it forever. Changes to financial records, settings, banking and team members (the audit trail) are kept at least 7 years (2,562 days) whatever this says, and the log's 100,000-row cap never removes them                            |
 | `SETTINGS_ENCRYPTION_KEY`                                         | secret | 32+ characters. Encrypts secrets saved in Settings (SMTP password, API keys), live bank credentials and the FreshBooks import's client secret and tokens. Required to connect a bank through SimpleFIN or Plaid, and to connect FreshBooks in production                                    |
 | `EMAIL_PROVIDER`                                                  | var    | `smtp` (default), `cloudflare`, `resend` or `postmark`. Overrides the choice in Settings → Email                                                                                                                                                                                            |
 | `EMAIL_API_KEY`                                                   | secret | Resend API key or Postmark server token                                                                                                                                                                                                                                                     |
@@ -47,10 +47,12 @@ logs (`pnpm exec cf observability tail --worker freshbos`).
 Every change to an invoice, estimate, payment, credit, expense, bill, bill payment, journal entry,
 other income, tax payment or time entry is kept in the activity log with the values before and
 after, who made it (a team member, or "System" / the integration for automatic changes) and when.
-These entries are kept for **at least 7 years** (2,562 days), the longest of the CRA's six years
-and the IRS's seven years for business records. A larger `APP_EVENTS_RETENTION_DAYS` keeps them
-longer, and `0` keeps them forever. Routine activity (sign-ins, emails sent, settings changes) still
-follows `APP_EVENTS_RETENTION_DAYS` and the 100,000-row cap. Backups include the whole log.
+Changes to settings (lock dates included), bank accounts and feeds, and team members and their
+permissions are kept the same way. These entries are kept for **at least 7 years** (2,562 days),
+the longest of the CRA's six years and the IRS's seven years for business records. A larger
+`APP_EVENTS_RETENTION_DAYS` keeps them longer, and `0` keeps them forever. Routine activity
+(sign-ins, emails sent, automatic bank syncs) still follows `APP_EVENTS_RETENTION_DAYS` and the
+100,000-row cap. Backups include the whole log.
 
 ## Email
 

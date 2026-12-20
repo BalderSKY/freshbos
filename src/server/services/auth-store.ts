@@ -575,9 +575,15 @@ export const MAX_EVENT_ROWS = 100_000;
  */
 export const FINANCIAL_AUDIT_RETENTION_DAYS = 7 * 366;
 
-/** SQL true for an event that records a change to a financial record (its payload has `audit`). */
-const IS_FINANCIAL_AUDIT =
-  "(CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.audit.action') END) IS NOT NULL";
+/**
+ * SQL true for an event the Audit Log keeps as long as the books: a change to a financial record
+ * (its payload has `audit`, #171), and changes to settings (lock dates, tax and account settings),
+ * bank accounts and feeds, and team members and their permissions (#976). Routine events (sign-ins,
+ * automatic bank syncs, notifications) follow the shorter retention.
+ */
+const IS_FINANCIAL_AUDIT = `((CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.audit.action') END) IS NOT NULL
+  OR type LIKE 'settings.%' OR type LIKE 'team_members.%'
+  OR (type LIKE 'banking.%' AND type <> 'banking.sync'))`;
 
 /**
  * Retention for `app_events` (the activity/notification log): deletes routine events older than

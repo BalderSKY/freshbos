@@ -469,6 +469,42 @@ describe("input validation and housekeeping", () => {
     expect(pruneAppEvents(t.sqlite, { now, retentionDays: 30 })).toBe(1);
   });
 
+  it("keeps settings, banking and team changes as long as financial records (#976)", async () => {
+    t = createTestApp();
+    t.sqlite.prepare("DELETE FROM app_events").run();
+    const insert = t.sqlite.prepare(
+      "INSERT INTO app_events (type, source, payload_json, received_at) VALUES (?, 'test', '{}', ?)",
+    );
+    const now = new Date("2030-06-01T00:00:00.000Z");
+    const yearsAgo = (y: number) =>
+      new Date(now.getTime() - y * 365.25 * 24 * 60 * 60 * 1000).toISOString();
+    const kept = [
+      "settings.accounting.update", // a lock date change
+      "settings.mileage.update",
+      "banking.disconnect",
+      "banking.connection_restored",
+      "banking.import_statement",
+      "team_members.permissions.update",
+    ];
+    for (const type of kept) insert.run(type, yearsAgo(6.9));
+    insert.run("settings.invoices.update", yearsAgo(7.1)); // past 7 years: pruned
+    insert.run("banking.sync", yearsAgo(2)); // a routine sync: pruned after 365 days
+    insert.run("auth.login", yearsAgo(2)); // routine
+    const types = () =>
+      (
+        t!.sqlite.prepare("SELECT type FROM app_events ORDER BY id").all() as Array<{
+          type: string;
+        }>
+      ).map((r) => r.type);
+    expect(pruneAppEvents(t.sqlite, { now })).toBe(3);
+    expect(types()).toEqual(kept);
+    // The row cap leaves them alone too.
+    insert.run("auth.login", now.toISOString());
+    insert.run("auth.login", now.toISOString());
+    expect(pruneAppEvents(t.sqlite, { now, maxRows: 1 })).toBe(1);
+    expect(types()).toEqual([...kept, "auth.login"]);
+  });
+
   it("prunes old activity events and their read markers", async () => {
     t = createTestApp();
     const insert = t.sqlite.prepare(

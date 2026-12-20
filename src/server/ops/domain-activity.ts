@@ -834,6 +834,12 @@ function buildNotification(
       title = "Bank connection needs attention";
       message = `${p.institutionName || "A bank account"} stopped syncing. Reconnect it to keep importing transactions.`;
       linkUrl = "/banking";
+    } else if (ev.type === "banking.connection_restored") {
+      entityType = "banking";
+      entitySourceId = stringOrNull(p.connectionSourceId);
+      title = "Bank connection working again";
+      message = `${p.institutionName || "A bank account"} is syncing again.`;
+      linkUrl = "/banking";
     } else if (ev.type === "banking.sync" || ev.type === "banking.import_statement") {
       entityType = "banking";
       entitySourceId = stringOrNull(p.sourceId ?? p.bankConnectionSourceId);
