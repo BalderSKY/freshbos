@@ -17,6 +17,7 @@ import { writeSettingsSection } from "./settings-store";
 import { configureEmailBinding } from "./services/email-service";
 import { createTeamMemberRecord } from "./services/auth-service";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "./test-utils";
+import { overlappingTextBoxes, pdfTextBoxes, readablePdf } from "./pdf-test-text";
 
 const apps: Array<ReturnType<typeof createTestApp>> = [];
 afterEach(() => {
@@ -185,6 +186,127 @@ describe("Send… a report (#962)", () => {
   });
 });
 
+describe("emailed reports in Sent Emails (#962 review)", () => {
+  it("shows an emailed report only to members who may view that report", async () => {
+    const t = await setup();
+    captureEmail(t);
+    const ownerCookie = t.getCookie();
+    for (const type of ["profit-loss", "accounts-aging"]) {
+      const res = await t.request("POST", `/api/reports/${type}/send`, {
+        to: "accountant@example.com",
+        message: `About ${type}`,
+        format: "csv",
+      });
+      expect(res.status).toBe(200);
+    }
+    const ids = Object.fromEntries(
+      t.db
+        .select()
+        .from(sentEmails)
+        .all()
+        .map((e) => [e.entitySourceId, e.sourceId]),
+    );
+    const member = (role: string, extra: Record<string, unknown> = {}) => {
+      const m = createTeamMemberRecord(
+        t.db,
+        {
+          email: `${role}-${Object.keys(extra).length}@example.com`,
+          firstName: role,
+          role,
+          ...extra,
+        },
+        { status: "Active" },
+      );
+      return t.sessionCookie(m.userSourceId);
+    };
+    const seen = async (cookie: string) => {
+      t.setCookie(cookie);
+      const list = await t.request("GET", "/api/emails?entityType=report");
+      const resources = await t.request("GET", "/api/resources/sentEmails");
+      const fromResources = (resources.json.data ?? [])
+        .filter((e: { entityType: string }) => e.entityType === "report")
+        .map((e: { entitySourceId: string }) => e.entitySourceId)
+        .sort();
+      const fromList = (list.json.data ?? [])
+        .map((e: { entitySourceId: string }) => e.entitySourceId)
+        .sort();
+      expect(fromResources).toEqual(fromList);
+      return fromList;
+    };
+
+    expect(await seen(ownerCookie)).toEqual(["accounts-aging", "profit-loss"]);
+    // A manager runs the aging report but not Profit and Loss: they see only the aging email.
+    const manager = member("manager");
+    expect(await seen(manager)).toEqual(["accounts-aging"]);
+    t.setCookie(manager);
+    expect((await t.request("GET", `/api/resources/sentEmails/${ids["profit-loss"]}`)).status).toBe(
+      404,
+    );
+    expect(
+      (await t.request("GET", `/api/resources/sentEmails/${ids["accounts-aging"]}`)).status,
+    ).toBe(200);
+    // Limited Client Access: a report covers every client, so no emailed reports at all.
+    const limited = member("manager", {
+      clientAccess: { mode: "specific", clientIds: ["c-1"] },
+    });
+    expect(await seen(limited)).toEqual([]);
+  });
+});
+
+describe("emailed report PDFs (#962 review)", () => {
+  it("prints a 12-month report landscape with every amount whole, and counts without decimals", async () => {
+    const t = await setup();
+    const sent = captureEmail(t);
+    const client = await t.request("POST", "/api/resources/clients", { organization: "Globex" });
+    const clientSourceId = client.json.data?.sourceId ?? client.json.sourceId;
+    for (let m = 1; m <= 12; m++)
+      await t.request("POST", "/api/resources/invoices", {
+        clientSourceId,
+        createDate: `2026-${String(m).padStart(2, "0")}-15`,
+        dueDate: `2026-${String(m).padStart(2, "0")}-15`,
+        status: "sent",
+        lines: [{ name: "Work", qty: 1, unitCost: { amount: "12345.67" } }],
+      });
+    const res = await t.request("POST", "/api/reports/revenue-by-client/send", {
+      start: "2026-01-01",
+      end: "2026-12-31",
+      to: "jane@example.com",
+      format: "pdf",
+    });
+    expect(res.status).toBe(200);
+    const bytes = new Uint8Array(Buffer.from(sent[0].Attachments[0].Content, "base64"));
+    expect(Buffer.from(bytes).toString("latin1")).toContain("/MediaBox [0 0 792 612]");
+    const text = readablePdf(bytes);
+    expect(text).toContain("12,345.67");
+    expect(text).toContain("148,148.04");
+    expect(text).not.toContain("…");
+    expect(text).toContain("Active Clients: 1");
+    expect(text).not.toContain("Active Clients: 1.00");
+    expect(overlappingTextBoxes(pdfTextBoxes(bytes))).toEqual([]);
+  });
+
+  it("keeps a narrow report portrait", async () => {
+    const t = await setup();
+    const sent = captureEmail(t);
+    await t.request("POST", "/api/reports/balance-sheet/send", {
+      to: "jane@example.com",
+      format: "pdf",
+    });
+    const pdf = Buffer.from(sent[0].Attachments[0].Content, "base64").toString("latin1");
+    expect(pdf).toContain("/MediaBox [0 0 612 792]");
+  });
+});
+
+describe("Trial Balance with no activity (#963 review)", () => {
+  it("counts no active accounts", async () => {
+    const t = await setup();
+    const res = await t.request("GET", "/api/reports/trial-balance?asOf=2026-06-30");
+    expect(res.json.summaryCards).toEqual(
+      expect.arrayContaining([{ label: "Active Accounts", value: 0 }]),
+    );
+  });
+});
+
 describe("report currencies (#962)", () => {
   it("offers a currency used only on a retainer or a recurring template", async () => {
     const t = await setup();
@@ -253,7 +375,7 @@ describe("Bank Reconciliation Summary (#963)", () => {
         { reconciliationSourceId: "rec-1", bankTransactionSourceId: "tx-2", amountMinor: 120_00 },
       ])
       .run();
-    // One still in progress isn't a finished reconciliation.
+    // One still in progress isn't a finished reconciliation, and what it ticked isn't cleared yet.
     t.db
       .insert(bankReconciliations)
       .values({
@@ -269,6 +391,14 @@ describe("Bank Reconciliation Summary (#963)", () => {
       })
       .run();
 
+    t.db
+      .insert(bankReconciliationItems)
+      .values({
+        reconciliationSourceId: "rec-2",
+        bankTransactionSourceId: "tx-3",
+        amountMinor: 30_00,
+      })
+      .run();
     const res = await t.request(
       "GET",
       "/api/reports/bank-reconciliation?start=2026-01-01&end=2026-12-31",

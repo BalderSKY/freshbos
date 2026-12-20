@@ -1974,6 +1974,9 @@ class PdfDocumentBuilder {
         R.unicode ? documentFallbackFonts() : [],
       ),
   );
+  /** Page size in points: US Letter portrait unless a report asks for landscape (#962). */
+  pageWidth = 612;
+  pageHeight = 792;
   private currentY = 740;
   /** Root of the structure tree; `current` is the element new content goes into. */
   private readonly root: StructElem = { type: "Document", kids: [], parent: null };
@@ -2065,7 +2068,7 @@ class PdfDocumentBuilder {
   newPage() {
     this.pages.push([]);
     this.mcids.push([]);
-    this.currentY = 748;
+    this.currentY = this.pageHeight - 44;
     // The running title and the repeated table header are pagination artifacts.
     this.artifact(() => {
       if (this.runningTitle) {
@@ -2262,7 +2265,7 @@ class PdfDocumentBuilder {
       pageObjIds.push(pageObjId);
 
       objects.push(
-        `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R >>${xobjects} >> /Contents ${streamObjId} 0 R /StructParents ${pageIndex} /Tabs /S >>`,
+        `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${this.pageWidth} ${this.pageHeight}] /Resources << /Font << /F1 3 0 R /F2 4 0 R >>${xobjects} >> /Contents ${streamObjId} 0 R /StructParents ${pageIndex} /Tabs /S >>`,
       );
       objects.push(`<< /Length ${streamByteLen} >>\nstream\n${streamContent}\nendstream`);
     }
@@ -3810,6 +3813,17 @@ function fitPdfText(text: string, width: number, fontSize: number, bold = false)
 function renderReportPdfBuffer(db: DatabaseClient, report: ReportPdfInput): Buffer | null {
   const sender = getSenderInfo(db);
   const pdf = startPdf(sender);
+  // More than five columns (12 months and a total, a comparison) print landscape, like the
+  // report page's own print (#962).
+  const n = Math.max(1, report.columns.length);
+  const landscape = n > 5;
+  if (landscape) {
+    pdf.pageWidth = 792;
+    pdf.pageHeight = 612;
+  }
+  const left = 48;
+  const usable = pdf.pageWidth - 96;
+  const right = left + usable;
   R.accent = hexToRgb(sender.primaryColor);
   const company = report.companyName || sender.companyName;
   pdf.title = company ? `${report.title} — ${company}` : report.title;
@@ -3819,6 +3833,7 @@ function renderReportPdfBuffer(db: DatabaseClient, report: ReportPdfInput): Buff
     minimumFractionDigits: decimals,
     maximumFractionDigits: decimals,
   });
+  const countFormat = new Intl.NumberFormat(R.locale || "en-US", { maximumFractionDigits: 2 });
   const cellText = (cell: string | number | undefined, num: boolean): string => {
     if (cell === "" || cell === null || cell === undefined) return "";
     if (num && typeof cell === "number") return numberFormat.format(cell);
@@ -3826,26 +3841,29 @@ function renderReportPdfBuffer(db: DatabaseClient, report: ReportPdfInput): Buff
     return /^\d{4}-\d{2}-\d{2}$/.test(s) ? fmtDate(s) : s;
   };
 
-  pdf.y = 744;
-  pdf.drawText(report.title, 48, pdf.y, { fontSize: 18, bold: true, color: R.accent, tag: "H1" });
+  pdf.y = pdf.pageHeight - 48;
+  pdf.drawText(report.title, left, pdf.y, { fontSize: 18, bold: true, color: R.accent, tag: "H1" });
   pdf.y -= 18;
   for (const line of [company, report.subtitle, report.dateRangeLabel]) {
     if (!line) continue;
-    pdf.drawText(fitPdfText(line, 516, 9.5), 48, pdf.y, { fontSize: 9.5, color: MUTED_RGB });
+    pdf.drawText(fitPdfText(line, usable, 9.5), left, pdf.y, { fontSize: 9.5, color: MUTED_RGB });
     pdf.y -= 13;
   }
   pdf.y -= 6;
 
-  // The Summary figures, two to a line.
+  // The Summary figures, two to a line. Counts stay whole numbers ("Active Clients: 3").
   const cards = report.summaryCards ?? [];
+  const half = usable / 2;
   for (let i = 0; i < cards.length; i += 2) {
     pdf.ensureSpace(16);
     for (const [j, card] of cards.slice(i, i + 2).entries()) {
       const value =
-        card.isMoney && Number.isFinite(Number(card.value))
+        card.isMoney && card.value !== "" && Number.isFinite(Number(card.value))
           ? pdfMoney(card.value, report.currency)
-          : cellText(card.value, typeof card.value === "number");
-      pdf.drawText(fitPdfText(`${card.label}: ${value}`, 250, 9), 48 + j * 266, pdf.y, {
+          : typeof card.value === "number"
+            ? countFormat.format(card.value)
+            : cellText(card.value, false);
+      pdf.drawText(fitPdfText(`${card.label}: ${value}`, half - 16, 9), left + j * half, pdf.y, {
         fontSize: 9,
         color: INK_RGB,
       });
@@ -3853,33 +3871,54 @@ function renderReportPdfBuffer(db: DatabaseClient, report: ReportPdfInput): Buff
     pdf.y -= 14;
   }
   if (cards.length) pdf.y -= 6;
-  pdf.drawRect(48, pdf.y, 516, 2, R.accent);
+  pdf.drawRect(left, pdf.y, usable, 2, R.accent);
   pdf.y -= 16;
 
-  // Columns: the first (labels) wider, the others sharing the rest of the 516pt line.
-  const n = Math.max(1, report.columns.length);
-  const labelW = n <= 3 ? 220 : n <= 6 ? 160 : 104;
-  const colW = n > 1 ? (516 - labelW) / (n - 1) : 0;
-  const size = n <= 6 ? 8.5 : 6.5;
-  const lineH = n <= 6 ? 15 : 12;
-  const x = (i: number) => (i === 0 ? 48 : 48 + labelW + colW * (i - 1));
+  // Column widths: each column as wide as its widest value (per point of font size), the label
+  // and text columns capped so a long name is cut rather than squeezing the numbers. The font
+  // shrinks until every number fits whole.
+  const PAD = 8;
+  const natural = report.columns.map((col, i) => {
+    const num = i > 0 && Boolean(col.num);
+    let w = pdfTextWidth(col.label, 1, true);
+    for (const row of report.rows) {
+      const strong = row.kind !== "line" && row.kind !== undefined;
+      const text = i === 0 ? cellText(row.label, false) : cellText(row.cells[i - 1], num);
+      const indent = i === 0 ? (row.indentLevel ?? (row.indent ? 1 : 0)) * 1.4 : 0;
+      w = Math.max(w, pdfTextWidth(text, 1, strong) + indent);
+    }
+    return num ? w : Math.min(w, i === 0 ? 22 : 20);
+  });
+  const baseSize = landscape ? 8 : 8.5;
+  let size = baseSize;
+  const needed = (sz: number) => natural.reduce((sum, w) => sum + w * sz + PAD, 0);
+  while (size > 6 && needed(size) > usable) size = Math.round((size - 0.25) * 100) / 100;
+  // Room left over goes to the label column, so names are cut as little as possible.
+  const widths = natural.map((w) => w * size + PAD);
+  const spare = usable - widths.reduce((a, b) => a + b, 0);
+  if (spare > 0) widths[0] += spare;
+  const xs: number[] = [];
+  widths.reduce((x, w, i) => ((xs[i] = x), x + w), left);
+  const lineH = Math.max(10, size * 1.75);
+  const indentStep = size * 1.2;
+
   const drawHeader = (p: PdfDocumentBuilder) => {
     p.tag("TR", () => {
       report.columns.forEach((col, i) => {
-        const right = i > 0 && Boolean(col.num);
-        const w = (i === 0 ? labelW : colW) - 6;
-        p.drawText(fitPdfText(col.label, w, size, true), right ? x(i) + colW - 4 : x(i), p.y, {
+        const num = i > 0 && Boolean(col.num);
+        const w = widths[i] - PAD;
+        p.drawText(fitPdfText(col.label, w, size, true), num ? xs[i] + widths[i] - 4 : xs[i], p.y, {
           fontSize: size,
           bold: true,
           color: R.accent,
-          align: right ? "right" : "left",
+          align: num ? "right" : "left",
           tag: "TH",
           attrs: thScope("Column"),
         });
       });
     });
     p.y -= 6;
-    p.drawLine(48, p.y, 564, p.y, 1.2, R.accent);
+    p.drawLine(left, p.y, right, p.y, 1.2, R.accent);
     p.y -= lineH - 2;
   };
   pdf.begin("Table");
@@ -3890,13 +3929,13 @@ function renderReportPdfBuffer(db: DatabaseClient, report: ReportPdfInput): Buff
     if (row.kind === "section") pdf.y -= 4;
     pdf.ensureSpace(lineH + 4);
     if (row.kind === "subtotal" || row.kind === "total") {
-      pdf.drawLine(48, pdf.y + lineH - 4, 564, pdf.y + lineH - 4, 0.6, MUTED_RGB);
+      pdf.drawLine(left, pdf.y + lineH - 4, right, pdf.y + lineH - 4, 0.6, MUTED_RGB);
     }
-    const indent = (row.indentLevel ?? (row.indent ? 1 : 0)) * 10;
+    const indent = (row.indentLevel ?? (row.indent ? 1 : 0)) * indentStep;
     pdf.tag("TR", () => {
       pdf.drawText(
-        fitPdfText(cellText(row.label, false), labelW - 6 - indent, size, strong),
-        48 + indent,
+        fitPdfText(cellText(row.label, false), widths[0] - PAD - indent, size, strong),
+        left + indent,
         pdf.y,
         {
           fontSize: size,
@@ -3907,14 +3946,16 @@ function renderReportPdfBuffer(db: DatabaseClient, report: ReportPdfInput): Buff
         },
       );
       for (let i = 1; i < n; i++) {
-        const col = report.columns[i];
-        const num = Boolean(col?.num);
-        const text = fitPdfText(cellText(row.cells[i - 1], num), colW - 6, size, strong);
-        pdf.drawText(text, num ? x(i) + colW - 4 : x(i), pdf.y, {
+        const num = Boolean(report.columns[i]?.num);
+        const raw = cellText(row.cells[i - 1], num);
+        // Numbers are never cut: their column is as wide as the widest one.
+        const text = num ? raw : fitPdfText(raw, widths[i] - PAD, size, strong);
+        pdf.drawText(text, num ? xs[i] + widths[i] - 4 : xs[i], pdf.y, {
           fontSize: size,
           bold: strong,
           color: INK_RGB,
           align: num ? "right" : "left",
+          maxWidth: widths[i] - PAD + 0.5,
           tag: "TD",
         });
       }
@@ -3928,7 +3969,7 @@ function renderReportPdfBuffer(db: DatabaseClient, report: ReportPdfInput): Buff
   if (notes.length) {
     pdf.y -= 10;
     for (const note of notes)
-      pdf.drawParagraph(wrapPdfText(note, 516, 8), 48, {
+      pdf.drawParagraph(wrapPdfText(note, usable, 8), left, {
         fontSize: 8,
         color: MUTED_RGB,
         lineHeight: 11,

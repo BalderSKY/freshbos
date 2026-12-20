@@ -74,6 +74,33 @@ describe("sortReportRows", () => {
     ]);
   });
 
+  it("leaves pinned summary and notice rows where they are", () => {
+    const rows: ReportTableRow[] = [
+      { label: "Bank", cells: [""], kind: "section" },
+      { label: "Matched in the Books", cells: [9], kind: "line", indentLevel: 1, pinned: true },
+      { label: "Unmatched / Needs Review", cells: [1], kind: "line", indentLevel: 1, pinned: true },
+      { label: "2026-01-02", cells: [5], kind: "line", indentLevel: 2 },
+      { label: "2026-01-03", cells: [50], kind: "line", indentLevel: 2 },
+      {
+        label: "Showing the latest 2 of 3",
+        cells: [""],
+        kind: "line",
+        indentLevel: 2,
+        pinned: true,
+      },
+      { label: "Total Bank", cells: [55], kind: "subtotal" },
+    ];
+    for (const dir of ["asc", "desc"] as const)
+      for (const col of [0, 1]) {
+        const out = sortReportRows(rows, col, dir).map((r) => r.label);
+        expect(out[1]).toBe("Matched in the Books");
+        expect(out[2]).toBe("Unmatched / Needs Review");
+        expect(out[5]).toBe("Showing the latest 2 of 3");
+        expect(out.slice(3, 5).sort()).toEqual(["2026-01-02", "2026-01-03"]);
+      }
+    expect(sortReportRows(rows, 1, "desc")[3].label).toBe("2026-01-03");
+  });
+
   it("keeps ties in their order", () => {
     const rows = [line("B", 1), line("A", 1), line("C", 1)];
     expect(sortReportRows(rows, 1, "desc").map((r) => r.label)).toEqual(["B", "A", "C"]);

@@ -11,6 +11,8 @@ export type ReportTableRow = {
   kind?: "section" | "subtotal" | "total" | "line";
   indent?: boolean;
   indentLevel?: 0 | 1 | 2;
+  /** Stays where it is when sorting: a summary or notice row ("Showing the top 200 of 203"). */
+  pinned?: boolean;
 };
 export type ReportTable = {
   type?: string;
@@ -111,8 +113,9 @@ const levelOf = (r: ReportTableRow) => r.indentLevel ?? (r.indent ? 1 : 0);
 
 /**
  * The rows sorted by column `column` (0 = the first, label column). Section, subtotal and total rows
- * stay where they are: the line rows between them are sorted, so a grouped report is sorted within
- * each group and its totals still sit under their rows. An indented row travels with the row above
+ * stay where they are, and so do pinned rows (summary lines and notices): the line rows between them
+ * are sorted, so a grouped report is sorted within each group and its totals still sit under their
+ * rows. An indented row travels with the row above
  * it (a sub-account with its account). Ties keep their order.
  */
 export function sortReportRows<R extends ReportTableRow>(
@@ -143,7 +146,7 @@ export function sortReportRows<R extends ReportTableRow>(
   const out: R[] = [];
   let run: R[] = [];
   for (const row of rows) {
-    if (!row.kind || row.kind === "line") {
+    if ((!row.kind || row.kind === "line") && !row.pinned) {
       run.push(row);
       continue;
     }

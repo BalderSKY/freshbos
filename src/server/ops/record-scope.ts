@@ -29,6 +29,7 @@ import {
   sentEmailModuleAllows,
 } from "../../shared/account-emails";
 import { listTeamMembers } from "../services/auth-service";
+import { checkApiEndpointPermission } from "../../shared/api-permissions";
 import { sessionOf } from "./domain-shared";
 import { OpError } from "./types";
 import type { OpContext } from "./types";
@@ -175,6 +176,18 @@ export function canSeeSentEmail(ctx: OpContext, row: unknown): boolean {
   if (!isRecord(row)) return false;
   const type = String(row.entityType ?? row.entity_type ?? "") || null;
   if (isAccountEmailType(type)) return false;
+  // An emailed report (More Actions → Send…, #962): only for members who may view that report,
+  // and never for members whose Client Access is limited (a report isn't one client's).
+  if (type?.toLowerCase() === "report") {
+    if (scopeOf(ctx).clientAccess) return false;
+    const reportType = String(row.entitySourceId ?? row.entity_source_id ?? "");
+    if (!/^[\w:-]+$/.test(reportType)) return false;
+    return checkApiEndpointPermission(
+      "GET",
+      `/api/reports/${reportType}`,
+      ctx.session.member.permissions,
+    ).allowed;
+  }
   // Every other email needs the module of the document it belongs to (sentEmailModuleAllows):
   // invoice emails need Invoices, whichever page lists them (Clients → Sent Emails included).
   return sentEmailModuleAllows(type, ctx.session.member.permissions.modules);

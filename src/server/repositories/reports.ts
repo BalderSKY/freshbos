@@ -164,6 +164,8 @@ export type ReportRow = {
   icon?: "cogs" | "none";
   currencySuffix?: boolean;
   href?: string;
+  /** Stays where it is when the page sorts by a column: a summary or notice row (#962). */
+  pinned?: boolean;
 };
 
 export type Report = {
@@ -2981,6 +2983,7 @@ function buildReport(
       const rows: ReportRow[] = [];
       let totalDebit = 0;
       let totalCredit = 0;
+      let activeAccounts = 0;
 
       for (const g of sorted) {
         const net = addMoney(g.debit, -g.credit);
@@ -2989,6 +2992,7 @@ function buildReport(
         const netCredit = net < 0 ? Math.abs(net) : 0;
         totalDebit = addMoney(totalDebit, netDebit);
         totalCredit = addMoney(totalCredit, netCredit);
+        activeAccounts += 1;
         // The account number belongs to the account, not to the category or tax under it.
         const acctLabel = g.accountNumber ? `${g.accountName} (${g.accountNumber})` : g.accountName;
         const label =
@@ -3033,7 +3037,8 @@ function buildReport(
         summaryCards: [
           { label: "Total Debits", value: totalDebit, isMoney: true },
           { label: "Total Credits", value: totalCredit, isMoney: true },
-          { label: "Active Accounts", value: Math.max(0, rows.length - 1) },
+          // Accounts with a balance: not the "No ledger activity" note (#963).
+          { label: "Active Accounts", value: activeAccounts },
         ],
       };
     }
@@ -4386,6 +4391,7 @@ function buildReport(
           label: `Showing the top ${ITEM_SALES_ROW_LIMIT} of ${sorted.length} items`,
           cells: ["", "", "", ""],
           kind: "line",
+          pinned: true,
         });
       }
       rows.push({
@@ -5889,7 +5895,17 @@ function buildReport(
         .sort((a, b) => a.statementEndDate.localeCompare(b.statementEndDate));
       const clearedBy = new Map<string, number[]>();
       const clearedTx = new Set<string>();
+      // Only a finished reconciliation clears a transaction: one still in progress hasn't yet.
+      const completedIds = new Set(
+        db
+          .select({ sourceId: bankReconciliations.sourceId, status: bankReconciliations.status })
+          .from(bankReconciliations)
+          .all()
+          .filter((r) => r.status === "completed")
+          .map((r) => r.sourceId),
+      );
       for (const item of db.select().from(bankReconciliationItems).all()) {
+        if (!completedIds.has(item.reconciliationSourceId)) continue;
         clearedTx.add(item.bankTransactionSourceId);
         const list = clearedBy.get(item.reconciliationSourceId);
         if (list) list.push(item.amountMinor);
@@ -5922,6 +5938,7 @@ function buildReport(
               kind: "line" as const,
               indent: true,
               indentLevel: 1 as const,
+              pinned: true,
             };
           });
       const groups = new Map<string, { label: string; txs: typeof activeTxs }>();
@@ -5965,6 +5982,7 @@ function buildReport(
             kind: "line",
             indent: true,
             indentLevel: 1,
+            pinned: true,
           },
           {
             label: "Unmatched / Needs Review",
@@ -5972,6 +5990,7 @@ function buildReport(
             kind: "line",
             indent: true,
             indentLevel: 1,
+            pinned: true,
           },
           ...reconciliationRows(groupId),
           ...[...g.txs]
@@ -5998,6 +6017,7 @@ function buildReport(
                   kind: "line" as const,
                   indent: true,
                   indentLevel: 2 as const,
+                  pinned: true,
                 },
               ]
             : []),
