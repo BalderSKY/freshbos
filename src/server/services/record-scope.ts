@@ -10,7 +10,9 @@
  *   sees every entry. Anyone else (employee, contractor) sees and changes only their own hours.
  * - Projects: owners, admins, managers and accountants see every project. Employees and contractors
  *   see only the projects they are assigned to (Team → member → projects); any other project answers
- *   404. Employees may edit their assigned projects but not add new ones; contractors only view them.
+ *   404. They view their assigned projects and track time on them; the project's settings are for
+ *   owners, admins, managers and the project's own manager, who picks its client from the clients
+ *   they can see.
  *   Time a member logged on a project they've since been taken off stays visible as their own time.
  * - Clients: anyone who bills, approves or keeps the books (owner, admin, manager, accountant) sees
  *   every client. An employee sees only the clients tied to their work: clients of the projects

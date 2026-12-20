@@ -892,6 +892,48 @@ describe("project settings are for owners, admins, managers and the project mana
     expect((await put("employee", { rate: 61 })).status).toBe(200);
     expect((await put("owner", { projectManagerId: null })).status).toBe(200);
   });
+
+  it("lets a project manager move the project only to a client they see", async () => {
+    const hidden = (
+      await as("owner").request("POST", "/api/resources/clients", { organization: "Umbrella Co." })
+    ).json.data.sourceId as string;
+    expect((await put("owner", { projectManagerId: memberIds.employee })).status).toBe(200);
+    try {
+      for (const clientSourceId of [hidden, "999999"]) {
+        for (const body of [{ clientSourceId }, { client_id: clientSourceId }]) {
+          const res = await put("employee", { ...body, clientAccess: true });
+          expect(res.status, JSON.stringify(body)).toBe(404);
+        }
+      }
+      const project = (
+        await as("owner").request("GET", `/api/resources/projects/${assignedProject}`)
+      ).json.data;
+      expect(project.clientSourceId ?? null).toBeNull();
+      expect(project.clientAccess).toBeFalsy();
+      // The client they couldn't see stays hidden.
+      expect((await as("employee").request("GET", `/api/resources/clients/${hidden}`)).status).toBe(
+        404,
+      );
+      // A client they already work with is fine.
+      expect((await put("employee", { clientSourceId: expenseClient })).status).toBe(200);
+    } finally {
+      expect((await put("owner", { projectManagerId: null, clientSourceId: null })).status).toBe(
+        200,
+      );
+    }
+  });
+
+  it("refuses a client that doesn't exist, for anyone", async () => {
+    expect((await put("owner", { clientSourceId: "999999" })).status).toBe(400);
+    expect(
+      (
+        await as("owner").request("POST", "/api/resources/projects", {
+          title: "Nowhere",
+          clientSourceId: "999999",
+        })
+      ).status,
+    ).toBe(400);
+  });
 });
 
 describe("sent emails follow the module of their document and the member's clients", () => {

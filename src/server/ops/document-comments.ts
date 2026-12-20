@@ -122,6 +122,22 @@ function listFor(ctx: OpContext, kind: ThreadKind, sourceId: string): CommentRow
     .all();
 }
 
+/**
+ * The thread as the document's current client sees it: what was said while the document (or
+ * project) was theirs. Each comment keeps the client it was posted under, so after a move to
+ * another client the earlier conversation, and replies under it, stay with the team and the first
+ * client's words never reach the new client. The team sees the whole thread.
+ */
+function clientThread(rows: CommentRow[], clientSourceId: string | null): CommentRow[] {
+  const shown = rows.filter((c) => !c.clientSourceId || c.clientSourceId === clientSourceId);
+  const ids = new Set(shown.map((c) => c.sourceId));
+  return shown.filter((c) => !c.parentSourceId || ids.has(c.parentSourceId));
+}
+
+function clientListFor(ctx: OpContext, kind: ThreadKind, doc: ThreadTarget): CommentRow[] {
+  return clientThread(listFor(ctx, kind, doc.sourceId), doc.clientSourceId ?? null);
+}
+
 /** A file shared with a project discussion post (downloaded from the project's files). */
 export type PostFileDto = {
   fileSourceId: string;
@@ -239,6 +255,8 @@ function parentPost(
   projectSourceId: string,
   parentSourceId: string | undefined,
   sharesFiles: boolean,
+  /** A client's reply: the post must be one they see (see `clientThread`). */
+  clientSourceId?: string,
 ): CommentRow | null {
   if (!parentSourceId) return null;
   const parent = ctx.db
@@ -250,7 +268,10 @@ function parentPost(
     !parent ||
     parent.entityType !== "project" ||
     parent.entitySourceId !== projectSourceId ||
-    parent.parentSourceId
+    parent.parentSourceId ||
+    (clientSourceId !== undefined &&
+      parent.clientSourceId &&
+      parent.clientSourceId !== clientSourceId)
   )
     throw new OpError(400, "That post isn't in this discussion.", { code: "parent_invalid" });
   if (sharesFiles)
@@ -362,7 +383,7 @@ export const publicList = defineOp({
   run: (ctx, { kind, token }) => {
     publicRateLimit(ctx, "comments");
     const doc = docByToken(ctx, kind, token);
-    return { ok: true as const, data: clientDto(ctx, listFor(ctx, kind, doc.sourceId)) };
+    return { ok: true as const, data: clientDto(ctx, clientListFor(ctx, kind, doc)) };
   },
 });
 
@@ -382,7 +403,7 @@ export const publicCreate = defineOp({
       text,
       "share-page",
     );
-    return { ok: true as const, data: clientDto(ctx, listFor(ctx, kind, doc.sourceId)) };
+    return { ok: true as const, data: clientDto(ctx, clientListFor(ctx, kind, doc)) };
   },
 });
 
@@ -411,7 +432,7 @@ export const portalList = defineOp({
   run: (ctx, { kind, token }) => {
     publicRateLimit(ctx, "portal-comments", 60);
     const { doc } = portalDoc(ctx, kind, token);
-    return { ok: true as const, data: clientDto(ctx, listFor(ctx, kind, doc.sourceId)) };
+    return { ok: true as const, data: clientDto(ctx, clientListFor(ctx, kind, doc)) };
   },
 });
 
@@ -431,7 +452,7 @@ export const portalCreate = defineOp({
       text,
       "client-portal",
     );
-    return { ok: true as const, data: clientDto(ctx, listFor(ctx, kind, doc.sourceId)) };
+    return { ok: true as const, data: clientDto(ctx, clientListFor(ctx, kind, doc)) };
   },
 });
 
@@ -547,7 +568,7 @@ export const portalProjectList = defineOp({
     const { project } = portalProject(ctx, projectSourceId);
     return {
       ok: true as const,
-      data: clientDto(ctx, listFor(ctx, "project", project.sourceId)),
+      data: clientDto(ctx, clientListFor(ctx, "project", project)),
     };
   },
 });
@@ -563,6 +584,7 @@ export const portalProjectCreate = defineOp({
       project.sourceId,
       parentSourceId,
       Boolean(fileSourceIds?.length),
+      auth.client.sourceId,
     );
     const shared = filesForPost(ctx, project.sourceId, fileSourceIds, {
       client: auth.client.sourceId,
@@ -582,7 +604,7 @@ export const portalProjectCreate = defineOp({
     );
     return {
       ok: true as const,
-      data: clientDto(ctx, listFor(ctx, "project", project.sourceId)),
+      data: clientDto(ctx, clientListFor(ctx, "project", project)),
     };
   },
 });
