@@ -14,7 +14,7 @@
 import { eq } from "drizzle-orm";
 import type { DatabaseClient } from "../../db/client";
 import { bankTransactions } from "../../db/schema";
-import { currencyDecimals, formatMinor, parseMinor } from "../../shared/money";
+import { moneyDecimals, formatMinor, parseMinor } from "../../shared/money";
 import { categorizeTransaction } from "../services/banking-service";
 import { getBusinessProfile } from "../settings-store";
 import {
@@ -92,7 +92,7 @@ export async function aiCategoryForBankTransaction(
   if (!cfg || problem) return empty({ message: problem ?? "AI categorization is off." });
 
   const currency = (tx.currencyCode || getBusinessProfile(db).currency).toUpperCase();
-  const decimals = currencyDecimals(currency);
+  const decimals = moneyDecimals(currency);
   const minor = parseMinor(tx.amount ?? 0, decimals);
   if (minor <= 0) return empty({ available: true, skipped: "money_in" });
 

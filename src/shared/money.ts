@@ -17,20 +17,6 @@ export type MoneyInput = string | number | bigint | null | undefined;
 
 const DECIMAL_RE = /^([+-])?(\d*)(?:\.(\d*))?(?:e([+-]?\d+))?$/i;
 
-/** Minor-unit exponent for an ISO 4217 currency (JPY → 0, KWD → 3, default 2). */
-export function currencyDecimals(currencyCode?: string | null): number {
-  if (!currencyCode) return 2;
-  try {
-    const digits = new Intl.NumberFormat("en", {
-      style: "currency",
-      currency: currencyCode,
-    }).resolvedOptions().maximumFractionDigits;
-    return typeof digits === "number" ? digits : 2;
-  } catch {
-    return 2;
-  }
-}
-
 /**
  * The decimals Freshbos keeps for an amount in a currency, from the one currency table
  * (src/shared/currencies.ts): 0 for whole-unit currencies (JPY, UGX, and MGA, which Stripe charges in

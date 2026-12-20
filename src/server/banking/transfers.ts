@@ -13,7 +13,7 @@
 import { eq } from "drizzle-orm";
 import type { DatabaseClient } from "../../db/client";
 import { bankConnections, bankTransactionMatches, bankTransactions } from "../../db/schema";
-import { currencyDecimals, formatMinor, parseMinor } from "../../shared/money";
+import { moneyDecimals, formatMinor, parseMinor } from "../../shared/money";
 import { nonExpenseMatchedTransactionIds } from "../repositories/reconciliation-lock";
 import { inTransaction } from "../repositories/resources";
 import { getBusinessProfile } from "../settings-store";
@@ -84,7 +84,7 @@ export function suggestTransfers(db: DatabaseClient): TransferSuggestion[] {
       conns.get(tx.bankConnectionSourceId)?.currencyCode ||
       base
     ).toUpperCase();
-    const minor = parseMinor(tx.amount ?? 0, currencyDecimals(currency));
+    const minor = parseMinor(tx.amount ?? 0, moneyDecimals(currency));
     if (!minor) continue;
     const key = `${currency}|${Math.abs(minor)}`;
     const list = groups.get(key) ?? [];
@@ -148,7 +148,7 @@ export function recordTransfer(
     const currencyOf = (tx: Tx) => (tx.currencyCode || base).toUpperCase();
     if (currencyOf(a) !== currencyOf(b))
       throw fail(400, `The transactions are in ${currencyOf(a)} and ${currencyOf(b)}`);
-    const decimals = currencyDecimals(currencyOf(a));
+    const decimals = moneyDecimals(currencyOf(a));
     const minorA = parseMinor(a.amount ?? 0, decimals);
     if (!minorA || minorA + parseMinor(b.amount ?? 0, decimals) !== 0)
       throw fail(400, "A transfer's two sides must be equal and opposite amounts");
@@ -208,7 +208,7 @@ export function transferCandidates(db: DatabaseClient, txSourceId: string): Tran
       base
     ).toUpperCase();
   const currency = currencyOf(tx);
-  const decimals = currencyDecimals(currency);
+  const decimals = moneyDecimals(currency);
   const minor = parseMinor(tx.amount ?? 0, decimals);
   if (!minor) return [];
   const best = suggestTransfers(db).find((s) => s.transactionSourceId === tx.sourceId);

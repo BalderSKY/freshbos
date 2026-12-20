@@ -19,7 +19,7 @@
 import { and, desc, eq } from "drizzle-orm";
 import type { DatabaseClient } from "../../db/client";
 import { bankTransactionMatches, bankTransactions, taxPayments } from "../../db/schema";
-import { currencyDecimals, formatMinor, parseScaled } from "../../shared/money";
+import { moneyDecimals, formatMinor, parseScaled } from "../../shared/money";
 import { businessDate, getBusinessProfile } from "../settings-store";
 import {
   BooksLockedError,
@@ -102,7 +102,7 @@ function optionalText(value: unknown, max: number): string | null {
 
 /** Parses a user-entered amount ("150", "-20.50") into minor units of the currency. */
 export function parseTaxPaymentAmount(value: unknown, currencyCode: string): number {
-  const decimals = currencyDecimals(currencyCode);
+  const decimals = moneyDecimals(currencyCode);
   const text =
     typeof value === "number"
       ? String(value)
@@ -138,7 +138,7 @@ export function taxPaymentReportDate(p: Pick<TaxPaymentRow, "date">): string {
 
 /** The amount as a decimal number for the ledger and reports (exact for the currency's decimals). */
 export function taxPaymentAmount(p: Pick<TaxPaymentRow, "amountMinor" | "currencyCode">): number {
-  return Number(formatMinor(p.amountMinor, currencyDecimals(p.currencyCode)));
+  return Number(formatMinor(p.amountMinor, moneyDecimals(p.currencyCode)));
 }
 
 function describe(db: DatabaseClient, row: TaxPaymentRow): TaxPayment {
@@ -147,7 +147,7 @@ function describe(db: DatabaseClient, row: TaxPaymentRow): TaxPayment {
     sourceId: row.sourceId,
     taxName: row.taxName,
     date: row.date,
-    amount: formatMinor(row.amountMinor, currencyDecimals(row.currencyCode)),
+    amount: formatMinor(row.amountMinor, moneyDecimals(row.currencyCode)),
     amountMinor: row.amountMinor,
     currencyCode: row.currencyCode,
     periodStart: row.periodStart,
@@ -263,7 +263,7 @@ export function updateTaxPayment(
     assertTransactionUnlocked(db, "taxPayments", sourceId);
     const values = normalize(db, input, existing);
     assertDateUnlocked(db, values.date);
-    const decimals = currencyDecimals(existing.currencyCode);
+    const decimals = moneyDecimals(existing.currencyCode);
     assertRecordUpdatable(
       db,
       "taxPayments",
@@ -274,7 +274,7 @@ export function updateTaxPayment(
         currencyCode: existing.currencyCode,
       },
       {
-        amount: formatMinor(values.amountMinor, currencyDecimals(values.currencyCode)),
+        amount: formatMinor(values.amountMinor, moneyDecimals(values.currencyCode)),
         date: values.date,
         currencyCode: values.currencyCode,
       },

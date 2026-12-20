@@ -1,5 +1,5 @@
 import { storedEmailBody } from "../shared/account-emails";
-import { formatMinor, parseScaled } from "../shared/money";
+import { formatMinor, moneyDecimals, parseScaled } from "../shared/money";
 import { proposalSectionFileIds } from "../shared/rich-text";
 import { simplefinConnectionId, simplefinTransactionId } from "../shared/simplefin-ids";
 import { mergeUncategorizedCategories } from "./merge-uncategorized";
@@ -14,6 +14,23 @@ function scaledQuantity(value: string | null): bigint {
 
 function formatScaledQuantity(value: bigint): string {
   return formatMinor(value, 4).replace(/\.?0+$/, "");
+}
+
+/**
+ * The decimals the runtime's Intl reports for a currency (JPY 0, KWD 3, HUF and IQD 0): how tax
+ * payments and bank reconciliations kept integer amounts before migration 58.
+ */
+export function intlCurrencyDecimals(currencyCode?: string | null): number {
+  if (!currencyCode) return 2;
+  try {
+    const digits = new Intl.NumberFormat("en", {
+      style: "currency",
+      currency: currencyCode,
+    }).resolvedOptions().maximumFractionDigits;
+    return typeof digits === "number" ? digits : 2;
+  } catch {
+    return 2;
+  }
 }
 
 /**
@@ -1931,6 +1948,55 @@ export const MIGRATIONS: Migration[] = [
       db.exec(CLIENT_SOURCE_ID_INDEXES_SQL);
     },
   },
+  {
+    id: 58,
+    name: "minor_units_from_currency_table",
+    // Tax payments and bank reconciliations kept integer amounts in the decimals the runtime's Intl
+    // reports, which for HUF, IQD, COP, IDR and others (0) aren't the ones invoices keep (2, IQD 3).
+    // They now use the currency table (moneyDecimals), so each stored integer is rescaled from what
+    // this runtime read it as: every amount shows as it did before the upgrade.
+    // Set-based: one UPDATE per table per changed currency, the code its one bound parameter, exact integer
+    // arithmetic (no row is read into memory), and run once like every migration (in a transaction
+    // with its schema_migrations row). Currencies whose decimals don't change are never touched.
+    up(db) {
+      const codes = (
+        db
+          .prepare(
+            `SELECT currency_code AS code FROM tax_payments
+             UNION SELECT currency_code AS code FROM bank_reconciliations`,
+          )
+          .all() as Array<{ code: string | null }>
+      ).map((row) => row.code);
+      for (const code of codes) {
+        if (code == null) continue;
+        const from = intlCurrencyDecimals(code);
+        const to = moneyDecimals(code);
+        if (from === to) continue;
+        const factor = 10 ** Math.abs(to - from);
+        // More decimals: multiply (exact). Fewer (no current currency, but in case a runtime's Intl
+        // ever reports more than the table): divide, rounding half away from zero like parseScaled.
+        // The factor is a power of ten this code computed (10, 100 or 1000), so it's inlined.
+        const scaled = (col: string) =>
+          to > from
+            ? `${col} * ${factor}`
+            : `(${col} + CASE WHEN ${col} < 0 THEN ${-(factor / 2)} ELSE ${factor / 2} END) / ${factor}`;
+        db.prepare(
+          `UPDATE tax_payments SET amount_minor = ${scaled("amount_minor")} WHERE currency_code = ?`,
+        ).run(code);
+        db.prepare(
+          `UPDATE bank_reconciliation_items SET amount_minor = ${scaled("amount_minor")}
+           WHERE reconciliation_source_id IN
+             (SELECT source_id FROM bank_reconciliations WHERE currency_code = ?)`,
+        ).run(code);
+        db.prepare(
+          `UPDATE bank_reconciliations
+           SET opening_balance_minor = ${scaled("opening_balance_minor")},
+               ending_balance_minor = ${scaled("ending_balance_minor")}
+           WHERE currency_code = ?`,
+        ).run(code);
+      }
+    },
+  },
 ];
 
 /** Migration 57's indexes (also in ./schema.ts). */
@@ -2042,7 +2108,15 @@ CREATE TABLE IF NOT EXISTS schema_migrations (
  * Bring a database up to the latest schema version. Idempotent and safe to call
  * on every startup. Returns the names of migrations applied by this call.
  */
-export function migrateDatabase(db: MigratableDatabase): string[] {
+export function migrateDatabase(
+  db: MigratableDatabase,
+  /**
+   * `transaction: false` when the caller already holds a transaction (a file restore runs the
+   * migrations inside its commit, so the restored data is never served un-migrated): each migration
+   * then runs in the caller's transaction instead of its own.
+   */
+  { transaction = true }: { transaction?: boolean } = {},
+): string[] {
   db.exec(MIGRATIONS_TABLE_SQL);
   const done = new Set(
     (db.prepare("SELECT id FROM schema_migrations").all() as Array<{ id: number }>).map((row) =>
@@ -2052,15 +2126,16 @@ export function migrateDatabase(db: MigratableDatabase): string[] {
   const applied: string[] = [];
   for (const migration of MIGRATIONS) {
     if (done.has(migration.id)) continue;
-    const run = db.transaction(() => {
+    const apply = () => {
       migration.up(db);
       db.prepare("INSERT INTO schema_migrations (id, name, applied_at) VALUES (?, ?, ?)").run(
         migration.id,
         migration.name,
         new Date().toISOString(),
       );
-    });
-    run();
+    };
+    if (transaction) db.transaction(apply)();
+    else apply();
     applied.push(`${migration.id}_${migration.name}`);
   }
   return applied;
