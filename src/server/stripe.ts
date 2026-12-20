@@ -438,10 +438,16 @@ export async function chargeSavedCard(
       paymentIntentId: json.error?.payment_intent?.id ?? null,
       code: "network_error",
       message: stripeError(status, json).message,
-      ...(status === 409 ? { stripeHasIt: true } : {}),
-      // Stripe answered: a 5xx is its stored answer for the key, a 409 means it's making it. A 429
-      // (rate limited) isn't stored, so asking again could charge: no replay for it.
-      ...(status === 429 ? {} : { replay: { key: input.idempotencyKey, body: params.toString() } }),
+      ...(status === 409 && json.error?.code === "idempotency_key_in_use"
+        ? { stripeHasIt: true }
+        : {}),
+      // Evidence Stripe acted on the request, so asking again with the key replays its answer and
+      // can't make a new charge: a 500 (Stripe stores a response once the endpoint started running)
+      // or 409 idempotency_key_in_use (it's making it). Not a 502, 503 or 504 (it may never have
+      // started), a 429 (not stored) or any other answer: those are treated as no answer (#659).
+      ...(status === 500 || (status === 409 && json.error?.code === "idempotency_key_in_use")
+        ? { replay: { key: input.idempotencyKey, body: params.toString() } }
+        : {}),
     };
   if (ok && json.id && (json.status === "succeeded" || json.status === "processing")) {
     return { outcome: "started", paymentIntentId: String(json.id), status: String(json.status) };

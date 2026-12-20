@@ -188,6 +188,8 @@ function fakeStripe() {
     amountTooSmall: false,
     /** Idempotency keys whose stored answer is a 500 with no PaymentIntent. */
     storedErrors: new Set<string>(),
+    /** Answers this many charge requests 503 without acting on them (nothing stored). */
+    unavailable: 0,
   };
   const inProgress = new Map<string, number>();
   const lists: URLSearchParams[] = [];
@@ -245,6 +247,13 @@ function fakeStripe() {
       if (method === "POST" && path === "/v1/customers") return Response.json({ id: "cus_new" });
       if (method === "POST" && path === "/v1/payment_intents") {
         // Stripe still working on this key's first request (Stripe: wait, then retry the same key).
+        if (hooks.unavailable > 0) {
+          hooks.unavailable--;
+          return Response.json(
+            { error: { type: "api_error", message: "Service unavailable" } },
+            { status: 503 },
+          );
+        }
         if (key && hooks.storedErrors.has(key))
           return Response.json(
             { error: { type: "api_error", message: "An unknown error occurred" } },
@@ -1880,5 +1889,74 @@ describe("QA round 9 payments (#828, #829, #830)", () => {
     // Again: once.
     await s.t.request("GET", `/api/public/invoices/${s.tokens.a1}`);
     expect(s.paymentsOf("a1")).toHaveLength(1);
+  });
+});
+
+describe("Only a 500 or a 409 in progress is evidence Stripe got the charge (#659, sixth round)", () => {
+  it("a 503 Stripe never acted on: not replayed; cleared after the window, no new charge", async () => {
+    const s = await setup();
+    const stripe = fakeStripe();
+    stripe.hooks.unavailable = 99;
+    const res = await s.charge("a1", { useSavedMethod: true, requestId: "req-six00001" });
+    expect(res.status).toBe(502);
+    expect(s.raw("a1").card_charge.replay ?? null).toBeNull();
+    stripe.hooks.unavailable = 0;
+    const posted = stripe.chargePosts.count;
+    s.t.db
+      .update(schema.invoices)
+      .set({
+        rawJson: {
+          ...s.raw("a1"),
+          card_charge: {
+            ...s.raw("a1").card_charge,
+            at: new Date(Date.now() - 20 * 60 * 1000).toISOString(),
+          },
+        },
+      })
+      .where(eq(schema.invoices.sourceId, "a1"))
+      .run();
+    expect((await s.t.request("POST", "/api/invoices/a1/charge/pending")).json.outcome).toBe(
+      "cleared",
+    );
+    expect(stripe.chargePosts.count).toBe(posted);
+    expect(stripe.taken()).toBe(0);
+  });
+
+  it("a bank debit's 'being confirmed' says 'debited', and 'wasn't made' names the invoice", async () => {
+    const s = await setup();
+    storeSavedCard(s.t.db, "c-acme", {
+      customerId: "cus_acme",
+      paymentMethodId: "pm_bank",
+      methodType: "us_bank_account",
+      brand: null,
+      last4: "6789",
+      expMonth: null,
+      expYear: null,
+      bankName: "Acme Bank",
+      mandateId: "mandate_1",
+    });
+    const stripe = fakeStripe();
+    stripe.hooks.unavailable = 99;
+    const result = await autoBillInvoice(s.t.db, { secretKey: "sk_test_races" } as never, "a1", {
+      attempt: 1,
+      recordEvent: s.t.services.recordEvent,
+    });
+    expect(JSON.stringify(result)).toMatch(/whether the account was debited/);
+    stripe.hooks.unavailable = 0;
+    await runSavedChargeReconcileStep(
+      {
+        db: s.t.db,
+        sqlite: s.t.sqlite,
+        services: s.t.services,
+        stripe: { secretKey: "x" } as never,
+      },
+      { now: Date.now() + 2 * 60 * 60 * 1000 },
+    );
+    const cleared = s.t.db
+      .select()
+      .from(schema.appEvents)
+      .all()
+      .find((e) => e.type === "invoice.saved_charge_cleared");
+    expect((cleared!.payloadJson as Record<string, unknown>).invoiceNumber).toBe("A1");
   });
 });

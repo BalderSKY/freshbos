@@ -370,6 +370,7 @@ function release(
       invoiceSourceId,
       kind: pending.kind,
       method,
+      invoiceNumber: inv?.invoiceNumber ?? null,
       message,
       // One email per pending charge cleared.
       at: new Date(pending.startedAt).toISOString(),
