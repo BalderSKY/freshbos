@@ -24,6 +24,7 @@ import {
   onlinePaymentReady,
   portalUrlFor,
 } from "./document-assets";
+import { emailAttachmentAllowance, emailTooLarge } from "./email-size";
 import { loadProposalImages } from "./proposal-images";
 import {
   generateClientStatementPdfBuffer,
@@ -1011,6 +1012,26 @@ export async function sendEmail(db: DatabaseClient, input: SendEmailInput) {
   }
 
   const fileAttachments = input.fileAttachments ?? [];
+
+  // The whole message must fit what the provider accepts (#912), the PDF and text included.
+  const attachedBytes =
+    (pdfAttachment?.buffer.byteLength ?? 0) +
+    fileAttachments.reduce((sum, a) => sum + a.buffer.byteLength, 0);
+  if (attachedBytes > 0) {
+    const textBytes = new TextEncoder().encode(subject + body).byteLength;
+    const maxBytes = emailAttachmentAllowance(transport.provider, textBytes);
+    if (attachedBytes > maxBytes) {
+      const kind = entityType === "invoice" || entityType === "estimate" ? entityType : null;
+      throw emailTooLarge({
+        provider: transport.provider,
+        kind,
+        totalBytes: attachedBytes,
+        maxBytes,
+        withPdf: Boolean(pdfAttachment) && fileAttachments.length > 0,
+        hasFiles: fileAttachments.length > 0,
+      });
+    }
+  }
 
   const sentAt = new Date().toISOString();
   const sourceId = `email-${crypto.randomUUID()}`;
