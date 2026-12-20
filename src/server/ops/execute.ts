@@ -77,6 +77,10 @@ export function errorToResult(
   if (!expected) console.error(err);
   const message = err instanceof Error ? err.message : String(err);
   if (status === 401) return { status, error: "unauthorized" };
+  // A client error may say more (e.g. the 413 attachments_too_large's code and limits).
+  const details = (err as { details?: unknown })?.details;
+  if (status < 500 && details && typeof details === "object" && !Array.isArray(details))
+    return { status, error: message || "Error", details: details as Record<string, unknown> };
   return { status, error: !expected && production ? "Internal server error" : message || "Error" };
 }
 
