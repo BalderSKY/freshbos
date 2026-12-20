@@ -254,9 +254,11 @@ or one of your backup codes, which is then used up):
   streamed to your computer. It holds password hashes, bank credentials and
   Settings secrets: keep it private. Each table's rows are counted as it is
   exported: if any are missing, the download fails instead of finishing.
-- **Restore from backup.** Upload a `database.sql`. It replaces every record and
-  signs everyone out, the same staged restore as `pnpm run restore` below. A
-  restore point is saved first.
+- **Restore from backup.** Upload a `database.sql`. It replaces every record of
+  the business you're in, the same staged restore as `pnpm run restore` below. A
+  restore point is saved first. People who sign in to that business only are
+  signed out and get their passwords, two-factor and access tokens from the
+  backup. Anyone who also belongs to another business keeps their sign-in as it is (password, two-factor, sessions and access tokens).
 
 Every download and restore is written to the activity log. **Files in R2
 (receipts, logos, attachments) are not in `database.sql`**: copy them with the
@@ -298,8 +300,10 @@ deleted while it ran can cause this too).
   `npx cf auth login`, to copy the files. Without an R2 bucket, files are
   stored in the database and are already inside `database.sql`.
 
-To restore into the same or a new deployment (this replaces ALL its data and
-signs everyone out):
+To restore into the same or a new deployment (this replaces ALL of the
+business's data, business #1 unless you add `--business biz_...`, and signs out
+the people who sign in to that business only; anyone who also belongs to another
+business keeps their sign-in as it is):
 
 ```sh
 ADMIN_SEED_TOKEN=... pnpm run restore --url https://books.example.com --file backups/freshbos-<time>/database.sql --yes

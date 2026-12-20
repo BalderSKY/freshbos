@@ -53,7 +53,7 @@ The other way round, the newer version still running would see the older databas
 
 ### Sign-in data and restore points
 
-Sign-in data lives in its own Durable Object, the directory: people, passwords, two-factor, sessions, personal access tokens and connected apps. The update that added the directory copies this data there on its first start, keeping every id, so nobody is signed out. Restore points (and restoring to a moment) cover the books only, so restoring one doesn't change anyone's password or sign out connected apps. Restoring a backup file brings back the members' passwords, two-factor and access tokens from the file, and signs them out.
+Sign-in data lives in its own Durable Object, the directory: people, passwords, two-factor, sessions, personal access tokens and connected apps. The update that added the directory copies this data there on its first start, keeping every id, so nobody is signed out. Restore points (and restoring to a moment) cover the books only, so restoring one doesn't change anyone's password or sign out connected apps. Restoring a backup file brings back the passwords, two-factor and access tokens from the file for the people who sign in to that business only, and signs them out. Anyone who also belongs to another business keeps their sign-in as it is (password, two-factor, sessions and access tokens).
 
 Rolling back past that update works: the business database still has its sign-in tables as they were before the update. Anyone who changed their password since then uses their old password again, and anyone who signed in since then signs in again.
 

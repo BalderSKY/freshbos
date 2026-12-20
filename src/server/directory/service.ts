@@ -1274,9 +1274,11 @@ export class DirectoryService {
   }
 
   /**
-   * After a backup file was restored into the business: its members are the restored ones, signed
-   * out (sessions and connected apps), with the passwords, two-factor secrets and access tokens of
-   * the backup. Someone who also belongs to another business keeps their sign-in data.
+   * After a backup file was restored into the business: its members are the restored ones. Those
+   * who belong only to this business are signed out (sessions and connected apps) and get the
+   * passwords, two-factor secrets and access tokens of the backup. Someone who also belongs to
+   * another business keeps all of their sign-in data as it is: password, two-factor, sessions,
+   * and their access tokens here too.
    */
   replaceMembers(businessId: string, rows: IdentityRows, memberIds: string[]): void {
     const keep = new Set(memberIds);
@@ -1303,8 +1305,14 @@ export class DirectoryService {
       this.sqlite.prepare("DELETE FROM auth_account WHERE user_id = ?").run(id);
       this.sqlite.prepare("DELETE FROM auth_tokens WHERE user_source_id = ?").run(id);
     }
-    this.sqlite.prepare("DELETE FROM auth_api_tokens WHERE business_id = ?").run(businessId);
     const ownSet = new Set(own);
+    // This business's access tokens: the backup's for its own logins; a shared login keeps its own.
+    for (const row of this.sqlite
+      .prepare("SELECT id, user_source_id FROM auth_api_tokens WHERE business_id = ?")
+      .all(businessId) as Array<{ id: string; user_source_id: string }>) {
+      if (!shared(row.user_source_id))
+        this.sqlite.prepare("DELETE FROM auth_api_tokens WHERE id = ?").run(row.id);
+    }
     const forOwn = (list: Array<Record<string, unknown>> | undefined, key: string) =>
       (list ?? []).filter((r) => ownSet.has(String(r[key])));
     for (const user of forOwn(rows.auth_user, "id")) {
@@ -1326,7 +1334,7 @@ export class DirectoryService {
       auth_account: forOwn(rows.auth_account, "user_id"),
       auth_two_factor: forOwn(rows.auth_two_factor, "user_id"),
       auth_api_tokens: (rows.auth_api_tokens ?? []).filter((r) =>
-        keep.has(String(r.user_source_id)),
+        ownSet.has(String(r.user_source_id)),
       ),
     });
     this.addMembers(businessId, memberIds);
