@@ -54,6 +54,8 @@ type ReportColumn = {
   /** Each cell shows as a coloured pill (the Audit Log's Change Type, #976). */
   pill?: boolean;
   align?: "left" | "right" | "center";
+  /** "sign": green when positive, red when negative (a margin, #971). */
+  tone?: "sign";
 };
 
 /** The Audit Log's Change Type pills (#976), coloured as FreshBooks does. */
@@ -123,7 +125,7 @@ type Report = {
   taxes?: Array<{ value: string; label: string }>;
   /** Choices for the report's own filters that come from its data (Item Sales' items, #966). */
   filterOptions?: Record<string, Array<{ value: string; label: string }>>;
-  /** Time Entry Details: the projects it can be filtered to (#975). */
+  /** Time Entry Details and Profitability reports: the projects the Project filter offers (#971, #975). */
   projects?: Array<{ value: string; label: string }>;
   /** Time Entry Details: Customize Report offers the rate and cost columns (#975). */
   rateColumns?: boolean;
@@ -1992,6 +1994,11 @@ function ReportDetailView() {
                           cell !== "0%" &&
                           cell !== "—" &&
                           !cell.startsWith("-");
+                        // A margin column (#971): green above zero, red below.
+                        const sign =
+                          col?.tone === "sign" && typeof cell === "string"
+                            ? Math.sign(Number.parseFloat(cell)) || 0
+                            : 0;
 
                         return (
                           <td
@@ -2012,11 +2019,14 @@ function ReportDetailView() {
                               textAlign: isNum || row.badgeCells ? "right" : "left",
                               fontWeight: isSubtotal || isTotal || row.badgeCells ? 700 : 400,
                               fontSize: compact ? 11.5 : isTotal ? 13.5 : 13,
-                              color: isGreenMargin
-                                ? "var(--ui-green)"
-                                : isPositiveClickable
-                                  ? "var(--accent)"
-                                  : "var(--text)",
+                              color:
+                                isGreenMargin || sign > 0
+                                  ? "var(--ui-green)"
+                                  : sign < 0
+                                    ? "var(--danger-text)"
+                                    : isPositiveClickable
+                                      ? "var(--accent)"
+                                      : "var(--text)",
                               cursor: isPositiveClickable ? "pointer" : "default",
                               // Long text (a time entry's whole note, #975) wraps instead of
                               // stretching the table.

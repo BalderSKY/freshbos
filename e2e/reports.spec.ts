@@ -1,9 +1,9 @@
 import { asOfPreset, rangePreset } from "../src/shared/report-presets";
 import { api, create, createClient, createInvoice, expect, test, today, uniq } from "./helpers";
 
-test("Profitability Details shows one project from ?project=, and its rows open their records", async ({
-  page,
-}) => {
+// #971: the Project filter narrows Profitability Summary, and a project's figures open its Details,
+// broken down by service and expense category.
+test("Profitability Summary filters to a project and opens its Details", async ({ page }) => {
   const client = await createClient(page);
   const mine = await create(page, "projects", {
     title: uniq("Website"),
@@ -13,9 +13,8 @@ test("Profitability Details shows one project from ?project=, and its rows open 
     title: uniq("Brochure"),
     clientSourceId: client.sourceId,
   });
-  const vendor = uniq("Example Shop");
-  const expense = await create(page, "expenses", {
-    vendor,
+  await create(page, "expenses", {
+    vendor: uniq("Example Shop"),
     amount: 12,
     date: today(),
     projectSourceId: mine.sourceId,
@@ -27,15 +26,26 @@ test("Profitability Details shows one project from ?project=, and its rows open 
     projectSourceId: other.sourceId,
   });
 
-  await page.goto(`/reports/profitability-details?project=${mine.sourceId}`);
+  await page.goto("/reports/profitability-summary");
   const main = page.getByRole("main");
+  await expect(main).toContainText(other.title);
+  await page.getByRole("button", { name: "Report Settings" }).click();
+  const drawer = page.getByRole("dialog", { name: "Report Settings" });
+  await expect(drawer.getByLabel("As of")).toBeVisible();
+  await drawer.getByLabel("Project", { exact: true }).selectOption({ label: mine.title });
+  await drawer.getByRole("button", { name: "Apply" }).click();
+  await expect(page).toHaveURL(new RegExp(`project=(%22)?${mine.sourceId}\\b`));
   await expect(main).toContainText(mine.title);
   await expect(main).not.toContainText(other.title);
-  await expect(page.getByRole("button", { name: "Show all projects" })).toBeVisible();
 
-  // The expense row's amount (the Expenses column) opens the expense.
-  await main.getByRole("row").filter({ hasText: vendor }).getByRole("cell").nth(4).click();
-  await expect(page).toHaveURL(new RegExp(`/expenses/${expense.sourceId}`));
+  // The project's Expenses figure opens its Profitability Details.
+  await main.getByRole("row").filter({ hasText: mine.title }).getByRole("cell").nth(4).click();
+  await expect(page).toHaveURL(
+    new RegExp(`/reports/profitability-details\\?project=(%22)?${mine.sourceId}\\b`),
+  );
+  await expect(main).toContainText("Expense Categories");
+  await expect(main).toContainText(mine.title);
+  await expect(main).not.toContainText(other.title);
 });
 
 test("a report cell looks like a link only when it opens something", async ({ page }) => {

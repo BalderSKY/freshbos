@@ -218,6 +218,15 @@ const DETAIL_VIEW: ReportFilterField = {
   options: [{ value: "details", label: "Details" }],
 };
 
+/** Profitability's Project filter: one of the projects the report says the member may see. */
+const PROJECT_FIELD: ReportFilterField = {
+  kind: "select",
+  param: "project",
+  label: "Project",
+  allLabel: "All Projects",
+  options: (report) => report?.projects ?? [],
+};
+
 export const REPORT_FILTERS: Record<string, ReportFilterDecl> = {
   "profit-loss": {
     quickFilters: INCOME_QUICK_FILTERS,
@@ -483,6 +492,22 @@ export const REPORT_FILTERS: Record<string, ReportFilterDecl> = {
       },
     ],
   },
+  // Profitability (#971, FreshBooks): As Of, Group By Client or Project, Limit To client and project.
+  "profitability-summary": {
+    fields: [
+      {
+        kind: "groupBy",
+        options: [
+          { value: "project", label: "Project" },
+          { value: "client", label: "Client" },
+        ],
+      },
+      { kind: "clients" },
+      PROJECT_FIELD,
+    ],
+  },
+  // Its rows are a project's breakdown: they read top to bottom, under each project.
+  "profitability-details": { sortable: false, fields: [{ kind: "clients" }, PROJECT_FIELD] },
   // FreshBooks' Audit Log filters (#976). The server lists only events of records the member's
   // modules open, and offers only those entry types.
   "audit-log": {
@@ -525,6 +550,7 @@ export const REPORT_FILTERS: Record<string, ReportFilterDecl> = {
 /** Old report ids that are the same report. */
 const FILTER_ALIASES: Record<string, string> = {
   "time-entry": "time-entry-details",
+  "project-profitability": "profitability-summary",
   "manual-journal-entry": "journal-entry",
 };
 

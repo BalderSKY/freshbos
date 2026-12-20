@@ -289,7 +289,8 @@ const TOOLS: ToolDef[] = [
         end: { type: "string", description: "End date (YYYY-MM-DD)" },
         asOf: {
           type: "string",
-          description: "Point-in-time date for balance sheet / aging reports (YYYY-MM-DD)",
+          description:
+            "Point-in-time date for balance sheet, aging and profitability reports (YYYY-MM-DD)",
         },
         currency: { type: "string", description: "ISO 3-letter currency code" },
         method: {
@@ -335,7 +336,7 @@ const TOOLS: ToolDef[] = [
         project: {
           type: "string",
           description:
-            "Time Entry Details, the profitability reports and the Expense Report: one project's sourceId",
+            "Time Entry Details, the profitability reports and the Expense Report: one project's sourceId (Time Entry Details and the profitability reports list the choices in `projects`)",
         },
         clients: {
           type: "string",
@@ -345,7 +346,7 @@ const TOOLS: ToolDef[] = [
         groupBy: {
           type: "string",
           description:
-            'Reports with a Group By option: the grouping (ignored by the others). Accounts Aging and Accounts Payable Aging: "overdue" (default, days past due) or "outstanding" (days since issue). Profit and Loss and Revenue by Client: Break Down Totals by "month", "quarter", "year" or "total". Expense Report: "category" (default), "merchant", "source", "client" or "project". Time Entry Details: member, client, project, service or week',
+            'Reports with a Group By option: the grouping (ignored by the others). Accounts Aging and Accounts Payable Aging: "overdue" (default, days past due) or "outstanding" (days since issue). Profit and Loss and Revenue by Client: Break Down Totals by "month", "quarter", "year" or "total". Expense Report: "category" (default), "merchant", "source", "client" or "project". Time Entry Details: member, client, project, service or week. Profitability Summary: "project" (default) or "client"',
         },
         percentOfIncome: {
           type: "string",
