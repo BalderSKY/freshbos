@@ -6,10 +6,10 @@ import {
   createClient,
   createInvoice,
   expect,
-  simulatedEmailsSince,
   test,
   today,
   uniq,
+  signInToPortal,
 } from "./helpers";
 
 /**
@@ -209,21 +209,7 @@ test("signed-out pages have no serious accessibility violations", async ({
   await expect(anon.getByLabel("Email")).toBeVisible();
   await expectNoSeriousViolations(anon, "portal sign-in", testInfo);
 
-  const since = Date.now() - 1000;
-  await anon.getByLabel("Email").fill(client.email);
-  await anon.getByRole("button", { name: "Email me a sign-in link" }).click();
-  await expect(anon.getByRole("main")).toContainText(/emailed a sign-in link/);
-  let signIn: string | undefined;
-  await expect
-    .poll(() => {
-      signIn = simulatedEmailsSince(since)
-        .map((text) => /https?:\/\/\S+\/portal#token=\S+/.exec(text)?.[0])
-        .find(Boolean);
-      return signIn;
-    })
-    .toBeTruthy();
-  await anon.goto(signIn!);
-  await anon.getByRole("button", { name: "Continue" }).click();
+  await signInToPortal(anon, client.email);
   await expect(anon.getByRole("main")).toContainText(client.organization);
   await expectNoSeriousViolations(anon, "signed-in portal", testInfo);
 

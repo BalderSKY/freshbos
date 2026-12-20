@@ -1,4 +1,4 @@
-import { api, create, createClient, expect, simulatedEmailsSince, test } from "./helpers";
+import { api, create, createClient, expect, test, signInToPortal } from "./helpers";
 
 test("client accepts an estimate with an e-signature, then sees it in the client portal", async ({
   page,
@@ -62,23 +62,7 @@ test("client accepts an estimate with an e-signature, then sees it in the client
   await expect(page.getByRole("main")).toContainText("Jane Client");
 
   // Client portal: sign in with the emailed one-time link and find the estimate there.
-  const since = Date.now() - 1000;
-  await clientPage.goto("/portal");
-  await clientPage.getByLabel("Email").fill(client.email);
-  await clientPage.getByRole("button", { name: "Email me a sign-in link" }).click();
-  await expect(clientPage.getByRole("main")).toContainText(/emailed a sign-in link/);
-  let signIn: string | undefined;
-  await expect
-    .poll(() => {
-      signIn = simulatedEmailsSince(since)
-        .map((text) => /https?:\/\/\S+\/portal#token=\S+/.exec(text)?.[0])
-        .find(Boolean);
-      return signIn;
-    })
-    .toBeTruthy();
-  await clientPage.goto(signIn!);
-  // The link asks for a click first, so an email scanner opening it doesn't use it up.
-  await clientPage.getByRole("button", { name: "Continue" }).click();
+  await signInToPortal(clientPage, client.email);
   const portal = clientPage.getByRole("main");
   await expect(portal).toContainText(client.organization);
   await portal.getByText("Estimates (1)").click();
