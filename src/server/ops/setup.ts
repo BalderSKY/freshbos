@@ -205,6 +205,19 @@ async function completeSetupRun(ctx: OpContext, input: z.infer<typeof SetupInput
  * with the owner's email are reused. `userSourceId`: the owner already has a login (a business
  * created by someone signed in to another one, #290), so their member record takes that id.
  */
+/** The usual number and date format for a country (`GB` → `en-GB`), or "" when unknown. */
+export function localeForCountry(country: string | undefined): string {
+  if (!country || !/^[A-Za-z]{2}$/.test(country)) return "";
+  try {
+    const likely = new Intl.Locale(`und-${country.toUpperCase()}`).maximize();
+    return likely.language && likely.region === country.toUpperCase()
+      ? `${likely.language}-${likely.region}`
+      : "";
+  } catch {
+    return "";
+  }
+}
+
 export function establishBusiness(
   db: OpContext["db"],
   input: {
@@ -250,7 +263,8 @@ export function establishBusiness(
     province: input.business.province ?? "",
     postalCode: input.business.postalCode ?? "",
     timezone: input.business.timezone,
-    locale: input.business.locale ?? "",
+    // Without one chosen (Create a business), dates and numbers follow the country (#831).
+    locale: input.business.locale || localeForCountry(input.business.country),
   });
   writeSettingsSection(db, "finance", {
     defaultCurrency: input.business.currency,

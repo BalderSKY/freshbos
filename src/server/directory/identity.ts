@@ -359,6 +359,8 @@ export function createIdentity(deps: Deps) {
     // One login, several businesses (#290 stage 4).
     findUserByEmail: (email: string) => dir.findUserByEmail(email),
     listBusinessesOf: (userId: string) => dir.listBusinessesOf(userId),
+    nameOf: (userId: string) => dir.nameOf(userId),
+    noteInviteEmailed: (token: string, email: string) => dir.noteInviteEmailed(token, email),
     async inviteMember(userId: string, roleLabel: string | null) {
       return dir.inviteMember(await businessId(), userId, roleLabel);
     },
