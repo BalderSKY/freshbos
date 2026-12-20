@@ -1077,7 +1077,10 @@ function TopBar({
 
   // The server matched these (names, numbers, emails, notes, vendors, categories, statuses...).
   const searchResults = useMemo(() => {
-    if (!typed || search.trim() !== typed) return null;
+    if (!typed || !search.trim()) return null;
+    // While the debounce catches up, keep the popup open (it shows "Searching…") instead of closing
+    // and reopening it on every keystroke.
+    if (search.trim() !== typed) return { clients: [], invoices: [], estimates: [], expenses: [] };
     return {
       clients: (clientsQuery.data ?? []).slice(0, 4),
       invoices: (invoicesQuery.data ?? []).slice(0, 4),
