@@ -14,6 +14,7 @@ import { writeSettingsSection } from "../settings-store";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
 import { planBankConnectionRemoval } from "./connection-removal";
 import { recordTransfer, suggestTransfers } from "./transfers";
+import { dropOneWayTransfer, transferCounterpart } from "../repositories/reconciliation-lock";
 
 let app: ReturnType<typeof createTestApp>;
 let checking: string;
@@ -93,6 +94,18 @@ it("keeps a pair on a note edit but releases it when its amount changes", async 
   await api("PUT", "resources/bankTransactions/out", { amount: 501 });
   expect((await page()).status).toBe("unmatched");
   expect(app.db.select().from(bankTransactionMatches).all()).toHaveLength(0);
+});
+
+it("keeps a pair when the same amount is sent written another way", async () => {
+  // An imported line can hold "500.0"; sending 500 back with a note edit is not an amount change.
+  app.db
+    .update(bankTransactions)
+    .set({ amount: "500.0" })
+    .where(eq(bankTransactions.sourceId, "out"))
+    .run();
+  await api("PUT", "resources/bankTransactions/out", { amount: 500, description: "Savings" });
+  expect((await page()).status).toBe("matched");
+  expect(app.db.select().from(bankTransactionMatches).all()).toHaveLength(2);
 });
 
 it.each(["reconciled", "date"])("keeps both sides when the other is locked (%s)", async (lock) => {
@@ -227,3 +240,34 @@ it("treats an old one-way link as unmatched on every read", async () => {
   );
   expect(suggestTransfers(db)).toHaveLength(2);
 });
+
+it.each(["reconciled", "date", "open"])(
+  "an old one-way link in a closed period still posts (%s)",
+  async (period) => {
+    const { db } = app;
+    const posts = () =>
+      loadLedgerLines(db, {
+        baseCurrency: "USD",
+        invoices: [],
+        invoiceLines: [],
+        payments: [],
+      }).some((l) => l.entryId === "bankacct-in");
+    if (period === "reconciled") {
+      const id = reconcile();
+      setCleared(db, id, ["in"], true);
+      completeReconciliation(db, id, null);
+    }
+    // Only "in" (dated 2026-12-01) is in the locked period; "out" is dated after it.
+    if (period === "date")
+      writeSettingsSection(db, "accounting", { financialLockDate: "2026-12-01" });
+    oneWayFrom("in");
+    const closed = period !== "open";
+    expect(posts()).toBe(closed);
+    expect((await page()).status).toBe(closed ? "matched" : "unmatched");
+    // A kept one-way link is still not a pair: it never releases the other side's new match.
+    expect(transferCounterpart(db, "in")).toBeNull();
+    // ...and it isn't dropped as dead when the line is touched.
+    dropOneWayTransfer(db, "in");
+    expect(matchesOf("in")).toHaveLength(closed ? 1 : 0);
+  },
+);

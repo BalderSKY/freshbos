@@ -460,7 +460,7 @@ export function transactionMatch(
   const row = db
     .select()
     .from(bankTransactionMatches)
-    .where(and(eq(bankTransactionMatches.bankTransactionSourceId, tx.sourceId), validBankMatch))
+    .where(and(eq(bankTransactionMatches.bankTransactionSourceId, tx.sourceId), validBankMatch(db)))
     .get();
   if (!row) return null;
   if (row.matchType === MULTIPLE_MATCH) {

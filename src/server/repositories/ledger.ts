@@ -1135,7 +1135,7 @@ export function loadLedgerLines(db: DatabaseClient, opts: DerivedLedgerOptions):
         bankTransactionMatches,
         and(
           eq(bankTransactions.sourceId, bankTransactionMatches.bankTransactionSourceId),
-          validBankMatch,
+          validBankMatch(db),
         ),
       )
       .where(

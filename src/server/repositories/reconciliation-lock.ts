@@ -15,7 +15,7 @@ import {
   bankTransactions,
 } from "../../db/schema";
 import { parseMinor } from "../../shared/money";
-import { assertTransactionUnlocked, validBankMatch } from "./lock-date";
+import { assertTransactionUnlocked, pairedBankMatch, validBankMatch } from "./lock-date";
 import { transactionsMatchedTo } from "./bank-match-records";
 
 export const RECONCILED_LOCK_MESSAGE =
@@ -50,7 +50,7 @@ export function nonExpenseMatchedTransactionIds(db: DatabaseClient): Set<string>
     db
       .select({ id: bankTransactionMatches.bankTransactionSourceId })
       .from(bankTransactionMatches)
-      .where(validBankMatch)
+      .where(validBankMatch(db))
       .all()
       .map((r) => r.id),
   );
@@ -147,7 +147,10 @@ export function assertBankTransactionUnlocked(db: DatabaseClient, txSourceId: st
   if (isBankTransactionReconciled(db, txSourceId)) throw lockError(RECONCILED_LOCK_MESSAGE);
 }
 
-/** A transfer mark on its own has no counterpart to release. */
+/**
+ * The other side of a live transfer pair. A transfer mark on its own, or a one-way link kept for a
+ * closed period, has no counterpart to release.
+ */
 export function transferCounterpart(db: DatabaseClient, txSourceId: string) {
   return (
     db
@@ -157,7 +160,7 @@ export function transferCounterpart(db: DatabaseClient, txSourceId: string) {
         and(
           eq(bankTransactionMatches.bankTransactionSourceId, txSourceId),
           eq(bankTransactionMatches.matchType, "transfer"),
-          validBankMatch,
+          pairedBankMatch,
         ),
       )
       .get()?.other ?? null
@@ -190,7 +193,9 @@ export function removeBankMatch(db: DatabaseClient, txSourceId: string) {
  */
 export function dropOneWayTransfer(db: DatabaseClient, txSourceId: string) {
   db.delete(bankTransactionMatches)
-    .where(and(eq(bankTransactionMatches.bankTransactionSourceId, txSourceId), not(validBankMatch)))
+    .where(
+      and(eq(bankTransactionMatches.bankTransactionSourceId, txSourceId), not(validBankMatch(db))),
+    )
     .run();
 }
 

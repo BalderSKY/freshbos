@@ -163,7 +163,7 @@ export function isBankTransactionMatched(db: DatabaseClient, sourceId: string): 
  * A transfer without a target is an independent mark. A paired one needs a live reverse link.
  * `m` names the bank_transaction_matches row; as raw SQL for the FreshBooks importer.
  */
-export const validBankMatchOn = (m: string) => `(
+export const pairedBankMatchOn = (m: string) => `(
   ${m}.match_type <> 'transfer'
   or ${m}.match_source_id is null
   or exists (
@@ -175,7 +175,41 @@ export const validBankMatchOn = (m: string) => `(
       and other.bank_transaction_source_id <> other.match_source_id
   )
 )`;
-export const validBankMatch = sql.raw(validBankMatchOn("bank_transaction_matches"));
+
+/** `pairedBankMatchOn` for the bank_transaction_matches table: a live transfer pair, or no transfer. */
+export const pairedBankMatch = sql.raw(pairedBankMatchOn("bank_transaction_matches"));
+
+/**
+ * Whether a match still counts: `pairedBankMatchOn`, or a one-way transfer link left from before
+ * both sides were released together whose bank line is in a closed period: part of a completed
+ * reconciliation (as `lockingReconciliation`), or dated on or before the lock date (as
+ * `isDateLocked`). Those keep posting, so a closed period's book balance doesn't move.
+ */
+export const validBankMatchOn = (m: string, lockDate: string | null) => {
+  // Only a validated YYYY-MM-DD date reaches the SQL text.
+  const lock = lockDate && ISO_DATE.test(lockDate) ? lockDate : null;
+  const locked = lock
+    ? `
+  or exists (
+    select 1 from bank_transactions as line
+    where line.source_id = ${m}.bank_transaction_source_id
+      and line.date is not null and substr(line.date, 1, 10) <= '${lock}'
+  )`
+    : "";
+  return `(
+  ${pairedBankMatchOn(m)}
+  or exists (
+    select 1 from bank_reconciliation_items as item
+    join bank_reconciliations as rec on rec.source_id = item.reconciliation_source_id
+    where item.bank_transaction_source_id = ${m}.bank_transaction_source_id
+      and rec.status = 'completed'
+  )${locked}
+)`;
+};
+
+/** `validBankMatchOn` for the bank_transaction_matches table, with the business's lock date. */
+export const validBankMatch = (db: DatabaseClient) =>
+  sql.raw(validBankMatchOn("bank_transaction_matches", financialLockDate(db)));
 
 function bankTransactionMatch(db: DatabaseClient, sourceId: string) {
   const tx = db
@@ -190,7 +224,7 @@ function bankTransactionMatch(db: DatabaseClient, sourceId: string) {
       bankTransactionMatches,
       and(
         eq(bankTransactions.sourceId, bankTransactionMatches.bankTransactionSourceId),
-        validBankMatch,
+        validBankMatch(db),
       ),
     )
     .where(eq(bankTransactions.sourceId, sourceId))

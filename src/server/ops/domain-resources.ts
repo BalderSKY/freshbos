@@ -11,7 +11,7 @@ import {
 } from "../banking/ledger-account";
 import { copyProjectTeam, takeDuplicateOf } from "./project-duplicate";
 import { invalidDateMessage, isRealIsoDate, isRealIsoDay } from "../../shared/iso-date";
-import { moneyAmountProblem, storedMoney } from "../../shared/money";
+import { moneyAmountProblem, parseMinor, storedMoney } from "../../shared/money";
 import {
   CLIENT_REQUEST_ID_KEY,
   EXPECTED_VERSION_KEY,
@@ -910,7 +910,8 @@ async function updateResource(ctx: OpContext, input: z.infer<typeof UpdateResour
     // A change to either side's money or posting date needs a new transfer match.
     const breakPair =
       !newExpenseMatch &&
-      (amount !== existingRecord.amount ||
+      // In minor units: "35.0" and "35" are the same amount, so a note edit keeps the pair.
+      (parseMinor(amount, 3) !== parseMinor(stringOrNull(existingRecord.amount), 3) ||
         currencyCode?.toUpperCase() !== stringOrNull(existingRecord.currencyCode)?.toUpperCase() ||
         date !== existingRecord.date ||
         body.status === "unmatched") &&

@@ -5642,7 +5642,7 @@ function buildReport(
             matchType: bankTransactionMatches.matchType,
           })
           .from(bankTransactionMatches)
-          .where(validBankMatch)
+          .where(validBankMatch(db))
           .all()
           .map((m) => [m.bankTransactionSourceId, m.matchType]),
       );
