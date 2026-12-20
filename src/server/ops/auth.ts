@@ -649,7 +649,8 @@ export async function sendSignInEmailConfirmation(
     entitySourceId: userId,
     toEmail: started.email,
     subject: `Confirm your ${APP_NAME} email address`,
-    body: `Hi ${firstName || "there"},\n\nConfirm that you sign in to ${APP_NAME} with this address:\n\n${base}/account?verify=${encodeURIComponent(started.token)}\n\nThe link works once and expires in an hour. If you didn't ask for this, you can ignore this email.\n\n${APP_NAME}`,
+    // Their own name (My Account): an inviting business may have typed another.
+    body: `Hi ${(await ctx.services.identity.nameOf(userId))?.firstName || firstName || "there"},\n\nConfirm that you sign in to ${APP_NAME} with this address:\n\n${base}/account?verify=${encodeURIComponent(started.token)}\n\nThe link works once and expires in an hour. If you didn't ask for this, you can ignore this email.\n\n${APP_NAME}`,
     attachPdf: false,
   });
   return { sentTo: maskEmail(started.email) };
