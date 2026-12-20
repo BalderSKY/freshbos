@@ -224,6 +224,52 @@ describe("#973 Retainer Summary: one client's period", () => {
     expect(r.rows.filter((x) => x.kind === "line" && !x.pinned)).toHaveLength(1);
     // The overview is the retainer's: all of its time counts.
     expect(row(r, "Hours Used")?.cells.at(-1)).toBe(7);
-    expect(r.footnotes?.join(" ")).toMatch(/1 entry logged by other team members/);
+    expect(r.footnotes?.join(" ")).toMatch(/1 entry isn't listed/);
+    // The bottom row says it covers only what's listed (review of #1000).
+    expect(row(r, "Total Listed Hours")?.cells.at(-1)).toBe(2);
+    expect(row(r, "Total Hours Used")).toBeUndefined();
+  });
+
+  it("never lists another client's time, even on this client's retainer (Client Access)", () => {
+    time({ duration: 2 * 3600, note: "Acme work" });
+    // An entry moved to another client keeps its retainer link.
+    time({ duration: 3 * 3600, clientSourceId: "c-globex", note: "Example work" });
+    const r = report({ client: "c-acme" }, { allowClient: (id) => id === "c-acme" });
+    const notes = r.rows.filter((x) => x.kind === "line" && !x.pinned).map((x) => x.cells[4]);
+    expect(notes).toEqual(["Acme work"]);
+    expect(JSON.stringify(r.rows)).not.toContain("Example work");
+    expect(row(r, "Total Listed Hours")?.cells.at(-1)).toBe(2);
+  });
+});
+
+describe("#973 review: the period's own dates and currency", () => {
+  it("heads the report with the retainer period, not the Date Range", () => {
+    const r = report({
+      client: "c-acme",
+      period: "ret-acme:2026-02-01",
+      start: "2026-03-01",
+      end: "2026-03-31",
+    });
+    expect(r.period).toEqual({ start: "2026-02-01", end: "2026-02-28" });
+    expect(r.dateRangeLabel).toMatch(/02\/01\/2026|Feb/);
+    expect(r.footnotes?.join(" ")).not.toMatch(/Period: For/);
+  });
+
+  it("shows the excess amount in the period's currency, at its decimals", () => {
+    app.db.update(schema.retainerPeriods).set({ currencyCode: "KWD", excessRate: "10.125" }).run();
+    time({ duration: 11 * 3600 });
+    const r = report({ client: "c-acme", period: "ret-acme:2026-03-01" });
+    expect(r.currency).toBe("KWD");
+    const card = r.summaryCards?.find((c) => c.label === "Excess Amount (KWD)");
+    expect(card).toMatchObject({ value: 10.125, isMoney: true });
+    expect(r.footnotes?.join(" ")).toContain("KWD 10.125 an hour");
+  });
+
+  it("leaves out the excess amount when the excess rate is zero", () => {
+    app.db.update(schema.retainerPeriods).set({ excessRate: "0.00" }).run();
+    time({ duration: 11 * 3600 });
+    const r = report({ client: "c-acme", period: "ret-acme:2026-03-01" });
+    expect(r.summaryCards?.some((c) => c.label.startsWith("Excess Amount"))).toBe(false);
+    expect(r.footnotes?.join(" ")).not.toMatch(/billed at/);
   });
 });

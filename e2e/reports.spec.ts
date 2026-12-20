@@ -287,6 +287,12 @@ test("Retainer Summary: a client's period, its hours used and its time by projec
     note,
   });
 
+  // The list links each retainer, from its name too, to its usage.
+  await page.goto("/reports/retainer-summary");
+  await page.getByRole("main").getByRole("link", { name: retainer.title }).click();
+  await expect(page).toHaveURL(/\/retainers\?usage=/);
+  await expect(page.getByRole("dialog")).toBeVisible();
+
   await page.goto("/reports/retainer-summary");
   await page.getByRole("button", { name: "Report Settings" }).click();
   const drawer = page.getByRole("dialog", { name: "Report Settings" });

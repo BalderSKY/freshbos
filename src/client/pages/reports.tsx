@@ -1878,11 +1878,24 @@ function ReportDetailView() {
                               style={{ color: "var(--text-muted)", flexShrink: 0 }}
                             />
                           )}
-                          {/* A General Ledger row's date, in the business's date format (#761). */}
+                          {/* A General Ledger row's date, in the business's date format (#761).
+                              A row that opens something opens it from its name too (#1000). */}
                           {row.labelHref ? (
                             <Link to={row.labelHref} style={{ color: "var(--accent)" }}>
                               {formatDateText(row.label)}
                             </Link>
+                          ) : row.clickable && row.href ? (
+                            <a
+                              href={row.href}
+                              onClick={(e) => {
+                                if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+                                e.preventDefault();
+                                navigate({ href: row.href! });
+                              }}
+                              style={{ color: "inherit" }}
+                            >
+                              {formatDateText(row.label)}
+                            </a>
                           ) : (
                             <span>{formatDateText(row.label)}</span>
                           )}

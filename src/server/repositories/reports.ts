@@ -6164,7 +6164,9 @@ function buildReport(
         (t.identitySourceId !== null && ownTime.ownerIds.has(t.identitySourceId)) ||
         (t.projectSourceId !== null && ownTime.managedProjectIds.has(t.projectSourceId));
       const periodEntries = retainerPeriodEntries(db, retainerId, view.periodStart, view.periodEnd);
-      const listed = periodEntries.filter(ownEntry);
+      // Client Access: only time of a client the member sees (an entry moved to another client
+      // keeps its retainer link), as with every other report.
+      const listed = periodEntries.filter(ownEntry).filter(entryVisible);
       const hiddenCount = periodEntries.length - listed.length;
 
       const memberName = teamMemberNamer(db);
@@ -6281,15 +6283,18 @@ function buildReport(
           pinned: true,
         });
       rows.push({
-        label: "Total Hours Used",
+        // With entries left out, the total is only of those listed: say so (the overview has all).
+        label: hiddenCount ? "Total Listed Hours" : "Total Hours Used",
         cells: ["", "", "", "", "", hiddenCount ? hoursOf(listedSecs) : usage.usedHours],
         kind: "total",
         pinned: true,
       });
       const footnotes = [
-        `Period: ${formatRangeHuman(view.periodStart, view.lastDay, locale)}. Time counts against the retainer when it is billable and applied to it; unused hours don't roll over.`,
+        "Time counts against the retainer when it is billable and applied to it; unused hours don't roll over.",
       ];
-      if (view.excessRate && usage.excessHours > 0)
+      // An excess rate of 0 bills nothing: no amount to show.
+      const excessRate = Number(view.excessRate) || 0;
+      if (excessRate > 0 && usage.excessHours > 0)
         footnotes.push(
           `Excess hours are billed at ${periodCurrency} ${formatMinor(
             amountToMinor(view.excessRate, moneyDecimals(periodCurrency)),
@@ -6302,15 +6307,20 @@ function buildReport(
         );
       if (hiddenCount)
         footnotes.push(
-          `${hiddenCount} ${hiddenCount === 1 ? "entry" : "entries"} logged by other team members ${
+          `${hiddenCount} ${hiddenCount === 1 ? "entry" : "entries"} ${
             hiddenCount === 1 ? "isn't" : "aren't"
-          } listed; the overview counts all of the retainer's time.`,
+          } listed (time you can't see); the overview counts all of the retainer's time.`,
         );
       return {
         ...base,
         ...filterData,
         retainerClient: client,
         retainerPeriod: chosen.value,
+        // The retainer period is the report's period: its header, file names and email subject
+        // name it, not the Date Range (which this view doesn't use). Amounts are in its currency.
+        currency: periodCurrency,
+        period: { start: view.periodStart, end: view.lastDay },
+        dateRangeLabel: formatRangeHuman(view.periodStart, view.lastDay, locale),
         title,
         subtitle,
         columns,
@@ -6320,7 +6330,7 @@ function buildReport(
           { label: "Hours Used", value: usage.usedHours },
           { label: "Hours Remaining", value: usage.remainingHours },
           { label: "Excess Hours", value: usage.excessHours },
-          ...(view.excessRate
+          ...(excessRate > 0
             ? [
                 {
                   label: `Excess Amount (${periodCurrency})`,
