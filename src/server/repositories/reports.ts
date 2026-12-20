@@ -162,6 +162,7 @@ import {
   retainerPeriodEntries,
   retainerPeriodsWithUsage,
 } from "./retainer-usage";
+import { weekRange } from "../../shared/report-presets";
 
 export type ReportColumn = {
   key: string;
@@ -186,7 +187,7 @@ export type ReportRow = {
   /**
    * Where each cell opens, by cell index, when they differ (an aging bucket opens its own invoices,
    * #967): a cell without one opens nothing. Without this, every amount opens `href`. On a row
-   * that isn't `clickable`, a link on the cell's text (a client, an invoice number, #969).
+   * that isn't `clickable`, a link on the cell's text (a client, an invoice number, #969; a time entry's client and project, #975).
    */
   cellHrefs?: Array<string | null>;
   /** Stays where it is when the page sorts by a column: a summary or notice row (#962). */
@@ -232,6 +233,10 @@ export type Report = {
   teamMember?: string;
   /** Tax Payments: the taxes it can be filtered to (#970). */
   taxes?: Array<{ value: string; label: string }>;
+  /** Time Entry Details: the projects its Project filter offers (#975). */
+  projects?: Array<{ value: string; label: string }>;
+  /** Time Entry Details: whether Customize Report offers the rate and cost columns (#975). */
+  rateColumns?: boolean;
   generatedAt: string;
   /**
    * Retainer Summary (#973): the clients with a retainer and every period of their retainers (the
@@ -301,6 +306,10 @@ export type Params = {
   view?: string;
   /** Expense Report's Limit To (#965): "internal" (no client) or "clients" (any client). */
   limitTo?: string;
+  /** Time Entry Details: Hours / Statuses, "billed", "unbilled" or "non-billable" (#975). */
+  timeStatus?: string;
+  /** Customize Report: extra columns to show, comma-separated (Time Entry Details: rate, cost-rate, cost). */
+  columns?: string;
 };
 
 /**
@@ -1677,6 +1686,8 @@ export type ReportOptions = {
    * the Mileage report count only the expenses and trips they logged.
    */
   ownExpenses?: { ownerIds: ReadonlySet<string> } | null;
+  /** Members who may see the team's billable and cost rates (owners and admins, #935). */
+  seesRates?: boolean;
 };
 
 export function runReport(
@@ -6086,8 +6097,9 @@ function buildReport(
 
     case "time-entry-details":
     case "time-entry": {
-      // Team Member column and filter (#588): each entry's member by name, former and deleted
-      // members too (their records stay on the books), as FreshBooks filters Time Entry Details.
+      // FreshBooks' Time Entry Details (#588, #975): Group By (Team Member, Client, Project,
+      // Service, Week) with a subtotal per group; Limit To Clients (Internal too), Project, Team
+      // Member and Hours / Statuses; Customize Report's rate and cost columns.
       const ownTime = options.ownTime ?? null;
       const ownEntry = (t: { identitySourceId: string | null; projectSourceId: string | null }) =>
         !ownTime ||
@@ -6097,24 +6109,69 @@ function buildReport(
       const teamMemberOptions = memberOptions(ownTime);
       const teamMember = (params.teamMember ?? "").trim();
       const onlyProject = params.project?.trim() || null;
+      const allProjects = getProjects();
+      const projById = new Map(allProjects.map((p) => [p.sourceId, p]));
+      // Each entry's client: its own, else its project's.
+      const clientOf = (t: { clientSourceId: string | null; projectSourceId: string | null }) =>
+        t.clientSourceId ||
+        (t.projectSourceId ? projById.get(t.projectSourceId)?.clientSourceId : null) ||
+        "";
+      // Clients: the chosen ones ("internal" is time for no client). Entries of clients the
+      // member can't see are already gone (entryVisible), so a hidden id matches nothing.
+      const chosenClients = new Set(
+        (params.clients ?? "")
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean),
+      );
+      const inChosenClients = (t: {
+        clientSourceId: string | null;
+        projectSourceId: string | null;
+      }) => {
+        if (chosenClients.size === 0) return true;
+        const id = clientOf(t);
+        return id ? chosenClients.has(id) : chosenClients.has(INTERNAL_CLIENT);
+      };
+      const timeStatus = TIME_STATUSES.find((s) => s === params.timeStatus) ?? null;
+      const statusOf = (t: { billed: boolean | null; billable: boolean | null }) =>
+        t.billed ? "billed" : t.billable ? "unbilled" : "non-billable";
       const allEntries = db
         .select()
         .from(timeEntries)
         .all()
         .filter(entryVisible)
         .filter(ownEntry)
+        // A running timer isn't logged time yet.
         .filter((t) => !isRunningTimer(t))
         .filter((t) => !teamMember || memberIdOf(t.identitySourceId) === teamMember)
-        .filter((t) => !onlyProject || t.projectSourceId === onlyProject);
-      const allProjects = getProjects();
+        .filter((t) => !onlyProject || t.projectSourceId === onlyProject)
+        .filter(inChosenClients)
+        .filter((t) => !timeStatus || statusOf(t) === timeStatus);
       const allServices = db.select().from(services).all();
       const allTasks = db.select().from(tasks).all();
 
-      const projById = new Map(allProjects.map((p) => [p.sourceId, p]));
       const srvById = new Map(allServices.map((s) => [s.sourceId, s]));
       const taskById = new Map(allTasks.map((t) => [t.sourceId, t]));
       const rates = timeRateResolver(db);
       const invoiced = invoicedValueByEntry(db);
+
+      // Customize Report (FreshBooks): Billable Rate, Cost Rate and Total Cost columns. Rates are
+      // for those who may see the team's rates (owners and admins, #935); Total Billable always shows.
+      const seesRates = options.seesRates === true;
+      const extra = new Set(
+        seesRates
+          ? (params.columns ?? "")
+              .split(",")
+              .map((s) => s.trim())
+              .filter((c) => (TIME_EXTRA_COLUMNS as readonly string[]).includes(c))
+          : [],
+      );
+      const showRate = extra.has("rate");
+      const showCostRate = extra.has("cost-rate");
+      const showCost = extra.has("cost");
+      // Cost rates are in the base currency: in another currency's report they're left blank.
+      const costRates = memberRateBook(db);
+      const costsCount = currency === baseCurrency.toUpperCase();
 
       // Time in the report's currency only: each entry bills in its client's currency (else the
       // base currency), and amounts in different currencies are never added together (#352).
@@ -6122,93 +6179,269 @@ function buildReport(
       const inPeriod = allEntries.filter((t) =>
         inRange(t.localStartedAt || t.startedAt, period.start, period.end),
       );
-      const entries = inPeriod.filter((t) => currencyOf(t) === currency.toUpperCase());
+      const entries = inPeriod
+        .filter((t) => currencyOf(t) === currency.toUpperCase())
+        .sort((a, b) => (b.startedAt ?? "").localeCompare(a.startedAt ?? ""));
       const otherCurrencies = Array.from(
         new Set(inPeriod.map(currencyOf).filter((c) => c !== currency.toUpperCase())),
       ).sort();
 
-      let totalSeconds = 0;
-      let totalValueMinor = 0;
       let unratedBillable = 0;
+      type Sum = { seconds: number; valueMinor: number; costMinor: number; count: number };
+      const blankSum = (): Sum => ({ seconds: 0, valueMinor: 0, costMinor: 0, count: 0 });
+      const addTo = (s: Sum, secs: number, valueMinor: number, costMinor: number) => {
+        s.seconds += secs;
+        s.valueMinor += valueMinor;
+        s.costMinor += costMinor;
+        s.count += 1;
+      };
+      const total = blankSum();
+      const byStatus = new Map<string, Sum>(TIME_STATUSES.map((s) => [s, blankSum()]));
 
-      const rows: ReportRow[] = entries
-        .sort((a, b) => (b.startedAt ?? "").localeCompare(a.startedAt ?? ""))
-        .map((t) => {
-          const secs = t.duration ?? 0;
-          totalSeconds += secs;
-          // Four decimals, as FreshBooks exports hours: a number, so a CSV export adds up (#975).
-          const hrs = round4(secs / 3600);
-          const proj = t.projectSourceId ? projById.get(t.projectSourceId) : undefined;
-          const srv = t.serviceSourceId ? srvById.get(t.serviceSourceId) : undefined;
-          const tsk = t.taskSourceId ? taskById.get(t.taskSourceId) : undefined;
-          // Billed time is shown at what it was invoiced for; unbilled time at the shared rate rule.
-          // Time on a flat-rate project has no hourly value (the fixed price covers it).
-          const { rate, source } = rates.rateFor(t);
-          const billedValue = t.billed ? invoiced.get(t.sourceId) : undefined;
-          const val: number | string = !t.billable
-            ? 0
-            : billedValue !== undefined
-              ? roundAmount(billedValue)
-              : source === "flat"
-                ? "Flat rate"
-                : rate > 0
-                  ? timeEntryValue(secs, rate)
-                  : "Rate not set";
-          if (typeof val === "number") totalValueMinor += toMinor(val);
-          else if (val === "Rate not set") unratedBillable += 1;
+      const clientLabel = (id: string) => (id ? clientName(id) : "Internal");
+      const projectLabel = (pid: string | null) =>
+        pid ? (projById.get(pid)?.title ?? "Deleted project") : "General";
+      const serviceLabel = (t: (typeof entries)[number]) => {
+        const srv = t.serviceSourceId ? srvById.get(t.serviceSourceId) : undefined;
+        const tsk = t.taskSourceId ? taskById.get(t.taskSourceId) : undefined;
+        return srv?.name || tsk?.name || "—";
+      };
+      const dayOf = (t: (typeof entries)[number]) =>
+        (t.localStartedAt || t.startedAt || "").slice(0, 10);
 
-          return {
-            label: (t.localStartedAt || t.startedAt || "").slice(0, 10),
-            cells: [
-              memberName(t.identitySourceId),
-              clientName(t.clientSourceId ?? proj?.clientSourceId),
-              proj?.title ?? "General",
-              srv?.name || tsk?.name || "—",
-              // The whole note: it's the billing narrative, and the CSV export carries it (#975).
-              t.note ?? "—",
-              t.billed ? "Billed" : t.billable ? "Billable" : "Non-Billable",
-              hrs,
-              val,
-            ],
-            kind: "line",
+      /** Each entry's row (with what it adds to the totals). */
+      const lines = entries.map((t) => {
+        const secs = t.duration ?? 0;
+        // Four decimals, as FreshBooks exports hours: a number, so a CSV export adds up (#975).
+        const hrs = round4(secs / 3600);
+        // Billed time is shown at what it was invoiced for; unbilled time at the shared rate rule.
+        // Time on a flat-rate project has no hourly value (the fixed price covers it).
+        const { rate, source } = rates.rateFor(t);
+        const billedValue = t.billed ? invoiced.get(t.sourceId) : undefined;
+        const val: number | string = !t.billable
+          ? 0
+          : billedValue !== undefined
+            ? roundAmount(billedValue)
+            : source === "flat"
+              ? "Flat rate"
+              : rate > 0
+                ? timeEntryValue(secs, rate)
+                : "Rate not set";
+        if (val === "Rate not set") unratedBillable += 1;
+        const valueMinor = typeof val === "number" ? toMinor(val) : 0;
+        const costRate = costsCount ? costRates.costRate(t.projectSourceId, t.identitySourceId) : 0;
+        const costMinor = costRate > 0 ? toMinor(timeEntryValue(secs, costRate)) : 0;
+        addTo(total, secs, valueMinor, costMinor);
+        addTo(byStatus.get(statusOf(t))!, secs, valueMinor, costMinor);
+        const clientId = clientOf(t);
+        const client = clientLabel(clientId);
+        const proj = t.projectSourceId ? projById.get(t.projectSourceId) : undefined;
+        const cells: Array<string | number> = [
+          memberName(t.identitySourceId),
+          client,
+          projectLabel(t.projectSourceId),
+          serviceLabel(t),
+          // The whole note: it's the billing narrative, and the CSV export carries it (#975).
+          t.note ?? "—",
+          t.billed ? "Billed" : t.billable ? "Billable" : "Non-Billable",
+          hrs,
+        ];
+        if (showRate) cells.push(t.billable && source !== "flat" && rate > 0 ? rate : "—");
+        cells.push(val);
+        if (showCostRate) cells.push(costRate > 0 ? costRate : "—");
+        if (showCost) cells.push(costsCount ? fromMinor(costMinor) : "—");
+        // The Client and Project cells open their pages (cells 1 and 2).
+        const cellHrefs: Array<string | null> = cells.map(() => null);
+        if (clientId && client !== "—") cellHrefs[1] = `/clients/${clientId}`;
+        if (proj) cellHrefs[2] = `/projects/${proj.sourceId}`;
+        return {
+          t,
+          secs,
+          valueMinor,
+          costMinor,
+          row: {
+            label: dayOf(t),
+            cells,
+            kind: "line" as const,
+            ...(cellHrefs.some(Boolean) ? { cellHrefs } : {}),
+          } satisfies ReportRow,
+        };
+      });
+
+      const cellCount = 7 + 1 + (showRate ? 1 : 0) + (showCostRate ? 1 : 0) + (showCost ? 1 : 0);
+      /** A subtotal or total row's cells: the count, hours, value and cost. */
+      const sumCells = (s: Sum, countText: string): Array<string | number> => {
+        const cells: Array<string | number> = [
+          "",
+          "",
+          "",
+          "",
+          "",
+          countText,
+          round4(s.seconds / 3600),
+        ];
+        if (showRate) cells.push("");
+        cells.push(fromMinor(s.valueMinor));
+        if (showCostRate) cells.push("");
+        if (showCost) cells.push(costsCount ? fromMinor(s.costMinor) : "—");
+        return cells;
+      };
+      const entriesText = (k: number) => `${k} ${k === 1 ? "entry" : "entries"}`;
+
+      // Group By: each group's entries under its name, then its subtotal.
+      const groupBy = TIME_GROUPS.find((g) => g === params.groupBy) ?? null;
+      const weekStart = getBusinessProfile(db).timeWeekStart ?? 0;
+      const groupOf = (
+        t: (typeof entries)[number],
+      ): { key: string; label: string; order: string } => {
+        switch (groupBy) {
+          case "member": {
+            const id = memberIdOf(t.identitySourceId);
+            const label = id ? memberName(t.identitySourceId) : "Unassigned";
+            return { key: id, label, order: label.toLowerCase() };
+          }
+          case "client": {
+            const id = clientOf(t);
+            const label = clientLabel(id);
+            // Internal last.
+            return { key: id, label, order: id ? label.toLowerCase() : "￿" };
+          }
+          case "project": {
+            const id = t.projectSourceId ?? "";
+            const label = projectLabel(t.projectSourceId);
+            return { key: id, label, order: id ? label.toLowerCase() : "￿" };
+          }
+          case "service": {
+            const label = serviceLabel(t);
+            const key = t.serviceSourceId || t.taskSourceId || "";
+            return {
+              key,
+              label: key ? label : "No service",
+              order: key ? label.toLowerCase() : "￿",
+            };
+          }
+          case "week": {
+            const { start, end } = weekRange(dayOf(t), weekStart);
+            // Newest week first, like the entries.
+            return {
+              key: start,
+              label: `Week of ${start} – ${end}`,
+              order: `~${9e8 - Number(start.replaceAll("-", ""))}`,
+            };
+          }
+          default:
+            return { key: "", label: "", order: "" };
+        }
+      };
+
+      const rows: ReportRow[] = [];
+      if (groupBy) {
+        const groups = new Map<
+          string,
+          { label: string; order: string; items: typeof lines; sum: Sum }
+        >();
+        for (const line of lines) {
+          const g = groupOf(line.t);
+          const cur = groups.get(g.key) ?? {
+            label: g.label,
+            order: g.order,
+            items: [],
+            sum: blankSum(),
           };
-        });
+          cur.items.push(line);
+          addTo(cur.sum, line.secs, line.valueMinor, line.costMinor);
+          groups.set(g.key, cur);
+        }
+        for (const g of Array.from(groups.values()).sort((a, b) =>
+          a.order.localeCompare(b.order),
+        )) {
+          rows.push({ label: g.label, cells: Array(cellCount).fill(""), kind: "section" });
+          rows.push(...g.items.map((l) => l.row));
+          rows.push({
+            label: `Total for ${g.label}`,
+            cells: sumCells(g.sum, entriesText(g.sum.count)),
+            kind: "subtotal",
+          });
+        }
+      } else {
+        rows.push(...lines.map((l) => l.row));
+      }
 
-      const totalHours = round2(totalSeconds / 3600);
-      const totalValue = fromMinor(totalValueMinor);
       if (entries.length === 0) {
         rows.push({
           label: "No time logged in this period",
-          cells: ["", "", "", "", "", "", "", ""],
+          cells: Array(cellCount).fill(""),
           kind: "line",
+          pinned: true,
         });
+      } else {
+        // Billed, Unbilled and Non-Billable subtotals, as FreshBooks splits the hours.
+        for (const [status, label] of [
+          ["billed", "Billed"],
+          ["unbilled", "Unbilled"],
+          ["non-billable", "Non-Billable"],
+        ] as const) {
+          const s = byStatus.get(status)!;
+          if (s.count === 0) continue;
+          rows.push({
+            label,
+            cells: sumCells(s, entriesText(s.count)),
+            kind: "subtotal",
+            pinned: true,
+          });
+        }
       }
       rows.push({
         label: `Total Time Logged (${currency})`,
-        cells: [
-          "",
-          "",
-          "",
-          "",
-          "",
-          `${entries.length} entries`,
-          round4(totalSeconds / 3600),
-          totalValue,
-        ],
+        cells: sumCells(total, `${entries.length} entries`),
         kind: "total",
         currencySuffix: true,
       });
 
+      const totalHours = round2(total.seconds / 3600);
+      const totalValue = fromMinor(total.valueMinor);
+      const chosenNames = Array.from(chosenClients).map((id) =>
+        id === INTERNAL_CLIENT ? "Internal" : clientName(id),
+      );
+      const projectOptions = allProjects
+        // Deleted projects aren't offered (a link to one still filters).
+        .filter((p) => Number((isRecord(p.rawJson) ? p.rawJson : {}).vis_state) !== 1)
+        .map((p) => ({ value: p.sourceId, label: p.title || `Project ${p.sourceId}` }))
+        .sort((a, b) => a.label.localeCompare(b.label));
+      const columns: ReportColumn[] = [
+        { key: "date", label: "Date" },
+        { key: "member", label: "Team Member" },
+        { key: "client", label: "Client" },
+        { key: "project", label: "Project" },
+        { key: "service", label: "Service / Task" },
+        { key: "note", label: "Notes" },
+        { key: "status", label: "Status" },
+        { key: "hours", label: "Hours", num: true, hours: true },
+      ];
+      if (showRate) columns.push({ key: "rate", label: "Billable Rate", num: true });
+      columns.push({ key: "amount", label: "Total Billable", num: true });
+      if (showCostRate) columns.push({ key: "costRate", label: "Cost Rate", num: true });
+      if (showCost) columns.push({ key: "cost", label: "Total Cost", num: true });
+
       return {
         ...base,
         title: "Time Entry Details",
-        subtitle: `Logged Time Entries${
-          teamMember
-            ? ` — ${teamMemberOptions.find((o) => o.value === teamMember)?.label ?? memberName(teamMember)}`
-            : ""
-        } (${currency})${onlyProject ? ` · Project: ${projById.get(onlyProject)?.title ?? onlyProject}` : ""}`,
+        subtitle: [
+          `Logged Time Entries${
+            teamMember
+              ? ` — ${teamMemberOptions.find((o) => o.value === teamMember)?.label ?? memberName(teamMember)}`
+              : ""
+          } (${currency})`,
+          onlyProject ? `Project: ${projById.get(onlyProject)?.title ?? onlyProject}` : "",
+          chosenNames.length ? `Clients: ${chosenNames.join(", ")}` : "",
+          timeStatus ? `${TIME_STATUS_LABELS[timeStatus]} hours` : "",
+        ]
+          .filter(Boolean)
+          .join(" · "),
         teamMembers: teamMemberOptions,
         ...(teamMember ? { teamMember } : {}),
+        projects: projectOptions,
+        rateColumns: seesRates,
         footnotes: [
           ...(unratedBillable > 0
             ? [
@@ -6220,23 +6453,21 @@ function buildReport(
                 `Time for clients billed in ${otherCurrencies.join(", ")} is in that currency's report.`,
               ]
             : []),
+          ...((showCostRate || showCost) && !costsCount
+            ? [
+                `Cost rates are in ${baseCurrency.toUpperCase()}: see that currency's report for costs.`,
+              ]
+            : []),
         ],
-        columns: [
-          { key: "date", label: "Date" },
-          { key: "member", label: "Team Member" },
-          { key: "client", label: "Client" },
-          { key: "project", label: "Project" },
-          { key: "service", label: "Service / Task" },
-          { key: "note", label: "Notes" },
-          { key: "status", label: "Status" },
-          { key: "hours", label: "Hours", num: true, hours: true },
-          { key: "amount", label: "Billable Value", num: true },
-        ],
+        columns,
         rows,
         summaryCards: [
           { label: "Total Entries", value: entries.length },
           { label: "Total Hours", value: `${totalHours.toFixed(1)}h` },
           { label: "Billable Value", value: totalValue, isMoney: true },
+          ...(showCost && costsCount
+            ? [{ label: "Total Cost", value: fromMinor(total.costMinor), isMoney: true }]
+            : []),
         ],
       };
     }
@@ -7995,6 +8226,20 @@ function buildReport(
       };
   }
 }
+
+/** Time Entry Details' Group By choices (#975); none groups nothing. */
+export const TIME_GROUPS = ["member", "client", "project", "service", "week"] as const;
+/** Time Entry Details' Hours / Statuses choices (#975). */
+export const TIME_STATUSES = ["billed", "unbilled", "non-billable"] as const;
+const TIME_STATUS_LABELS: Record<(typeof TIME_STATUSES)[number], string> = {
+  billed: "Billed",
+  unbilled: "Unbilled",
+  "non-billable": "Non-Billable",
+};
+/** Time Entry Details' Customize Report columns (#975), besides Total Billable. */
+export const TIME_EXTRA_COLUMNS = ["rate", "cost-rate", "cost"] as const;
+/** The Clients filter's id for time with no client (FreshBooks' Limit To → Internal). */
+export const INTERNAL_CLIENT = "internal";
 
 /**
  * A timer still running: not logged time yet (its duration grows until it's stopped). As the

@@ -13,9 +13,12 @@
  *     sortable: false,                  // headers don't sort (a running balance column)
  *     fields: [
  *       { kind: "clients" },                                     // ?clients=id1,id2 (multi-select)
+ *       { kind: "clients", internal: true },                     // …plus "Internal" (no client)
  *       { kind: "groupBy", options: [{ value: "client", label: "Client" }] }, // ?groupBy=client
  *       { kind: "select", param: "paymentFor", label: "Payment For", allLabel: "All Payments",
  *         options: [{ value: "invoice", label: "Invoices" }] },    // ?paymentFor=invoice
+ *       { kind: "toggles", param: "columns", label: "Customize Report",
+ *         options: [{ value: "rate", label: "Billable Rate" }] },  // ?columns=rate (checkboxes)
  *     ],
  *   },
  *
@@ -51,6 +54,9 @@ export type FilterOption = { value: string; label: string };
 /** What a field's options may be built from: the report the API returned (team members…). */
 export type ReportFilterData = {
   teamMembers?: Array<{ value: string; label: string }>;
+  projects?: Array<{ value: string; label: string }>;
+  /** Time Entry Details: the caller may see team rates, so the rate columns are offered. */
+  rateColumns?: boolean;
   /** Retainer Summary (#973): the retainer clients, and every period of their retainers. */
   retainerClients?: Array<{ value: string; label: string }>;
   retainerPeriods?: Array<{ value: string; label: string; client: string }>;
@@ -64,6 +70,13 @@ export type ReportFilterData = {
 /** The drawer's filter values as being edited (before Apply). */
 export type DraftFilters = Partial<Record<ReportFilterParam, string>>;
 
+/** A field's options: fixed, or built from the report and the drawer's other choices. */
+type Options =
+  | FilterOption[]
+  | ((report: ReportFilterData | undefined, draft: DraftFilters) => FilterOption[]);
+const optionsOf = (options: Options, report: ReportFilterData | undefined, draft: DraftFilters) =>
+  typeof options === "function" ? options(report, draft) : options;
+
 export type ReportFilterField =
   /** One choice from a list; `allLabel` is the "no filter" choice (its value is ""). */
   | {
@@ -72,12 +85,15 @@ export type ReportFilterField =
       label: string;
       allLabel?: string;
       /** Built from the report, and the drawer's other choices (Period follows Client). */
-      options:
-        | FilterOption[]
-        | ((report: ReportFilterData | undefined, draft: DraftFilters) => FilterOption[]);
+      options: Options;
     }
-  /** Any number of clients (FreshBooks' Clients filter): ?clients=id1,id2. None = all clients. */
-  | { kind: "clients"; label?: string }
+  /**
+   * Any number of clients (FreshBooks' Clients filter): ?clients=id1,id2. None = all clients.
+   * `internal` also offers Internal: work for no client, as the id "internal".
+   */
+  | { kind: "clients"; label?: string; internal?: boolean }
+  /** Checkboxes (Customize Report's columns): ?param=a,b. None ticked = left out of the URL. */
+  | { kind: "toggles"; param: ReportFilterParam; label: string; options: Options }
   /** Group By: one of `options`; the first is the default (left out of the URL). */
   | { kind: "groupBy"; label?: string; options: FilterOption[] };
 
@@ -242,15 +258,61 @@ export const REPORT_FILTERS: Record<string, ReportFilterDecl> = {
       },
     ],
   },
+  // FreshBooks' Time Entry Details (#975): Group By, Limit To (Clients, Project, Team Member,
+  // Hours / Statuses) and Customize Report.
   "time-entry-details": {
     presets: TIME_RANGE_PRESETS,
     fields: [
+      {
+        kind: "groupBy",
+        options: [
+          { value: "none", label: "None" },
+          { value: "member", label: "Team Member" },
+          { value: "client", label: "Client" },
+          { value: "project", label: "Project" },
+          { value: "service", label: "Service" },
+          { value: "week", label: "Week" },
+        ],
+      },
+      { kind: "clients", internal: true },
+      {
+        kind: "select",
+        param: "project",
+        label: "Project",
+        allLabel: "All Projects",
+        options: (report) => report?.projects ?? [],
+      },
+      {
+        kind: "select",
+        param: "timeStatus",
+        label: "Hours / Statuses",
+        allLabel: "All Hours",
+        options: [
+          { value: "billed", label: "Billed" },
+          { value: "unbilled", label: "Unbilled" },
+          { value: "non-billable", label: "Non-Billable" },
+        ],
+      },
       {
         kind: "select",
         param: "teamMember",
         label: "Team Member",
         allLabel: "All Team Members",
         options: (report) => report?.teamMembers ?? [],
+      },
+      {
+        kind: "toggles",
+        param: "columns",
+        label: "Customize Report",
+        // Team rates are for owners and admins (#935): the server leaves them out for others.
+        options: (report) =>
+          report?.rateColumns
+            ? [
+                { value: "rate", label: "Billable Rate" },
+                { value: "cost-rate", label: "Cost Rate" },
+                { value: "cost", label: "Total Cost" },
+              ]
+            : [],
       },
     ],
   },
@@ -448,7 +510,7 @@ export function reportFilters(reportId: string): ResolvedReportFilters {
 
 /** The URL param a field sets. */
 export function fieldParam(field: ReportFilterField): ReportFilterParam {
-  return field.kind === "select" ? field.param : field.kind;
+  return field.kind === "select" || field.kind === "toggles" ? field.param : field.kind;
 }
 
 // ---------------------------------------------------------------------------
@@ -639,18 +701,25 @@ export const joinIds = (ids: string[]): string => Array.from(new Set(ids)).join(
  * Clients (FreshBooks: single or multi-select): the chosen clients as removable chips, and a
  * search to add another. None chosen means all clients. The value is "id1,id2".
  */
+export const INTERNAL_CLIENT = "internal";
+
 export function ClientsFilter({
   value,
   onChange,
   label = "Clients",
+  internal = false,
 }: {
   value: string;
   onChange: (value: string) => void;
   label?: string;
+  internal?: boolean;
 }) {
   const ids = splitIds(value);
-  const picked = useClientsByIds(ids);
-  const nameOf = (id: string) => picked.data?.find((c) => c.sourceId === id)?.name ?? id;
+  const picked = useClientsByIds(ids.filter((id) => id !== INTERNAL_CLIENT));
+  const nameOf = (id: string) =>
+    internal && id === INTERNAL_CLIENT
+      ? "Internal"
+      : (picked.data?.find((c) => c.sourceId === id)?.name ?? id);
   return (
     <div>
       <FilterLabel htmlFor="report-clients">{label}</FilterLabel>
@@ -709,7 +778,72 @@ export function ClientsFilter({
           if (id) onChange(joinIds([...ids, id]));
         }}
       />
+      {internal && (
+        <label
+          style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 8, fontSize: 13 }}
+        >
+          <input
+            type="checkbox"
+            checked={ids.includes(INTERNAL_CLIENT)}
+            onChange={(e) =>
+              onChange(
+                joinIds(
+                  e.target.checked
+                    ? [...ids, INTERNAL_CLIENT]
+                    : ids.filter((x) => x !== INTERNAL_CLIENT),
+                ),
+              )
+            }
+          />
+          Internal (no client)
+        </label>
+      )}
     </div>
+  );
+}
+
+/** Checkboxes, each adding its value to a comma-separated list (Customize Report's columns). */
+export function TogglesField({
+  label,
+  value,
+  onChange,
+  options,
+}: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  options: FilterOption[];
+}) {
+  const on = new Set(splitIds(value));
+  if (options.length === 0) return null;
+  return (
+    <fieldset style={{ border: 0, margin: 0, padding: 0 }}>
+      <legend style={labelStyle}>{label}</legend>
+      {options.map((o) => (
+        <label
+          key={o.value}
+          style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13, marginBottom: 4 }}
+        >
+          <input
+            type="checkbox"
+            checked={on.has(o.value)}
+            onChange={(e) => {
+              const next = new Set(on);
+              if (e.target.checked) next.add(o.value);
+              else next.delete(o.value);
+              // In the options' order, so the URL doesn't depend on the clicking order.
+              onChange(
+                options
+                  .filter((x) => next.has(x.value))
+                  .map((x) => x.value)
+                  .join(","),
+              );
+            }}
+          />
+          {o.label}
+        </label>
+      ))}
+    </fieldset>
   );
 }
 
@@ -729,7 +863,23 @@ export function ReportFilterFieldView({
 }) {
   switch (field.kind) {
     case "clients":
-      return <ClientsFilter value={value} onChange={onChange} label={field.label} />;
+      return (
+        <ClientsFilter
+          value={value}
+          onChange={onChange}
+          label={field.label}
+          internal={field.internal}
+        />
+      );
+    case "toggles":
+      return (
+        <TogglesField
+          label={field.label}
+          value={value}
+          onChange={onChange}
+          options={optionsOf(field.options, report, draft)}
+        />
+      );
     case "groupBy":
       return (
         <GroupBySelect
@@ -747,9 +897,7 @@ export function ReportFilterFieldView({
           value={value}
           onChange={onChange}
           allLabel={field.allLabel}
-          options={
-            typeof field.options === "function" ? field.options(report, draft) : field.options
-          }
+          options={optionsOf(field.options, report, draft)}
         />
       );
   }
