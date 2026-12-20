@@ -6583,6 +6583,8 @@ function buildReport(
           (!chosen || (p.clientSourceId != null && chosen.has(p.clientSourceId))),
       );
       const projectById = new Map(visibleProjects.map((p) => [p.sourceId, p]));
+      const isDeletedProject = (p: { rawJson: unknown }) =>
+        Number((isRecord(p.rawJson) ? p.rawJson : {}).vis_state) === 1;
       const allEntries = db.select().from(timeEntries).all().filter(entryVisible);
       // Expenses at their cost (#971): less recoverable sales tax, as Profit and Loss counts them.
       const expenseTaxMinor = loadRecoverableExpenseTaxMinor(db, business.expenseTaxRecoverable);
@@ -6814,15 +6816,32 @@ function buildReport(
           )
           .map((cn) => cn.sourceId),
       );
+      // Each line counts after its share of the credit note's discount, as invoice lines do: the
+      // note's pre-tax total (what Profit and Loss counts) spread over its lines.
       const creditByProject = new Map<string, number>();
       if (creditIds.size > 0) {
+        const linesByNote = new Map<string, Array<{ pid: string | null; minor: number }>>();
         for (const l of db.select().from(creditNoteLines).all()) {
           if (!creditIds.has(l.creditNoteSourceId)) continue;
-          const pid = rawProjectId(l.rawJson);
-          if (!pid) continue;
-          const minor = toMinor(l.amount);
-          creditByProject.set(pid, (creditByProject.get(pid) ?? 0) + minor);
-          addPart(pid, CREDIT, -minor);
+          const list = linesByNote.get(l.creditNoteSourceId) ?? [];
+          list.push({ pid: rawProjectId(l.rawJson), minor: toMinor(l.amount) });
+          linesByNote.set(l.creditNoteSourceId, list);
+        }
+        for (const [noteId, lines] of linesByNote) {
+          if (!lines.some((l) => l.pid)) continue;
+          const net = getSalesCreditCash().totals.get(noteId)?.netAmount;
+          const sum = lines.reduce((s, l) => s + l.minor, 0);
+          const discount = net === undefined ? 0 : Math.max(0, sum - toMinor(net));
+          const shares = spreadDiscountMinor(
+            lines.map((l) => l.minor),
+            discount,
+          );
+          lines.forEach((l, i) => {
+            if (!l.pid) return;
+            const minor = l.minor - shares[i];
+            creditByProject.set(l.pid, (creditByProject.get(l.pid) ?? 0) + minor);
+            addPart(l.pid, CREDIT, -minor);
+          });
         }
       }
 
@@ -6837,14 +6856,23 @@ function buildReport(
         return rate > 0 ? toMinor(timeEntryValue(Number(t.duration ?? 0), rate)) : 0;
       };
 
-      // Unbilled (#971): billable time not yet invoiced, valued as Generate Invoice would bill it,
-      // and billable expenses not yet invoiced, of projects billed in this report's currency.
+      // Unbilled (#971): billable time and expenses not yet invoiced on the As Of date, and what is
+      // left of a flat rate, of projects billed in this report's currency. Time and expenses billed
+      // on an invoice dated after the date were still unbilled then.
       const projectCurrency = projectCurrencyResolver(db);
       const inReportCurrency = (pid: string | null | undefined) => {
         const p = pid ? projectById.get(pid) : undefined;
         return Boolean(p) && projectCurrency(p!).toUpperCase() === currency;
       };
       const projectIds = new Set(allProjects.map((p) => p.sourceId));
+      const invoiceDate = new Map(
+        getInvoiceData().invoices.map((i) => [i.sourceId, (i.createDate ?? "").slice(0, 10)]),
+      );
+      /** Billed later: on an invoice dated after the As Of date. */
+      const billedAfter = (invoiceSourceId: string | null | undefined) => {
+        const d = invoiceSourceId ? invoiceDate.get(invoiceSourceId) : undefined;
+        return Boolean(d) && d! > asOf;
+      };
       const unbilledTime = valueUnbilledTime(
         db,
         (te) =>
@@ -6864,19 +6892,40 @@ function buildReport(
       };
       for (const [k, v] of unbilledTime) {
         const [pid, key] = k.split("\u0000");
-        addUnbilled(pid, key, toMinor(v.amount));
+        // A flat rate's remainder is worked out as of the date, below.
+        if (key !== FLAT) addUnbilled(pid, key, toMinor(v.amount));
+      }
+      // Hourly time billed after the date, valued at its rate.
+      const rates = timeRateResolver(db);
+      for (const te of allEntries) {
+        const pid = te.projectSourceId;
+        if (!pid || !projectIds.has(pid) || isFlat(pid) || !inReportCurrency(pid)) continue;
+        if (te.billable === false || te.activeTimer || !billedAfter(te.invoiceSourceId)) continue;
+        if (!upTo(te.localStartedAt || te.startedAt)) continue;
+        const { rate, source } = rates.rateFor(te);
+        if (source === "flat" || !(rate > 0)) continue;
+        const secs = rates.billedSeconds(Number(te.duration ?? 0));
+        addUnbilled(pid, serviceKey(te.serviceSourceId), toMinor(timeEntryValue(secs, rate)));
+      }
+      // A flat-rate project: its price less what was billed for it up to the date.
+      for (const p of allProjects) {
+        if (!isFlatRateProject(p) || !inReportCurrency(p.sourceId)) continue;
+        if (p.createdAt && p.createdAt.slice(0, 10) > asOf) continue;
+        const price = toMinor(n(p.fixedPriceAmount ?? p.flatRate ?? 0));
+        const billed = (revenueByProject.get(p.sourceId) ?? []).reduce((s, r) => s + r.minor, 0);
+        if (price > billed) addUnbilled(p.sourceId, FLAT, price - billed);
       }
       for (const e of periodExps) {
         if (!e.projectSourceId || !projectIds.has(e.projectSourceId)) continue;
-        if (
-          !isUnbilledBillableExpense({
-            billable: e.billable,
-            visibility_state: e.visibilityState,
-            status: e.status,
-            invoice_source_id: e.invoiceSourceId,
-          })
-        )
-          continue;
+        const unbilledThen = billedAfter(e.invoiceSourceId)
+          ? Boolean(e.billable)
+          : isUnbilledBillableExpense({
+              billable: e.billable,
+              visibility_state: e.visibilityState,
+              status: e.status,
+              invoice_source_id: e.invoiceSourceId,
+            });
+        if (!unbilledThen) continue;
         const raw = isRecord(e.rawJson) ? e.rawJson : {};
         const billed = expenseBilledAmount(
           {
@@ -6931,6 +6980,9 @@ function buildReport(
         ];
       };
 
+      /** A drill-down's query: the same date and currency, and the one filter it narrows to. */
+      const drillQuery = (filter: Record<string, string>) =>
+        new URLSearchParams({ ...filter, asOf, currency }).toString();
       const rows: ReportRow[] = [];
       const total = zero();
       const isDetails = type === "profitability-details";
@@ -6946,8 +6998,7 @@ function buildReport(
         // A deleted project (#378): its revenue and expenses are real, so it stays while it has
         // either, marked "(deleted)" and without a link; time alone doesn't keep it, and its time
         // can't be billed any more (no Unbilled).
-        const pRaw = isRecord(p.rawJson) ? p.rawJson : {};
-        const deleted = Number(pRaw.vis_state) === 1;
+        const deleted = isDeletedProject(p);
         const f: Figures = {
           secs: pEntries.reduce((s, t) => s + (t.duration ?? 0), 0),
           billedMinor:
@@ -6979,7 +7030,7 @@ function buildReport(
               ? {}
               : {
                   clickable: true,
-                  href: `/reports/profitability-details?project=${encodeURIComponent(p.sourceId)}`,
+                  href: `/reports/profitability-details?${drillQuery({ project: p.sourceId })}`,
                 }),
           });
           continue;
@@ -7076,7 +7127,7 @@ function buildReport(
             ...(id
               ? {
                   clickable: true,
-                  href: `/reports/profitability-summary?clients=${encodeURIComponent(id)}`,
+                  href: `/reports/profitability-summary?${drillQuery({ clients: id })}`,
                 }
               : {}),
           });
@@ -7104,7 +7155,7 @@ function buildReport(
         "Revenue is the pre-tax amount, after discounts, of the invoice lines billed for each project on invoices dated up to this date, less credit note lines marked with the project. A line that lists time from several projects is split by hours; lines for no project (a late fee, a line added by hand) are not attributed. Draft invoices are left out.",
         "Expenses are the project's expenses dated up to this date, at their cost: less any recoverable sales tax, as Profit and Loss counts them.",
         "Labour Cost is the time logged to the project at each team member's cost rate: their cost rate on the project, else the Cost Rate on their team member profile. Net Profit is revenue less expenses and labour.",
-        "Unbilled is billable time and billable expenses not yet on an invoice, valued as Generate Invoice would bill them.",
+        "Unbilled is billable time and billable expenses that weren't on an invoice dated up to this date, valued at their billing rates, and what was left of each flat-rate project's price.",
       ];
       // Cost rates are in the base currency (#971): say so rather than show a silent zero.
       if (!countLabour && total.secs > 0) {
@@ -7151,10 +7202,19 @@ function buildReport(
           { label: "Margin", value: marginOf(totProfitMinor, total.billedMinor) },
           { label: "Unbilled", value: fromMinor(total.unbilledMinor), isMoney: true },
         ],
-        // The Project picker's choices (#971): every project the member may see.
+        // The Project picker's choices (#971): every project the member may see. A deleted one only
+        // while it has revenue or expenses up to the date (as its row), marked "(deleted)".
         projects: visibleProjects
           .filter((p) => !chosen || (p.clientSourceId != null && chosen.has(p.clientSourceId)))
-          .map((p) => ({ value: p.sourceId, label: p.title ?? p.sourceId }))
+          .flatMap((p) => {
+            const title = p.title ?? p.sourceId;
+            if (!isDeletedProject(p)) return [{ value: p.sourceId, label: title }];
+            const hasMoney =
+              revenueByProject.has(p.sourceId) ||
+              creditByProject.has(p.sourceId) ||
+              periodExps.some((e) => e.projectSourceId === p.sourceId);
+            return hasMoney ? [{ value: p.sourceId, label: `${title} (deleted)` }] : [];
+          })
           .sort((a, b) => a.label.localeCompare(b.label)),
       };
     }

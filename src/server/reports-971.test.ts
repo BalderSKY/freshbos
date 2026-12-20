@@ -94,7 +94,7 @@ async function billProject(projectSourceId: string, date = "2026-03-10") {
   const r = await app.request(
     "POST",
     `/api/resources/projects/${projectSourceId}/actions/generate_invoice`,
-    { currencyCode: "USD" },
+    { currencyCode: "USD", includeExpenses: true },
   );
   expect(r.status, JSON.stringify(r.json)).toBe(200);
   const id = (r.json.invoiceSourceId ?? r.json.data?.sourceId) as string;
@@ -211,7 +211,9 @@ describe("#971 Profitability Summary", () => {
     expect(val(r, "Acme Inc.", "projects")).toBe("2 projects");
     expect(val(r, "Acme Inc.", "billed")).toBe(200);
     expect(val(r, "Example Co.", "hours")).toBe("1.0h");
-    expect(row(r, "Acme Inc.")?.href).toBe("/reports/profitability-summary?clients=c-acme");
+    expect(row(r, "Acme Inc.")?.href).toBe(
+      "/reports/profitability-summary?clients=c-acme&asOf=2026-12-31&currency=USD",
+    );
   });
 
   it("shows Unbilled time and expenses, a two-decimal margin, and links to Details", async () => {
@@ -226,10 +228,98 @@ describe("#971 Profitability Summary", () => {
     // 100 billed, 30 expenses: 70% margin.
     expect(val(r, "Website", "margin")).toBe("70.00%");
     expect(r.columns.find((c) => c.key === "margin")?.tone).toBe("sign");
-    expect(row(r, "Website")?.href).toBe("/reports/profitability-details?project=p-1");
+    expect(row(r, "Website")?.href).toBe(
+      "/reports/profitability-details?project=p-1&asOf=2026-12-31&currency=USD",
+    );
     expect(r.summaryCards?.find((c) => c.label === "Unbilled")?.value).toBe(80);
     const total = r.rows.find((x) => x.kind === "total");
     expect(total?.pinned).toBe(true);
+  });
+
+  it("counts as Unbilled, as of the date, what was billed later", async () => {
+    project("p-1", "Website", "c-acme");
+    time("t-1", "p-1", { startedAt: "2026-01-15T10:00:00", localStartedAt: "2026-01-15T10:00:00" });
+    expense("x-1", "p-1", { amount: "50.00", billable: true, date: "2026-01-15" });
+    await billProject("p-1", "2026-06-01");
+    const before = report("profitability-summary", { asOf: "2026-03-31" });
+    expect(val(before, "Website", "billed")).toBe(0);
+    expect(val(before, "Website", "unbilled")).toBe(150);
+    const after = report("profitability-summary");
+    expect(val(after, "Website", "billed")).toBe(150);
+    expect(val(after, "Website", "unbilled")).toBe(0);
+  });
+
+  it("counts a flat rate's price as Unbilled until it is billed", async () => {
+    project("p-flat", "Flat site", "c-acme", {
+      projectType: "fixed_price",
+      fixedPriceAmount: "3000.00",
+    });
+    await billProject("p-flat", "2026-06-01");
+    expect(
+      val(report("profitability-summary", { asOf: "2026-03-31" }), "Flat site", "unbilled"),
+    ).toBe(3000);
+    expect(val(report("profitability-summary"), "Flat site", "unbilled")).toBe(0);
+  });
+
+  it("keeps the date and currency on its drill-down links", () => {
+    project("p-eu", "Euro site", "c-euro");
+    expense("x-eu", "p-eu", { amount: "20.00", currencyCode: "EUR" });
+    const r = report("profitability-summary", { asOf: "2026-06-30", currency: "EUR" });
+    expect(row(r, "Euro site")?.href).toBe(
+      "/reports/profitability-details?project=p-eu&asOf=2026-06-30&currency=EUR",
+    );
+    const byClient = report("profitability-summary", {
+      asOf: "2026-06-30",
+      currency: "EUR",
+      groupBy: "client",
+    });
+    expect(row(byClient, "Euro GmbH")?.href).toBe(
+      "/reports/profitability-summary?clients=c-euro&asOf=2026-06-30&currency=EUR",
+    );
+  });
+
+  it("offers a deleted project only while it has money, marked (deleted)", async () => {
+    project("p-gone", "Old work", "c-acme");
+    project("p-spent", "Spent work", "c-acme");
+    expense("x-1", "p-spent", { amount: "10.00" });
+    await api("DELETE", "resources/projects/p-gone");
+    await api("DELETE", "resources/projects/p-spent");
+    const labels = report("profitability-summary").projects?.map((p) => p.label);
+    expect(labels).toEqual(["Spent work (deleted)"]);
+  });
+
+  it("takes a credit note's discount off what it deducts", () => {
+    project("p-1", "Website", "c-acme");
+    app.db
+      .insert(schema.creditNotes)
+      .values({
+        sourceId: "cn-d",
+        clientSourceId: "c-acme",
+        creditNumber: "CN-D",
+        creditType: "credit",
+        amount: "90.00",
+        currencyCode: "USD",
+        date: "2026-04-01",
+        status: "sent",
+        visibilityState: 0,
+        rawJson: {},
+      })
+      .run();
+    app.db
+      .insert(schema.creditNoteLines)
+      .values({
+        creditNoteSourceId: "cn-d",
+        sourceId: "1",
+        name: "Refund",
+        quantity: "1",
+        unitCostAmount: "100.00",
+        amount: "100.00",
+        currencyCode: "USD",
+        rawJson: { project_id: "p-1" },
+      })
+      .run();
+    // 100 less its 10 discount: 90 comes off, as Profit and Loss counts it.
+    expect(val(report("profitability-summary"), "Website", "billed")).toBe(-90);
   });
 
   it("takes a credit note line marked with the project off its revenue", async () => {
