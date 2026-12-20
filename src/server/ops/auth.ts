@@ -115,17 +115,37 @@ export const login = defineOp({
 
     // Kept in the database, so a restart of the Durable Object doesn't hand out fresh tries. Only
     // failed sign-ins count (#833): an office behind one IP signing in each morning, or a script,
-    // never locks anyone out. 30 failures per IP and 10 per account in 15 minutes.
+    // never locks anyone out. 30 failures per IP and 10 per account in 15 minutes. An email is
+    // one login across the install, so its count is kept in the directory: trying it through
+    // several businesses doesn't give more tries. A username belongs to this business.
     const ipKey = `login-ip:${ctx.request.clientIp}`;
     const accountKey = `login-id:${identifier.toLowerCase()}`;
+    const installWide = identifier.includes("@");
+    const accountLimit = {
+      reached: () =>
+        installWide
+          ? ctx.services.identity.rateLimitReached(accountKey, LOGIN_FAILURES_PER_ACCOUNT)
+          : durableRateLimitReached(sqlite, accountKey, LOGIN_FAILURES_PER_ACCOUNT),
+      count: async () => {
+        if (installWide)
+          await ctx.services.identity.rateLimit(
+            accountKey,
+            LOGIN_FAILURES_PER_ACCOUNT,
+            FIFTEEN_MIN,
+          );
+        else durableRateLimit(sqlite, accountKey, LOGIN_FAILURES_PER_ACCOUNT, FIFTEEN_MIN);
+      },
+      reset: async () => {
+        if (installWide) await ctx.services.identity.resetRateLimit(accountKey);
+        else resetDurableRateLimit(sqlite, accountKey);
+      },
+    };
     const byIp = durableRateLimitReached(sqlite, ipKey, LOGIN_FAILURES_PER_IP);
-    const byAccount = byIp.allowed
-      ? durableRateLimitReached(sqlite, accountKey, LOGIN_FAILURES_PER_ACCOUNT)
-      : byIp;
+    const byAccount = byIp.allowed ? await accountLimit.reached() : byIp;
     /** A wrong email or password: counts against the IP and the account. */
-    const failed = () => {
+    const failed = async () => {
       durableRateLimit(sqlite, ipKey, LOGIN_FAILURES_PER_IP, FIFTEEN_MIN);
-      durableRateLimit(sqlite, accountKey, LOGIN_FAILURES_PER_ACCOUNT, FIFTEEN_MIN);
+      await accountLimit.count();
       return new OpError(401, GENERIC_LOGIN_ERROR);
     };
     if (!byIp.allowed || !byAccount.allowed) {
@@ -145,12 +165,12 @@ export const login = defineOp({
 
     const identity = ctx.services.identity;
     /** Signed in, for a business other than this one: the browser opens that one. */
-    const openElsewhere = (elsewhere: {
+    const openElsewhere = async (elsewhere: {
       cookies: string[];
       businessId: string | null;
       twoFactorRequired: boolean;
     }) => {
-      resetDurableRateLimit(sqlite, `login-id:${identifier.toLowerCase()}`);
+      await accountLimit.reset();
       for (const cookie of elsewhere.cookies) ctx.appendHeader("Set-Cookie", cookie);
       ctx.appendHeader(
         "Set-Cookie",
@@ -180,11 +200,11 @@ export const login = defineOp({
         ? await identity.signInAnywhere(identifier, password, requestInfo(ctx))
         : (await identity.verifyPassword("__none__", password), null);
       if (elsewhere?.retryAfterSeconds) throw tooManySignIns(elsewhere.retryAfterSeconds);
-      if (!elsewhere?.ok || !elsewhere.businessId) throw failed();
+      if (!elsewhere?.ok || !elsewhere.businessId) throw await failed();
       return openElsewhere(elsewhere);
     }
     if (INACTIVE_STATUSES.has(member.status)) {
-      if (!(await identity.verifyPassword(member.userSourceId, password))) throw failed();
+      if (!(await identity.verifyPassword(member.userSourceId, password))) throw await failed();
       // Left (or removed from) this business but still in another (#748): open that one.
       const loginEmail = await identity.loginEmailOf(member.userSourceId);
       const elsewhere = loginEmail
@@ -203,9 +223,9 @@ export const login = defineOp({
     // passed on. No password on file fails like a wrong one.
     const result = await identity.signIn(member.userSourceId, password, requestInfo(ctx));
     if (result.retryAfterSeconds) throw tooManySignIns(result.retryAfterSeconds);
-    if (!result.ok) throw failed();
+    if (!result.ok) throw await failed();
     for (const cookie of result.cookies) ctx.appendHeader("Set-Cookie", cookie);
-    resetDurableRateLimit(sqlite, `login-id:${identifier.toLowerCase()}`);
+    await accountLimit.reset();
     if (member.status === "Invited") activateInvitedMember(db, member.userSourceId);
     if (result.twoFactorRequired) {
       return {
