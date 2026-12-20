@@ -147,3 +147,11 @@ it("pins the empty Tax Payments notice so sorting leaves it in place", () => {
   const notice = r.rows.find((x) => x.label.startsWith("No tax payments"))!;
   expect(notice.pinned).toBe(true);
 });
+
+it("refuses Tax Payments to members whose Client Access hides clients", () => {
+  // Its Net Tax Owing is the whole business's, like the Sales Tax Summary.
+  for (const type of ["tax-summary", "tax-payments"])
+    expect(() => runReport(app.db, type, year, { allowClient: () => false }), type).toThrow(
+      /client access is limited/,
+    );
+});

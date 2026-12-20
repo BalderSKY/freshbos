@@ -1506,6 +1506,8 @@ export const BUSINESS_WIDE_REPORTS: ReadonlySet<string> = new Set([
   "manual-journal-entry",
   "profit-loss",
   "tax-summary",
+  // Its Net Tax Owing is the whole business's Sales Tax Summary (#970).
+  "tax-payments",
   "team-utilization",
   "trial-balance",
 ]);
