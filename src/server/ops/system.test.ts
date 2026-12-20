@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import { SECURITY_ADVISORY_WHERE_SQL } from "../../db/security-advisory-index";
 import { REPO_URL } from "../../shared/app-info";
 import { compareVersions } from "../../shared/version";
 import { claimNotificationAlert } from "../notifications/preferences";
@@ -93,7 +94,7 @@ describe("update check", () => {
     const plan = (
       t.sqlite
         .prepare(
-          "EXPLAIN QUERY PLAN SELECT payload_json FROM app_events WHERE type = 'security.advisory_published'",
+          `EXPLAIN QUERY PLAN SELECT "payload_json" FROM "app_events" WHERE ${SECURITY_ADVISORY_WHERE_SQL}`,
         )
         .all() as Array<{ detail: string }>
     ).map((r) => r.detail);

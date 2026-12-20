@@ -4,6 +4,7 @@ import { proposalSectionFileIds, richTextFileIds } from "../shared/rich-text";
 import { simplefinConnectionId, simplefinTransactionId } from "../shared/simplefin-ids";
 import { mergeUncategorizedCategories } from "./merge-uncategorized";
 import { INVOICE_REMINDERS_WHERE_SQL } from "./invoice-reminders-index";
+import { SECURITY_ADVISORY_WHERE_SQL } from "./security-advisory-index";
 import { ACTIVE_RECURRING_SQL } from "./recurring-active";
 import { BASELINE_SCHEMA_SQL } from "./schema-sql";
 
@@ -2043,7 +2044,7 @@ export const MIGRATIONS: Migration[] = [
 /** Migration 60's partial index (also in ./schema.ts). */
 export const SECURITY_ADVISORY_INDEX_SQL = `
   CREATE INDEX IF NOT EXISTS app_events_security_advisory_idx ON app_events (id)
-    WHERE type = 'security.advisory_published';
+    WHERE ${SECURITY_ADVISORY_WHERE_SQL};
 `;
 
 /** Migration 57's indexes (also in ./schema.ts). */

@@ -11,6 +11,7 @@ import {
   uniqueIndex,
 } from "drizzle-orm/sqlite-core";
 import { INVOICE_REMINDERS_WHERE_SQL } from "./invoice-reminders-index";
+import { SECURITY_ADVISORY_WHERE_SQL } from "./security-advisory-index";
 
 export const sourceExports = sqliteTable("source_exports", {
   id: text("id").primaryKey(),
@@ -1807,7 +1808,7 @@ export const appEvents = sqliteTable(
     // Keeps GET /api/system/update's security-advisory lookup off a full table scan (migration 60).
     securityAdvisoryIdx: index("app_events_security_advisory_idx")
       .on(table.id)
-      .where(sql.raw("type = 'security.advisory_published'")),
+      .where(sql.raw(SECURITY_ADVISORY_WHERE_SQL)),
   }),
 );
 

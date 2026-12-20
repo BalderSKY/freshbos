@@ -1,6 +1,7 @@
 import { and, eq, sql } from "drizzle-orm";
 import { z } from "zod";
 import { appEvents, autobillRetries } from "../../db/schema";
+import { SECURITY_ADVISORY_WHERE_SQL } from "../../db/security-advisory-index";
 import { APP_NAME, REPO_URL } from "../../shared/app-info";
 import { APP_COMMIT, APP_REPOSITORY, APP_VERSION, compareVersions } from "../../shared/version";
 import { sendTestError } from "../observability/sentry";
@@ -107,8 +108,8 @@ function fixesSecurityAdvisory(ctx: OpContext, latest: string): boolean {
     const rows = ctx.db
       .select({ payload: appEvents.payloadJson })
       .from(appEvents)
-      // Matches app_events_security_advisory_idx's WHERE clause word for word.
-      .where(sql.raw("type = 'security.advisory_published'"))
+      // Word for word the WHERE of app_events_security_advisory_idx, so SQLite reads that index.
+      .where(sql.raw(SECURITY_ADVISORY_WHERE_SQL))
       .all();
     return rows.some(({ payload }) =>
       ((payload as { advisories?: Array<{ fixedVersion?: unknown }> }).advisories ?? []).some(
