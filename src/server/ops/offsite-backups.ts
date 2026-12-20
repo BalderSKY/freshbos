@@ -4,7 +4,8 @@
  *   GET  /api/backups/offsite          the destination (secrets redacted) and the last results
  *   PUT  /api/backups/offsite          save it; needs the owner's password (and two-factor code),
  *                                      as it decides where a copy of the whole database goes
- *   POST /api/backups/offsite/test     "Test connection" (the form's values, saved secrets for blanks)
+ *   POST /api/backups/offsite/test     "Test connection" (the form's values; a blank secret uses the
+ *                                      saved one, for the saved endpoint, bucket and key only)
  *   POST /api/backups/offsite/run      "Back up now": the alarm runs it right away
  *   GET  /api/backups/offsite/health   the sign-in warning: is the last good backup overdue? When
  *                                      it is, a backup is tried again now.
@@ -25,6 +26,7 @@ import {
 } from "../offsite/store";
 import type { OffsiteConfig } from "../offsite/store";
 import { FreshAuthInput, requireFreshAuth, requireOwner } from "./backups";
+import { dohResolver, publicHostProblem } from "../webhooks/destination";
 import { defineOp, OpError } from "./types";
 import type { OpContext } from "./types";
 
@@ -46,6 +48,9 @@ function checkEndpoint(ctx: OpContext, endpoint: string): string {
       400,
       "The endpoint is the storage address only: put the bucket and folder in their own fields",
     );
+  // A public address, as for webhooks (the local one above is for development only).
+  const problem = url.protocol === "http:" ? null : publicHostProblem(url.hostname);
+  if (problem) throw new OpError(400, problem.replace("The URL", "The endpoint"));
   return url.origin;
 }
 
@@ -174,18 +179,34 @@ export const save = defineOp({
   },
 });
 
-/** POST /api/backups/offsite/test: the form's destination; a blank secret uses the saved one. */
+/**
+ * POST /api/backups/offsite/test: the form's destination. A blank secret uses the saved one, only
+ * when the endpoint, bucket and access key are the saved ones.
+ */
 export const test = defineOp({
   access: "session",
   input: OffsiteTestInput,
   run: async (ctx, input) => {
     requireOwner(ctx);
     const saved = readOffsiteConfig(ctx.sqlite);
+    const endpoint = checkEndpoint(ctx, input.endpoint);
+    // The saved secret is only ever sent to the saved destination: to test another endpoint,
+    // bucket or access key, type the secret again.
+    const sameDestination =
+      saved !== null &&
+      saved.endpoint === endpoint &&
+      saved.bucket === input.bucket &&
+      saved.accessKeyId === input.accessKeyId;
+    if (!input.secretAccessKey && saved?.secretAccessKeySet && !sameDestination)
+      throw new OpError(
+        400,
+        "Enter the secret access key to test a different endpoint, bucket or access key",
+      );
     const secret = input.secretAccessKey || saved?.secretAccessKey || "";
     if (!secret) throw new OpError(400, "Enter the secret access key");
     const config: OffsiteConfig = {
       enabled: true,
-      endpoint: checkEndpoint(ctx, input.endpoint),
+      endpoint,
       region: input.region || "auto",
       bucket: input.bucket,
       pathPrefix: normalizePrefix(input.pathPrefix),
@@ -199,7 +220,8 @@ export const test = defineOp({
       configuredAt: null,
       updatedAt: null,
     };
-    const error = await testOffsiteConnection(config, ctx.services.fetch);
+    const fetchImpl = ctx.services.fetch ?? ((input, init) => fetch(input, init));
+    const error = await testOffsiteConnection(config, fetchImpl, dohResolver(fetchImpl));
     return { ok: true as const, connected: error === null, error };
   },
 });

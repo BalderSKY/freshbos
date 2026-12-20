@@ -36,6 +36,7 @@ import {
 import { deliverPushNotifications, pushesPendingAt } from "../notifications/push";
 import { documentAlertsPendingAt, runDocumentAlertsStep } from "../notifications/document-alerts";
 import { recurringPendingAt, runRecurringStep } from "../recurring/recurring";
+import { dohResolver } from "../webhooks/destination";
 import { deliverWebhooks, webhooksPendingAt } from "../webhooks/webhooks";
 import { offsiteBackupPendingAt, runOffsiteBackupStep } from "../offsite/run";
 import { retainersPendingAt, runRetainersStep } from "../recurring/retainers";
@@ -637,6 +638,7 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
         sqlite: this.sqlite!,
         storage: this.services.storage,
         fetch: this.services.fetch,
+        resolve: dohResolver(this.services.fetch ?? ((input, init) => fetch(input, init))),
         recordEvent: this.services.recordEvent,
         mirrorForBackup: () => this.services.identity.mirrorForBackup(),
         source: this.config.runtimeEnv.appUrl ?? "Freshbos",

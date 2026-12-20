@@ -51,7 +51,13 @@ import { multipleMatchIds } from "../repositories/bank-match-records";
 import { lookalikeManualExpense } from "../repositories/expense-duplicates";
 import { businessDate, readSettings } from "../settings-store";
 import { isRealIsoDate } from "../../shared/iso-date";
-import { detectDecimalComma, parseCsvStatement, parseMoneyCell } from "./bank-statement-csv";
+import {
+  detectDecimalComma,
+  MAX_STATEMENT_ROWS,
+  parseCsvStatement,
+  parseMoneyCell,
+  tooManyStatementRows,
+} from "./bank-statement-csv";
 import type { AmountSign, CsvStatementParse } from "./bank-statement-csv";
 
 export type MerchantRule = {
@@ -1328,6 +1334,7 @@ export function parseStatementRaw(
       .split(/<STMTTRN>/i)
       .slice(1)
       .map((part) => part.split(/<\/STMTTRN>|<\/BANKTRANLIST>/i)[0]);
+    if (parts.length > MAX_STATEMENT_ROWS) throw tooManyStatementRows();
     const amounts = parts.map((block) => extractOfxTag(block, "TRNAMT") ?? "");
     const decimalComma = detectDecimalComma([...amounts, balStr ?? ""]);
     const ledgerBalance = parseMoneyCell(balStr ?? "", decimalComma, currencyCode);
@@ -1411,6 +1418,7 @@ export function parseStatementRaw(
   ).toUpperCase();
   const transactions: ParsedStatementTransaction[] = [];
   const csv = parseCsvStatement(content, payload.amountSign ?? "auto", currencyCode);
+  if (csv.rows.length > MAX_STATEMENT_ROWS) throw tooManyStatementRows();
 
   for (const row of csv.rows) {
     const date = statementDate(row.rawDate, row.line);

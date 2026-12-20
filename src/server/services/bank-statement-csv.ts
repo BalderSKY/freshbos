@@ -18,6 +18,20 @@ export type AmountSign = (typeof AMOUNT_SIGNS)[number];
 
 export const AMOUNT_SIGNS = ["auto", "positive-in", "positive-out"] as const;
 
+/**
+ * The most transactions one statement file may hold, as in FreshBooks ("more than 10,000 rows: try
+ * splitting it into two or more CSVs"). OFX files are held to the same number.
+ */
+export const MAX_STATEMENT_ROWS = 10_000;
+/** Lines a CSV may have besides its transactions (a bank's preamble, the header, totals). */
+const EXTRA_LINES = 50;
+
+export function tooManyStatementRows(): Error {
+  return new Error(
+    `This statement has more than ${MAX_STATEMENT_ROWS.toLocaleString("en-US")} transactions. Split it into two or more files and import each one.`,
+  );
+}
+
 export type CsvStatementRow = {
   /** Line number in the file (1-based), used for a stable transaction id. */
   line: number;
@@ -316,6 +330,7 @@ export function parseCsvStatement(
     .map((l) => l.trim())
     .filter((l) => l.length > 0);
   if (rawLines.length === 0) return { rows: [], amountSign: null };
+  if (rawLines.length > MAX_STATEMENT_ROWS + EXTRA_LINES) throw tooManyStatementRows();
 
   const delimiter = detectDelimiter(rawLines.slice(0, 5).join("\n"));
   const lines = rawLines.map((l) => splitCsvLine(l, delimiter));

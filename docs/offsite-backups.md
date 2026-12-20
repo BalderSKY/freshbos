@@ -57,6 +57,13 @@ and **Save** (it asks for your password).
 The key needs to put, list and delete objects in the bucket (and multipart uploads, for big
 files). It doesn't need to read them.
 
+The endpoint must be a public address (not a private network or `localhost`, except an
+`http://localhost` endpoint in development), and redirects aren't followed. **Test connection**
+uses the saved secret access key only for the saved endpoint, bucket and access key: to test
+another one, type the secret again.
+
+Off-site backup settings are never in a backup file, and restoring a backup never changes them.
+
 ### Cloudflare R2 (another account)
 
 Use a different Cloudflare account from the one Freshbos runs on, so one account problem can't

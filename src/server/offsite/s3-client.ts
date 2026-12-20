@@ -3,6 +3,9 @@
  * with SigV4 (./sigv4.ts) and sent with `fetch`. Path-style URLs (`<endpoint>/<bucket>/<key>`),
  * which AWS S3, Cloudflare R2, Backblaze B2, Wasabi and MinIO all take.
  */
+import { BodyTooLargeError, readBodyPrefix, readLimitedText } from "../request-body";
+import { isIpv4, publicHostProblem, resolvedHostProblem } from "../webhooks/destination";
+import type { HostResolver } from "../webhooks/destination";
 import { sha256Hex, signRequest, uriEncode } from "./sigv4";
 
 export type S3Config = {
@@ -37,6 +40,30 @@ const REQUEST_TIMEOUT_MS = 120_000;
  */
 export const PART_BYTES = 8 * 1024 * 1024;
 
+/** The most of an answer read (a page of keys is about 1 MB); a bigger one is refused. */
+export const MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
+/** How much of an error answer is read, for its code and message. */
+const ERROR_BODY_BYTES = 16 * 1024;
+
+/** An S3 error code: letters and digits only (AccessDenied, InvalidAccessKeyId), else none. */
+const safeCode = (code: string | undefined) =>
+  code && /^[A-Za-z0-9.]{1,64}$/.test(code) ? code : null;
+/** A provider's error message, as one short line of plain text. */
+const safeMessage = (message: string | undefined) =>
+  (message ?? "")
+    .replaceAll(/<[^>]*>/g, "")
+    .replaceAll(/[\u0000-\u001f\u007f]+/g, " ")
+    .trim()
+    .slice(0, 200);
+
+/** Where the client may connect: public addresses only, unless `allowLocal` (development). */
+export type S3ClientOptions = {
+  /** Resolves the endpoint's host name, so one that points at a private address is refused. */
+  resolve?: HostResolver;
+  /** An http://localhost endpoint in development (MinIO): skips the public-address checks. */
+  allowLocal?: boolean;
+};
+
 const xmlDecode = (s: string) =>
   s
     .replaceAll("&lt;", "<")
@@ -62,8 +89,45 @@ const keyPath = (key: string) => key.split("/").map(uriEncode).join("/");
 export function createS3Client(
   config: S3Config,
   fetchImpl: Fetch = (input, init) => fetch(input, init),
+  options: S3ClientOptions = {},
 ) {
   const base = config.endpoint.replace(/\/+$/, "");
+  const host = new URL(base).hostname;
+
+  /** The endpoint must be a public address (as webhooks must), checked once per client. */
+  let hostChecked: Promise<void> | null = null;
+  const checkHost = () =>
+    (hostChecked ??= (async () => {
+      if (options.allowLocal) return;
+      const problem = publicHostProblem(host);
+      if (problem) throw new S3Error(`The endpoint isn't allowed: ${problem}`, 0);
+      if (!options.resolve || host.startsWith("[") || isIpv4(host)) return;
+      let resolved: Awaited<ReturnType<typeof resolvedHostProblem>>;
+      try {
+        resolved = await resolvedHostProblem(host.replace(/\.$/, ""), options.resolve);
+      } catch (err) {
+        hostChecked = null;
+        throw new S3Error(
+          `Couldn't look up ${host}: ${err instanceof Error ? err.message : String(err)}`,
+          0,
+        );
+      }
+      if (resolved) {
+        hostChecked = null;
+        throw new S3Error(`The endpoint isn't allowed: ${resolved.error}`, 0);
+      }
+    })());
+
+  /** The answer's text, refusing one bigger than MAX_RESPONSE_BYTES. */
+  async function textOf(res: Response): Promise<string> {
+    try {
+      return await readLimitedText(res, MAX_RESPONSE_BYTES);
+    } catch (err) {
+      if (err instanceof BodyTooLargeError)
+        throw new S3Error("The storage's answer was too large", res.status);
+      throw err;
+    }
+  }
 
   async function send(
     method: string,
@@ -74,6 +138,7 @@ export function createS3Client(
       headers?: Record<string, string>;
     } = {},
   ): Promise<Response> {
+    await checkHost();
     const url = new URL(`${base}/${uriEncode(config.bucket)}/${keyPath(key)}`);
     for (const [k, v] of Object.entries(options.query ?? {})) url.searchParams.set(k, v);
     const body = options.body ?? new Uint8Array();
@@ -92,16 +157,26 @@ export function createS3Client(
         method,
         headers,
         body: method === "GET" || method === "HEAD" ? undefined : (body as BodyInit),
+        // Never followed: a redirect could send the signed request (and the backup) elsewhere.
+        redirect: "manual",
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       });
     } catch (err) {
       const reason = err instanceof Error ? err.message : String(err);
       throw new S3Error(`Couldn't reach ${new URL(base).host}: ${reason}`, 0);
     }
+    if (res.type === "opaqueredirect" || (res.status >= 300 && res.status < 400)) {
+      await res.body?.cancel().catch(() => undefined);
+      throw new S3Error(
+        `${method} ${key || "/"} failed: the storage answered with a redirect (${res.status || "3xx"}), which isn't followed. Use the storage's own endpoint.`,
+        res.status,
+      );
+    }
     if (!res.ok) {
-      const text = await res.text().catch(() => "");
-      const code = xmlValues(text, "Code")[0] ?? null;
-      const message = xmlValues(text, "Message")[0] ?? "";
+      // Only a short code and message from the answer: never the provider's raw text.
+      const text = await readBodyPrefix(res, ERROR_BODY_BYTES);
+      const code = safeCode(xmlValues(text, "Code")[0]);
+      const message = safeMessage(xmlValues(text, "Message")[0]);
       throw new S3Error(
         `${method} ${key || "/"} failed: ${res.status}${code ? ` ${code}` : ""}${message ? `: ${message}` : ""}`,
         res.status,
@@ -119,7 +194,7 @@ export function createS3Client(
       await (await send("DELETE", key)).body?.cancel();
     },
     async createMultipartUpload(key: string): Promise<string> {
-      const text = await (await send("POST", key, { query: { uploads: "" } })).text();
+      const text = await textOf(await send("POST", key, { query: { uploads: "" } }));
       const id = xmlValues(text, "UploadId")[0];
       if (!id) throw new S3Error("The storage didn't start the upload (no UploadId)", 200);
       return id;
@@ -145,15 +220,16 @@ export function createS3Client(
             `<Part><PartNumber>${p.partNumber}</PartNumber><ETag>${xmlEncode(p.etag)}</ETag></Part>`,
         )
         .join("")}</CompleteMultipartUpload>`;
-      const text = await (
+      const text = await textOf(
         await send("POST", key, {
           query: { uploadId },
           body: new TextEncoder().encode(xml),
           headers: { "content-type": "application/xml" },
-        })
-      ).text();
+        }),
+      );
       // S3 can answer 200 with an error in the body.
-      const code = xmlValues(text, "Code")[0];
+      const code =
+        safeCode(xmlValues(text, "Code")[0]) ?? (text.includes("<Error>") ? "Error" : null);
       if (text.includes("<Error>") && code)
         throw new S3Error(`Finishing the upload failed: ${code}`, 200, code);
     },
@@ -169,7 +245,7 @@ export function createS3Client(
       if (options.delimiter) query.delimiter = options.delimiter;
       if (options.continuationToken) query["continuation-token"] = options.continuationToken;
       if (options.maxKeys) query["max-keys"] = String(options.maxKeys);
-      const text = await (await send("GET", "", { query })).text();
+      const text = await textOf(await send("GET", "", { query }));
       const contents = [...text.matchAll(/<Contents>([\s\S]*?)<\/Contents>/g)].map((m) => m[1]!);
       const prefixes = [...text.matchAll(/<CommonPrefixes>([\s\S]*?)<\/CommonPrefixes>/g)].map(
         (m) => xmlValues(m[1]!, "Prefix")[0] ?? "",

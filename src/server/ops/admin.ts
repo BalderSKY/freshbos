@@ -114,7 +114,8 @@ export const seedSql = defineOp({
 });
 
 /**
- * Tables a backup leaves out: sign-in sessions and one-time tokens (including OAuth states) expire
+ * Tables a backup leaves out, and a restore never writes (src/server/ops/admin-restore.ts drops
+ * them from the plan, so a hand-made backup file can't put rows in them): sign-in sessions and one-time tokens (including OAuth states) expire
  * anyway and are not data. Connected MCP apps (OAuth clients, consents and tokens) and the token
  * signing keys are left out too: apps connect again after a restore.
  */
@@ -128,7 +129,7 @@ const OAUTH_TABLES = [
   "oauth_refresh_token",
   "oauth_client_assertion",
 ];
-const EXPORT_EXCLUDED_TABLES = new Set([
+export const BACKUP_EXCLUDED_TABLES: ReadonlySet<string> = new Set([
   "auth_sessions",
   "auth_session",
   "auth_verification",
@@ -155,14 +156,15 @@ export const ExportTableInput = z.object({
 });
 
 /**
- * Rows a backup leaves out: the sign-in secret business #1 had before the directory, which the
- * directory took over and signs every business's sessions with.
+ * Rows a backup leaves out (and a restore neither replaces nor writes): the sign-in secret
+ * business #1 had before the directory, which the directory took over and signs every business's
+ * sessions with. A SQL condition on the table's rows.
  */
-const exportWhere = (table: string) =>
+export const backupRowWhere = (table: string) =>
   table === "app_meta" ? `"key" IS NOT 'better_auth_secret'` : "1";
 
 function exportableTables(sqlite: SqliteDatabase): string[] {
-  return appTables(sqlite).filter((name) => !EXPORT_EXCLUDED_TABLES.has(name));
+  return appTables(sqlite).filter((name) => !BACKUP_EXCLUDED_TABLES.has(name));
 }
 
 /** A page of exported rows stops near this size, so pages of 1 MB file chunks stay small. */
@@ -183,7 +185,7 @@ export const exportTables = defineOp({
 export function listExportTables(sqlite: SqliteDatabase) {
   const tables = exportableTables(sqlite).map((name) => {
     const row = sqlite
-      .prepare(`SELECT COUNT(*) AS cnt FROM "${name}" WHERE ${exportWhere(name)}`)
+      .prepare(`SELECT COUNT(*) AS cnt FROM "${name}" WHERE ${backupRowWhere(name)}`)
       .get() as { cnt: number } | undefined;
     return { name, rows: Number(row?.cnt ?? 0) };
   });
@@ -227,7 +229,7 @@ export function exportTablePage(
   const lastRowid = take ? Number(sizes[take - 1]!.r) : afterRowid;
   const rows = sqlite
     .prepare(
-      `SELECT * FROM "${table}" WHERE rowid > ? AND rowid <= ? AND ${exportWhere(table)} ORDER BY rowid`,
+      `SELECT * FROM "${table}" WHERE rowid > ? AND rowid <= ? AND ${backupRowWhere(table)} ORDER BY rowid`,
     )
     .all(afterRowid, lastRowid) as Array<Record<string, unknown>>;
   const out = rows.map((row) => {
@@ -249,7 +251,7 @@ export function exportTablePage(
       ? Number(
           (
             sqlite
-              .prepare(`SELECT COUNT(*) AS cnt FROM "${table}" WHERE ${exportWhere(table)}`)
+              .prepare(`SELECT COUNT(*) AS cnt FROM "${table}" WHERE ${backupRowWhere(table)}`)
               .get() as { cnt: number }
           ).cnt,
         )
