@@ -329,6 +329,11 @@ export function ImportFreshBooksPage() {
               <CopyField value={data.redirectUri} />
             </div>
           </li>
+          <li>
+            Tick <strong>every Read scope</strong> on the app, and leave the Write scopes off.
+            FreshBooks refuses to connect ("The requested scope is invalid") when any Read scope is
+            missing.
+          </li>
           <li>Copy the app's Client ID and Client Secret into the form below.</li>
         </ol>
         {!data.redirectUriIsHttps ? (
