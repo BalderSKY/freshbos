@@ -259,7 +259,6 @@ export const REPORT_FILTERS: Record<string, ReportFilterDecl> = {
       },
     ],
   },
-  "team-utilization": { presets: TIME_RANGE_PRESETS, currency: false },
   // FreshBooks' Recurring Revenue Annual and Details (#972): rolling months, and from today.
   "recurring-revenue": {
     presets: ["last12Months", "next12Months", ...DEFAULT_RANGE_PRESETS],
@@ -302,6 +301,21 @@ export const REPORT_FILTERS: Record<string, ReportFilterDecl> = {
           { value: "project", label: "Project" },
           { value: "service", label: "Service" },
         ],
+      },
+    ],
+  },
+  // FreshBooks: Limit To → Team Member (#974).
+  // No All Time: capacity needs a real period to measure against.
+  "team-utilization": {
+    presets: TIME_RANGE_PRESETS.filter((p) => p !== "allTime"),
+    currency: false,
+    fields: [
+      {
+        kind: "select",
+        param: "teamMember",
+        label: "Team Member",
+        allLabel: "All Team Members",
+        options: (report) => report?.teamMembers ?? [],
       },
     ],
   },
