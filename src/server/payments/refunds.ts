@@ -62,6 +62,7 @@ import {
   refundUnappliedPaymentCredit,
   TIPS_CATEGORY,
 } from "./unapplied-payment";
+import type { RefundSplit } from "./unapplied-payment";
 import type { StripeRefund } from "../stripe";
 
 type RecordEvent = (type: string, source: string, payload: Record<string, unknown>) => void;
@@ -331,6 +332,8 @@ export function applyStripeRefunds(
      * on this payment, and names every invoice of the charge so the owner can move it (#766).
      */
     sharedChargeInvoices?: string[];
+    /** The refunds of `incoming` that are only this payment's part of one, by id (#915). */
+    splits?: Map<string, RefundSplit>;
   },
 ): { newlyRefunded: PaymentRefund[]; state: RefundState } {
   return inTransaction(db, () => {
@@ -514,6 +517,7 @@ export function applyStripeRefunds(
         ...(input.sharedChargeInvoices?.length
           ? { sharedChargeInvoices: input.sharedChargeInvoices }
           : {}),
+        ...(input.splits?.has(r.id) ? { split: input.splits.get(r.id) } : {}),
       });
     }
     // The audit trail: the payment's lower amount and the invoice's balance, through the gateway.
@@ -670,6 +674,7 @@ export function applySharedChargeRefunds(
         if (part <= 0) continue;
         c.roomMinor -= part;
         leftMinor -= part;
+        c.parts.set(refund.id, part);
         c.incoming.push({ ...refund, amount: Number(fromThousandths(part)) });
       }
       for (const s of slots) take(s, Infinity);
@@ -685,17 +690,36 @@ export function applySharedChargeRefunds(
     }
     const newlyRefunded: PaymentRefund[] = [];
     const states = new Map<string, RefundState>();
-    const chargeNumbers = () =>
-      slots.map((s) => {
-        const inv = s.payment.invoiceSourceId
-          ? db
-              .select({ invoiceNumber: invoices.invoiceNumber })
-              .from(invoices)
-              .where(eq(invoices.sourceId, s.payment.invoiceSourceId))
-              .get()
-          : undefined;
-        return String(inv?.invoiceNumber ?? s.payment.invoiceSourceId ?? "");
+    const chargeNumbers = slots.map((s) => {
+      const inv = s.payment.invoiceSourceId
+        ? db
+            .select({ invoiceNumber: invoices.invoiceNumber })
+            .from(invoices)
+            .where(eq(invoices.sourceId, s.payment.invoiceSourceId))
+            .get()
+        : undefined;
+      return String(inv?.invoiceNumber ?? s.payment.invoiceSourceId ?? "");
+    });
+    // What each refund came off, when that isn't all of it on one payment or credit (#915).
+    const splits = new Map<string, RefundSplit>();
+    for (const refund of sorted) {
+      const parts = [
+        ...slots.map((s, i) => ({
+          invoiceNumber: chargeNumbers[i],
+          minor: s.parts.get(refund.id) ?? 0,
+        })),
+        ...credits.map((c) => ({
+          invoiceNumber: c.invoiceNumber,
+          creditNumber: c.creditNumber,
+          minor: c.parts.get(refund.id) ?? 0,
+        })),
+      ].filter((p) => p.minor > 0);
+      if (parts.length === 0 || parts[0].minor === toThousandths(refund.amount)) continue;
+      splits.set(refund.id, {
+        amount: fromThousandths(toThousandths(refund.amount)),
+        parts: parts.map(({ minor, ...p }) => ({ ...p, amount: fromThousandths(minor) })),
       });
+    }
     for (const s of slots) {
       const incoming = touched.get(s.payment.sourceId);
       if (!incoming) {
@@ -726,7 +750,8 @@ export function applySharedChargeRefunds(
         authoritative: input.authoritative,
         source: input.source,
         actor: input.actor,
-        ...(fromDashboard && slots.length > 1 ? { sharedChargeInvoices: chargeNumbers() } : {}),
+        splits,
+        ...(fromDashboard && slots.length > 1 ? { sharedChargeInvoices: chargeNumbers } : {}),
       });
       newlyRefunded.push(...applied.newlyRefunded);
       states.set(s.payment.sourceId, applied.state);
@@ -740,6 +765,7 @@ export function applySharedChargeRefunds(
             transactionId: input.paymentIntentId,
             creditNoteSourceId: c.creditNoteSourceId,
             incoming: c.incoming,
+            splits,
             authoritative: input.authoritative,
             timeZone: loadReportBusinessInfo(db).timezone,
           })?.refunded ?? 0;
