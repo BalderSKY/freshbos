@@ -3,6 +3,7 @@
  * with `callDb(request, "<name>", input)`. Add new ops here (one module per domain).
  */
 import * as admin from "./admin";
+import * as offsiteBackups from "./offsite-backups";
 import { agreementOps } from "./agreements";
 import * as adminRestore from "./admin-restore";
 import { authOps } from "./auth-registry";
@@ -54,6 +55,11 @@ export const ops = {
   "backups.restore": backups.restore,
   "backups.restorePoint": backups.restorePoint,
   "backups.restoreMoment": backups.restoreMoment,
+  "backups.offsite.get": offsiteBackups.get,
+  "backups.offsite.save": offsiteBackups.save,
+  "backups.offsite.test": offsiteBackups.test,
+  "backups.offsite.runNow": offsiteBackups.runNow,
+  "backups.offsite.health": offsiteBackups.health,
   "mcp.handle": mcp.handle,
   ...publicOps,
   ...clientPortalOps,

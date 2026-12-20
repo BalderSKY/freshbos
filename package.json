@@ -33,6 +33,7 @@
     "files:manifest": "vpx src/scripts/export-file-manifest.ts",
     "files:verify": "vpx src/scripts/verify-files.ts",
     "backup": "vpx src/scripts/backup.ts",
+    "decrypt-backup": "vpx src/scripts/decrypt-backup.ts",
     "restore": "vpx src/scripts/restore.ts",
     "cf:export-seed": "vpx src/scripts/export-d1-seed.ts",
     "seed:demo": "node scripts/seed-demo.mjs",

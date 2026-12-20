@@ -253,6 +253,7 @@ const NOTIFYING_EVENTS = new Set([
   "creditNotes.refund_credit",
   "payments.refunded",
   "banking.connection_broken",
+  "backups.offsite_failed",
   "project.client_file_added",
   "project.member_added",
   "invoice.not_viewed",
@@ -322,6 +323,8 @@ type Recipient = {
   firstName: string;
   /** An active owner or admin: gets the owner notifications. */
   admin: boolean;
+  /** The account owner (or the business address): off-site backup failures (#911). */
+  owner?: boolean;
   assignedProjectIds: string[];
   settings: NotificationSettings;
   /** What they may see: Client Access and their projects (src/server/services/record-scope.ts). */
@@ -399,6 +402,7 @@ function contextFor(deps: Deps, pushes: OwnerPush[], event: Context["event"] = n
       email: parseAddress(m.email) ?? "",
       firstName: m.firstName,
       admin: m.role === "owner" || m.role === "admin",
+      owner: m.role === "owner",
       assignedProjectIds: m.assignedProjectIds,
       settings: userNotificationSettings(settings, own.get(m.userSourceId) ?? {}),
     }))
@@ -411,6 +415,7 @@ function contextFor(deps: Deps, pushes: OwnerPush[], event: Context["event"] = n
       email: businessEmail,
       firstName: "",
       admin: true,
+      owner: true,
       assignedProjectIds: [],
       settings,
       scope: UNSCOPED,
@@ -785,6 +790,7 @@ function buildMessages(
   if (type === "payments.refunded" || type === "creditNotes.refund_credit")
     return refundMessages(ctx, type, p);
   if (type === "banking.connection_broken") return bankConnectionMessages(ctx, p);
+  if (type === "backups.offsite_failed") return offsiteBackupFailedMessages(ctx, p);
   if (type === "project.client_file_added") return clientFileMessages(ctx, p);
   if (type === "project.member_added") return memberAddedMessages(ctx, p);
   if (type === "invoice.not_viewed" || type === "estimate.not_viewed")
@@ -1495,6 +1501,45 @@ function refundMessages(ctx: Context, type: string, p: Record<string, unknown>):
  * A live bank connection (Plaid, SimpleFIN) stopped working and needs reconnecting: the owners are
  * emailed and pushed once for each break (src/server/banking/bank-refresh.ts records it).
  */
+/**
+ * An off-site backup failed (#911): the owner only (backups are theirs), once per run of failures.
+ * Not a switch in Settings → Notifications: only the master switch turns it off.
+ */
+function offsiteBackupFailedMessages(ctx: Context, p: Record<string, unknown>): QueuedEmail[] {
+  const failedAt = text(p.failedAt);
+  const link = ctx.appLink("/settings/backups");
+  const reason = text(p.message);
+  return toRecipients(
+    ctx,
+    ctx.members.filter((m) => m.owner),
+    "enabled",
+    `offsite_backup_failed:${failedAt}`,
+    {
+      path: "/settings/backups",
+      summary: "The off-site copy of your books couldn't be made. It will be tried again.",
+    },
+    (owner) => ({
+      kind: "offsite_backup_failed",
+      entityType: "notification",
+      entitySourceId: failedAt || "offsite-backup",
+      clientSourceId: null,
+      subject: `Your off-site backup failed`,
+      body: ownerBody(
+        ctx,
+        owner,
+        [
+          `${APP_NAME} couldn't copy your books to your off-site backup${text(p.bucket) ? ` (bucket ${text(p.bucket)})` : ""}.`,
+          ...(reason ? ["", `What went wrong: ${reason}`] : []),
+          "",
+          "It will be tried again automatically. If the storage keys or bucket changed, update them and use Test connection.",
+          ...(link ? ["", `Check it in Settings → Backups: ${link}`] : []),
+        ],
+        "Email notifications",
+      ),
+    }),
+  );
+}
+
 function bankConnectionMessages(ctx: Context, p: Record<string, unknown>): QueuedEmail[] {
   const id = text(p.connectionSourceId);
   if (!id) return [];

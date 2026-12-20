@@ -1,0 +1,170 @@
+# Off-site backups
+
+**Settings → Backups → Off-site backups** (owner only) copies your books and your uploaded
+files to storage you control, outside your Cloudflare account, every day or every week. If your
+Cloudflare account is ever unavailable, you still have your data.
+
+It works with any S3-compatible storage: Cloudflare R2 in **another** account, Backblaze B2, AWS
+S3, Wasabi, or a NAS running MinIO. Everything is encrypted with your backup passphrase before it
+leaves Freshbos, so the storage provider can't read it.
+
+## What gets copied
+
+Each backup is a folder in the bucket:
+
+```
+<folder>/backups/freshbos-2026-12-20T02-00-00-000Z/database.sql.enc
+<folder>/backups/freshbos-2026-12-20T02-00-00-000Z/manifest.json.enc
+<folder>/files/receipts/....pdf.enc
+```
+
+- `database.sql.enc`: the same `database.sql` as **Download backup** and `pnpm run backup`
+  (every record, password hashes, bank credentials and Settings secrets), encrypted.
+- `manifest.json.enc`: when it was made and the row count of each table.
+- `files/`: every file kept in your R2 bucket (receipts, attachments, logos, project files).
+  A file is copied once and copied again only if it changes, so later backups are quick. Files
+  stay in `files/` when they're deleted in Freshbos, so older backups can still be restored.
+
+Freshbos keeps the number of backup folders you choose (14 by default) and deletes older ones.
+
+The backup runs in the background (the Durable Object's alarm). The first one copies every file
+and may take a few runs for a large business; Settings → Backups shows its progress, the last
+good backup and the last failure.
+
+**When a backup fails**, the owner gets an email (and a notification) once, and Freshbos tries
+again after 1, 3, 6, 12 and then every 24 hours. If the last good backup is older than the
+schedule plus a margin (a day for daily backups, two for weekly), the owner sees a warning when
+they next sign in, and the backup is tried again then.
+
+## Your backup passphrase
+
+You choose the passphrase (12 characters or more) when you set it up. Freshbos derives the
+encryption key from it (PBKDF2-SHA256, AES-256-GCM). It's stored in Freshbos encrypted with
+`SETTINGS_ENCRYPTION_KEY`, so backups can run unattended, but **only the passphrase can decrypt
+the copies**: not your Cloudflare account, not `SETTINGS_ENCRYPTION_KEY`.
+
+Write it down somewhere outside Freshbos (a password manager). Without it, nobody can restore
+the off-site copies. A new passphrase applies to new copies (and every file is copied again with
+it); older copies still need the old one.
+
+## Set it up
+
+Make a **private** bucket, and an access key that can only use that bucket. Then in Settings →
+Backups → Off-site backups, fill in the endpoint, region, bucket, a folder (optional) and the
+key, press **Test connection**, choose the passphrase, how often and how many copies to keep,
+and **Save** (it asks for your password).
+
+The key needs to put, list and delete objects in the bucket (and multipart uploads, for big
+files). It doesn't need to read them.
+
+### Cloudflare R2 (another account)
+
+Use a different Cloudflare account from the one Freshbos runs on, so one account problem can't
+take both.
+
+1. In the other account: **Storage & databases → R2 → Create bucket** (for example
+   `freshbos-backup`).
+2. **R2 → Manage API tokens → Create API token**: permission **Object Read & Write**, applied to
+   that bucket only. Copy the **Access Key ID** and **Secret Access Key**.
+3. In Freshbos:
+   - Endpoint: `https://<account id>.r2.cloudflarestorage.com` (shown on the token page as the
+     S3 endpoint, without the bucket)
+   - Region: `auto`
+   - Bucket: `freshbos-backup`
+
+### Backblaze B2
+
+1. **Buckets → Create a Bucket**: files **Private**.
+2. **Application Keys → Add a New Application Key**: allow access to that bucket only, type
+   **Read and Write**. Copy the **keyID** and the **applicationKey** (shown once).
+3. In Freshbos:
+   - Endpoint: the bucket's **Endpoint** with `https://` in front, for example
+     `https://s3.us-west-004.backblazeb2.com`
+   - Region: the middle of the endpoint, for example `us-west-004`
+   - Access key ID: the keyID; secret access key: the applicationKey
+
+### AWS S3
+
+1. **S3 → Create bucket** in a region near you, with **Block all public access** on.
+2. **IAM → Users → Create user** (no console access), with this policy (put your bucket name in):
+
+   ```json
+   {
+     "Version": "2012-10-17",
+     "Statement": [
+       {
+         "Effect": "Allow",
+         "Action": ["s3:ListBucket"],
+         "Resource": "arn:aws:s3:::freshbos-backup"
+       },
+       {
+         "Effect": "Allow",
+         "Action": ["s3:PutObject", "s3:DeleteObject", "s3:AbortMultipartUpload"],
+         "Resource": "arn:aws:s3:::freshbos-backup/*"
+       }
+     ]
+   }
+   ```
+
+3. The user → **Security credentials → Create access key**. Copy both parts.
+4. In Freshbos:
+   - Endpoint: `https://s3.<region>.amazonaws.com`, for example `https://s3.us-east-1.amazonaws.com`
+   - Region: the bucket's region, for example `us-east-1`
+
+### Good to know
+
+- Add a lifecycle rule on the bucket that aborts incomplete multipart uploads after a day (B2 and
+  R2 do it for you). An upload cut off by a deploy otherwise leaves parts behind.
+- If your provider supports it, turn on versioning or object lock for the bucket: then even
+  someone with the key can't delete your backups for good.
+- `http://` endpoints are refused, except `http://localhost` in local development (MinIO).
+
+## Restore from an off-site copy
+
+You need the passphrase, a copy of the Freshbos repository with `pnpm install` done, and a
+running Freshbos to restore into (the same one, or a new deployment: see
+[deploy-cloudflare.md](deploy-cloudflare.md)).
+
+1. **Download the folder** from the bucket, for example with the
+   [AWS CLI](https://aws.amazon.com/cli/) (works with any S3-compatible storage) or
+   [rclone](https://rclone.org/):
+
+   ```sh
+   aws s3 sync s3://freshbos-backup/freshbos ./offsite --endpoint-url https://<account id>.r2.cloudflarestorage.com
+   ```
+
+   You only need one `backups/freshbos-<time>/` folder (the newest is usually right) and `files/`.
+
+2. **Decrypt it.** Every `.enc` file under the folder is decrypted into `./restored`, keeping the
+   folders:
+
+   ```sh
+   BACKUP_PASSPHRASE='your passphrase' pnpm run decrypt-backup --in ./offsite --out ./restored
+   ```
+
+   Leave out `BACKUP_PASSPHRASE` to be asked for it. A wrong passphrase, or a damaged or cut-off
+   file, is reported and nothing half-decrypted is kept.
+
+3. **Restore the database**, from the command line:
+
+   ```sh
+   ADMIN_SEED_TOKEN=... pnpm run restore --url https://books.example.com --file restored/backups/freshbos-<time>/database.sql --yes
+   ```
+
+   or in **Settings → Backups → Restore from backup** with that `database.sql`.
+
+4. **Upload the files** to the new deployment's R2 bucket, with the same keys (run from the
+   repository, logged in with `pnpm exec cf auth login`):
+
+   ```sh
+   (cd restored/files && find . -type f | sed 's|^\./||') | while read -r key; do
+     pnpm exec cf r2 objects put "$key" --bucket-name freshbos-receipts --file "restored/files/$key"
+   done
+   ```
+
+   For a business other than the first, put each file under `b/<business id>/` in the bucket
+   (`"b/biz_.../$key"`).
+
+A new deployment also needs the same `SETTINGS_ENCRYPTION_KEY` to read the secrets saved in
+Settings (SMTP password, API keys); without it, enter them again. The off-site backup settings
+themselves aren't in the backup: set them up again on the new deployment.

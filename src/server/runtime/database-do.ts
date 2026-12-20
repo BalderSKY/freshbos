@@ -37,6 +37,7 @@ import { deliverPushNotifications, pushesPendingAt } from "../notifications/push
 import { documentAlertsPendingAt, runDocumentAlertsStep } from "../notifications/document-alerts";
 import { recurringPendingAt, runRecurringStep } from "../recurring/recurring";
 import { deliverWebhooks, webhooksPendingAt } from "../webhooks/webhooks";
+import { offsiteBackupPendingAt, runOffsiteBackupStep } from "../offsite/run";
 import { retainersPendingAt, runRetainersStep } from "../recurring/retainers";
 import { recordLockedSkips } from "../recurring/locked-skips";
 import type { LockedSkip } from "../recurring/locked-skips";
@@ -249,6 +250,7 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
     pending = earliest(earliest(pending, this.agreementsAt()), this.stripeFeesAt());
     pending = earliest(pending, this.stripeCurrenciesAt());
     pending = earliest(pending, documentAlertsPendingAt({ db: this.db, sqlite }));
+    pending = earliest(pending, this.offsiteBackupAt());
     if (pending !== null) this.ctx.waitUntil(this.scheduleAlarm(pending));
   }
 
@@ -439,6 +441,15 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
     }
   }
 
+  /** When the next off-site backup (or the rest of one) is due (#911), or null. Never throws. */
+  private offsiteBackupAt(): number | null {
+    try {
+      return offsiteBackupPendingAt(this.sqlite!);
+    } catch {
+      return null;
+    }
+  }
+
   /** When the next outbound webhook delivery is due, or null. Never throws. */
   private webhooksAt(): number | null {
     try {
@@ -618,6 +629,22 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
       sqlite: this.sqlite!,
       recordEvent: this.services.recordEvent,
     });
+    // Off-site backups (#911): a due backup, or the rest of one under way. Never throws; a failure
+    // queues the owner's email, sent just below.
+    let offsiteAt: number | null = null;
+    try {
+      offsiteAt = await runOffsiteBackupStep({
+        sqlite: this.sqlite!,
+        storage: this.services.storage,
+        fetch: this.services.fetch,
+        recordEvent: this.services.recordEvent,
+        mirrorForBackup: () => this.services.identity.mirrorForBackup(),
+        source: this.config.runtimeEnv.appUrl ?? "Freshbos",
+        appVersion: APP_VERSION,
+      });
+    } catch (err) {
+      console.error(`[${APP_NAME}] Off-site backup step failed`, err);
+    }
     // Last, so emails queued by the steps above (a recurring invoice sent) go out in this run.
     const emailsAt = await deliverNotificationEmails({ db: this.db, sqlite: this.sqlite! });
     const pushesAt = await deliverPushNotifications({
@@ -645,7 +672,10 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
         ),
       ),
     );
-    const nextWithFees = earliest(earliest(next, earliest(stripeFeesAt, feeExpensesAt)), alertsAt);
+    const nextWithFees = earliest(
+      earliest(earliest(next, earliest(stripeFeesAt, feeExpensesAt)), alertsAt),
+      offsiteAt,
+    );
     if (nextWithFees !== null) await this.scheduleAlarm(nextWithFees);
   }
 

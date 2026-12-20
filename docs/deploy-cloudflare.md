@@ -327,7 +327,12 @@ R2 objects are durable but not versioned unless you turn that on.
 
 ### Scheduled backups
 
-Run `pnpm run backup` on a schedule with `BACKUP_TOKEN`, so the job can't
+The simplest way: **Settings → Backups → Off-site backups** copies the books and the files,
+encrypted, to an S3-compatible bucket outside your Cloudflare account (R2 in another account,
+Backblaze B2, AWS S3) every day or week, from Freshbos itself. See
+[offsite-backups.md](offsite-backups.md).
+
+Or run `pnpm run backup` on a schedule with `BACKUP_TOKEN`, so the job can't
 change your books if the token leaks. Keep the backups somewhere other than
 your Cloudflare account, and keep them private: `database.sql` holds password
 hashes, bank credentials and Settings secrets.

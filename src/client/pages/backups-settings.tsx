@@ -6,6 +6,8 @@
  * - Restore to a moment: any date and time in the last 30 days (Cloudflare keeps that history).
  * - Download backup: this business's database as database.sql (the same file as `pnpm run backup`).
  * - Restore from backup: upload a database.sql; it replaces every record of this business.
+ * - Off-site backups (#911): scheduled, encrypted copies in an S3-compatible bucket
+ *   (./offsite-backups-section.tsx).
  *
  * Each asks for the owner's password again (and the two-factor code when it's on). Server:
  * src/server/ops/backups.ts. Files in R2 aren't in the backup file (docs/deploy-cloudflare.md).
@@ -23,6 +25,7 @@ import { Loading } from "../components/ui";
 import { Modal } from "../components/form-bits";
 import { useToast } from "../components/toast";
 import { useSession } from "../lib/session";
+import { OffsiteBackupsSection } from "./offsite-backups-section";
 
 type RestorePoint = {
   id: number;
@@ -265,6 +268,8 @@ export function BackupsSettingsPage() {
         </div>
       </section>
 
+      <OffsiteBackupsSection twoFactorRequired={data?.twoFactorRequired ?? false} />
+
       <section
         className="card"
         style={{ padding: 20, display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 12 }}
@@ -344,7 +349,8 @@ export function BackupsSettingsPage() {
 function R2Note({ docsUrl }: { docsUrl: string | undefined }) {
   return (
     <p style={{ margin: 0, fontSize: 13, color: "var(--amber)" }}>
-      Uploaded files kept in your R2 bucket (receipts, attachments, logos) aren't in this file.{" "}
+      Uploaded files kept in your R2 bucket (receipts, attachments, logos) aren't in this file
+      (off-site backups and <code>pnpm run backup</code> copy them).{" "}
       {docsUrl ? (
         <a href={docsUrl} target="_blank" rel="noopener noreferrer">
           How to back them up

@@ -295,6 +295,8 @@ type AppEventRow = typeof appEvents.$inferSelect;
 function concernsCaller(ctx: OpContext, ev: AppEventRow): boolean {
   const auth = sessionOf(ctx);
   if (QUIET_EVENTS.has(ev.type)) return false;
+  // Off-site backups (#911) are the owner's alone, like Settings → Backups.
+  if (ev.type.startsWith("backups.") && auth.member.role !== "owner") return false;
   const payload = isRecord(ev.payloadJson) ? ev.payloadJson : {};
   if (payload.userSourceId && payload.userSourceId === auth.userSourceId) return false;
   // Meant for one member ("added you to the project", #571): nobody else's news.
@@ -798,6 +800,17 @@ function buildNotification(
       title = "Checkout link payment received";
       message = `${p.customerName || "A customer"} paid ${money(p.amount, p.currencyCode)}.`;
       linkUrl = "/payments";
+    } else if (ev.type === "backups.offsite_failed") {
+      entityType = "backups";
+      entitySourceId = null;
+      title = "Off-site backup failed";
+      message = `${p.message || "The off-site copy couldn't be made."} It will be tried again.`;
+      linkUrl = "/settings/backups";
+    } else if (ev.type === "backups.offsite_recovered") {
+      entityType = "backups";
+      title = "Off-site backups are working again";
+      message = "The latest off-site backup finished.";
+      linkUrl = "/settings/backups";
     } else if (ev.type === "banking.connection_broken") {
       entityType = "banking";
       entitySourceId = stringOrNull(p.connectionSourceId);
