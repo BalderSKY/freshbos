@@ -1,0 +1,140 @@
+/**
+ * Security emails for self-hosted installs. Once a day the Durable Object alarm
+ * (src/server/runtime/database-do.ts) asks GitHub, as the update banner does (src/server/ops/system.ts):
+ * - the project's published security advisories: one whose fixed version is newer than the running
+ *   version is `security.advisory_published`, told once per advisory;
+ * - security-releases.json on the project's main branch, where a coming security release is
+ *   announced a couple of days ahead (SECURITY.md): `security.release_announced`, told once per
+ *   version and time (a release moved to another time is told again).
+ *
+ * Each is claimed in `notification_alerts` before it is recorded, as the document alerts are
+ * (./document-alerts.ts), and the event emails the owners and admins (./notification-emails.ts).
+ * Only the app name leaves the Worker. UPDATE_CHECK=off turns it off, with the banner.
+ */
+import type { DatabaseClient, SqliteDatabase } from "../../db/client";
+import { APP_NAME, REPO_URL } from "../../shared/app-info";
+import { APP_VERSION, compareVersions } from "../../shared/version";
+import { updateChecksOff, updateLinks } from "../ops/system";
+import { getMeta, setMeta } from "../services/auth-store";
+import { isEmailConfigured } from "../services/email-service";
+import { hasPushSubscriptions } from "./push";
+import { claimNotificationAlert } from "./preferences";
+
+type RecordEvent = (type: string, source: string, payload: Record<string, unknown>) => void;
+type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
+
+const HOUR_MS = 60 * 60 * 1000;
+const DAY_MS = 24 * HOUR_MS;
+/** When GitHub last answered (app_meta, epoch ms). */
+const LAST_CHECK_KEY = "security_alerts_checked_at";
+const VERSION = /\b\d+\.\d+\.\d+\b/;
+const SEVERITIES = new Set(["low", "medium", "high", "critical"]);
+
+const repo = () => new URL(REPO_URL).pathname.replaceAll(/^\/|\/$/g, "");
+
+/** GitHub's JSON, or undefined when it can't be read. 404 is null: no announcement file. */
+async function getJson(fetchImpl: Fetch, url: string): Promise<unknown> {
+  try {
+    const res = await fetchImpl(url, {
+      // Only the app name: no install, business or user details leave the Worker.
+      headers: { Accept: "application/vnd.github+json", "User-Agent": APP_NAME },
+      signal: AbortSignal.timeout(5000),
+    });
+    if (res.status === 404) return null;
+    return res.ok ? await res.json() : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+const severityOf = (v: unknown) => (SEVERITIES.has(String(v)) ? String(v) : null);
+
+/** Published advisories fixed in a version newer than this one: id, severity, fixed version. */
+function newerFixes(json: unknown) {
+  if (!Array.isArray(json)) return [];
+  return json.flatMap((a) => {
+    const id = String(a?.ghsa_id ?? "");
+    if (!/^GHSA(-[a-z0-9]{4}){3}$/i.test(id) || !Array.isArray(a.vulnerabilities)) return [];
+    const fixed = a.vulnerabilities
+      .map((v: any) => String(v?.patched_versions ?? "").match(VERSION)?.[0])
+      .find(Boolean) as string | undefined;
+    if (!fixed || compareVersions(fixed, APP_VERSION) <= 0) return [];
+    return [{ ghsaId: id, severity: severityOf(a.severity), fixedVersion: fixed }];
+  });
+}
+
+/** Announced releases still to come, for a version newer than this one. */
+function comingReleases(json: unknown, now: number) {
+  const list = (json as { announcements?: unknown } | null)?.announcements;
+  if (!Array.isArray(list)) return [];
+  return list.flatMap((n) => {
+    const version = String(n?.version ?? "");
+    const at = Date.parse(String(n?.releaseAt ?? ""));
+    if (!VERSION.test(version) || !(at > now) || compareVersions(version, APP_VERSION) <= 0)
+      return [];
+    return [{ version, releaseAt: new Date(at).toISOString(), severity: severityOf(n.severity) }];
+  });
+}
+
+/**
+ * One alarm step: asks GitHub when a day has passed since it last answered, and records what's new.
+ * Returns when to run next (an hour when GitHub couldn't be read), or null when it is off
+ * (securityAlertsPendingAt). Never throws.
+ */
+export async function runSecurityAlertsStep(deps: {
+  db: DatabaseClient;
+  sqlite: SqliteDatabase;
+  fetch?: Fetch;
+  recordEvent: RecordEvent;
+  vars?: Record<string, unknown>;
+  now?: number;
+}): Promise<number | null> {
+  const now = deps.now ?? Date.now();
+  const due = securityAlertsPendingAt(deps, deps.vars, now);
+  if (due === null || due > now) return due;
+  try {
+    const fetchImpl = deps.fetch ?? fetch;
+    const [advisories, notice] = await Promise.all([
+      getJson(
+        fetchImpl,
+        `https://api.github.com/repos/${repo()}/security-advisories?state=published&per_page=100`,
+      ),
+      getJson(fetchImpl, `https://raw.githubusercontent.com/${repo()}/main/security-releases.json`),
+    ]);
+    const links = { updateLinks: updateLinks(deps.vars) };
+    const fixes = newerFixes(advisories).filter((f) =>
+      claimNotificationAlert(deps.sqlite, `security_advisory:${f.ghsaId}`),
+    );
+    if (fixes.length)
+      deps.recordEvent("security.advisory_published", "updates", { advisories: fixes, ...links });
+    for (const r of comingReleases(notice, now))
+      if (claimNotificationAlert(deps.sqlite, `security_release:${r.version}:${r.releaseAt}`))
+        deps.recordEvent("security.release_announced", "updates", { ...r, ...links });
+    if (advisories === undefined || notice === undefined) return now + HOUR_MS;
+    setMeta(deps.sqlite, LAST_CHECK_KEY, String(now));
+    return now + DAY_MS;
+  } catch (err) {
+    console.error(`[${APP_NAME}] Security alerts step failed`, err);
+    return now + HOUR_MS;
+  }
+}
+
+/**
+ * When the next check is due (now if never), or null when UPDATE_CHECK is off or nobody could be
+ * told (no email or push set up), so an idle business stays idle. Never throws.
+ */
+export function securityAlertsPendingAt(
+  deps: { db: DatabaseClient; sqlite: SqliteDatabase },
+  vars: Record<string, unknown> | undefined,
+  now = Date.now(),
+): number | null {
+  if (updateChecksOff(vars)) return null;
+  try {
+    // shortcut: email set up later is checked at the next alarm or start-up, not at once; fine for a daily check.
+    if (!isEmailConfigured(deps.db) && !hasPushSubscriptions(deps.sqlite)) return null;
+    const last = Number(getMeta(deps.sqlite, LAST_CHECK_KEY));
+    return last > 0 ? last + DAY_MS : now;
+  } catch {
+    return null;
+  }
+}

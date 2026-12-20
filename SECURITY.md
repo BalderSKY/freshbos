@@ -21,3 +21,35 @@ in the advisory unless you'd rather stay anonymous.
 Fixes go into the latest release. Self-hosted installs get them through the
 in-app update banner and the weekly **Update Freshbos** pull request (see
 [docs/updating.md](docs/updating.md)).
+
+## Security releases
+
+Freshbos is self-hosted, so each install emails its owners and admins about
+security releases. Once a day it asks GitHub, sending only the app name
+(`UPDATE_CHECK=off` turns it off, with the update banner). The process:
+
+1. **A couple of days ahead**, announce the release on `main` in
+   [`security-releases.json`](security-releases.json):
+
+   ```json
+   {
+     "announcements": [
+       { "version": "0.9.1", "releaseAt": "2026-12-22T15:00:00Z", "severity": "high" }
+     ]
+   }
+   ```
+
+   `version` is the release that will carry the fix, `releaseAt` its time in
+   UTC, and `severity` one of `low`, `medium`, `high` or `critical`. Installs
+   running an older version email the date and time (in the business's time
+   zone) once, within a day, so announce at least two days ahead. Moving
+   `releaseAt` emails again. Say nothing about the issue itself. Entries whose
+   time has passed are ignored.
+
+2. **When the release ships**, publish the GitHub security advisory with only
+   the affected versions, the fixed version (**Patched versions**, e.g.
+   `0.9.1`) and a general summary. Within a day, installs running an older
+   version email its severity, the fixed version and how to update. The email
+   doesn't quote the advisory.
+3. **A couple of days later**, after installs have been emailed and have had
+   time to update, add the details to the advisory.

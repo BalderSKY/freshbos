@@ -1,0 +1,210 @@
+/**
+ * Security emails for self-hosted installs: owners and admins hear once when a published GitHub
+ * security advisory is fixed in a version newer than the one running, and once when a coming
+ * security release is announced in security-releases.json on the project's main branch.
+ */
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import { APP_NAME, REPO_URL } from "../../shared/app-info";
+import { createTeamMemberRecord } from "../services/auth-service";
+import { configureEmailBinding } from "../services/email-service";
+import { writeSettingsSection } from "../settings-store";
+import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
+import { listNotificationEmails } from "./notification-emails";
+import { runSecurityAlertsStep, securityAlertsPendingAt } from "./security-alerts";
+
+const REPO = new URL(REPO_URL).pathname.slice(1);
+const ADVISORIES_URL = `https://api.github.com/repos/${REPO}/security-advisories?state=published&per_page=100`;
+const NOTICE_URL = `https://raw.githubusercontent.com/${REPO}/main/security-releases.json`;
+const HOUR = 60 * 60 * 1000;
+const DAY = 24 * HOUR;
+const NOW = Date.parse("2026-12-20T15:00:00Z");
+
+let apps: Array<ReturnType<typeof createTestApp>> = [];
+afterEach(() => {
+  for (const a of apps) a.close();
+  apps = [];
+  configureEmailBinding(null);
+});
+
+function advisory(id: string, severity: string, patched: string) {
+  return {
+    ghsa_id: id,
+    severity,
+    summary: "Secret detail of the hole",
+    description: "How to exploit it",
+    html_url: `${REPO_URL}/security/advisories/${id}`,
+    published_at: "2026-12-20T02:06:46Z",
+    vulnerabilities: [
+      {
+        package: { ecosystem: "other", name: "freshbos" },
+        vulnerable_version_range: "< 999.0.0",
+        patched_versions: patched,
+      },
+    ],
+  };
+}
+
+function github(advisories: unknown[], announcements: unknown[] = []) {
+  return vi.fn(async (url: string, _init?: RequestInit) => {
+    if (url === ADVISORIES_URL) return Response.json(advisories);
+    if (url === NOTICE_URL) return Response.json({ announcements });
+    return new Response("not found", { status: 404 });
+  });
+}
+
+async function setup(vars: Record<string, unknown> = {}) {
+  const t = createTestApp();
+  apps.push(t);
+  expect(
+    (await t.request("POST", "/api/setup", { business: TEST_BUSINESS, owner: TEST_OWNER })).status,
+  ).toBe(200);
+  configureEmailBinding({ send: vi.fn(async () => ({ messageId: "<m@example.com>" })) });
+  writeSettingsSection(t.db, "emails", { provider: "cloudflare", smtpFrom: "billing@example.com" });
+  for (const role of ["admin", "employee"])
+    createTeamMemberRecord(
+      t.db,
+      { email: `${role}@example.com`, firstName: role, role },
+      { status: "Active" },
+    );
+  const step = (fetch: ReturnType<typeof github>, now: number) =>
+    runSecurityAlertsStep({
+      db: t.db,
+      sqlite: t.sqlite,
+      fetch,
+      recordEvent: t.services.recordEvent,
+      vars: { FRESHBOS_REPOSITORY: "jane/freshbos", ...vars },
+      now,
+    });
+  const emails = (kind: string) => listNotificationEmails(t.db).filter((e) => e.kind === kind);
+  return { t, step, emails };
+}
+
+describe("security advisory emails", () => {
+  it("emails owners and admins once when a fix newer than this version is published", async () => {
+    const { step, emails } = await setup();
+    const fetch = github([
+      advisory("GHSA-aaaa-bbbb-cccc", "high", "999.0.0"),
+      advisory("GHSA-dddd-eeee-ffff", "critical", "999.0.1"),
+      // Already fixed in the running version: not news.
+      advisory("GHSA-gggg-hhhh-jjjj", "critical", "0.0.1"),
+    ]);
+    expect(await step(fetch, NOW)).toBe(NOW + DAY);
+    const sent = emails("security_advisory");
+    // One email per person for both new advisories; the employee isn't told.
+    expect(sent.map((e) => e.toEmail).sort()).toEqual(["admin@example.com", TEST_OWNER.email]);
+    const body = sent[0].body;
+    expect(sent[0].subject).toBe(`Security update for ${APP_NAME}: update to 999.0.1`);
+    expect(body).toContain("High severity, fixed in 999.0.0");
+    expect(body).toContain("Critical severity, fixed in 999.0.1");
+    expect(body).toContain(`${REPO_URL}/security/advisories/GHSA-aaaa-bbbb-cccc`);
+    expect(body).toContain("https://github.com/jane/freshbos/pulls?q=");
+    expect(body).toContain(
+      "https://github.com/jane/freshbos/actions/workflows/update-freshbos.yml",
+    );
+    expect(body).toContain(`${REPO_URL}/blob/main/docs/updating.md`);
+    expect(body).not.toContain("GHSA-gggg-hhhh-jjjj");
+    // The advisory's own words stay on GitHub.
+    expect(body).not.toMatch(/Secret detail|exploit/);
+
+    // The next day's check finds the same advisories: nobody is emailed again.
+    await step(fetch, NOW + DAY);
+    expect(emails("security_advisory")).toHaveLength(2);
+    // A new one is.
+    await step(
+      github([
+        advisory("GHSA-aaaa-bbbb-cccc", "high", "999.0.0"),
+        advisory("GHSA-kkkk-mmmm-pppp", "low", "999.1.0"),
+      ]),
+      NOW + 2 * DAY,
+    );
+    const later = emails("security_advisory").filter((e) => e.body.includes("GHSA-kkkk-mmmm-pppp"));
+    expect(later).toHaveLength(2);
+    expect(later[0].body).not.toContain("GHSA-aaaa-bbbb-cccc");
+  });
+
+  it("checks once a day, asks again in an hour when GitHub can't be reached, and sends only the app name", async () => {
+    const { t, step } = await setup();
+    const fetch = github([]);
+    expect(securityAlertsPendingAt(t, {}, NOW)).toBe(NOW);
+    await step(fetch, NOW);
+    expect(fetch.mock.calls.map((c) => c[0]).sort()).toEqual([ADVISORIES_URL, NOTICE_URL]);
+    for (const [, init] of fetch.mock.calls)
+      expect(init?.headers).toEqual({
+        Accept: "application/vnd.github+json",
+        "User-Agent": APP_NAME,
+      });
+    expect(securityAlertsPendingAt(t, {}, NOW + HOUR)).toBe(NOW + DAY);
+    // Not due yet: GitHub isn't asked.
+    expect(await step(fetch, NOW + HOUR)).toBe(NOW + DAY);
+    expect(fetch).toHaveBeenCalledTimes(2);
+
+    const down = vi.fn(async () => new Response("rate limited", { status: 403 }));
+    expect(await step(down, NOW + DAY)).toBe(NOW + DAY + HOUR);
+  });
+
+  it("is off with UPDATE_CHECK=off", async () => {
+    const { t, step, emails } = await setup({ UPDATE_CHECK: "off" });
+    const fetch = github([advisory("GHSA-aaaa-bbbb-cccc", "high", "999.0.0")]);
+    expect(await step(fetch, NOW)).toBeNull();
+    expect(fetch).not.toHaveBeenCalled();
+    expect(emails("security_advisory")).toHaveLength(0);
+    expect(securityAlertsPendingAt(t, { UPDATE_CHECK: "off" }, NOW)).toBeNull();
+  });
+
+  it("waits, without asking GitHub, until email is set up", async () => {
+    const { t, step } = await setup();
+    configureEmailBinding(null);
+    const fetch = github([advisory("GHSA-aaaa-bbbb-cccc", "high", "999.0.0")]);
+    expect(securityAlertsPendingAt(t, {}, NOW)).toBeNull();
+    expect(await step(fetch, NOW)).toBeNull();
+    expect(fetch).not.toHaveBeenCalled();
+  });
+});
+
+describe("announced security release emails", () => {
+  it("emails once ahead of an announced release, with its date and time", async () => {
+    const { step, emails } = await setup();
+    const fetch = github(
+      [],
+      [
+        { version: "999.0.0", releaseAt: "2026-12-22T15:00:00Z", severity: "high" },
+        // Already running a version at least as new: not told.
+        { version: "0.0.1", releaseAt: "2026-12-22T15:00:00Z", severity: "critical" },
+        // Already out: the advisory email covers it.
+        { version: "999.0.0", releaseAt: "2026-12-19T15:00:00Z", severity: "high" },
+      ],
+    );
+    await step(fetch, NOW);
+    const sent = emails("security_release_announced");
+    expect(sent.map((e) => e.toEmail).sort()).toEqual(["admin@example.com", TEST_OWNER.email]);
+    // In the business's time zone (America/New_York).
+    expect(sent[0].subject).toBe(
+      `${APP_NAME} security release planned for Tuesday, December 22, 2026 at 10:00 AM EST`,
+    );
+    expect(sent[0].body).toContain("999.0.0, high severity");
+    expect(sent[0].body).toContain("Tuesday, December 22, 2026 at 10:00 AM EST");
+    expect(sent[0].body).toContain(`${REPO_URL}/blob/main/docs/updating.md`);
+
+    await step(fetch, NOW + DAY);
+    expect(emails("security_release_announced")).toHaveLength(2);
+    // Moved to another day: told again, with the new time.
+    await step(
+      github([], [{ version: "999.0.0", releaseAt: "2026-12-23T15:00:00Z", severity: "high" }]),
+      NOW + 2 * DAY,
+    );
+    expect(
+      emails("security_release_announced").filter((e) => e.subject.includes("December 23")),
+    ).toHaveLength(2);
+  });
+
+  it("ignores a malformed announcement file", async () => {
+    const { step, emails } = await setup();
+    const fetch = vi.fn(async (url: string) =>
+      url === NOTICE_URL
+        ? Response.json({ announcements: [{ version: "soon", releaseAt: "tomorrow" }, 7] })
+        : Response.json([]),
+    );
+    expect(await step(fetch, NOW)).toBe(NOW + DAY);
+    expect(emails("security_release_announced")).toHaveLength(0);
+  });
+});
