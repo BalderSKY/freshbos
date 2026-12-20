@@ -56,6 +56,7 @@ import {
   ROLE_MATCHERS,
 } from "./account-mapping";
 import type { AccountType, CategorySetting, Role, RoleAccount } from "./account-mapping";
+import { validBankMatch } from "./lock-date";
 import { MULTIPLE_MATCH } from "./bank-match-records";
 import { billCostLines, billPaymentSettlement } from "./bill-tax";
 import { billPaymentLabels } from "./record-labels";
@@ -1132,7 +1133,10 @@ export function loadLedgerLines(db: DatabaseClient, opts: DerivedLedgerOptions):
       .from(bankTransactions)
       .leftJoin(
         bankTransactionMatches,
-        eq(bankTransactions.sourceId, bankTransactionMatches.bankTransactionSourceId),
+        and(
+          eq(bankTransactions.sourceId, bankTransactionMatches.bankTransactionSourceId),
+          validBankMatch,
+        ),
       )
       .where(
         and(

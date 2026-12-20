@@ -16,7 +16,7 @@
  *   recurring expenses, retainer periods) skip them instead of back-dating into them (`isDateLocked`).
  * Money that arrives on its own (a Stripe payment) is dated today and is never blocked.
  */
-import { asc, eq, gte } from "drizzle-orm";
+import { and, asc, eq, gte, sql } from "drizzle-orm";
 import type { DatabaseClient } from "../../db/client";
 import {
   bankConnections,
@@ -159,6 +159,20 @@ export function isBankTransactionMatched(db: DatabaseClient, sourceId: string): 
   return Boolean(bankTransactionMatch(db, sourceId)?.matched);
 }
 
+/** A transfer without a target is an independent mark. A paired one needs a live reverse link. */
+export const validBankMatch = sql`(
+  ${bankTransactionMatches.matchType} <> 'transfer'
+  or ${bankTransactionMatches.matchSourceId} is null
+  or exists (
+    select 1 from bank_transaction_matches as other
+    join bank_transactions as counterpart on counterpart.source_id = other.bank_transaction_source_id
+    where other.bank_transaction_source_id = ${bankTransactionMatches.matchSourceId}
+      and other.match_type = 'transfer'
+      and other.match_source_id = ${bankTransactionMatches.bankTransactionSourceId}
+      and other.bank_transaction_source_id <> other.match_source_id
+  )
+)`;
+
 function bankTransactionMatch(db: DatabaseClient, sourceId: string) {
   const tx = db
     .select({
@@ -170,7 +184,10 @@ function bankTransactionMatch(db: DatabaseClient, sourceId: string) {
     .from(bankTransactions)
     .leftJoin(
       bankTransactionMatches,
-      eq(bankTransactions.sourceId, bankTransactionMatches.bankTransactionSourceId),
+      and(
+        eq(bankTransactions.sourceId, bankTransactionMatches.bankTransactionSourceId),
+        validBankMatch,
+      ),
     )
     .where(eq(bankTransactions.sourceId, sourceId))
     .get();

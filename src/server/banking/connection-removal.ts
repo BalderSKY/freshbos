@@ -26,6 +26,7 @@ import {
   isBankTransactionReconciled,
   nonExpenseMatchedTransactionIds,
   prepareBankConnectionDelete,
+  transferCounterpart,
 } from "../repositories/reconciliation-lock";
 import { inTransaction } from "../repositories/resources";
 import {
@@ -132,7 +133,20 @@ function plan(db: DatabaseClient, conn: Connection) {
     // Lock Date (#211): a line that posts (owner's equity, a loan, or any match in an account with
     // its own ledger account) can't go from a locked period.
     if (isDateLocked(db, tx.date) && bankTransactionPosts(db, tx.sourceId)) locked++;
-    if (otherMatches.has(tx.sourceId)) matchesRemoved++;
+    if (otherMatches.has(tx.sourceId)) {
+      matchesRemoved++;
+      // Removing this account also releases paired transfers in other accounts.
+      const other = transferCounterpart(db, tx.sourceId);
+      if (other) {
+        if (isBankTransactionReconciled(db, other)) reconciled++;
+        const otherDate = db
+          .select({ date: bankTransactions.date })
+          .from(bankTransactions)
+          .where(eq(bankTransactions.sourceId, other))
+          .get()?.date;
+        if (isDateLocked(db, otherDate) && bankTransactionPosts(db, other)) locked++;
+      }
+    }
     if (!tx.matchedExpenseSourceId) continue;
     const exp = db
       .select()

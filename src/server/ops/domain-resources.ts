@@ -21,13 +21,7 @@ import {
 import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 import { diffValues } from "../../shared/audit-changes";
-import {
-  bankConnections,
-  bankTransactionMatches,
-  bankTransactions,
-  businessResources,
-  clients,
-} from "../../db/schema";
+import { bankConnections, bankTransactions, businessResources, clients } from "../../db/schema";
 import type { DatabaseClient } from "../../db/client";
 import {
   createTypedResource,
@@ -64,6 +58,8 @@ import type { ListPageScope, ResourceName } from "../repositories/resources";
 import {
   assertBankTransactionUnlocked,
   forgetBankTransaction,
+  removeBankMatch,
+  transferCounterpart,
 } from "../repositories/reconciliation-lock";
 import { assertAccountTypeChangeable } from "../services/reconciliation-service";
 import {
@@ -905,31 +901,38 @@ async function updateResource(ctx: OpContext, input: z.infer<typeof UpdateResour
     // An expense match replaces any other match (payment, transfer, ...).
     if (newExpenseMatch && newExpenseMatch !== existingRecord.matchedExpenseSourceId)
       assertExpenseUnmatched(db, newExpenseMatch, sourceId);
-    if (newExpenseMatch)
-      db.delete(bankTransactionMatches)
-        .where(eq(bankTransactionMatches.bankTransactionSourceId, sourceId))
+    const currencyCode = stringOrNull(body.currencyCode ?? existingRecord.currencyCode);
+    const amount =
+      body.amount !== undefined
+        ? storedMoney(Number(body.amount) || 0, currencyCode)
+        : stringOrNull(existingRecord.amount);
+    const date = stringOrNull(body.date ?? existingRecord.date);
+    // A change to either side's money or posting date needs a new transfer match.
+    const breakPair =
+      !newExpenseMatch &&
+      (amount !== existingRecord.amount ||
+        currencyCode !== existingRecord.currencyCode ||
+        date !== existingRecord.date ||
+        body.status === "unmatched") &&
+      transferCounterpart(db, sourceId);
+    inTransaction(db, () => {
+      if (newExpenseMatch || breakPair) removeBankMatch(db, sourceId);
+      db.update(bankTransactions)
+        .set({
+          date,
+          merchant: stringOrNull(body.merchant ?? existingRecord.merchant),
+          description: stringOrNull(body.description ?? existingRecord.description),
+          amount,
+          currencyCode,
+          status: breakPair ? "unmatched" : stringOrNull(body.status ?? existingRecord.status),
+          matchedExpenseSourceId: stringOrNull(
+            body.matchedExpenseSourceId ?? existingRecord.matchedExpenseSourceId,
+          ),
+          rawJson: { ...currentRaw, locallyUpdated: true },
+        })
+        .where(eq(bankTransactions.sourceId, sourceId))
         .run();
-    db.update(bankTransactions)
-      .set({
-        date: stringOrNull(body.date ?? existingRecord.date),
-        merchant: stringOrNull(body.merchant ?? existingRecord.merchant),
-        description: stringOrNull(body.description ?? existingRecord.description),
-        amount:
-          body.amount !== undefined
-            ? storedMoney(
-                Number(body.amount) || 0,
-                stringOrNull(body.currencyCode ?? existingRecord.currencyCode),
-              )
-            : stringOrNull(existingRecord.amount),
-        currencyCode: stringOrNull(body.currencyCode ?? existingRecord.currencyCode),
-        status: stringOrNull(body.status ?? existingRecord.status),
-        matchedExpenseSourceId: stringOrNull(
-          body.matchedExpenseSourceId ?? existingRecord.matchedExpenseSourceId,
-        ),
-        rawJson: { ...currentRaw, locallyUpdated: true },
-      })
-      .where(eq(bankTransactions.sourceId, sourceId))
-      .run();
+    });
     return { ok: true as const, data: getResource(db, "bankTransactions", sourceId) };
   }
 
@@ -1124,8 +1127,10 @@ async function removeResource(
     } else if (resource === "bankTransactions") {
       assertBankTransactionUnlocked(db, sourceId);
       assertTransactionUnlocked(db, resource, sourceId);
-      forgetBankTransaction(db, sourceId);
-      db.delete(bankTransactions).where(eq(bankTransactions.sourceId, sourceId)).run();
+      inTransaction(db, () => {
+        forgetBankTransaction(db, sourceId);
+        db.delete(bankTransactions).where(eq(bankTransactions.sourceId, sourceId)).run();
+      });
     } else if (isTypedResource(resource)) {
       assertTransactionUnlocked(db, resource, sourceId);
       // Repository errors keep their own status (e.g. 409 for an invoice that has payments).

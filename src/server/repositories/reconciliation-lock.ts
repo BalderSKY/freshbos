@@ -15,6 +15,7 @@ import {
   bankTransactions,
 } from "../../db/schema";
 import { parseMinor } from "../../shared/money";
+import { assertTransactionUnlocked, validBankMatch } from "./lock-date";
 import { transactionsMatchedTo } from "./bank-match-records";
 
 export const RECONCILED_LOCK_MESSAGE =
@@ -49,6 +50,7 @@ export function nonExpenseMatchedTransactionIds(db: DatabaseClient): Set<string>
     db
       .select({ id: bankTransactionMatches.bankTransactionSourceId })
       .from(bankTransactionMatches)
+      .where(validBankMatch)
       .all()
       .map((r) => r.id),
   );
@@ -145,11 +147,46 @@ export function assertBankTransactionUnlocked(db: DatabaseClient, txSourceId: st
   if (isBankTransactionReconciled(db, txSourceId)) throw lockError(RECONCILED_LOCK_MESSAGE);
 }
 
-/** Removes a deleted bank transaction's match and its tick in a reconciliation in progress. */
-export function forgetBankTransaction(db: DatabaseClient, txSourceId: string) {
+/** A transfer mark on its own has no counterpart to release. */
+export function transferCounterpart(db: DatabaseClient, txSourceId: string) {
+  return (
+    db
+      .select({ other: bankTransactionMatches.matchSourceId })
+      .from(bankTransactionMatches)
+      .where(
+        and(
+          eq(bankTransactionMatches.bankTransactionSourceId, txSourceId),
+          eq(bankTransactionMatches.matchType, "transfer"),
+          validBankMatch,
+        ),
+      )
+      .get()?.other ?? null
+  );
+}
+
+/** Call inside the transaction that removes or replaces the original match. */
+export function removeBankMatch(db: DatabaseClient, txSourceId: string) {
+  const other = transferCounterpart(db, txSourceId);
+  if (other) {
+    assertBankTransactionUnlocked(db, other);
+    assertTransactionUnlocked(db, "bankTransactions", other);
+    db.delete(bankTransactionMatches)
+      .where(eq(bankTransactionMatches.bankTransactionSourceId, other))
+      .run();
+    db.update(bankTransactions)
+      .set({ status: "unmatched" })
+      .where(eq(bankTransactions.sourceId, other))
+      .run();
+  }
   db.delete(bankTransactionMatches)
     .where(eq(bankTransactionMatches.bankTransactionSourceId, txSourceId))
     .run();
+  return other;
+}
+
+/** Removes a deleted bank transaction's match and its tick in a reconciliation in progress. */
+export function forgetBankTransaction(db: DatabaseClient, txSourceId: string) {
+  removeBankMatch(db, txSourceId);
   db.delete(bankReconciliationItems)
     .where(eq(bankReconciliationItems.bankTransactionSourceId, txSourceId))
     .run();

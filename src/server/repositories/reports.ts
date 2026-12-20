@@ -4,6 +4,7 @@ import { lineTimeEntryIds } from "../../shared/line-time-entries";
 import type { DatabaseClient } from "../../db/client";
 import { allocateBillCash, billsOutstandingAsOf } from "./bill-tax";
 import { transactionMatch } from "../services/reconciliation-service";
+import { validBankMatch } from "./lock-date";
 import { MULTIPLE_MATCH } from "./bank-match-records";
 import { isUncategorizedName, UNCATEGORIZED_LABEL } from "../../shared/uncategorized";
 import {
@@ -5641,6 +5642,7 @@ function buildReport(
             matchType: bankTransactionMatches.matchType,
           })
           .from(bankTransactionMatches)
+          .where(validBankMatch)
           .all()
           .map((m) => [m.bankTransactionSourceId, m.matchType]),
       );
