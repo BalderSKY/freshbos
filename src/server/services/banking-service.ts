@@ -35,6 +35,7 @@ import {
   simplefinTransactionId,
 } from "../../shared/simplefin-ids";
 import {
+  dropOneWayTransfer,
   forgetBankTransaction,
   isBankTransactionReconciled,
   nonExpenseMatchedTransactionIds,
@@ -1035,6 +1036,8 @@ export function createExpenseFromBankTx(
   // Lock Date (#211): every expense made from a bank line passes here, so none lands in a closed
   // period. Automatic callers check `canAutoCreateExpense` first and leave such lines unmatched.
   assertDateUnlocked(db, opts.date, "expense");
+  // The line gets this expense: a dead one-way transfer link would outlive it (and block a restore).
+  dropOneWayTransfer(db, opts.txSourceId);
   // "local-" ids mark records created in Freshbos; FreshBooks imports never touch them.
   const expId = `local-bank-${crypto.randomUUID()}`;
   const nowFb = new Date().toISOString().replace("T", " ").slice(0, 19);

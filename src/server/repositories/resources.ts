@@ -14,7 +14,11 @@ import {
 import { and, asc, desc, eq, getTableName, inArray, isNull, ne, sql } from "drizzle-orm";
 import type { SQL, SQLWrapper } from "drizzle-orm";
 import { transactionsMatchedTo, unmatchFromOthers } from "./bank-match-records";
-import { assertRecordDeletable, assertRecordUpdatable } from "./reconciliation-lock";
+import {
+  assertRecordDeletable,
+  assertRecordUpdatable,
+  dropOneWayTransfer,
+} from "./reconciliation-lock";
 import { assertDocumentNumberFree, nextDocumentNumber } from "./document-numbers";
 import {
   baselineItemInventory,
@@ -11982,6 +11986,8 @@ function rematchRestoredRecord(db: DatabaseClient, matchType: string, sourceId: 
   for (const tx of txs) {
     const raw = isRecord(tx.rawJson) ? { ...tx.rawJson } : {};
     delete raw.deletedMatch;
+    // A dead one-way transfer link isn't a match to leave alone.
+    dropOneWayTransfer(db, tx.sourceId);
     const other = db
       .select({ id: bankTransactionMatches.bankTransactionSourceId })
       .from(bankTransactionMatches)
@@ -12033,6 +12039,7 @@ function rematchRestoredExpense(db: DatabaseClient, expenseSourceId: string) {
     )
     .all();
   for (const tx of txs) {
+    dropOneWayTransfer(db, tx.sourceId);
     const other = db
       .select({ id: bankTransactionMatches.bankTransactionSourceId })
       .from(bankTransactionMatches)

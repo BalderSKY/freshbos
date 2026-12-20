@@ -6,7 +6,7 @@
  * bill payment) is locked too: its amount and date can't change and it can't be deleted. Undoing
  * the reconciliation lifts the lock.
  */
-import { and, eq } from "drizzle-orm";
+import { and, eq, not } from "drizzle-orm";
 import type { DatabaseClient } from "../../db/client";
 import {
   bankReconciliationItems,
@@ -182,6 +182,16 @@ export function removeBankMatch(db: DatabaseClient, txSourceId: string) {
     .where(eq(bankTransactionMatches.bankTransactionSourceId, txSourceId))
     .run();
   return other;
+}
+
+/**
+ * Drops a one-way transfer link left from before both sides were released together: it matches
+ * nothing, but would stop the line from being matched or restored.
+ */
+export function dropOneWayTransfer(db: DatabaseClient, txSourceId: string) {
+  db.delete(bankTransactionMatches)
+    .where(and(eq(bankTransactionMatches.bankTransactionSourceId, txSourceId), not(validBankMatch)))
+    .run();
 }
 
 /** Removes a deleted bank transaction's match and its tick in a reconciliation in progress. */

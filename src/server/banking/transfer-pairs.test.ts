@@ -120,6 +120,72 @@ it("replacing a pair with a standalone transfer keeps only the independent mark"
   ]);
 });
 
+/** An old pair whose other side was matched elsewhere before pairs were released together. */
+function oneWayFrom(id: "out" | "in") {
+  const other = id === "out" ? "in" : "out";
+  app.db
+    .delete(bankTransactionMatches)
+    .where(eq(bankTransactionMatches.bankTransactionSourceId, other))
+    .run();
+  app.db
+    .update(bankTransactions)
+    .set({ status: "unmatched" })
+    .where(eq(bankTransactions.sourceId, other))
+    .run();
+}
+const matchesOf = (id: string) =>
+  app.db
+    .select()
+    .from(bankTransactionMatches)
+    .where(eq(bankTransactionMatches.bankTransactionSourceId, id))
+    .all();
+const line = (id: string) =>
+  app.db.select().from(bankTransactions).where(eq(bankTransactions.sourceId, id)).get();
+
+it("an expense made from a line with an old one-way link drops it, and comes back to it when restored", async () => {
+  oneWayFrom("out");
+  const res = await app.request("POST", "/api/banking/transactions/out/create-expense", {});
+  expect(res.status, JSON.stringify(res.json)).toBe(201);
+  const made = res.json;
+  expect(matchesOf("out")).toEqual([]);
+  await api("DELETE", `resources/expenses/${made.expenseSourceId}`);
+  expect(line("out")?.matchedExpenseSourceId).toBeNull();
+  await api("POST", `resources/expenses/${made.expenseSourceId}/actions/restore`, {});
+  expect(line("out")?.matchedExpenseSourceId).toBe(made.expenseSourceId);
+});
+
+it("restoring a deleted record matches it back over an old one-way link", async () => {
+  app.db.delete(bankTransactionMatches).run();
+  const income = await api("POST", "resources/otherIncomes", {
+    sourceName: "Example Shop",
+    categoryName: "Online Sales",
+    paymentType: "Bank Transfer",
+    amount: "500.00",
+    currencyCode: "USD",
+    date: "2026-12-01",
+  });
+  await api("POST", "banking/transactions/in/match", {
+    type: "other_income",
+    sourceId: income.sourceId,
+  });
+  await api("DELETE", `resources/otherIncomes/${income.sourceId}`);
+  app.db
+    .insert(bankTransactionMatches)
+    .values({
+      bankTransactionSourceId: "in",
+      matchType: "transfer",
+      matchSourceId: "out",
+      createdAt: "2026-12-01T00:00:00.000Z",
+    })
+    .run();
+  expect((await page()).status).toBe("unmatched");
+  await api("POST", `resources/otherIncomes/${income.sourceId}/actions/restore`, {});
+  expect(matchesOf("in")).toMatchObject([
+    { matchType: "other_income", matchSourceId: income.sourceId },
+  ]);
+  expect((await page()).status).toBe("matched");
+});
+
 it("treats an old one-way link as unmatched on every read", async () => {
   const { db } = app;
   const posts = () =>
