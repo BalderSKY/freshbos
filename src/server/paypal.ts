@@ -127,8 +127,30 @@ export type PayPalCapture = {
   netMinor: number | null;
   /** What the order was created with: the invoice's source id. */
   customId: string | null;
+  /** The business that made the order, when its custom_id names one (#826). */
+  business?: string | null;
   orderId: string | null;
 };
+
+/** Separates the invoice id from the business in a PayPal order's custom_id (#826). */
+const BUSINESS_SEPARATOR = "|";
+
+/** A PayPal order's custom_id: the invoice, and the business that made it. */
+export function paypalCustomId(invoiceSourceId: string, business: string): string {
+  return `${invoiceSourceId}${BUSINESS_SEPARATOR}${business}`;
+}
+
+/** The invoice and business a custom_id names; an older one names only the invoice. */
+export function parsePayPalCustomId(customId: unknown): {
+  invoiceSourceId: string | null;
+  business: string | null;
+} {
+  if (typeof customId !== "string" || !customId) return { invoiceSourceId: null, business: null };
+  const at = customId.indexOf(BUSINESS_SEPARATOR);
+  return at < 0
+    ? { invoiceSourceId: customId, business: null }
+    : { invoiceSourceId: customId.slice(0, at), business: customId.slice(at + 1) || null };
+}
 
 export type PayPalRefund = {
   id: string;
@@ -147,6 +169,8 @@ export type PayPalOrder = {
   /** CREATED, PAYER_ACTION_REQUIRED, APPROVED, COMPLETED, VOIDED. */
   status: string;
   customId: string | null;
+  /** The business that made the order, when its custom_id names one (#826). */
+  business?: string | null;
   amountMinor: number;
   currency: string;
   captures: PayPalCapture[];
@@ -182,7 +206,8 @@ export function parsePayPalCapture(
     currency: String(c.amount?.currency_code ?? "").toUpperCase(),
     feeMinor: breakdown.paypal_fee ? minorOf(breakdown.paypal_fee) : null,
     netMinor: breakdown.net_amount ? minorOf(breakdown.net_amount) : null,
-    customId: typeof c.custom_id === "string" ? c.custom_id : null,
+    customId: parsePayPalCustomId(c.custom_id).invoiceSourceId,
+    business: parsePayPalCustomId(c.custom_id).business,
     orderId: typeof related === "string" ? related : orderId,
   };
 }
@@ -224,7 +249,8 @@ export function parsePayPalOrder(json: Record<string, any>): PayPalOrder {
   return {
     id,
     status: String(json.status ?? ""),
-    customId: typeof units[0]?.custom_id === "string" ? units[0].custom_id : null,
+    customId: parsePayPalCustomId(units[0]?.custom_id).invoiceSourceId,
+    business: parsePayPalCustomId(units[0]?.custom_id).business,
     amountMinor: minorOf(units[0]?.amount),
     currency: String(units[0]?.amount?.currency_code ?? "").toUpperCase(),
     captures,

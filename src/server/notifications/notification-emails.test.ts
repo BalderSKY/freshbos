@@ -94,7 +94,11 @@ async function setup(opts: { email?: boolean; failSends?: number } = {}) {
         amount_total: cents,
         currency: "usd",
         payment_intent: `pi_${id}`,
-        metadata: { freshbos_kind: "invoice", invoice_source_id: invoiceId },
+        metadata: {
+          freshbos_kind: "invoice",
+          freshbos_business: "primary",
+          invoice_source_id: invoiceId,
+        },
       },
     },
   });

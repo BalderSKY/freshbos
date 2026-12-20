@@ -6,6 +6,7 @@
  * - Responses are minimal DTOs: no raw rows, no client records, no internal ids.
  * - Online payment only exists when Stripe is configured, and only goes through Stripe Checkout.
  */
+import { PRIMARY_DO_NAME } from "../directory/identity";
 import { eq } from "drizzle-orm";
 import { documentAddress } from "../../shared/address";
 import { todayISO } from "../../shared/business";
@@ -84,7 +85,24 @@ export function settingsOf(services: Pick<AppServices, "db">): Record<string, an
 }
 
 /** Stripe is configured through Worker secrets, or the Payments section in Settings. */
-export function getStripeConfig(services: Pick<AppServices, "db" | "env">): StripeConfig | null {
+/**
+ * The business this database is (its Durable Object name: "primary" for business #1): put on every
+ * Stripe object and PayPal order Freshbos makes, so two businesses sharing one Stripe or PayPal
+ * account never record each other's payments (#826).
+ */
+export function businessTagOf(services: {
+  businessDoName?: string;
+  services?: { businessDoName?: string };
+}): string {
+  return services.businessDoName ?? services.services?.businessDoName ?? PRIMARY_DO_NAME;
+}
+
+export function getStripeConfig(
+  services: Pick<AppServices, "db" | "env"> & {
+    businessDoName?: string;
+    services?: { businessDoName?: string };
+  },
+): StripeConfig | null {
   const settings = settingsOf(services);
   const secretKey =
     services.env.stripeSecretKey ?? stringOrNull(settings.payments?.stripeSecretKey);
@@ -93,7 +111,13 @@ export function getStripeConfig(services: Pick<AppServices, "db" | "env">): Stri
     services.env.stripeWebhookSecret ?? stringOrNull(settings.payments?.stripeWebhookSecret);
   // A development server may talk to a fake Stripe (STRIPE_API_BASE_URL); production never does.
   const apiBase = stripeApiBase(services.env);
-  return { secretKey, webhookSecret, ...(apiBase !== STRIPE_API_BASE ? { apiBase } : {}) };
+  return {
+    secretKey,
+    webhookSecret,
+    ...(apiBase !== STRIPE_API_BASE ? { apiBase } : {}),
+    // Named on every Stripe object it makes, and checked on every event (#826).
+    business: businessTagOf(services),
+  };
 }
 
 const PUBLISHABLE_KEY = /^pk_(live|test)_[A-Za-z0-9]+$/;

@@ -360,7 +360,12 @@ describe("AutoPay with a saved bank account", () => {
           currency: "usd",
           customer: "cus_1",
           payment_intent: "pi_checkout",
-          metadata: { freshbos_kind: "invoice", invoice_source_id: inv, save_card: "1" },
+          metadata: {
+            freshbos_kind: "invoice",
+            freshbos_business: "primary",
+            invoice_source_id: inv,
+            save_card: "1",
+          },
         },
       },
     });

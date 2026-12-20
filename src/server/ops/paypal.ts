@@ -36,6 +36,8 @@ import { applyStripeRefunds, paypalOrderForCapture } from "../payments/refunds";
 import {
   capturePayPalOrder,
   createPayPalOrder,
+  parsePayPalCustomId,
+  paypalCustomId,
   getPayPalOrder,
   PayPalError,
   parsePayPalCapture,
@@ -64,6 +66,7 @@ import {
   publicBase,
   publicRateLimit,
   toNumber,
+  businessTagOf,
 } from "./public-shared";
 import type { InvoiceRow } from "./public-shared";
 import { defineOp, OpError } from "./types";
@@ -100,7 +103,10 @@ type OrderNote = {
 /** What capturing and recording a PayPal order needs: an op's context, or the alarm's. */
 export type PayPalRecorder = Pick<OpContext, "db" | "sqlite"> & {
   /** The env and database too: Stripe's settings, to cancel a Charge Card PaymentIntent (#632). */
-  services: Pick<OpContext["services"], "recordEvent" | "db" | "env" | "scheduleAlarm">;
+  services: Pick<
+    OpContext["services"],
+    "recordEvent" | "db" | "env" | "scheduleAlarm" | "businessDoName"
+  >;
 };
 
 function paypalOrdersOf(inv: Pick<InvoiceRow, "rawJson">): OrderNote[] {
@@ -181,7 +187,8 @@ export const invoicePayPal = defineOp({
           currency,
           description:
             `Invoice ${inv.invoiceNumber ?? ""}${profile.name ? ` — ${profile.name}` : ""}${tipMinor > 0 ? " (with tip)" : ""}`.trim(),
-          customId: inv.sourceId,
+          // Names the business too: another business sharing the PayPal account ignores it (#826).
+          customId: paypalCustomId(inv.sourceId, businessTagOf(ctx)),
           returnUrl: `${base}/view/invoice/${encoded}?paypal=return`,
           cancelUrl: `${base}/view/invoice/${encoded}?paypal=cancelled`,
           brandName: profile.name || null,
@@ -438,6 +445,8 @@ async function captureKnowingly(paypal: PayPalConfig, orderId: string): Promise<
  * recorded before, or doesn't belong to an invoice here.
  */
 export function recordPayPalCapture(ctx: PayPalRecorder, capture: PayPalCapture): boolean {
+  // Another business's order on a shared PayPal account: theirs to record (#826).
+  if (capture.business && capture.business !== businessTagOf(ctx.services)) return false;
   const recorded = recordPayPalCaptureOnce(ctx, capture);
   // PayPal said what the capture did: the order no longer holds the invoice (#659).
   if (capture.customId && capture.orderId)
@@ -451,6 +460,13 @@ function recordPayPalCaptureOnce(ctx: PayPalRecorder, capture: PayPalCapture): b
     const inv = loadInvoice(ctx, capture.customId);
     // A capture for something else on the merchant's PayPal account.
     if (!inv) return false;
+    // An order that names no business (made before #826): only one this invoice made.
+    if (
+      !capture.business &&
+      capture.orderId &&
+      !paypalOrdersOf(inv).some((o) => o.id === capture.orderId)
+    )
+      return false;
     if (!recordStripeEventOnce(sqlite, `paypal:capture:${capture.id}`, "PAYMENT.CAPTURE.COMPLETED"))
       return false;
     if (capture.orderId)
@@ -822,7 +838,11 @@ async function handleWebhookEvent(
   if (type === "CHECKOUT.ORDER.APPROVED") {
     // The client approved but may never come back to the invoice page: capture here.
     const orderId = stringOrNull(resource.id);
-    const invoiceSourceId = stringOrNull(resource.purchase_units?.[0]?.custom_id);
+    const named = parsePayPalCustomId(resource.purchase_units?.[0]?.custom_id);
+    // Another business's order on a shared PayPal account: theirs to capture (#826).
+    if (named.business && named.business !== businessTagOf(ctx))
+      return { ok: true as const, ignored: true };
+    const invoiceSourceId = named.invoiceSourceId;
     const inv = loadInvoice(ctx, invoiceSourceId);
     if (!orderId || !inv || currentOrder(inv)?.id !== orderId)
       return { ok: true as const, ignored: true };
