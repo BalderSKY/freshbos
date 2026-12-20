@@ -211,6 +211,40 @@ describe("images pasted into rich text (#379)", () => {
     expect(exists(receipt)).toBe(true);
     expect(next).toBeGreaterThan(Date.now());
   });
+
+  it("in an agreement or its template are kept, and follow the agreement's permission", async () => {
+    const inAgreement = await pasteImage(ownerCookie);
+    const inTemplate = await pasteImage(ownerCookie);
+    t.setCookie(ownerCookie);
+    const agreement = await t.request("POST", "/api/agreements", {
+      title: "Website agreement",
+      bodyHtml: `<img data-file-id="${inAgreement}" alt="Site map">`,
+    });
+    expect(agreement.status, JSON.stringify(agreement.json)).toBe(201);
+    const template = await t.request("POST", "/api/agreements/templates", {
+      name: "Standard",
+      bodyHtml: `<img data-file-id="${inTemplate}" alt="Site map">`,
+    });
+    expect(template.status, JSON.stringify(template.json)).toBe(201);
+    const old = new Date(Date.now() - ORPHAN_IMAGE_GRACE_MS - 60_000).toISOString();
+    for (const id of [inAgreement, inTemplate])
+      t.sqlite
+        .prepare(
+          "UPDATE files SET raw_json = json_set(raw_json, '$.uploadedAt', ?) WHERE source_id = ?",
+        )
+        .run(old, id);
+    await purgeOrphanInlineImages({ db: t.db, sqlite: t.sqlite, storage: t.storage });
+    expect(await content(ownerCookie, inAgreement)).toBe(200);
+    expect(await content(ownerCookie, inTemplate)).toBe(200);
+    // Employees have no Agreements (Estimates) permission.
+    expect(await content(employeeCookie, inAgreement)).toBe(404);
+
+    // Migration 59 links the images of agreements and templates saved before.
+    t.sqlite.prepare("DELETE FROM file_links WHERE relation = 'inline-image'").run();
+    MIGRATIONS.find((m) => m.id === 59)!.up(t.sqlite as never);
+    expect(inlineLinks(inAgreement)).toHaveLength(1);
+    expect(inlineLinks(inTemplate)).toHaveLength(1);
+  });
 });
 
 describe("business and logo files (#379)", () => {

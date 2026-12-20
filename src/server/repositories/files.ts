@@ -1,6 +1,6 @@
 import { and, asc, eq, sql } from "drizzle-orm";
 import type { DatabaseClient } from "../../db/client";
-import { proposalSectionFileIds } from "../../shared/rich-text";
+import { proposalSectionFileIds, richTextFileIds } from "../../shared/rich-text";
 import {
   bills,
   clients,
@@ -173,22 +173,26 @@ export function setExpenseReceipt(
   });
 }
 
-/** The relation of an image shown inside a record's rich text (proposal sections). */
+/** The relation of an image shown inside a record's rich text (proposal sections, agreements). */
 export const INLINE_IMAGE_RELATION = "inline-image";
 
 /**
  * Links every image a record's rich text shows to that record (relation `inline-image`), and
  * drops the links of images it no longer shows. Opening the image then needs the record's own
  * permission (src/server/ops/domain-files.ts), instead of being an unlinked upload anyone on the
- * team could open by id. Ids of files that don't exist are ignored.
+ * team could open by id, and the unlinked-image purge leaves it alone. Ids of files that don't
+ * exist are ignored. `content` is an estimate's proposal sections, or an agreement's or agreement
+ * template's HTML.
  */
 export function syncInlineImageLinks(
   db: DatabaseClient,
-  entityType: "estimate",
+  entityType: "estimate" | "agreement" | "agreement_template",
   entitySourceId: string,
-  sections: unknown,
+  content: unknown,
 ): void {
-  const wanted = new Set(proposalSectionFileIds(sections));
+  const wanted = new Set(
+    entityType === "estimate" ? proposalSectionFileIds(content) : richTextFileIds(content),
+  );
   const current = db
     .select({ id: fileLinks.id, fileSourceId: fileLinks.fileSourceId })
     .from(fileLinks)
