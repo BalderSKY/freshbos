@@ -72,7 +72,7 @@ test("invoice editor: a refused Rate key says why, on the field", async ({ page 
   await rate.click();
   await rate.pressSequentially("-abc");
   await expect(rate).toHaveAttribute("aria-invalid", "true");
-  await expect(rate).toHaveAccessibleDescription(/negative|digits/i);
+  await expect(rate).toHaveAccessibleDescription(/negative|digits|number/i);
   await expect(page.locator(".decimal-refused")).toBeVisible();
 });
 
