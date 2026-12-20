@@ -466,6 +466,40 @@ describe("BACKUP_TOKEN", () => {
     expect(login.status).toBe(200);
   });
 
+  it("checks the token before reading a restore, seed or set-password body", async () => {
+    const t = app();
+    await setUp(t);
+    for (const path of ["/api/admin/restore", "/api/admin/seed-sql", "/api/admin/set-password"]) {
+      let pulled = false;
+      const body = new ReadableStream(
+        {
+          pull(controller) {
+            pulled = true;
+            controller.enqueue(new TextEncoder().encode("{not json"));
+            controller.close();
+          },
+        },
+        { highWaterMark: 0 },
+      );
+      const res = await t.app.request(`https://books.example.com${path}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Origin: "https://books.example.com" },
+        body,
+        // @ts-expect-error Node's fetch needs this for a streamed body.
+        duplex: "half",
+      });
+      expect(res.status, path).toBe(401);
+      expect(pulled, path).toBe(false);
+    }
+    // With the token, a bad body is still refused as before.
+    const bad = await t.app.request("https://books.example.com/api/admin/restore", {
+      method: "POST",
+      headers: { ...auth, "Content-Type": "application/json" },
+      body: "{not json",
+    });
+    expect(bad.status).toBe(400);
+  });
+
   it("refuses a wrong token, and the export doesn't exist with neither token", async () => {
     const t = app({ backupToken: BACKUP });
     await setUp(t);
