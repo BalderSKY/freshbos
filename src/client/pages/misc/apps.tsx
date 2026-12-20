@@ -55,9 +55,9 @@ async function postJson<T = Record<string, unknown>>(path: string, body: unknown
 
 function StatusPill({ status }: { status: Status }) {
   const palette = {
-    ok: { bg: "#dcfce7", fg: "#15803d" },
-    warn: { bg: "#fef3c7", fg: "#b45309" },
-    muted: { bg: "#eef2f6", fg: "#475569" },
+    ok: { bg: "var(--green-soft)", fg: "var(--green-text)" },
+    warn: { bg: "var(--amber-soft)", fg: "var(--amber-text)" },
+    muted: { bg: "var(--surface-muted)", fg: "var(--text-muted)" },
   }[status.tone];
   return (
     <span
@@ -183,7 +183,7 @@ export function AppsPage() {
       />
 
       {settingsQuery.isError ? (
-        <div className="card pad" style={{ marginBottom: 16, color: "#b91c1c" }}>
+        <div className="card pad" style={{ marginBottom: 16, color: "var(--danger-text)" }}>
           Couldn't load settings, so integration status is unknown.
         </div>
       ) : null}
@@ -465,7 +465,9 @@ function ExpenseCategorizerModal({ onClose }: { onClose: () => void }) {
         {statsQuery.isLoading ? (
           <div className="muted">Loading…</div>
         ) : statsQuery.isError ? (
-          <div style={{ color: "#b91c1c", fontSize: 13 }}>Couldn't load categorizer stats.</div>
+          <div style={{ color: "var(--danger-text)", fontSize: 13 }}>
+            Couldn't load categorizer stats.
+          </div>
         ) : stats ? (
           <>
             <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 10 }}>
@@ -477,7 +479,7 @@ function ExpenseCategorizerModal({ onClose }: { onClose: () => void }) {
                 <div
                   key={String(label)}
                   style={{
-                    background: "#f8fafc",
+                    background: "var(--surface-subtle)",
                     border: "1px solid var(--border)",
                     borderRadius: 8,
                     padding: 10,
@@ -493,7 +495,7 @@ function ExpenseCategorizerModal({ onClose }: { onClose: () => void }) {
               ))}
             </div>
             {notEnoughData ? (
-              <div style={{ fontSize: 13, color: "#b45309" }}>
+              <div style={{ fontSize: 13, color: "var(--amber)" }}>
                 Not enough categorized expenses yet. Categorize a few expenses by hand and the
                 categorizer will learn from them.
               </div>
@@ -532,7 +534,7 @@ function ExpenseCategorizerModal({ onClose }: { onClose: () => void }) {
         {dryRun ? (
           <div
             style={{
-              background: "#f8fafc",
+              background: "var(--surface-subtle)",
               border: "1px solid var(--border)",
               borderRadius: 8,
               padding: 12,
@@ -548,7 +550,7 @@ function ExpenseCategorizerModal({ onClose }: { onClose: () => void }) {
               </div>
             ) : null}
             {dryRun.taxesWouldChange > 0 ? (
-              <div style={{ marginTop: 6, color: "#b91c1c" }}>
+              <div style={{ marginTop: 6, color: "var(--danger-text)" }}>
                 This server would also add a tax line to {dryRun.taxesWouldChange} expense(s), so
                 applying is disabled. Update {APP_NAME} to a version whose categorizer leaves taxes
                 alone.

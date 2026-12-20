@@ -76,8 +76,8 @@ function CopyBox({ value, multiline = false }: { value: string; multiline?: bool
             margin: 0,
             maxWidth: "100%",
             padding: "12px 14px",
-            background: "var(--surface-subtle, #f6f8fa)",
-            border: "1px solid var(--border, #d8dee4)",
+            background: "var(--surface-subtle)",
+            border: "1px solid var(--border)",
             borderRadius: 8,
             fontSize: 12.5,
             overflowX: "auto",
@@ -105,8 +105,8 @@ function CopyBox({ value, multiline = false }: { value: string; multiline?: bool
           flex: 1,
           minWidth: 0,
           padding: "8px 10px",
-          background: "var(--surface-subtle, #f6f8fa)",
-          border: "1px solid var(--border, #d8dee4)",
+          background: "var(--surface-subtle)",
+          border: "1px solid var(--border)",
           borderRadius: 6,
           fontSize: 13,
           wordBreak: "break-all",
@@ -307,7 +307,7 @@ export function McpSettingsPage() {
                   justifyContent: "space-between",
                   gap: 12,
                   padding: "10px 12px",
-                  border: "1px solid var(--border, #d8dee4)",
+                  border: "1px solid var(--border)",
                   borderRadius: 8,
                 }}
               >
@@ -437,7 +437,7 @@ export function McpSettingsPage() {
                   justifyContent: "space-between",
                   gap: 12,
                   padding: "10px 12px",
-                  border: "1px solid var(--border, #d8dee4)",
+                  border: "1px solid var(--border)",
                   borderRadius: 8,
                 }}
               >
@@ -605,7 +605,7 @@ function ExamplePrompts() {
               alignItems: "center",
               gap: 10,
               padding: "10px 12px",
-              border: "1px solid var(--border, #d8dee4)",
+              border: "1px solid var(--border)",
               borderRadius: 8,
               minWidth: 0,
             }}

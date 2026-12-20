@@ -536,9 +536,9 @@ export function AiSettingsPage() {
                       <tr key={idx}>
                         <td>
                           {i.correct ? (
-                            <Check size={14} color="#2b8400" aria-label="Correct" />
+                            <Check size={14} color="var(--success)" aria-label="Correct" />
                           ) : (
-                            <X size={14} color="#c0392b" aria-label="Wrong" />
+                            <X size={14} color="var(--danger)" aria-label="Wrong" />
                           )}
                         </td>
                         <td>{i.vendor}</td>

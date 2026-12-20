@@ -548,7 +548,7 @@ function EditDashboardPanel({
   return (
     <div
       className="card pad mb"
-      style={{ background: "#f0f7ff", borderColor: "#9ec5fe" }}
+      style={{ background: "var(--info-bg)", borderColor: "var(--accent-border)" }}
       aria-label="Customize Dashboard Widgets"
     >
       <div
@@ -600,7 +600,7 @@ function EditDashboardPanel({
                 alignItems: "center",
                 gap: 10,
                 padding: "6px 10px",
-                background: "#fff",
+                background: "var(--surface)",
                 border: "1px solid var(--border)",
                 borderRadius: 6,
                 opacity: dragging === id ? 0.5 : 1,
@@ -803,11 +803,11 @@ function OutstandingInvoicesCard({
                   <div
                     style={{
                       height: 24,
-                      background: "#edf1f7",
+                      background: "var(--surface-muted)",
                       borderRadius: 2,
                       display: "flex",
                       overflow: "hidden",
-                      border: "1px solid #dce3ec",
+                      border: "1px solid var(--border)",
                     }}
                   >
                     {stats.overdue > 0 && (
@@ -1374,10 +1374,16 @@ function ProfitAndLossCard({
                         y1={y}
                         x2={svgW - padR}
                         y2={y}
-                        stroke={g.val === 0 ? "#cbd5e1" : "#eef2f6"}
+                        stroke={g.val === 0 ? "var(--border-strong)" : "var(--border-subtle)"}
                         strokeWidth={g.val === 0 ? 1.3 : 1}
                       />
-                      <text x={padL - 10} y={y + 4} textAnchor="end" fontSize="11" fill="#64748b">
+                      <text
+                        x={padL - 10}
+                        y={y + 4}
+                        textAnchor="end"
+                        fontSize="11"
+                        fill="var(--text-muted)"
+                      >
                         {g.label}
                       </text>
                     </g>
@@ -1444,7 +1450,7 @@ function ProfitAndLossCard({
                           y={svgH - 8}
                           textAnchor="middle"
                           fontSize={barCount > 6 && group === "quarter" ? "9" : "11"}
-                          fill="#64748b"
+                          fill="var(--text-muted)"
                         >
                           {m.label}
                         </text>
@@ -1465,7 +1471,7 @@ function ProfitAndLossCard({
                     cx={p.cx}
                     cy={p.cy}
                     r={hoveredMonth === p.idx ? 6.5 : 5}
-                    fill="#ffffff"
+                    fill="var(--surface)"
                     stroke="#2563eb"
                     strokeWidth="2.5"
                     onMouseEnter={() => setHoveredMonth(p.idx)}
@@ -1517,7 +1523,7 @@ function ProfitAndLossCard({
             {/* Right (30%): Headline Total Profit + Income / Less Expenses Breakdown */}
             <div
               style={{
-                borderLeft: "1px solid #e2e8f0",
+                borderLeft: "1px solid var(--border)",
                 paddingLeft: 22,
                 display: "flex",
                 flexDirection: "column",
@@ -1562,7 +1568,12 @@ function ProfitAndLossCard({
                   </strong>
                 </div>
                 <div
-                  style={{ height: 8, background: "#edf1f7", borderRadius: 4, overflow: "hidden" }}
+                  style={{
+                    height: 8,
+                    background: "var(--surface-muted)",
+                    borderRadius: 4,
+                    overflow: "hidden",
+                  }}
                 >
                   <div
                     style={{
@@ -1590,7 +1601,12 @@ function ProfitAndLossCard({
                   </strong>
                 </div>
                 <div
-                  style={{ height: 8, background: "#edf1f7", borderRadius: 4, overflow: "hidden" }}
+                  style={{
+                    height: 8,
+                    background: "var(--surface-muted)",
+                    borderRadius: 4,
+                    overflow: "hidden",
+                  }}
                 >
                   <div
                     style={{
@@ -1608,7 +1624,9 @@ function ProfitAndLossCard({
                 </div>
               </div>
 
-              <div style={{ paddingTop: 6, borderTop: "1px solid #e2e8f0", textAlign: "right" }}>
+              <div
+                style={{ paddingTop: 6, borderTop: "1px solid var(--border)", textAlign: "right" }}
+              >
                 <Link
                   to="/reports/$reportId"
                   params={{ reportId: "profit-loss" }}
@@ -1774,7 +1792,12 @@ function RevenueStreamsCard({
                   </span>
                 </div>
                 <div
-                  style={{ height: 8, background: "#edf1f7", borderRadius: 4, overflow: "hidden" }}
+                  style={{
+                    height: 8,
+                    background: "var(--surface-muted)",
+                    borderRadius: 4,
+                    overflow: "hidden",
+                  }}
                 >
                   <div
                     style={{
@@ -2021,7 +2044,14 @@ function SpendingCard({
                 viewBox="0 0 156 156"
                 aria-label="Spending by category donut chart"
               >
-                <circle cx="78" cy="78" r={radius} fill="none" stroke="#edf1f7" strokeWidth="22" />
+                <circle
+                  cx="78"
+                  cy="78"
+                  r={radius}
+                  fill="none"
+                  stroke="var(--border-subtle)"
+                  strokeWidth="22"
+                />
                 {breakdown.categories.map((cat) => {
                   const dash = (cat.pct / 100) * circumference;
                   const offset = -((cumulativePct / 100) * circumference);
@@ -2053,7 +2083,7 @@ function SpendingCard({
                 >
                   {moneyCompact(breakdown.total, currency)}
                 </text>
-                <text x="78" y="92" textAnchor="middle" fontSize="11" fill="#64748b">
+                <text x="78" y="92" textAnchor="middle" fontSize="11" fill="var(--text-muted)">
                   Total Spent
                 </text>
               </svg>
@@ -2068,7 +2098,7 @@ function SpendingCard({
                   alignItems: "baseline",
                   marginBottom: 12,
                   paddingBottom: 8,
-                  borderBottom: "1px solid #e2e8f0",
+                  borderBottom: "1px solid var(--border)",
                 }}
               >
                 <div>
@@ -2308,7 +2338,7 @@ function UnbilledTimeCard({
 
                 <div
                   style={{
-                    borderLeft: "1px solid #e2e8f0",
+                    borderLeft: "1px solid var(--border)",
                     paddingLeft: 24,
                   }}
                 >
@@ -2357,7 +2387,7 @@ function UnbilledTimeCard({
             </div>
 
             {clientsList.length > 0 ? (
-              <div style={{ marginTop: 18, borderTop: "1px solid #e2e8f0", paddingTop: 12 }}>
+              <div style={{ marginTop: 18, borderTop: "1px solid var(--border)", paddingTop: 12 }}>
                 <div
                   style={{
                     display: "flex",
@@ -2403,7 +2433,7 @@ function UnbilledTimeCard({
                         justifyContent: "space-between",
                         gap: 12,
                         padding: "6px 0",
-                        borderTop: "1px dashed #eef2f6",
+                        borderTop: "1px dashed var(--border-subtle)",
                         fontSize: 13.5,
                       }}
                     >

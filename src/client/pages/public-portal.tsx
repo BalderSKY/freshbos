@@ -131,12 +131,12 @@ export function PortalShell({
 }) {
   usePageTitle(title);
   return (
-    <div style={{ minHeight: "100vh", background: "#f1f5f9" }}>
+    <div style={{ minHeight: "100vh", background: "var(--surface-muted)" }}>
       <header
         className="no-print"
         style={{
-          background: "#fff",
-          borderBottom: "1px solid #e2e8f0",
+          background: "var(--surface)",
+          borderBottom: "1px solid var(--border)",
           padding: "12px 24px",
           display: "flex",
           alignItems: "center",
@@ -153,7 +153,7 @@ export function PortalShell({
               style={{ maxHeight: 36, maxWidth: 140, objectFit: "contain" }}
             />
           ) : null}
-          <strong style={{ fontSize: 16, color: "#0f172a" }}>{company?.name}</strong>
+          <strong style={{ fontSize: 16, color: "var(--text)" }}>{company?.name}</strong>
         </div>
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>{actions}</div>
       </header>
@@ -173,7 +173,7 @@ function PortalMessage({ title, children }: { title: string; children?: ReactNod
         className="card pad"
         style={{ textAlign: "center", padding: "48px 32px", maxWidth: 560, margin: "48px auto" }}
       >
-        <h1 style={{ marginTop: 0, fontSize: 24, color: "#0f172a" }}>{title}</h1>
+        <h1 style={{ marginTop: 0, fontSize: 24, color: "var(--text)" }}>{title}</h1>
         {children ? (
           <div className="muted" style={{ maxWidth: 440, margin: "8px auto 0" }}>
             {children}
@@ -1019,7 +1019,7 @@ export function PublicInvoicePortalPage() {
                 />
               </label>
             ) : null}
-            <div style={{ fontSize: 12.5, color: "#64748b", flexBasis: "100%" }}>
+            <div style={{ fontSize: 12.5, color: "var(--text-muted)", flexBasis: "100%" }}>
               {amountProblem ||
                 (allowPartial
                   ? wholePartOnline
@@ -1389,7 +1389,10 @@ export function PublicEstimatePortalPage() {
             <span>{t("signConsent")}</span>
           </label>
           {error ? (
-            <div role="alert" style={{ color: "#b91c1c", fontSize: 13, marginBottom: 10 }}>
+            <div
+              role="alert"
+              style={{ color: "var(--danger-text)", fontSize: 13, marginBottom: 10 }}
+            >
               {error}
             </div>
           ) : null}
@@ -1536,7 +1539,7 @@ export function PublicCheckoutPage() {
               <CompanyLogo logoUrl={company.logoUrl} name={company.name} />
             </div>
           ) : null}
-          <h2 style={{ margin: "0 0 6px", color: "#0f172a" }}>{title || "Checkout"}</h2>
+          <h2 style={{ margin: "0 0 6px", color: "var(--text)" }}>{title || "Checkout"}</h2>
           {description ? (
             <p className="muted" style={{ marginTop: 0, whiteSpace: "pre-line" }}>
               {description}
@@ -1572,7 +1575,7 @@ export function PublicCheckoutPage() {
                 display: "flex",
                 justifyContent: "space-between",
                 fontWeight: 700,
-                borderTop: "1px solid #e2e8f0",
+                borderTop: "1px solid var(--border)",
                 paddingTop: 6,
               }}
             >
@@ -1631,7 +1634,7 @@ export function PublicCheckoutPage() {
                   onValueChange={(_, text) => setTip(text)}
                 />
                 {!tipOk ? (
-                  <div style={{ color: "#b91c1c", fontSize: 12.5 }}>
+                  <div style={{ color: "var(--danger-text)", fontSize: 12.5 }}>
                     {tipTooLarge
                       ? `Enter a tip up to ${money(MAX_TIP, currency)}.`
                       : "Enter a tip of 0 or more."}
@@ -1640,7 +1643,10 @@ export function PublicCheckoutPage() {
               </div>
             ) : null}
             {state === "error" ? (
-              <div role="alert" style={{ color: "#b91c1c", fontSize: 13, marginBottom: 10 }}>
+              <div
+                role="alert"
+                style={{ color: "var(--danger-text)", fontSize: 13, marginBottom: 10 }}
+              >
                 {error}
               </div>
             ) : null}

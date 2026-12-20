@@ -172,14 +172,14 @@ export function ReconciliationsPage() {
         }
       />
       {list.isError ? (
-        <div className="card pad" style={{ color: "#b91c1c" }}>
+        <div className="card pad" style={{ color: "var(--danger-text)" }}>
           Couldn't load reconciliations: {errorMessage(list.error)}
         </div>
       ) : list.isLoading ? (
         <div className="card pad muted">Loading…</div>
       ) : accounts.length === 0 ? (
         <section className="card pad" style={{ textAlign: "center", padding: "40px 24px" }}>
-          <Landmark size={36} color="#94a3b8" />
+          <Landmark size={36} color="var(--text-faint)" />
           <p className="muted">
             Add a bank account and import its transactions first, on{" "}
             <Link to="/banking">Bank Connections</Link>.
@@ -438,7 +438,7 @@ export function ReconciliationDetailPage({ reconciliationId }: { reconciliationI
   if (q.isLoading) return <div className="card pad muted">Loading…</div>;
   if (q.isError || !q.data)
     return (
-      <div className="card pad" style={{ color: "#b91c1c" }}>
+      <div className="card pad" style={{ color: "var(--danger-text)" }}>
         Couldn't load this reconciliation: {errorMessage(q.error)}
       </div>
     );
@@ -764,7 +764,12 @@ function Figure({ label, value, tone }: { label: string; value: string; tone?: "
           fontWeight: 700,
           fontSize: 17,
           fontVariantNumeric: "tabular-nums",
-          color: tone === "good" ? "#15803d" : tone === "bad" ? "#b91c1c" : "var(--ui-navy)",
+          color:
+            tone === "good"
+              ? "var(--success)"
+              : tone === "bad"
+                ? "var(--danger)"
+                : "var(--ui-navy)",
         }}
       >
         {value}

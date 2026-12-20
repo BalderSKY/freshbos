@@ -185,7 +185,7 @@ export function BackupsSettingsPage() {
               display: "grid",
               gap: 8,
               padding: "12px",
-              border: "1px solid var(--border, #d8dee4)",
+              border: "1px solid var(--border)",
               borderRadius: 8,
             }}
           >
@@ -220,7 +220,7 @@ export function BackupsSettingsPage() {
               </button>
             </div>
             {momentProblem ? (
-              <span style={{ fontSize: 12.5, color: "#b91c1c" }}>{momentProblem}</span>
+              <span style={{ fontSize: 12.5, color: "var(--danger-text)" }}>{momentProblem}</span>
             ) : null}
           </div>
         ) : null}
@@ -240,7 +240,7 @@ export function BackupsSettingsPage() {
                 justifyContent: "space-between",
                 gap: 12,
                 padding: "10px 12px",
-                border: "1px solid var(--border, #d8dee4)",
+                border: "1px solid var(--border)",
                 borderRadius: 8,
               }}
             >
@@ -341,7 +341,7 @@ export function BackupsSettingsPage() {
 
 function R2Note({ docsUrl }: { docsUrl: string | undefined }) {
   return (
-    <p style={{ margin: 0, fontSize: 13, color: "#8a4b00" }}>
+    <p style={{ margin: 0, fontSize: 13, color: "var(--amber)" }}>
       Uploaded files kept in your R2 bucket (receipts, attachments, logos) aren't in this file.{" "}
       {docsUrl ? (
         <a href={docsUrl} target="_blank" rel="noopener noreferrer">
@@ -461,7 +461,7 @@ function ConfirmDialog({
         style={{ display: "grid", gap: 12, fontSize: 13.5, lineHeight: 1.5 }}
       >
         {pending.kind === "restorePoint" ? (
-          <p style={{ margin: 0, color: "#8a4b00" }}>
+          <p style={{ margin: 0, color: "var(--amber)" }}>
             The whole database goes back to {formatWhen(pending.point.createdAt)}. Everything
             entered since is lost{pending.undo ? "" : " (you can undo this restore afterwards)"}.{" "}
             {APP_NAME} restarts; you may need to sign in again.
@@ -471,7 +471,7 @@ function ConfirmDialog({
           </p>
         ) : null}
         {pending.kind === "moment" ? (
-          <p style={{ margin: 0, color: "#8a4b00" }}>
+          <p style={{ margin: 0, color: "var(--amber)" }}>
             The whole database goes back to about {formatWhen(pending.at)}. Everything entered since
             is lost (you can undo this restore afterwards). Sign-ins and passwords aren't changed.{" "}
             {APP_NAME} restarts; you may need to sign in again. If {APP_NAME} was updated since
@@ -479,7 +479,7 @@ function ConfirmDialog({
           </p>
         ) : null}
         {pending.kind === "upload" ? (
-          <p style={{ margin: 0, color: "#b91c1c" }}>
+          <p style={{ margin: 0, color: "var(--danger-text)" }}>
             Every record in {APP_NAME} is replaced with the contents of{" "}
             <strong>{pending.file.name}</strong>, and everyone is signed out. A restore point is
             saved first.

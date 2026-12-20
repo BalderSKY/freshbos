@@ -300,7 +300,7 @@ export function ProjectTeamRatesModal({
                       {r.billableCurrencyMismatch && !v.billable.trim() ? (
                         <div
                           role="alert"
-                          style={{ fontSize: 12, marginTop: 4, color: "var(--danger, #b91c1c)" }}
+                          style={{ fontSize: 12, marginTop: 4, color: "var(--danger)" }}
                         >
                           {money(r.billableRate ?? r.profileBillableRate, r.billableCurrency)}{" "}
                           isn&apos;t used: this project bills in {billCurrency}, and rates

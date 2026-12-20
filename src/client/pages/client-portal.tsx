@@ -324,7 +324,11 @@ function RequestLinkForm({ t }: { t: Translate }) {
           {t("signInIntro")}
         </p>
         {error ? (
-          <div className="form-error" role="alert" style={{ color: "#b42318", marginBottom: 12 }}>
+          <div
+            className="form-error"
+            role="alert"
+            style={{ color: "var(--danger-text)", marginBottom: 12 }}
+          >
             {error}
           </div>
         ) : null}
@@ -528,7 +532,7 @@ function Dashboard({
 
   return (
     <PortalShell company={company} actions={actions}>
-      <h1 style={{ margin: "0 0 4px", fontSize: 22, color: "#0f172a" }}>{docs.client.name}</h1>
+      <h1 style={{ margin: "0 0 4px", fontSize: 22, color: "var(--text)" }}>{docs.client.name}</h1>
       <p className="muted" style={{ margin: "0 0 16px" }}>
         {t("yourDocumentsFrom", { business: company.name || t("theSender") })}
         {limited ? ` ${t("portalLimitedAccessNote")}` : null}
@@ -539,7 +543,7 @@ function Dashboard({
           role="status"
           style={{
             marginBottom: 16,
-            borderColor: checkoutResult === "success" ? "#16a34a" : undefined,
+            borderColor: checkoutResult === "success" ? "var(--success)" : undefined,
           }}
         >
           {checkoutResult === "success" ? t("portalCheckoutSuccess") : t("portalCheckoutCancelled")}
@@ -942,7 +946,7 @@ function InvoiceTable({
       {canSelect ? (
         <div
           className="pad"
-          style={{ padding: "12px 16px", borderBottom: "1px solid var(--border, #e5e7eb)" }}
+          style={{ padding: "12px 16px", borderBottom: "1px solid var(--border)" }}
         >
           {canPay ? <strong>{t("portalPayOutstanding")}</strong> : null}
           <p className="muted" style={{ margin: "4px 0 8px" }}>
@@ -984,17 +988,17 @@ function InvoiceTable({
             </div>
           ) : null}
           {mixed ? (
-            <div role="alert" style={{ color: "#b42318", marginTop: 8 }}>
+            <div role="alert" style={{ color: "var(--danger-text)", marginTop: 8 }}>
               {t("portalOneCurrency")}
             </div>
           ) : null}
           {error ? (
-            <div role="alert" style={{ color: "#b42318", marginTop: 8 }}>
+            <div role="alert" style={{ color: "var(--danger-text)", marginTop: 8 }}>
               {error}
             </div>
           ) : null}
           {notice ? (
-            <div role="status" style={{ color: "#067647", marginTop: 8 }}>
+            <div role="status" style={{ color: "var(--green)", marginTop: 8 }}>
               {notice}
             </div>
           ) : null}
@@ -1263,7 +1267,7 @@ function SavedCardSection({
       className="card pad"
       style={{
         marginTop: 16,
-        ...(param === "add" && card.canAdd ? { borderColor: "#2563eb" } : {}),
+        ...(param === "add" && card.canAdd ? { borderColor: "var(--accent)" } : {}),
       }}
     >
       <div className="label" style={{ fontWeight: 600, marginBottom: 4 }}>
@@ -1309,7 +1313,7 @@ function SavedCardSection({
           : t("addPaymentMethodIntro")}
       </p>
       {error ? (
-        <div role="alert" style={{ color: "#b42318", marginTop: 8 }}>
+        <div role="alert" style={{ color: "var(--danger-text)", marginTop: 8 }}>
           {error}
         </div>
       ) : null}
@@ -1415,7 +1419,7 @@ function EstimateTable({
       {canSelect ? (
         <div
           className="pad"
-          style={{ padding: "12px 16px", borderBottom: "1px solid var(--border, #e5e7eb)" }}
+          style={{ padding: "12px 16px", borderBottom: "1px solid var(--border)" }}
         >
           <p className="muted" style={{ margin: "0 0 8px" }}>
             {t("portalSelectToDownload")}
@@ -1689,7 +1693,7 @@ function ProjectPanel({
           </span>
         </div>
         {error ? (
-          <div role="alert" style={{ color: "#b91c1c", fontSize: 13, marginTop: 8 }}>
+          <div role="alert" style={{ color: "var(--danger-text)", fontSize: 13, marginTop: 8 }}>
             {error}
           </div>
         ) : null}
@@ -1836,7 +1840,7 @@ function DownloadButton({
         {state === "working" ? t("preparingDownload") : t("downloadSelected", { count })}
       </button>
       {state === "failed" ? (
-        <span role="alert" style={{ color: "#b42318" }}>
+        <span role="alert" style={{ color: "var(--danger-text)" }}>
           {t("downloadError")}
         </span>
       ) : null}
@@ -2014,7 +2018,10 @@ function TeamSection({
       {message ? (
         <div
           role={message.tone === "error" ? "alert" : "status"}
-          style={{ color: message.tone === "error" ? "#b42318" : "#15803d", marginTop: 8 }}
+          style={{
+            color: message.tone === "error" ? "var(--danger)" : "var(--success)",
+            marginTop: 8,
+          }}
         >
           {message.text}
         </div>

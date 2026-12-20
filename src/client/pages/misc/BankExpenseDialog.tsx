@@ -219,7 +219,7 @@ function BankExpenseForm({
             style={{
               gridColumn: "1 / -1",
               fontSize: 12.5,
-              background: "#f8fafc",
+              background: "var(--surface-subtle)",
               border: "1px solid var(--border)",
               borderRadius: 6,
               padding: "8px 10px",
@@ -327,7 +327,7 @@ function BankExpenseForm({
         </Field>
       </div>
       {error ? (
-        <div role="alert" style={{ color: "var(--danger, #b91c1c)", fontSize: 13 }}>
+        <div role="alert" style={{ color: "var(--danger)", fontSize: 13 }}>
           {error}
         </div>
       ) : null}

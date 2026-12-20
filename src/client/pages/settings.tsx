@@ -711,7 +711,10 @@ function StripeCurrencyWarning({ warning }: { warning: StripeCurrencyWarningData
     warning.clients > 0 ? `${warning.clients} client${warning.clients === 1 ? "" : "s"}` : "",
   ].filter(Boolean);
   return (
-    <div role="status" style={{ fontSize: 12.5, color: "#b45309", marginTop: -8, lineHeight: 1.5 }}>
+    <div
+      role="status"
+      style={{ fontSize: 12.5, color: "var(--amber)", marginTop: -8, lineHeight: 1.5 }}
+    >
       Your Stripe account can't take payments in {list}
       {parts.length ? ` (${parts.join(" and ")})` : ""}. Clients aren't offered card payment for
       those invoices, and AutoPay and Charge card won't charge them. Add the currency in Stripe, or
@@ -1071,7 +1074,7 @@ export function SettingsPage() {
           style={{
             fontSize: 28,
             fontWeight: 700,
-            color: "#18294a",
+            color: "var(--text)",
             margin: 0,
             letterSpacing: "-0.02em",
           }}
@@ -1081,7 +1084,7 @@ export function SettingsPage() {
       </div>
 
       {isError ? (
-        <div className="card pad" style={{ marginBottom: 20, color: "#b91c1c" }}>
+        <div className="card pad" style={{ marginBottom: 20, color: "var(--danger-text)" }}>
           Couldn't load settings. Check that the server is running and try again.
         </div>
       ) : null}
@@ -1099,8 +1102,8 @@ export function SettingsPage() {
                 if (e.key === "Enter") navigate({ to: `/settings/${s.id}` });
               }}
               style={{
-                background: "#fff",
-                border: "1px solid #d5dbe1",
+                background: "var(--surface)",
+                border: "1px solid var(--border)",
                 borderRadius: 8,
                 padding: "20px 24px",
                 display: "flex",
@@ -1115,7 +1118,7 @@ export function SettingsPage() {
                 e.currentTarget.style.boxShadow = "0 4px 12px rgba(0, 117, 221, 0.08)";
               }}
               onMouseLeave={(e) => {
-                e.currentTarget.style.borderColor = "#d5dbe1";
+                e.currentTarget.style.borderColor = "var(--border)";
                 e.currentTarget.style.boxShadow = "0 1px 2px rgba(24,41,74,0.04)";
               }}
             >
@@ -1140,7 +1143,14 @@ export function SettingsPage() {
                     {s.title}
                   </h2>
                 </div>
-                <p style={{ fontSize: 13.5, color: "#556b82", margin: 0, lineHeight: 1.45 }}>
+                <p
+                  style={{
+                    fontSize: 13.5,
+                    color: "var(--text-muted)",
+                    margin: 0,
+                    lineHeight: 1.45,
+                  }}
+                >
                   {s.desc}
                 </p>
                 {summary ? (
@@ -1152,8 +1162,8 @@ export function SettingsPage() {
                       gap: 6,
                       fontSize: 11.5,
                       fontWeight: 600,
-                      color: "#36475a",
-                      background: "#f4f6f8",
+                      color: "var(--text-secondary)",
+                      background: "var(--surface-subtle)",
                       padding: "2px 8px",
                       borderRadius: 4,
                     }}
@@ -1182,9 +1192,9 @@ export function SettingsPage() {
         style={{
           marginTop: 28,
           paddingTop: 18,
-          borderTop: "1px solid #e2e7ed",
+          borderTop: "1px solid var(--border)",
           fontSize: 13,
-          color: "#556b82",
+          color: "var(--text-muted)",
           display: "flex",
           alignItems: "center",
           justifyContent: "space-between",
@@ -1235,22 +1245,24 @@ export function SettingsPage() {
           }
         >
           <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-            <p style={{ margin: 0, fontSize: 13.5, color: "#415364", lineHeight: 1.5 }}>
+            <p
+              style={{ margin: 0, fontSize: 13.5, color: "var(--text-secondary)", lineHeight: 1.5 }}
+            >
               Download your business configuration, brand theme, email templates and sales taxes as
               JSON. Secrets (SMTP password, API keys) are never included.
             </p>
-            <p style={{ margin: 0, fontSize: 13, color: "#8a4b00", lineHeight: 1.5 }}>
+            <p style={{ margin: 0, fontSize: 13, color: "var(--amber)", lineHeight: 1.5 }}>
               This is <strong>not</strong> a full backup: invoices, clients, expenses and other
               records are not included. To back up everything, copy your database file.
             </p>
             <div
               style={{
-                background: "#f8fafc",
-                border: "1px solid #d5dbe1",
+                background: "var(--surface-subtle)",
+                border: "1px solid var(--border)",
                 borderRadius: 6,
                 padding: "12px 14px",
                 fontSize: 12.5,
-                color: "#36475a",
+                color: "var(--text-secondary)",
               }}
             >
               <div>• Business: {settings?.business.name || "Not set"}</div>
@@ -1692,10 +1704,12 @@ export function SettingsDetailPage() {
 
   const sectionHeading = (title: string, desc?: string) => (
     <>
-      <h2 style={{ fontSize: 16, fontWeight: 700, color: "#18294a", margin: "0 0 4px" }}>
+      <h2 style={{ fontSize: 16, fontWeight: 700, color: "var(--text)", margin: "0 0 4px" }}>
         {title}
       </h2>
-      {desc ? <p style={{ fontSize: 13, color: "#556b82", margin: "0 0 16px" }}>{desc}</p> : null}
+      {desc ? (
+        <p style={{ fontSize: 13, color: "var(--text-muted)", margin: "0 0 16px" }}>{desc}</p>
+      ) : null}
     </>
   );
 
@@ -1749,7 +1763,7 @@ export function SettingsDetailPage() {
               </div>
             </div>
 
-            <hr style={{ border: "none", borderTop: "1px solid #e2e7ed", margin: "4px 0" }} />
+            <hr style={{ border: "none", borderTop: "1px solid var(--border)", margin: "4px 0" }} />
 
             <div>
               {sectionHeading(
@@ -1790,7 +1804,7 @@ export function SettingsDetailPage() {
               </div>
             </div>
 
-            <hr style={{ border: "none", borderTop: "1px solid #e2e7ed", margin: "4px 0" }} />
+            <hr style={{ border: "none", borderTop: "1px solid var(--border)", margin: "4px 0" }} />
 
             <div>
               {sectionHeading("Regional & Formatting Preferences")}
@@ -1884,7 +1898,7 @@ export function SettingsDetailPage() {
               </div>
             </div>
 
-            <hr style={{ border: "none", borderTop: "1px solid #e2e7ed", margin: 0 }} />
+            <hr style={{ border: "none", borderTop: "1px solid var(--border)", margin: 0 }} />
 
             <div>
               <div
@@ -1897,11 +1911,16 @@ export function SettingsDetailPage() {
               >
                 <div>
                   <h3
-                    style={{ fontSize: 16, fontWeight: 700, color: "#18294a", margin: "0 0 2px" }}
+                    style={{
+                      fontSize: 16,
+                      fontWeight: 700,
+                      color: "var(--text)",
+                      margin: "0 0 2px",
+                    }}
                   >
                     Sales Taxes ({taxes.length})
                   </h3>
-                  <p style={{ fontSize: 13, color: "#556b82", margin: 0 }}>
+                  <p style={{ fontSize: 13, color: "var(--text-muted)", margin: 0 }}>
                     Manage tax rates available on invoices, estimates, expenses, and billable items.
                   </p>
                 </div>
@@ -1919,10 +1938,10 @@ export function SettingsDetailPage() {
 
               <div
                 style={{
-                  border: "1px solid #d5dbe1",
+                  border: "1px solid var(--border)",
                   borderRadius: 8,
                   overflow: "hidden",
-                  background: "#fff",
+                  background: "var(--surface)",
                 }}
               >
                 {taxes.length === 0 ? (
@@ -1931,7 +1950,7 @@ export function SettingsDetailPage() {
                       padding: "28px 16px",
                       textAlign: "center",
                       fontSize: 13.5,
-                      color: "#556b82",
+                      color: "var(--text-muted)",
                     }}
                   >
                     {taxesLoading ? (
@@ -1948,21 +1967,21 @@ export function SettingsDetailPage() {
                     <thead>
                       <tr
                         style={{
-                          background: "#f8fafc",
-                          borderBottom: "2px solid #d5dbe1",
+                          background: "var(--surface-subtle)",
+                          borderBottom: "2px solid var(--border)",
                           textAlign: "left",
                         }}
                       >
-                        <th style={{ padding: "10px 14px", color: "#18294a", fontWeight: 700 }}>
+                        <th style={{ padding: "10px 14px", color: "var(--text)", fontWeight: 700 }}>
                           Tax Name
                         </th>
-                        <th style={{ padding: "10px 14px", color: "#18294a", fontWeight: 700 }}>
+                        <th style={{ padding: "10px 14px", color: "var(--text)", fontWeight: 700 }}>
                           Registration Number
                         </th>
                         <th
                           style={{
                             padding: "10px 14px",
-                            color: "#18294a",
+                            color: "var(--text)",
                             fontWeight: 700,
                             textAlign: "right",
                           }}
@@ -1976,8 +1995,10 @@ export function SettingsDetailPage() {
                     </thead>
                     <tbody>
                       {taxes.map((t) => (
-                        <tr key={t.id} style={{ borderBottom: "1px solid #e6ebf0" }}>
-                          <td style={{ padding: "10px 14px", fontWeight: 600, color: "#18294a" }}>
+                        <tr key={t.id} style={{ borderBottom: "1px solid var(--border-subtle)" }}>
+                          <td
+                            style={{ padding: "10px 14px", fontWeight: 600, color: "var(--text)" }}
+                          >
                             {t.name}
                             {t.compound ? (
                               <span
@@ -1997,7 +2018,7 @@ export function SettingsDetailPage() {
                           <td
                             style={{
                               padding: "10px 14px",
-                              color: "#556b82",
+                              color: "var(--text-muted)",
                               fontFamily: "monospace",
                               fontSize: 12.5,
                             }}
@@ -2009,7 +2030,7 @@ export function SettingsDetailPage() {
                               padding: "10px 14px",
                               textAlign: "right",
                               fontWeight: 600,
-                              color: "#18294a",
+                              color: "var(--text)",
                             }}
                           >
                             {t.rate}%
@@ -2080,19 +2101,21 @@ export function SettingsDetailPage() {
             <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
               <div
                 style={{
-                  background: "#f8fafc",
-                  border: "1px solid #d5dbe1",
+                  background: "var(--surface-subtle)",
+                  border: "1px solid var(--border)",
                   borderRadius: 8,
                   padding: 16,
                 }}
               >
-                <div style={{ fontSize: 13, fontWeight: 700, color: "#18294a", marginBottom: 10 }}>
+                <div
+                  style={{ fontSize: 13, fontWeight: 700, color: "var(--text)", marginBottom: 10 }}
+                >
                   Company Logo
                 </div>
                 <div
                   style={{
-                    background: "#fff",
-                    border: "1px dashed #b8c4d0",
+                    background: "var(--surface)",
+                    border: "1px dashed var(--border-strong)",
                     borderRadius: 8,
                     padding: 16,
                     display: "flex",
@@ -2157,7 +2180,7 @@ export function SettingsDetailPage() {
                     justifyContent: "space-between",
                   }}
                 >
-                  <span style={{ fontSize: 13, color: "#36475a", fontWeight: 500 }}>
+                  <span style={{ fontSize: 13, color: "var(--text-secondary)", fontWeight: 500 }}>
                     Show Logo on Documents
                   </span>
                   <Toggle
@@ -2169,7 +2192,9 @@ export function SettingsDetailPage() {
               </div>
 
               <div>
-                <div style={{ fontSize: 13, fontWeight: 700, color: "#18294a", marginBottom: 8 }}>
+                <div
+                  style={{ fontSize: 13, fontWeight: 700, color: "var(--text)", marginBottom: 8 }}
+                >
                   Template Style
                 </div>
                 <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 8 }}>
@@ -2183,12 +2208,12 @@ export function SettingsDetailPage() {
                         style={{
                           padding: "10px 8px",
                           borderRadius: 6,
-                          border: active ? `2px solid ${accentColor}` : "1px solid #d5dbe1",
-                          background: active ? "#f8fafc" : "#fff",
+                          border: active ? `2px solid ${accentColor}` : "1px solid var(--border)",
+                          background: active ? "var(--surface-subtle)" : "var(--surface)",
                           cursor: "pointer",
                           fontWeight: active ? 700 : 500,
                           fontSize: 13,
-                          color: "#18294a",
+                          color: "var(--text)",
                           display: "flex",
                           flexDirection: "column",
                           alignItems: "center",
@@ -2200,13 +2225,13 @@ export function SettingsDetailPage() {
                             width: "100%",
                             height: 28,
                             borderRadius: 3,
-                            background: "#f1f5f9",
+                            background: "var(--surface-muted)",
                             borderTop:
                               tpl === "Modern"
                                 ? `5px solid ${accentColor}`
                                 : tpl === "Classic"
                                   ? `2px solid ${accentColor}`
-                                  : "1px solid #cbd5e1",
+                                  : "1px solid var(--border-strong)",
                           }}
                         />
                         {tpl}
@@ -2217,7 +2242,9 @@ export function SettingsDetailPage() {
               </div>
 
               <div>
-                <div style={{ fontSize: 13, fontWeight: 700, color: "#18294a", marginBottom: 8 }}>
+                <div
+                  style={{ fontSize: 13, fontWeight: 700, color: "var(--text)", marginBottom: 8 }}
+                >
                   Theme Accent Color
                 </div>
                 <div
@@ -2241,9 +2268,9 @@ export function SettingsDetailPage() {
                         background: hex,
                         border:
                           accentColor.toLowerCase() === hex.toLowerCase()
-                            ? "3px solid #18294a"
-                            : "2px solid #fff",
-                        boxShadow: "0 0 0 1px #cbd5e1",
+                            ? "3px solid var(--text)"
+                            : "2px solid var(--surface)",
+                        boxShadow: "0 0 0 1px var(--border-strong)",
                         cursor: "pointer",
                       }}
                       title={hex}
@@ -2259,10 +2286,10 @@ export function SettingsDetailPage() {
                     style={{
                       width: 44,
                       height: 36,
-                      border: "1px solid #d5dbe1",
+                      border: "1px solid var(--border)",
                       borderRadius: 6,
                       padding: 2,
-                      background: "#fff",
+                      background: "var(--surface)",
                       cursor: "pointer",
                     }}
                   />
@@ -2274,7 +2301,7 @@ export function SettingsDetailPage() {
                     style={{
                       fontFamily: "monospace",
                       width: 120,
-                      borderColor: isValidHex(rawAccent) ? undefined : "#dc2626",
+                      borderColor: isValidHex(rawAccent) ? undefined : "var(--danger)",
                     }}
                     placeholder={DEFAULT_ACCENT}
                     aria-label="Accent color hex value"
@@ -2286,7 +2313,7 @@ export function SettingsDetailPage() {
                   <div
                     id="accent-hex-error"
                     role="alert"
-                    style={{ fontSize: 12, color: "#dc2626", marginTop: 6 }}
+                    style={{ fontSize: 12, color: "var(--danger-text)", marginTop: 6 }}
                   >
                     Use a 6-digit hex color, e.g. #0075dd
                   </div>
@@ -2313,7 +2340,7 @@ export function SettingsDetailPage() {
                   fontWeight: 700,
                   textTransform: "uppercase",
                   letterSpacing: "0.05em",
-                  color: "#556b82",
+                  color: "var(--text-muted)",
                   marginBottom: 10,
                   display: "flex",
                   alignItems: "center",
@@ -2398,10 +2425,10 @@ export function SettingsDetailPage() {
           <div style={{ display: "flex", flexDirection: "column", gap: 22 }}>
             <div
               style={{
-                border: "1px solid #d5dbe1",
+                border: "1px solid var(--border)",
                 borderRadius: 10,
                 padding: 20,
-                background: "#f8fafc",
+                background: "var(--surface-subtle)",
                 display: "flex",
                 flexDirection: "column",
                 gap: 14,
@@ -2418,7 +2445,7 @@ export function SettingsDetailPage() {
               >
                 <div>
                   <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-                    <h3 style={{ fontSize: 16, fontWeight: 700, color: "#18294a", margin: 0 }}>
+                    <h3 style={{ fontSize: 16, fontWeight: 700, color: "var(--text)", margin: 0 }}>
                       Outgoing Email
                     </h3>
                     <StatusPill tone={configured ? "ok" : "warn"}>
@@ -2427,12 +2454,19 @@ export function SettingsDetailPage() {
                         : "Not configured"}
                     </StatusPill>
                     {!configured && setupProblem ? (
-                      <span style={{ fontSize: 13, color: "#475569" }}>
+                      <span style={{ fontSize: 13, color: "var(--text-muted)" }}>
                         {setupProblem[0]!.toUpperCase() + setupProblem.slice(1)}
                       </span>
                     ) : null}
                   </div>
-                  <p style={{ fontSize: 13, color: "#475569", margin: "4px 0 0", maxWidth: 620 }}>
+                  <p
+                    style={{
+                      fontSize: 13,
+                      color: "var(--text-muted)",
+                      margin: "4px 0 0",
+                      maxWidth: 620,
+                    }}
+                  >
                     {APP_NAME} sends invoices, estimates and reminders over SMTP, which works with
                     almost any email provider (Gmail, Fastmail, Amazon SES, Mailgun, SendGrid,
                     Postmark, Resend…), or through Cloudflare Email Service, Resend or Postmark
@@ -2444,7 +2478,11 @@ export function SettingsDetailPage() {
                 <button
                   type="button"
                   className="btn primary"
-                  style={{ background: "var(--accent)", borderColor: "#0062ba", color: "#fff" }}
+                  style={{
+                    background: "var(--accent-solid)",
+                    borderColor: "var(--accent-solid)",
+                    color: "#fff",
+                  }}
                   onClick={handleSendTestEmail}
                   disabled={sendingTestEmail || !configured}
                   title={
@@ -2502,7 +2540,7 @@ export function SettingsDetailPage() {
                     style={{
                       gridColumn: "1 / -1",
                       fontSize: 13,
-                      color: "#475569",
+                      color: "var(--text-muted)",
                       lineHeight: 1.5,
                     }}
                   >
@@ -2543,11 +2581,13 @@ export function SettingsDetailPage() {
               str("smtpHost").trim() &&
               str("smtpUser") &&
               !str("smtpPass") ? (
-                <div style={{ fontSize: 12.5, color: "#b45309" }}>No SMTP password saved yet.</div>
+                <div style={{ fontSize: 12.5, color: "var(--amber)" }}>
+                  No SMTP password saved yet.
+                </div>
               ) : null}
             </div>
 
-            <hr style={{ border: "none", borderTop: "1px solid #e2e7ed", margin: 0 }} />
+            <hr style={{ border: "none", borderTop: "1px solid var(--border)", margin: 0 }} />
 
             <div className="form-grid">
               <Field
@@ -2563,7 +2603,7 @@ export function SettingsDetailPage() {
               </Field>
             </div>
 
-            <hr style={{ border: "none", borderTop: "1px solid #e2e7ed", margin: 0 }} />
+            <hr style={{ border: "none", borderTop: "1px solid var(--border)", margin: 0 }} />
 
             <div>
               {sectionHeading(
@@ -2623,10 +2663,10 @@ export function SettingsDetailPage() {
           <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
             <div
               style={{
-                border: "1px solid #d5dbe1",
+                border: "1px solid var(--border)",
                 borderRadius: 8,
                 padding: 20,
-                background: "#f8fafc",
+                background: "var(--surface-subtle)",
                 display: "flex",
                 alignItems: "center",
                 justifyContent: "space-between",
@@ -2654,12 +2694,21 @@ export function SettingsDetailPage() {
                 </div>
                 <div>
                   <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                    <span style={{ fontSize: 16, fontWeight: 700, color: "#18294a" }}>Stripe</span>
+                    <span style={{ fontSize: 16, fontWeight: 700, color: "var(--text)" }}>
+                      Stripe
+                    </span>
                     <StatusPill tone={savedEnabled ? "ok" : "muted"}>
                       {savedEnabled ? "Configured" : "Not connected"}
                     </StatusPill>
                   </div>
-                  <div style={{ fontSize: 13, color: "#556b82", marginTop: 2, maxWidth: 560 }}>
+                  <div
+                    style={{
+                      fontSize: 13,
+                      color: "var(--text-muted)",
+                      marginTop: 2,
+                      maxWidth: 560,
+                    }}
+                  >
                     When enabled with a secret key and a webhook signing secret, clients see a "Pay
                     now" button that sends them to Stripe Checkout. Payments are recorded from
                     Stripe's webhook.
@@ -2673,7 +2722,7 @@ export function SettingsDetailPage() {
               />
             </div>
             {bool("stripe") && (!keyAvailable || !webhookAvailable) ? (
-              <div style={{ fontSize: 12.5, color: "#b45309", marginTop: -8 }}>
+              <div style={{ fontSize: 12.5, color: "var(--amber)", marginTop: -8 }}>
                 {!keyAvailable && !webhookAvailable
                   ? "Add your Stripe secret key and webhook signing secret below, or online payments stay off."
                   : !keyAvailable
@@ -2683,7 +2732,7 @@ export function SettingsDetailPage() {
             ) : null}
 
             {fromEnv ? (
-              <div style={{ fontSize: 12.5, color: "#415364", marginTop: -8 }}>
+              <div style={{ fontSize: 12.5, color: "var(--text-secondary)", marginTop: -8 }}>
                 The Stripe keys come from the server's STRIPE_SECRET_KEY / STRIPE_WEBHOOK_SECRET
                 secrets, which take priority over the fields below.
               </div>
@@ -2707,7 +2756,9 @@ export function SettingsDetailPage() {
                 placeholder="whsec_…"
               />
             </div>
-            <div style={{ fontSize: 12.5, color: "#556b82", marginTop: -8, lineHeight: 1.5 }}>
+            <div
+              style={{ fontSize: 12.5, color: "var(--text-muted)", marginTop: -8, lineHeight: 1.5 }}
+            >
               In the Stripe dashboard, add a webhook endpoint for <code>{webhookUrl}</code> with the
               events <code>checkout.session.completed</code> and{" "}
               <code>checkout.session.async_payment_succeeded</code> (and{" "}
@@ -2735,7 +2786,9 @@ export function SettingsDetailPage() {
                 />
               )}
             </div>
-            <div style={{ fontSize: 12.5, color: "#556b82", marginTop: -8, lineHeight: 1.5 }}>
+            <div
+              style={{ fontSize: 12.5, color: "var(--text-muted)", marginTop: -8, lineHeight: 1.5 }}
+            >
               {publishableFromEnv ? (
                 <>
                   Set by the server's <code>STRIPE_PUBLISHABLE_KEY</code> variable, which takes
@@ -2752,21 +2805,21 @@ export function SettingsDetailPage() {
               <StripeCurrencyWarning warning={allSettings.payments.stripeCurrencyWarning} />
             ) : null}
             {allSettings?.payments.stripeKeyModeMismatch ? (
-              <div style={{ fontSize: 12.5, color: "#b45309", marginTop: -8 }}>
+              <div style={{ fontSize: 12.5, color: "var(--amber)", marginTop: -8 }}>
                 The publishable key and the secret key are from different modes (one live, one
                 test). Use keys from the same mode, or Charge card fails.
               </div>
             ) : null}
             {savedEnabled ? <StripeSavedCardsLink /> : null}
 
-            <hr style={{ border: "none", borderTop: "1px solid #e2e7ed", margin: 0 }} />
+            <hr style={{ border: "none", borderTop: "1px solid var(--border)", margin: 0 }} />
 
             <div
               style={{
-                border: "1px solid #d5dbe1",
+                border: "1px solid var(--border)",
                 borderRadius: 8,
                 padding: 20,
-                background: "#f8fafc",
+                background: "var(--surface-subtle)",
                 display: "flex",
                 alignItems: "center",
                 justifyContent: "space-between",
@@ -2794,12 +2847,21 @@ export function SettingsDetailPage() {
                 </div>
                 <div>
                   <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                    <span style={{ fontSize: 16, fontWeight: 700, color: "#18294a" }}>PayPal</span>
+                    <span style={{ fontSize: 16, fontWeight: 700, color: "var(--text)" }}>
+                      PayPal
+                    </span>
                     <StatusPill tone={allSettings?.payments.paypalConfigured ? "ok" : "muted"}>
                       {allSettings?.payments.paypalConfigured ? "Configured" : "Not connected"}
                     </StatusPill>
                   </div>
-                  <div style={{ fontSize: 13, color: "#556b82", marginTop: 2, maxWidth: 560 }}>
+                  <div
+                    style={{
+                      fontSize: 13,
+                      color: "var(--text-muted)",
+                      marginTop: 2,
+                      maxWidth: 560,
+                    }}
+                  >
                     Clients can choose PayPal instead of a card when they pay an invoice. Payments
                     are recorded when PayPal confirms them, and can be refunded from Freshbos.
                   </div>
@@ -2841,7 +2903,9 @@ export function SettingsDetailPage() {
                 />
               </Field>
             </div>
-            <div style={{ fontSize: 12.5, color: "#556b82", marginTop: -8, lineHeight: 1.5 }}>
+            <div
+              style={{ fontSize: 12.5, color: "var(--text-muted)", marginTop: -8, lineHeight: 1.5 }}
+            >
               In the PayPal Developer Dashboard, open your app (Apps &amp; Credentials), copy its
               client ID and secret, and add a webhook for{" "}
               <code>
@@ -2855,7 +2919,7 @@ export function SettingsDetailPage() {
               ID here: PayPal payments stay off without it, because they couldn't be verified.
             </div>
 
-            <hr style={{ border: "none", borderTop: "1px solid #e2e7ed", margin: 0 }} />
+            <hr style={{ border: "none", borderTop: "1px solid var(--border)", margin: 0 }} />
 
             <div>
               {sectionHeading(
@@ -2922,7 +2986,7 @@ export function SettingsDetailPage() {
                 onChange={set("allowTips")}
               />
             </div>
-            <p style={{ fontSize: 12.5, color: "#556b82", margin: "12px 0 0" }}>
+            <p style={{ fontSize: 12.5, color: "var(--text-muted)", margin: "12px 0 0" }}>
               A tip isn't added to the invoice: it is recorded as Other Income in the Tips category,
               and the rest of the payment pays the invoice.
             </p>
@@ -3045,7 +3109,7 @@ export function SettingsDetailPage() {
                 />
               </Field>
             </div>
-            <p style={{ fontSize: 12.5, color: "#556b82", margin: "12px 0 0" }}>
+            <p style={{ fontSize: 12.5, color: "var(--text-muted)", margin: "12px 0 0" }}>
               Existing invoices keep their due dates. You can still change the due date on any
               invoice.
             </p>
@@ -3064,7 +3128,7 @@ export function SettingsDetailPage() {
               checked={bool("autoApplyCredits")}
               onChange={set("autoApplyCredits")}
             />
-            <p style={{ fontSize: 12.5, color: "#556b82", margin: "12px 0 0" }}>
+            <p style={{ fontSize: 12.5, color: "var(--text-muted)", margin: "12px 0 0" }}>
               Credit notes and overpayments in the invoice's currency are applied, oldest first,
               before the invoice is sent or charged, so the client is only billed for what's left.
             </p>
@@ -3108,7 +3172,7 @@ export function SettingsDetailPage() {
               flexDirection: "column",
               gap: 12,
               fontSize: 13.5,
-              color: "#415364",
+              color: "var(--text-secondary)",
             }}
           >
             {sectionHeading("Billing")}
@@ -3128,7 +3192,7 @@ export function SettingsDetailPage() {
 
       default:
         return (
-          <div style={{ fontSize: 13.5, color: "#415364" }}>
+          <div style={{ fontSize: 13.5, color: "var(--text-secondary)" }}>
             <p style={{ marginTop: 0 }}>This settings page doesn't exist.</p>
             <Link to="/settings" style={{ color: "var(--accent)", fontWeight: 600 }}>
               Back to all settings
@@ -3168,7 +3232,7 @@ export function SettingsDetailPage() {
           >
             <ArrowLeft size={15} /> Settings
           </button>
-          <h1 style={{ fontSize: 26, fontWeight: 700, color: "#18294a", margin: 0 }}>
+          <h1 style={{ fontSize: 26, fontWeight: 700, color: "var(--text)", margin: 0 }}>
             {meta?.title ?? "Settings"}
           </h1>
         </div>
@@ -3196,7 +3260,7 @@ export function SettingsDetailPage() {
       </div>
 
       {isError ? (
-        <div className="card pad" style={{ marginBottom: 16, color: "#b91c1c" }}>
+        <div className="card pad" style={{ marginBottom: 16, color: "var(--danger-text)" }}>
           Couldn't load settings. Saving is disabled until they load.
         </div>
       ) : null}
@@ -3206,8 +3270,8 @@ export function SettingsDetailPage() {
           aria-label="Settings sections"
           className="settings-section-nav"
           style={{
-            background: "#fff",
-            border: "1px solid #d5dbe1",
+            background: "var(--surface)",
+            border: "1px solid var(--border)",
             borderRadius: 8,
             padding: 6,
             display: "flex",
@@ -3229,7 +3293,7 @@ export function SettingsDetailPage() {
                   borderRadius: 6,
                   border: "none",
                   background: active ? "var(--accent-soft)" : "transparent",
-                  color: active ? "var(--accent)" : "#36475a",
+                  color: active ? "var(--accent)" : "var(--text-secondary)",
                   fontWeight: active ? 700 : 500,
                   fontSize: 13,
                   cursor: "pointer",
@@ -3243,7 +3307,11 @@ export function SettingsDetailPage() {
 
         <section
           className="card pad settings-detail-body"
-          style={{ background: "#fff", border: "1px solid #d5dbe1", borderRadius: 8 }}
+          style={{
+            background: "var(--surface)",
+            border: "1px solid var(--border)",
+            borderRadius: 8,
+          }}
         >
           {renderSectionContent()}
         </section>
@@ -3301,7 +3369,7 @@ export function SettingsDetailPage() {
                   onChange={(v) => setTaxForm((f) => ({ ...f, compound: v }))}
                   ariaLabel="Compound tax"
                 />
-                <span style={{ fontSize: 13, color: "#556b82" }}>
+                <span style={{ fontSize: 13, color: "var(--text-muted)" }}>
                   Calculate this tax on top of the subtotal plus primary tax
                 </span>
               </div>
@@ -3379,7 +3447,7 @@ export function ProfileSection() {
   if (isLoading) return <Loading />;
   if (isError || !user) {
     return (
-      <p style={{ fontSize: 13.5, color: "#b91c1c" }}>
+      <p style={{ fontSize: 13.5, color: "var(--danger-text)" }}>
         Couldn't load your profile. Try signing in again.
       </p>
     );
@@ -3460,10 +3528,10 @@ export function ProfileSection() {
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
       <div>
-        <h3 style={{ fontSize: 16, fontWeight: 700, color: "#18294a", margin: "0 0 4px" }}>
+        <h3 style={{ fontSize: 16, fontWeight: 700, color: "var(--text)", margin: "0 0 4px" }}>
           Personal Profile
         </h3>
-        <p style={{ fontSize: 13, color: "#556b82", margin: "0 0 16px" }}>
+        <p style={{ fontSize: 13, color: "var(--text-muted)", margin: "0 0 16px" }}>
           Your {APP_NAME} login details.
         </p>
         <div className="form-grid">
@@ -3507,14 +3575,14 @@ export function ProfileSection() {
         </div>
       </div>
 
-      <hr style={{ border: "none", borderTop: "1px solid #e2e7ed", margin: 0 }} />
+      <hr style={{ border: "none", borderTop: "1px solid var(--border)", margin: 0 }} />
 
       <div>
         <h3
           style={{
             fontSize: 16,
             fontWeight: 700,
-            color: "#18294a",
+            color: "var(--text)",
             margin: "0 0 4px",
             display: "flex",
             alignItems: "center",
@@ -3523,7 +3591,7 @@ export function ProfileSection() {
         >
           <KeyRound size={16} /> Change Password
         </h3>
-        <p style={{ fontSize: 13, color: "#556b82", margin: "0 0 16px" }}>
+        <p style={{ fontSize: 13, color: "var(--text-muted)", margin: "0 0 16px" }}>
           Use at least {MIN_PASSWORD_LENGTH} characters. You'll need your current password.
         </p>
         <div className="form-grid">
@@ -3554,10 +3622,16 @@ export function ProfileSection() {
         </div>
       </div>
 
-      <hr style={{ border: "none", borderTop: "1px solid #e2e7ed", margin: 0 }} />
+      <hr style={{ border: "none", borderTop: "1px solid var(--border)", margin: 0 }} />
 
       <div
-        style={{ fontSize: 13, color: "#556b82", display: "flex", alignItems: "center", gap: 8 }}
+        style={{
+          fontSize: 13,
+          color: "var(--text-muted)",
+          display: "flex",
+          alignItems: "center",
+          gap: 8,
+        }}
       >
         <ShieldCheck size={16} color="var(--accent)" />
         <span>
@@ -3635,9 +3709,9 @@ function SecretField({
 
 function StatusPill({ tone, children }: { tone: "ok" | "warn" | "muted"; children: ReactNode }) {
   const palette = {
-    ok: { bg: "#dcfce7", fg: "#15803d" },
-    warn: { bg: "#fef3c7", fg: "#b45309" },
-    muted: { bg: "#eef2f6", fg: "#475569" },
+    ok: { bg: "var(--green-soft)", fg: "var(--green-text)" },
+    warn: { bg: "var(--amber-soft)", fg: "var(--amber-text)" },
+    muted: { bg: "var(--surface-muted)", fg: "var(--text-muted)" },
   }[tone];
   return (
     <span
@@ -3674,11 +3748,11 @@ function ToggleRow({
         alignItems: "center",
         justifyContent: "space-between",
         padding: "12px 0",
-        borderBottom: "1px solid #e6ebf0",
+        borderBottom: "1px solid var(--border-subtle)",
         gap: 16,
       }}
     >
-      <span style={{ fontWeight: 500, color: "#18294a", fontSize: 13.5 }}>{label}</span>
+      <span style={{ fontWeight: 500, color: "var(--text)", fontSize: 13.5 }}>{label}</span>
       <Toggle
         checked={checked}
         onChange={onChange}

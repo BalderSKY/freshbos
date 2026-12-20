@@ -247,7 +247,7 @@ export function OtherIncomeForm({
     <div
       className="card pad"
       style={{
-        background: "#f8fafc",
+        background: "var(--surface-subtle)",
         border: "2px solid var(--ui-green)",
         borderRadius: 8,
         padding: "14px 16px",
@@ -595,7 +595,7 @@ export function ImportOtherIncomeCsvModal({ onClose }: { onClose: () => void }) 
           style={{
             margin: "8px 0 0",
             paddingLeft: 18,
-            color: "var(--danger, #b91c1c)",
+            color: "var(--danger)",
             fontSize: 12.5,
           }}
         >

@@ -1,6 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useMediaQuery } from "../lib/use-media-query";
 import { PushSettings } from "./push-settings";
+import { AppearanceSettings, ThemeMenuControl } from "./theme-control";
 import { TeamNotificationSettings } from "../pages/notification-settings";
 import { TwoFactorSettings } from "./two-factor-settings";
 import type { FormEvent, ReactNode } from "react";
@@ -792,6 +793,8 @@ function AccountProfileModal({
           </div>
         </form>
 
+        <AppearanceSettings />
+
         <TwoFactorSettings />
 
         <PushSettings />
@@ -1452,6 +1455,7 @@ function TopBar({
                 </div>
               </div>
             </div>
+            <ThemeMenuControl />
             <button
               type="button"
               onClick={() => {

@@ -148,7 +148,7 @@ export function RecurringExpensesPage() {
             </div>
             <StatusBadge status={STATUS_LABELS[r.status] ?? r.status} />
             {r.lastError ? (
-              <div className="ui-cell-sub" style={{ color: "#b91c1c", maxWidth: 220 }}>
+              <div className="ui-cell-sub" style={{ color: "var(--danger-text)", maxWidth: 220 }}>
                 {r.lastError}
               </div>
             ) : null}

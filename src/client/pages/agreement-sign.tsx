@@ -462,7 +462,7 @@ function AgreementSigning({ url, portal = false }: { url: string; portal?: boole
               <div
                 id="sign-error"
                 role="alert"
-                style={{ color: "#b91c1c", marginTop: 10, fontSize: 13.5 }}
+                style={{ color: "var(--danger-text)", marginTop: 10, fontSize: 13.5 }}
               >
                 {error}
               </div>

@@ -141,8 +141,8 @@ export function MergeClientsModal({
                 marginTop: 12,
                 padding: "10px 12px",
                 borderRadius: 6,
-                border: `1px solid ${confirmed ? "#86efac" : "#fcd34d"}`,
-                background: confirmed ? "#f0fdf4" : "#fffbeb",
+                border: `1px solid ${confirmed ? "var(--green-border)" : "var(--warning-border)"}`,
+                background: confirmed ? "var(--green-soft)" : "var(--warning-bg)",
                 cursor: "pointer",
               }}
             >

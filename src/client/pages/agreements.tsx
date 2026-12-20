@@ -450,12 +450,12 @@ function TemplateModal({ template, onClose }: { template: Template | null; onClo
         </Field>
         <MergeFieldHelp onInsert={insertAtCursor} />
         {unknown.length ? (
-          <div role="alert" style={{ color: "#b45309", fontSize: 13 }}>
+          <div role="alert" style={{ color: "var(--amber)", fontSize: 13 }}>
             Not a merge field: {unknown.map((k) => `{{${k}}}`).join(", ")}
           </div>
         ) : null}
         {error ? (
-          <div role="alert" style={{ color: "#b91c1c" }}>
+          <div role="alert" style={{ color: "var(--danger-text)" }}>
             {error}
           </div>
         ) : null}
@@ -769,7 +769,11 @@ function AgreementEditor({ existing }: { existing: AgreementDetail | null }) {
         }
       />
       {error ? (
-        <div role="alert" className="card pad" style={{ color: "#b91c1c", marginBottom: 12 }}>
+        <div
+          role="alert"
+          className="card pad"
+          style={{ color: "var(--danger-text)", marginBottom: 12 }}
+        >
           {error}
         </div>
       ) : null}
@@ -804,7 +808,7 @@ function AgreementEditor({ existing }: { existing: AgreementDetail | null }) {
             </Field>
             <MergeFieldHelp onInsert={insertAtCursor} />
             {unknown.length ? (
-              <div role="alert" style={{ color: "#b45309", fontSize: 13 }}>
+              <div role="alert" style={{ color: "var(--amber)", fontSize: 13 }}>
                 Not a merge field: {unknown.map((k) => `{{${k}}}`).join(", ")}. It can't be sent
                 until it's fixed.
               </div>
@@ -1182,7 +1186,10 @@ export function AgreementDetailPage() {
             <div
               role="status"
               className="card pad"
-              style={{ borderLeft: `4px solid ${a.intact ? "#16a34a" : "#b91c1c"}`, fontSize: 13 }}
+              style={{
+                borderLeft: `4px solid ${a.intact ? "var(--success)" : "var(--danger)"}`,
+                fontSize: 13,
+              }}
             >
               {a.intact ? (
                 <>
@@ -1206,7 +1213,7 @@ export function AgreementDetailPage() {
           {a.status === "draft" &&
           a.preview &&
           (a.preview.empty.length || a.preview.unknown.length) ? (
-            <div role="alert" className="card pad" style={{ color: "#b45309", fontSize: 13 }}>
+            <div role="alert" className="card pad" style={{ color: "var(--amber)", fontSize: 13 }}>
               {a.preview.unknown.length
                 ? `Not a merge field: ${a.preview.unknown.map((k) => `{{${k}}}`).join(", ")}. `
                 : ""}
@@ -1257,8 +1264,8 @@ export function AgreementDetailPage() {
                           style={{
                             maxWidth: 220,
                             maxHeight: 60,
-                            background: "#fff",
-                            border: "1px solid #e2e8f0",
+                            background: "var(--surface)",
+                            border: "1px solid var(--border)",
                           }}
                         />
                       ) : (
@@ -1358,7 +1365,10 @@ export function AgreementDetailPage() {
             </dl>
             {a.onSignedResult
               ? Object.entries(a.onSignedResult).map(([k, r]) => (
-                  <div key={k} style={{ marginTop: 8, color: r.ok ? "#15803d" : "#b91c1c" }}>
+                  <div
+                    key={k}
+                    style={{ marginTop: 8, color: r.ok ? "var(--success)" : "var(--danger)" }}
+                  >
                     {k === "invoice" ? "Invoice" : "Recurring template"}:{" "}
                     {r.ok ? (k === "invoice" ? "sent" : "activated") : r.error}
                   </div>
@@ -1550,7 +1560,7 @@ function CountersignModal({
           </span>
         </label>
         {error ? (
-          <div role="alert" style={{ color: "#b91c1c" }}>
+          <div role="alert" style={{ color: "var(--danger-text)" }}>
             {error}
           </div>
         ) : null}

@@ -547,7 +547,7 @@ export function FloatingTimer({ popout = false }: { popout?: boolean } = {}) {
             display: "flex",
             alignItems: "center",
             justifyContent: "space-between",
-            background: "#f8fafc",
+            background: "var(--surface-subtle)",
             border: "1px solid var(--border)",
             borderRadius: 8,
             padding: "10px 12px",
