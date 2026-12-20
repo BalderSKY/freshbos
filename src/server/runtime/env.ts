@@ -62,6 +62,10 @@ export type FreshbosVars = {
    * (or it is https://api.stripe.com itself).
    */
   STRIPE_API_BASE_URL?: string;
+  /** This copy's GitHub repository ("owner/name") for the update banner's links (docs/updating.md). */
+  FRESHBOS_REPOSITORY?: string;
+  /** "off" stops the check for newer releases (docs/updating.md). */
+  UPDATE_CHECK?: string;
   /** Optional Sentry error tracking: your own project's DSN. Off when unset (docs/configuration.md). */
   SENTRY_DSN?: string;
   /** Share of errors sent to Sentry, 0 to 1 (default 1). */

@@ -3,7 +3,8 @@
 //
 // One Worker serves everything: the web app (TanStack Start) and the API (Start server routes
 // under src/routes/api). The books live in a SQLite-backed Durable Object (FreshbosDatabaseDO), sign-in
-// identity in another (FreshbosDirectoryDO); one deployment = one business for now. Uploaded files (receipts, logos, attachments) go to the R2
+// identity in another (FreshbosDirectoryDO). Each business has its own FreshbosDatabaseDO (business #1's is
+// named "primary"; see docs/multiple-businesses.md). Uploaded files (receipts, logos, attachments) go to the R2
 // bucket below. `cf deploy` creates it when it doesn't exist yet.
 //
 // Plain settings are `bindings.text()` entries in `env`. Secrets never go in this file: set them
