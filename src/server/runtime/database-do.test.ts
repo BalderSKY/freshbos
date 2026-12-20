@@ -68,8 +68,8 @@ function fakeStorage(database: Database, kv = new Map<string, unknown>()) {
       },
     },
     transactionSync: <T>(fn: () => T): T => sqlite.transaction(fn)(),
-    getAlarm: async () => null,
-    setAlarm: async () => {},
+    getAlarm: async (): Promise<number | null> => null,
+    setAlarm: async (_at: number) => {},
     getCurrentBookmark: vi.fn(async () => `bookmark-${++n}`),
     onNextSessionRestoreBookmark: vi.fn(async () => `undo-${++n}`),
   };
@@ -376,6 +376,40 @@ describe("a completed update", () => {
       meta,
     );
     expect(status.body).toMatchObject({ updateFailed: true, restorePoint: { id: point!.id } });
+  });
+});
+
+describe("alarm scheduling", () => {
+  it.each([
+    { name: "keeps a nearer alarm set during delivery", during: 5000, next: 60000, expected: 5000 },
+    { name: "rearms a consumed alarm", during: null, next: 60000, expected: 60000 },
+    { name: "stays idle with no pending work", during: null, next: null, expected: null },
+  ])("$name", async ({ during, next, expected }) => {
+    const alerts = await import("../notifications/document-alerts");
+    const webhooks = await import("../webhooks/webhooks");
+    const database = createDatabase(":memory:");
+    database.sqlite.exec(WORKER_SCHEMA_DDL);
+    migrateDatabase(database.sqlite);
+    let alarm: number | null = null;
+    const { object, storage } = await start(
+      database,
+      {},
+      {
+        getAlarm: async () => alarm,
+        setAlarm: async (at) => {
+          alarm = at;
+        },
+      },
+    );
+    const now = Date.now();
+    alarm = null; // The current alarm has fired.
+    vi.spyOn(alerts, "runDocumentAlertsStep").mockReturnValue(next && now + next);
+    vi.spyOn(webhooks, "deliverWebhooks").mockImplementation(async () => {
+      if (during !== null) await storage.setAlarm(now + during);
+      return null;
+    });
+    await object.alarm();
+    expect(alarm).toBe(expected && now + expected);
   });
 });
 

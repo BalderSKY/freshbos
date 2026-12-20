@@ -640,7 +640,7 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
       ),
     );
     const nextWithFees = earliest(earliest(next, earliest(stripeFeesAt, feeExpensesAt)), alertsAt);
-    if (nextWithFees !== null) await this.ctx.storage.setAlarm(nextWithFees);
+    if (nextWithFees !== null) await this.scheduleAlarm(nextWithFees);
   }
 
   /** Workers RPC: run one registered op. Never throws; errors come back as `{ ok: false, status }`. */
