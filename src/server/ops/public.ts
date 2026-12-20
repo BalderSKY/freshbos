@@ -842,12 +842,7 @@ async function startInvoiceCheckout(
   if (!isInvoicePayable(inv))
     throw new OpError(409, "This invoice cannot be paid online.", { code: "not_payable" });
   assertStripeCurrency(ctx, stripe, inv.currencyCode || getBusinessProfile(db).currency);
-  const { amountMinor, tipMinor, chargeMinor } = resolveInvoicePayAmount(
-    ctx,
-    inv,
-    input,
-    "stripe",
-  );
+  const { amountMinor, tipMinor, chargeMinor } = resolveInvoicePayAmount(ctx, inv, input, "stripe");
   const base = publicBase(ctx);
   const profile = getBusinessProfile(db);
   const currency = (inv.currencyCode || profile.currency).toUpperCase();
@@ -1062,6 +1057,25 @@ function invoiceFromEstimate(ctx: OpContext, estimateSourceId: string): InvoiceR
     .get();
 }
 
+/**
+ * Whether staff deleted an invoice made from this estimate. The client's link doesn't make another:
+ * the business decides what's owed now, so the client is asked to contact it.
+ */
+function estimateInvoiceDeleted(ctx: OpContext, estimateSourceId: string): boolean {
+  return Boolean(
+    ctx.db
+      .select({ id: invoices.id })
+      .from(invoices)
+      .where(
+        and(
+          eq(invoices.estimateSourceId, estimateSourceId),
+          sql`coalesce(${invoices.visibilityState}, 0) = 1`,
+        ),
+      )
+      .get(),
+  );
+}
+
 /** An estimate's deposit for the portal: what it asks for, its status, and whether the client can pay it now. */
 function estimateDeposit(ctx: OpContext, est: EstimateRow) {
   const { amountMinor } = requestedDepositMinor(
@@ -1098,12 +1112,15 @@ function estimateDeposit(ctx: OpContext, est: EstimateRow) {
     };
   }
   const { dueMinor, status } = depositProgress(amountMinor, 0);
+  const invoiceDeleted = estimateInvoiceDeleted(ctx, est.sourceId);
   return {
     amount: formatCurrencyMinor(amountMinor, est.currencyCode),
     due: formatCurrencyMinor(dueMinor, est.currencyCode),
     status,
-    // Payable once accepted, while the estimate isn't archived or deleted.
-    payable: stripe && accepted && (est.visibilityState ?? 0) === 0,
+    // Payable once accepted, while the estimate isn't archived or deleted and staff haven't deleted
+    // the invoice it became.
+    payable: stripe && accepted && (est.visibilityState ?? 0) === 0 && !invoiceDeleted,
+    ...(invoiceDeleted ? { contactToPay: true } : {}),
     invoiceUrl: null,
   };
 }
@@ -1182,6 +1199,12 @@ async function invoiceForEstimatePayment(ctx: OpContext, token: string): Promise
   )
     throw new OpError(409, "This estimate doesn't ask for a deposit.");
   let inv = invoiceFromEstimate(ctx, est.sourceId);
+  if (!inv && estimateInvoiceDeleted(ctx, est.sourceId))
+    throw new OpError(
+      409,
+      "This estimate can't be paid online. Please contact the business to pay it.",
+      { code: "contact_business" },
+    );
   if (!inv) {
     const converted = (await executeResourceAction(
       ctx.db,

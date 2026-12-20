@@ -73,7 +73,7 @@ import {
 } from "../../shared/money";
 import { invoiceBadgeLabel } from "./invoices";
 import { clientCsvRowToBody, unknownClientCsvHeaders } from "../lib/client-csv";
-import { fetchClientsNamed } from "../lib/client-picker";
+import { fetchClientsNamed, useClientsByIds } from "../lib/client-picker";
 import { clientCsvRow } from "../lib/client-csv";
 import { ClientCreditBar, ClientCreditsPanel } from "./client-credits";
 import { SavedCardBar } from "./saved-card";
@@ -1428,6 +1428,18 @@ export function ClientDetailPage() {
     "clients",
     typeof raw.merged_into === "string" && raw.merged_into ? raw.merged_into : undefined,
   );
+  // A client a checkout-link sale made, and live clients with the same (unverified) email.
+  const possibleDuplicateIds = useMemo(
+    () =>
+      Array.isArray(raw.possible_duplicates) && !raw.merged_into
+        ? raw.possible_duplicates.map(String)
+        : [],
+    [raw.possible_duplicates, raw.merged_into],
+  );
+  const possibleDuplicates = (useClientsByIds(possibleDuplicateIds).data ?? []).filter(
+    (c) => possibleDuplicateIds.includes(c.sourceId) && c.visibilityState !== 1,
+  );
+  const [mergeIntoId, setMergeIntoId] = useState<string | null>(null);
 
   // Relationship form state
   const [relNote, setRelNote] = useState<string | null>(null);
@@ -1711,6 +1723,34 @@ export function ClientDetailPage() {
             <button type="button" className="btn sm" onClick={() => void restoreClient()}>
               <RotateCcw size={14} /> Restore
             </button>
+          </div>
+        ) : null}
+
+        {!clientDeleted && possibleDuplicates.length > 0 ? (
+          <div className="notice warn" role="status" style={{ margin: "8px 0" }}>
+            A checkout link payment created this client. Its email matches{" "}
+            {possibleDuplicates.map((c, i) => (
+              <span key={c.sourceId}>
+                {i > 0 ? ", " : null}
+                <Link to="/clients/$clientId" params={{ clientId: c.sourceId }}>
+                  {clientDisplayName(c)}
+                </Link>
+              </span>
+            ))}
+            , but payers' emails aren't verified. If they're the same client, merge this one into
+            it.{" "}
+            {canMerge
+              ? possibleDuplicates.map((c) => (
+                  <button
+                    key={c.sourceId}
+                    type="button"
+                    className="btn sm"
+                    onClick={() => setMergeIntoId(c.sourceId)}
+                  >
+                    Merge into {clientDisplayName(c)}
+                  </button>
+                ))
+              : null}
           </div>
         ) : null}
 
@@ -2912,6 +2952,17 @@ export function ClientDetailPage() {
           lockKeep
           onClose={() => setMergeOpen(false)}
           onMerged={() => setMergeOpen(false)}
+        />
+      )}
+      {mergeIntoId && (
+        <MergeClientsModal
+          keepId={mergeIntoId}
+          duplicateId={effectiveClientId}
+          onClose={() => setMergeIntoId(null)}
+          onMerged={(kept) => {
+            setMergeIntoId(null);
+            void navigate({ to: "/clients/$clientId", params: { clientId: kept } });
+          }}
         />
       )}
 

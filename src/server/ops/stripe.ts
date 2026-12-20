@@ -88,6 +88,11 @@ import { defineOp, OpError } from "./types";
 import type { OpContext } from "./types";
 import { logWebhook, webhookOutcome } from "./webhook-log";
 
+/** On a client a checkout-link sale made: its details are what an unverified payer typed. */
+export const CHECKOUT_LINK_CLIENT = "checkout_link_client";
+/** Live clients, made by staff or imported, that share its email: for staff to merge or ignore. */
+export const POSSIBLE_DUPLICATES = "possible_duplicates";
+
 /** Largest webhook payload we accept. */
 export const STRIPE_WEBHOOK_MAX_BYTES = 512 * 1024;
 
@@ -580,13 +585,26 @@ export async function recordCheckoutSession(
       const [firstName, ...rest] = fullName.split(/\s+/).filter(Boolean);
       const address = isRecord(customer.address) ? customer.address : {};
 
-      let clientRow = email
+      // Stripe doesn't verify the email the payer typed, so a sale is never filed on a client staff
+      // made or imported because of it: that would put a sent invoice and payment on their account.
+      // It goes on a client an earlier checkout-link sale made for that email (itself unverified), or
+      // a new one, and live clients with the same email are flagged on it as possible duplicates for
+      // staff to merge (Clients → Merge). Deleted clients are never matched.
+      const sameEmail = email
         ? db
             .select()
             .from(clients)
             .all()
-            .find((cl) => (cl.email || "").toLowerCase() === email)
-        : undefined;
+            .filter(
+              (cl) =>
+                (cl.email || "").trim().toLowerCase() === email &&
+                cl.visibilityState !== 1 &&
+                !(isRecord(cl.rawJson) && cl.rawJson.merged_into),
+            )
+        : [];
+      const fromCheckoutLink = (cl: (typeof sameEmail)[number]) =>
+        isRecord(cl.rawJson) && cl.rawJson[CHECKOUT_LINK_CLIENT] === true;
+      let clientRow = sameEmail.find(fromCheckoutLink);
       if (!clientRow) {
         const created = createTypedResource(db, "clients", {
           organization: fullName || email || "",
@@ -605,6 +623,24 @@ export async function recordCheckoutSession(
           .from(clients)
           .where(eq(clients.sourceId, String(created.sourceId)))
           .get();
+      }
+      const possibleDuplicates = sameEmail
+        .filter((cl) => !fromCheckoutLink(cl) && cl.sourceId !== clientRow?.sourceId)
+        .map((cl) => cl.sourceId);
+      if (clientRow) {
+        const raw = isRecord(clientRow.rawJson) ? clientRow.rawJson : {};
+        const known = Array.isArray(raw[POSSIBLE_DUPLICATES])
+          ? (raw[POSSIBLE_DUPLICATES] as unknown[]).map(String)
+          : [];
+        const rawJson = {
+          ...raw,
+          [CHECKOUT_LINK_CLIENT]: true,
+          ...(possibleDuplicates.length > 0 || known.length > 0
+            ? { [POSSIBLE_DUPLICATES]: [...new Set([...known, ...possibleDuplicates])] }
+            : {}),
+        };
+        db.update(clients).set({ rawJson }).where(eq(clients.sourceId, clientRow.sourceId)).run();
+        clientRow = { ...clientRow, rawJson };
       }
       const clientSourceId = clientRow?.sourceId ?? null;
       const baseAmount =
@@ -709,6 +745,7 @@ export async function recordCheckoutSession(
         amount: amountText,
         currencyCode: currency,
         customerName: clientRow?.organization || fullName,
+        ...(possibleDuplicates.length > 0 ? { possibleDuplicateOf: possibleDuplicates } : {}),
       });
     }
     return { ok: true as const };

@@ -3,7 +3,15 @@ import { createTestDirectory } from "../directory/test-directory";
 import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { createDatabase, migrateDatabase, WORKER_SCHEMA_DDL } from "../../db/client";
-import { checkoutLinks, estimates, files, invoices, otherIncomes, payments } from "../../db/schema";
+import {
+  checkoutLinks,
+  clients,
+  estimates,
+  files,
+  invoices,
+  otherIncomes,
+  payments,
+} from "../../db/schema";
 import { createServices } from "../app-context";
 import type { RuntimeEnv } from "../app-context";
 import { createTypedResource, executeResourceAction } from "../repositories/resources";
@@ -899,6 +907,92 @@ describe("Stripe webhook for checkout links", () => {
     expect(Number(payment.amount)).toBe(45);
     expect(payment.gateway).toBe("Stripe");
   });
+
+  /** A paid checkout-link session from a payer who typed `email` (Stripe doesn't verify it). */
+  async function linkSale(t: Awaited<ReturnType<typeof setup>>, n: number, email: string) {
+    const event = JSON.stringify({
+      id: `evt_link_${n}`,
+      type: "checkout.session.completed",
+      data: {
+        object: {
+          id: `cs_link_${n}`,
+          payment_status: "paid",
+          amount_total: 4000,
+          currency: "usd",
+          payment_intent: `pi_link_${n}`,
+          customer_details: { email, name: "Sam Lee" },
+          metadata: {
+            freshbos_kind: "checkout_link",
+            freshbos_business: "primary",
+            checkout_link_source_id: "cl-m",
+            base_amount: "40.00",
+          },
+        },
+      },
+    });
+    const ts = Math.floor(Date.now() / 1000);
+    const sig = createHmac("sha256", "whsec_test").update(`${ts}.${event}`).digest("hex");
+    const res = await t.run(
+      "stripe.webhook",
+      { rawBody: event, signature: `t=${ts},v1=${sig}` },
+      "POST",
+      "/api/webhooks/stripe",
+    );
+    expect(res.ok, JSON.stringify(res)).toBe(true);
+    // The client of the payment this sale just recorded.
+    return t.db.select().from(payments).all().at(-1)?.clientSourceId ?? null;
+  }
+
+  it("never files a sale on a client staff made by the typed email, and flags it to merge", async () => {
+    const t = await setup({ stripeSecretKey: "sk_test_x", stripeWebhookSecret: "whsec_test" });
+    t.db
+      .insert(checkoutLinks)
+      .values({ sourceId: "cl-m", name: "Workshop", amount: "40.00", rawJson: {} })
+      .run();
+    const existing = String(
+      (
+        createTypedResource(t.db, "clients", {
+          organization: "Acme Inc.",
+          email: "jane@example.com",
+        }) as Record<string, unknown>
+      ).sourceId,
+    );
+    const deleted = String(
+      (
+        createTypedResource(t.db, "clients", {
+          organization: "Old Co.",
+          email: "old@example.com",
+        }) as Record<string, unknown>
+      ).sourceId,
+    );
+    t.sqlite.prepare("UPDATE clients SET visibility_state = 1 WHERE source_id = ?").run(deleted);
+    t.signOut();
+
+    const first = await linkSale(t, 1, "Jane@Example.com");
+    expect(first).toBeTruthy();
+    expect(first).not.toBe(existing);
+    const row = (id: string) => t.db.select().from(clients).where(eq(clients.sourceId, id)).get()!;
+    expect(row(first!).rawJson).toMatchObject({
+      checkout_link_client: true,
+      possible_duplicates: [existing],
+    });
+    // Nothing landed on the client staff made.
+    expect(
+      t.db.select().from(payments).where(eq(payments.clientSourceId, existing)).all(),
+    ).toHaveLength(0);
+    expect(row(existing).rawJson).not.toHaveProperty("checkout_link_client");
+
+    // A repeat buyer with that email goes on the client the first sale made, not a third one.
+    expect(await linkSale(t, 2, "jane@example.com")).toBe(first);
+
+    // A deleted client is never matched or flagged.
+    const third = await linkSale(t, 3, "old@example.com");
+    expect(third).not.toBe(deleted);
+    expect(row(third!).rawJson).not.toHaveProperty("possible_duplicates");
+    expect(
+      t.db.select().from(payments).where(eq(payments.clientSourceId, deleted)).all(),
+    ).toHaveLength(0);
+  });
 });
 
 describe("Stripe Checkout for an invoice", () => {
@@ -1515,6 +1609,50 @@ describe("Stripe Checkout for an invoice", () => {
       "-50.00",
       "97.65",
     ]);
+  });
+
+  it("doesn't make the estimate's invoice again after staff deleted it", async () => {
+    const t = await setup({ stripeSecretKey: "sk_test_x", stripeWebhookSecret: "whsec_test" });
+    writeSettingsSection(t.db, "payments", { stripe: true, stripeWebhookSecret: "whsec_test" });
+    const est = createTypedResource(t.db, "estimates", {
+      currencyCode: "USD",
+      depositAmount: 30,
+      lines: [{ name: "Design", qty: 1, unitCost: "100.00" }],
+    }) as Record<string, any>;
+    const estId = String(est.sourceId);
+    await executeResourceAction(t.db, "estimates", estId, "mark_sent");
+    await executeResourceAction(t.db, "estimates", estId, "accept");
+    const token = getOrCreatePublicToken(t.sqlite, "estimate", estId);
+    t.signOut();
+    const stripe = fakeStripe();
+    const payDeposit = () =>
+      t.run(
+        "public.estimateCheckout",
+        { token, pay: "deposit" },
+        "POST",
+        `/api/public/estimates/${token}/checkout`,
+      );
+    const fromEstimate = () =>
+      t.db.select().from(invoices).where(eq(invoices.estimateSourceId, estId)).all();
+
+    expect(data(await payDeposit()).url).toBe("https://checkout.stripe.com/c/cs_1");
+    expect(fromEstimate()).toHaveLength(1);
+    // Staff delete the invoice the estimate became.
+    t.sqlite
+      .prepare("UPDATE invoices SET visibility_state = 1 WHERE estimate_source_id = ?")
+      .run(estId);
+
+    expect(await payDeposit()).toMatchObject({
+      ok: false,
+      status: 409,
+      details: { code: "contact_business" },
+    });
+    expect(fromEstimate()).toHaveLength(1);
+    expect(stripe.created).toEqual([3000]);
+    expect(
+      data(await t.run("public.estimate", { token }, "GET", `/api/public/estimates/${token}`)).data
+        .deposit,
+    ).toMatchObject({ payable: false, contactToPay: true, invoiceUrl: null });
   });
 
   it("pays an accepted estimate's deposit on the invoice it becomes", async () => {
