@@ -376,6 +376,8 @@ export function createIdentity(deps: Deps) {
     },
     whoIs: (meta: CredentialMeta) => dir.whoIs(meta),
     isEmailVerified: (userId: string) => dir.isEmailVerified(userId),
+    rateLimit: (key: string, limit: number, windowMs: number) =>
+      dir.rateLimit(key, limit, windowMs),
     startEmailVerification: (userId: string) => dir.startEmailVerification(userId),
     confirmEmailVerification: (token: string) => dir.confirmEmailVerification(token),
     loginEmailOf: (userId: string) => dir.loginEmailOf(userId),

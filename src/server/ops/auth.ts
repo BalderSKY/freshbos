@@ -350,6 +350,20 @@ export const forgotPassword = defineOp({
     const member = findLoginMember(db, identifier);
     if (!member || INACTIVE_STATUSES.has(member.status) || !member.email) return generic;
 
+    // Always to the address the person signs in with, never one a business set for them.
+    const loginEmail = await ctx.services.identity.loginEmailOf(member.userSourceId);
+    if (loginEmail?.endsWith("@users.invalid")) return generic;
+    const toEmail = loginEmail ?? member.email;
+    // Per address, install-wide: whatever business or identifier (email, username, any case) asks,
+    // one inbox gets at most 3 reset emails an hour.
+    if (
+      !(await ctx.services.identity.rateLimit(
+        `forgot-address:${toEmail.toLowerCase()}`,
+        3,
+        60 * 60 * 1000,
+      ))
+    )
+      return generic;
     const { token } = await ctx.services.identity.createUserToken(member.userSourceId, "reset");
     const url = `${base}/login?reset=${encodeURIComponent(token)}${businessLinkParam(sqlite)}`;
     const businessName = getBusinessProfile(db).name;
@@ -358,10 +372,6 @@ export const forgotPassword = defineOp({
     const body = `Hi ${member.firstName || "there"},\n\nSomeone asked to reset the password for your ${APP_NAME} account${
       businessName ? ` at ${businessName}` : ""
     }. Use this link to choose a new password:\n\n${url}\n\nThe link works once and expires in 30 minutes. If you didn't ask for this, you can ignore this email.\n\n${APP_NAME}`;
-    // Always to the address the person signs in with, never one a business set for them.
-    const loginEmail = await ctx.services.identity.loginEmailOf(member.userSourceId);
-    if (loginEmail?.endsWith("@users.invalid")) return generic;
-    const toEmail = loginEmail ?? member.email;
     runAfterResponse(ctx.services, "Password reset email", () =>
       sendEmail(db, {
         entityType: "auth_password_reset",
