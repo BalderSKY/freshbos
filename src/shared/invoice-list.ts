@@ -167,8 +167,10 @@ export function filterInvoiceList(
       }
       if (f.client && inv.clientSourceId !== f.client) return false;
       if (f.currency && c !== f.currency.toUpperCase()) return false;
-      if (f.from && (inv.createDate ?? "") < f.from) return false;
-      if (f.to && (inv.createDate ?? "") > f.to) return false;
+      // By calendar day: a createDate stored as a timestamp still falls on its day (#992 review).
+      const issued = (inv.createDate ?? "").slice(0, 10);
+      if (f.from && issued < f.from) return false;
+      if (f.to && issued > f.to) return false;
     }
     // The template filter applies to the archived and deleted lists too.
     if (f.template && inv.recurringProfileSourceId !== f.template) return false;
