@@ -241,7 +241,14 @@ export const sendReport = defineOp({
     }
     const sortIndex = sort ? first.columns.findIndex((c) => c.key === sort) : -1;
     if (sortIndex >= 0) rows = sortReportRows(rows, sortIndex, order ?? "asc");
-    const shown = { ...first, rows, nextCursor: undefined };
+    // Past the limit, the email says what was left out rather than stopping quietly (#976).
+    const footnotes = cursor
+      ? [
+          ...(first.footnotes ?? []),
+          `Only the newest ${rows.length.toLocaleString("en-US")} events are included. Send a shorter date range for the older ones.`,
+        ]
+      : first.footnotes;
+    const shown = { ...first, rows, footnotes, nextCursor: undefined };
     const asOf = AS_OF_REPORTS.has(baseReportType(type));
     const filename = reportFileName(shown, format, { asOf });
     const bytes =
