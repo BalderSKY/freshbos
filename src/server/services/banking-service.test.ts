@@ -278,13 +278,22 @@ describe("statement import", () => {
     "29-Feb-26",
     "2026.02.29 9:15",
     "31 Sept 2026",
-    "unknown",
-    "",
+    "31/02/2026",
   ])("rejects invalid date %s before writing any rows", (date) => {
     rejectsStatement(
       `Date,Description,Amount\n2026-01-01,Shop,-2\n${date},Supplies,-1`,
       /invalid date/i,
     );
+  });
+
+  it.each([
+    ["an empty-date footer", ",Total debits,-120.00"],
+    ["a Pending row", "Pending,Card hold,-9.99"],
+  ])("skips %s instead of failing the import", (_label, row) => {
+    const input = { content: `Date,Description,Amount\n2026-01-05,Shop,-2\n${row}` };
+    expect(parseStatementRaw(db, input).transactions).toHaveLength(1);
+    expect(parseAndImportBankStatement(db, input).importedTransactionsCount).toBe(1);
+    expect(sqlite.prepare("SELECT count(*) FROM bank_transactions").pluck().get()).toBe(1);
   });
 
   it("rejects impossible OFX days", () => {

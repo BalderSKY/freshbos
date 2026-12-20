@@ -345,8 +345,12 @@ export function parseCsvStatement(
     const cols = lines[i];
     if (cols.length < 2) continue;
     const rawDate = cols[columns.date] ?? "";
-    // Footer and summary lines ("Total", "Ending balance") have no date.
+    // Footer and summary lines ("Total", "Ending balance", ",Total debits,…") and rows like
+    // "Pending" have no date: skip them. A date-shaped cell that isn't a real day
+    // ("2026-02-31") is kept, so the import stops with a clear error.
     if (/^(?:totals?|(?:opening|closing|beginning|ending) balance)\b/i.test(rawDate)) continue;
+    if (!looksLikeDate(rawDate) && !/^\d{8}/.test(rawDate) && Number.isNaN(Date.parse(rawDate)))
+      continue;
     const currency = cols[columns.currency] || null;
     const money = (idx: number) =>
       parseMoneyCell(cols[idx], decimalComma, currency ?? defaultCurrency);
