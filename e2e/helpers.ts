@@ -177,6 +177,12 @@ export async function signInToPortal(clientPage: Page, email: string): Promise<v
   }
   try {
     const since = Date.now() - 1000;
+    const linksSince = () =>
+      simulatedEmailsSince(since)
+        .map((text) => /https?:\/\/\S+\/portal#token=\S+/.exec(text)?.[0])
+        .filter((l): l is string => Boolean(l));
+    // The last sign-in's link (used already) can be in the window too: only a new one is ours.
+    const used = new Set(linksSince());
     await clientPage.goto("/portal");
     await clientPage.getByLabel("Email").fill(email);
     await clientPage.getByRole("button", { name: "Email me a sign-in link" }).click();
@@ -184,9 +190,7 @@ export async function signInToPortal(clientPage: Page, email: string): Promise<v
     let link: string | undefined;
     await expect
       .poll(() => {
-        link = simulatedEmailsSince(since)
-          .map((text) => /https?:\/\/\S+\/portal#token=\S+/.exec(text)?.[0])
-          .find(Boolean);
+        link = linksSince().find((l) => !used.has(l));
         return link;
       })
       .toBeTruthy();

@@ -1,0 +1,131 @@
+import type { Page } from "@playwright/test";
+import { clientFromOwnAddress } from "./client-helpers";
+import { api, createClient, expect, simulatedEmailsSince, test, uniq } from "./helpers";
+
+/**
+ * Agreements: written and sent for e-signature, signed or declined by the client through the link
+ * emailed to them, and an empty agreement that can't be sent.
+ */
+
+async function agreement(page: Page, sourceId: string) {
+  return (await api(page, "GET", `/api/agreements/${sourceId}`)).data;
+}
+
+/**
+ * The signing link emailed for the agreement titled `title`. The invite goes straight to the
+ * (simulated) mailbox, so the link is read there; the title makes it this test's.
+ */
+async function signingLink(title: string, since: number): Promise<string> {
+  let link: string | undefined;
+  await expect
+    .poll(() => {
+      link = simulatedEmailsSince(since)
+        .filter((text) => text.includes(`"${title}"`))
+        .map((text) => /https?:\/\/\S+\/sign\/\S+/.exec(text)?.[0])
+        .find(Boolean);
+      return link;
+    })
+    .toBeTruthy();
+  return link!;
+}
+
+test("an agreement is written, sent, and signed by the client through the emailed link", async ({
+  page,
+  browser,
+}) => {
+  const client = await createClient(page);
+  const title = uniq("Website services agreement");
+
+  await page.goto("/agreements/new");
+  await expect(page.getByRole("heading", { name: "New agreement", level: 1 })).toBeVisible();
+  await page.getByRole("textbox", { name: "Title" }).fill(title);
+  const text = page.getByRole("textbox", { name: "Agreement text" });
+  await text.click();
+  await text.pressSequentially("The designer builds a five-page website for {{client.name}}.");
+  await page.getByRole("combobox", { name: /^Client/ }).click();
+  await page.getByRole("combobox", { name: "Search clients" }).fill(client.organization);
+  await page.getByRole("option").filter({ hasText: client.organization }).first().click();
+  await page.getByRole("button", { name: "Add the client's contacts" }).click();
+  await expect(page.getByRole("textbox", { name: "Signer 1 email" })).toHaveValue(client.email);
+
+  const since = Date.now() - 1000;
+  await page.getByRole("button", { name: "Save and send" }).click();
+  await expect(page.getByText("Agreement sent for signature").first()).toBeVisible();
+  await expect(page).toHaveURL(/\/agreements\/[^/]+$/);
+  const sourceId = page.url().split("/").pop()!;
+  expect((await agreement(page, sourceId)).status).toBe("sent");
+
+  // The client opens the emailed link, signed out, and signs with their typed name.
+  const link = await signingLink(title, since);
+  const signer = await clientFromOwnAddress(browser);
+  await signer.page.goto(link);
+  const main = signer.page.getByRole("main");
+  await expect(main).toContainText(title);
+  // The merge field is filled in with the client's name.
+  await expect(main).toContainText(`for ${client.organization}`);
+  await signer.page.getByRole("textbox", { name: "Type your full name" }).fill("Jane Client");
+  await signer.page.getByRole("checkbox", { name: /legal equivalent of my handwritten/ }).check();
+  await signer.page.getByRole("button", { name: "Sign", exact: true }).click();
+  await expect(main).toContainText(/You signed this agreement on|Everyone signed this agreement/);
+  await signer.context.close();
+
+  // Everyone signed and no countersignature was asked for: it's complete.
+  await expect.poll(async () => (await agreement(page, sourceId)).status).toBe("completed");
+  await page.reload();
+  await expect(page.getByRole("link", { name: "Download signed PDF" })).toBeVisible();
+  await expect(page.getByRole("main")).toContainText("Jane Client");
+});
+
+test("the client declines an agreement, with a reason", async ({ page, browser }) => {
+  const client = await createClient(page);
+  const title = uniq("Retainer agreement");
+  const { data: created } = await api(page, "POST", "/api/agreements", {
+    title,
+    bodyHtml: "<p>A monthly retainer of ten hours.</p>",
+    clientSourceId: client.sourceId,
+    signers: [{ name: "Jane Client", email: client.email }],
+  });
+  const since = Date.now() - 1000;
+  await api(page, "POST", `/api/agreements/${created.sourceId}/send`, {});
+
+  const link = await signingLink(title, since);
+  const signer = await clientFromOwnAddress(browser);
+  await signer.page.goto(link);
+  const main = signer.page.getByRole("main");
+  await expect(main).toContainText("A monthly retainer of ten hours.");
+  await signer.page.getByRole("button", { name: "Decline", exact: true }).click();
+  await signer.page.getByLabel("Reason (optional)").fill("The hours don't fit our plans.");
+  await signer.page.getByRole("button", { name: "Decline agreement" }).click();
+  await expect(main).toContainText("You declined this agreement.");
+  await expect(signer.page.getByRole("button", { name: "Sign", exact: true })).toHaveCount(0);
+  await signer.context.close();
+
+  await expect.poll(async () => (await agreement(page, created.sourceId)).status).toBe("declined");
+  await page.goto(`/agreements/${created.sourceId}`);
+  await expect(page.getByRole("main")).toContainText("The hours don't fit our plans.");
+});
+
+test("an agreement with no text can't be sent", async ({ page }) => {
+  const client = await createClient(page);
+  const title = uniq("Empty agreement");
+
+  await page.goto("/agreements/new");
+  await page.getByRole("textbox", { name: "Title" }).fill(title);
+  await page.getByRole("button", { name: "Add signer" }).click();
+  await page.getByRole("textbox", { name: "Signer 1 name" }).fill("Jane Client");
+  await page.getByRole("textbox", { name: "Signer 1 email" }).fill(client.email);
+  await page.getByRole("button", { name: "Save and send" }).click();
+  // Saved as a draft, but not sent.
+  await expect(
+    page.getByText("Saved, but not sent: Write the agreement first.").first(),
+  ).toBeVisible();
+  await expect(page).toHaveURL(/\/agreements\/[^/]+$/);
+  const sourceId = page.url().split("/").pop()!;
+  expect((await agreement(page, sourceId)).status).toBe("draft");
+
+  // Send for signature on the draft is refused the same way.
+  await page.getByRole("button", { name: "Send for signature" }).click();
+  await expect(page.getByText(/Write the agreement first\./).last()).toBeVisible();
+  expect((await agreement(page, sourceId)).status).toBe("draft");
+  await api(page, "POST", `/api/agreements/${sourceId}/send`, {}, { expectStatus: 400 });
+});
