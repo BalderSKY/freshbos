@@ -836,8 +836,11 @@ function InvoiceTable({
       return next;
     });
   };
+  // An update that lands after the invoice was unchecked doesn't select it again.
   const setAmount = (token: string, amount: string) =>
-    setSelected((prev) => ({ ...prev, [token]: { ...prev[token], amount } }));
+    setSelected((prev) =>
+      token in prev ? { ...prev, [token]: { ...prev[token], amount } } : prev,
+    );
 
   const amountProblem = (inv: PortalInvoice) => {
     const value = selected[inv.token].amount;
@@ -928,10 +931,11 @@ function InvoiceTable({
             value={value}
             onRefusedChange={(message) => {
               if (!!message !== !!refused)
-                setSelected((prev) => ({
-                  ...prev,
-                  [inv.token]: { ...prev[inv.token], refused: !!message },
-                }));
+                setSelected((prev) =>
+                  inv.token in prev
+                    ? { ...prev, [inv.token]: { ...prev[inv.token], refused: !!message } }
+                    : prev,
+                );
             }}
             onValueChange={(_, text) => setAmount(inv.token, text)}
             style={{ width: 120, marginTop: 4, textAlign: "right" }}
