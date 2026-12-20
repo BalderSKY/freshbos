@@ -58,8 +58,8 @@ elif ! git merge-base HEAD "$UPSTREAM" > /dev/null 2>&1; then
 fi
 
 if [ -z "$BASE" ]; then
-  # Shared history: a plain merge.
-  if git merge --no-edit -m "Update Freshbos to $SHORT" "$UPSTREAM"; then
+  # Shared history: always create a merge commit so HEAD carries the update subject.
+  if git merge --no-ff --no-edit -m "Update Freshbos to $SHORT" "$UPSTREAM"; then
     echo "Updated to Freshbos $SHORT."
     exit 0
   fi
