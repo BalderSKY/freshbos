@@ -1,4 +1,5 @@
 import { and, eq, inArray, sql } from "drizzle-orm";
+import { giveNewBankAccountLedgerAccount } from "../banking/ledger-account";
 import { nonPrimaryBusinessId } from "../business-context";
 import type { DatabaseClient } from "../../db/client";
 import {
@@ -1503,6 +1504,7 @@ export function parseAndImportBankStatement(
         },
       })
       .run();
+    giveNewBankAccountLedgerAccount(db, connectionSourceId);
     conn = db
       .select()
       .from(bankConnections)
@@ -2368,6 +2370,7 @@ async function fetchAndImportSimpleFinAccounts(
         },
       })
       .run();
+    if (!current) giveNewBankAccountLedgerAccount(db, connId);
     await storeBankCredentials(db, connId, "simplefin", { accessUrl });
 
     for (const tx of acct.transactions ?? []) {
@@ -3031,6 +3034,7 @@ export async function exchangePlaidPublicToken(
           rawJson: connRaw,
         })
         .run();
+      giveNewBankAccountLedgerAccount(db, connId);
     }
     await storeBankCredentials(db, connId, "plaid", { accessToken });
 
@@ -3302,6 +3306,7 @@ export async function addPlaidItemAccounts(
           rawJson: connRaw,
         })
         .run();
+      giveNewBankAccountLedgerAccount(db, connId);
     }
     await storeBankCredentials(db, connId, "plaid", { accessToken: secret.accessToken });
     added.push(connId);
