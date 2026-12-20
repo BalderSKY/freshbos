@@ -410,6 +410,35 @@ describe("recurring expenses API", () => {
     expect(made).toMatchObject({ vendor: "Cloud Storage Co", date: "2020-03-10", amount: "20.00" });
   });
 
+  it("compares the end and next dates on create and partial edits, allowing the same day", async () => {
+    const create = (endDate: string) =>
+      asOwner().request("POST", "/api/expenses/recurring", body({ endDate }));
+    expect((await create("2099-01-14")).status).toBe(400);
+    const created = await create("2099-01-15");
+    expect(created.status).toBe(201);
+    const path = `/api/expenses/recurring/${created.json.data.sourceId}`;
+    const edit = (changes: object) => asOwner().request("PUT", path, changes);
+    expect((await edit({ endDate: "2099-01-14" })).status).toBe(400);
+    expect((await edit({ nextDate: "2099-01-16" })).status).toBe(400);
+    expect((await edit({ nextDate: "2099-01-16", endDate: null })).json.data).toMatchObject({
+      nextDate: "2099-01-16",
+      endDate: null,
+    });
+  });
+
+  it("keeps an expired schedule paused until its end date is extended (#315)", async () => {
+    const dates = { nextDate: "2020-01-10", endDate: "2020-06-10", status: "paused" };
+    const created = await asOwner().request("POST", "/api/expenses/recurring", body(dates));
+    const path = `/api/expenses/recurring/${created.json.data.sourceId}`;
+    expect((await asOwner().request("PUT", path, { status: "active" })).status).toBe(400);
+    expect((await asOwner().request("GET", path)).json.data).toMatchObject(dates);
+    const resumed = await asOwner().request("PUT", path, {
+      status: "active",
+      endDate: "2099-12-31",
+    });
+    expect(resumed.json.data.status).toBe("active");
+  });
+
   it("edits only what's to come, pauses and resumes, and deleting keeps the expenses", async () => {
     const id = (
       await asOwner().request("POST", "/api/expenses/recurring", body({ nextDate: "2020-01-01" }))
@@ -610,6 +639,35 @@ describe("when a team member leaves", () => {
       .from(schema.expenses)
       .all()
       .filter((e) => e.profileSourceId === id);
+
+  it.each(["template", "member"])(
+    "keeps the template if deleting run history fails on %s removal",
+    async (kind) => {
+      const { userSourceId, recurringId } = await memberWithRecurringExpense(`${kind}@example.com`);
+      const runs = () =>
+        t.sqlite
+          .prepare("SELECT * FROM recurring_expense_runs WHERE profile_source_id = ?")
+          .all(recurringId);
+      const before = runs();
+      expect(before.length).toBeGreaterThan(0);
+      t.sqlite
+        .prepare(
+          "CREATE TRIGGER fail_run_delete BEFORE DELETE ON recurring_expense_runs BEGIN SELECT RAISE(ABORT, 'delete failed'); END",
+        )
+        .run();
+      try {
+        const path =
+          kind === "member"
+            ? `/api/team-members/${userSourceId}`
+            : `/api/expenses/recurring/${recurringId}`;
+        expect((await t.request("DELETE", path)).status).toBe(500);
+        expect(recurringIds()).toContain(recurringId);
+        expect(runs()).toEqual(before);
+      } finally {
+        t.sqlite.prepare("DROP TRIGGER fail_run_delete").run();
+      }
+    },
+  );
 
   it("deleting the member deletes their recurring expenses and keeps the expenses created", async () => {
     const owners = (
