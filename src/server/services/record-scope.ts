@@ -23,8 +23,8 @@
  * - Client Access (Team → member → Client Access, as in FreshBooks): owners and admins can limit any
  *   member but an owner to some clients ("Only Specific Clients Visible") or hide some ("All Clients
  *   Visible" except a few). It narrows every record tied to a client: the client and its contacts,
- *   invoices, estimates, payments, credit notes, recurring templates, retainers, projects, time
- *   entries, expenses and sent emails, plus their child rows. Records with no client stay visible.
+ *   invoices, estimates, payments, other income, credit notes, recurring templates, retainers,
+ *   projects, time entries, expenses and sent emails, plus their child rows. Records with no client stay visible.
  *   An employee also sees the clients picked for them (read-only), besides the ones they work with.
  *
  * Custom permissions widen the scope through the same flags: granting an employee
@@ -134,6 +134,8 @@ const DIRECT_CLIENT_RESOURCES = new Set([
   "estimates",
   "payments",
   "onlinePaymentOrders",
+  "otherIncomes",
+  "otherIncome",
   "creditNotes",
   "recurringProfiles",
   "invoiceProfiles",

@@ -444,6 +444,21 @@ describe("MCP server (/api/mcp)", () => {
       );
       expect(res.json.result.content[0].text, action).not.toContain("Unknown action");
     }
+    // An action the tool doesn't list is refused, even one the server knows for other records.
+    for (const action of ["stop_timer", "resolve_duplicate", "accept"]) {
+      const res = await mcpPost(
+        app,
+        {
+          jsonrpc: "2.0",
+          id: 3,
+          method: "tools/call",
+          params: { name: "invoice_action", arguments: { sourceId: invoice.sourceId, action } },
+        },
+        token,
+      );
+      expect(res.json.result.isError, action).toBe(true);
+      expect(res.json.result.content[0].text, action).toContain("action must be one of");
+    }
   });
 
   it("enforces read-only tokens and role-based permissions in MCP", async () => {

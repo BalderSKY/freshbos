@@ -13155,6 +13155,17 @@ function assertInvoiceNotArchived(db: DatabaseClient, sourceId: string): void {
     );
 }
 
+/** Actions that read and write one table whatever the URL's resource: only that resource runs them. */
+const ACTION_TABLES: Record<string, ResourceName> = {
+  start_timer: "timeEntries",
+  stop_timer: "timeEntries",
+  mark_billed: "timeEntries",
+  mark_unbilled: "timeEntries",
+  resolve_duplicate: "expenses",
+  link_bill: "billPayments",
+  keep_supplier_credit: "billPayments",
+};
+
 export async function executeResourceAction(
   db: DatabaseClient,
   resource: ResourceName,
@@ -13163,6 +13174,10 @@ export async function executeResourceAction(
   body: Body = {},
   options: ResourceWriteOptions = {},
 ) {
+  // These look the id up in their own table: never through another resource's record.
+  const ownTable = ACTION_TABLES[action];
+  if (ownTable && ownTable !== resource)
+    throw httpError(400, `The ${action} action isn't available for ${resource}`);
   if (resource === "invoices" && ARCHIVED_REFUSES.has(action))
     assertInvoiceNotArchived(db, sourceId);
   if (action === "send_by_email" || action === "share_link") {

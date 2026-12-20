@@ -14,6 +14,7 @@ import * as expenses from "../ops/domain-expenses";
 import * as reporting from "../ops/domain-reporting";
 import * as resources from "../ops/domain-resources";
 import { errorToResult } from "../ops/execute";
+import { OpError } from "../ops/types";
 import type { OpContext, OpDefinition } from "../ops/types";
 import { BLOCKED_GENERIC_RESOURCES, checkApiEndpointPermission } from "../services/auth-service";
 
@@ -485,13 +486,18 @@ const TOOLS: ToolDef[] = [
       method: "POST",
       pathname: `/api/resources/invoices/${String(args.sourceId ?? "")}/actions/${String(args.action ?? "")}`,
     }),
-    execute: (ctx, args) =>
-      runOp(ctx, resources.action, {
+    execute: (ctx, args) => {
+      // Only the actions the tool lists, whatever the client sends.
+      const action = requireString(args, "action");
+      if (!(INVOICE_ACTIONS as readonly string[]).includes(action))
+        throw new OpError(400, `action must be one of: ${INVOICE_ACTIONS.join(", ")}`);
+      return runOp(ctx, resources.action, {
         resource: "invoices",
         sourceId: requireString(args, "sourceId"),
-        action: requireString(args, "action"),
+        action,
         body: isObject(args.data) ? args.data : {},
-      }),
+      });
+    },
   },
 
   // Estimates

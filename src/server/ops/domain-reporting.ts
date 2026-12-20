@@ -177,7 +177,11 @@ export const report = defineOp({
       scope.timeEntries === "own"
         ? { ownerIds: scope.ownerIds, managedProjectIds: scope.managedProjectIds }
         : null;
-    return withRequestCache(db, () => runReport(db, type, params, { allowClient, ownTime }));
+    // Members who see only their own expenses see only those (and their own trips).
+    const ownExpenses = scope.expenses === "own" ? { ownerIds: scope.ownerIds } : null;
+    return withRequestCache(db, () =>
+      runReport(db, type, params, { allowClient, ownTime, ownExpenses }),
+    );
   },
 });
 

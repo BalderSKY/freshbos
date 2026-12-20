@@ -122,6 +122,7 @@ import {
   stripProtectedKeys,
 } from "./domain-shared";
 import { removeConnectionFor } from "./domain-banking";
+import { assertMaySendEmail } from "./domain-activity";
 import { defineOp, OpError } from "./types";
 import type { OpContext } from "./types";
 import { perDatabase } from "../runtime/per-database";
@@ -1219,21 +1220,39 @@ export const ResourceActionInput = z.object({
   body: JsonObject,
 });
 
+/** Actions that work on whatever record the URL names, and only on that record. */
+const ON_ITS_OWN_RECORD = "*";
+
 /**
- * Actions that only make sense on one kind of record. The role check runs against the URL's
- * resource, so without this an action could be sent through any URL the role may use (say,
- * convert_to_invoice through /api/resources/timeEntries/...).
+ * The resources each action runs on. The role check runs against the URL's resource, so an action
+ * must never be sent through another resource's URL (say, convert_to_invoice through
+ * /api/resources/timeEntries/..., or stop_timer through /api/resources/services/...): the
+ * repository would look the id up in the action's own table. Every action in KNOWN_ACTIONS has an
+ * entry (a test checks), and any other resource is refused. `*` is for actions that read and change
+ * only the URL's own record (archive, restore, duplicate).
  */
-const ACTION_RESOURCES: Record<string, readonly string[]> = {
+export const ACTION_RESOURCES: Record<string, readonly string[]> = {
+  // Documents the app emails, as POST /api/emails/send does for them.
+  send_by_email: ["invoices", "estimates", "creditNotes"],
+  share_link: ["invoices", "estimates"],
+  mark_sent: ["invoices", "estimates"],
   accept: ["estimates"],
   decline: ["estimates"],
   convert_to_invoice: ["estimates"],
   convert_to_project: ["estimates"],
+  duplicate: [ON_ITS_OWN_RECORD],
+  archive: [ON_ITS_OWN_RECORD],
+  restore: [ON_ITS_OWN_RECORD],
+  undelete: [ON_ITS_OWN_RECORD],
   apply_credit: ["invoices", "creditNotes"],
   refund_credit: ["creditNotes"],
   delete_refund: ["creditNotes"],
+  start_timer: ["timeEntries"],
+  stop_timer: ["timeEntries"],
+  mark_billed: ["timeEntries"],
   generate_invoice: ["timeEntries", "projects", "retainers"],
   unbilled_summary: ["timeEntries"],
+  resolve_duplicate: ["expenses"],
   generate_now: ["recurringProfiles"],
   invoice_excess: ["retainers"],
   mark_unbilled: ["timeEntries"],
@@ -1242,6 +1261,12 @@ const ACTION_RESOURCES: Record<string, readonly string[]> = {
   link_bill: ["billPayments"],
   keep_supplier_credit: ["billPayments"],
 };
+
+/** Whether `action` may run on a record of `resource` (false for actions without an entry). */
+export function actionRunsOn(action: string, resource: string): boolean {
+  const on = ACTION_RESOURCES[action];
+  return Boolean(on && (on.includes(ON_ITS_OWN_RECORD) || on.includes(resource)));
+}
 
 /** Every action executeResourceAction implements. Anything else is a 400, never a silent "success". */
 export const KNOWN_ACTIONS = new Set([
@@ -1280,6 +1305,13 @@ export const KNOWN_ACTIONS = new Set([
   "keep_supplier_credit",
 ]);
 
+/** The email type send_by_email sends for each document (as POST /api/emails/send names them). */
+const EMAIL_ENTITY_TYPES: Record<string, string> = {
+  invoices: "invoice",
+  estimates: "estimate",
+  creditNotes: "credit_note",
+};
+
 /** Actions that bring back a deleted or archived record. */
 const RESTORE_ACTIONS = new Set(["restore", "undelete"]);
 
@@ -1308,8 +1340,7 @@ export const action = defineOp({
     const resource = writableResource(input.resource);
     if (!KNOWN_ACTIONS.has(input.action))
       throw new OpError(400, `Unknown action '${input.action}'`);
-    const allowedOn = ACTION_RESOURCES[input.action];
-    if (allowedOn && !allowedOn.includes(resource)) {
+    if (!actionRunsOn(input.action, resource)) {
       throw new OpError(400, `The ${input.action} action isn't available for ${resource}`);
     }
     // A project manager invoices the projects they manage without the Invoices permission.
@@ -1463,6 +1494,18 @@ export const action = defineOp({
           details,
         );
       }
+    }
+    if (input.action === "send_by_email") {
+      // The same checks as POST /api/emails/send: the hourly limit, the document's module and
+      // Create Invoices, and Client Access on the client it's sent to.
+      // Read as the repository reads it (a number is an id too).
+      const clientSourceId =
+        body.clientSourceId == null ? null : String(body.clientSourceId).trim() || null;
+      assertMaySendEmail(ctx, {
+        entityType: EMAIL_ENTITY_TYPES[resource] ?? null,
+        entitySourceId: input.sourceId,
+        clientSourceId,
+      });
     }
     // Lock Date: actions that change a transaction in the locked period (sending a draft into the
     // books, bringing a deleted one back) are refused like an edit.
