@@ -1711,8 +1711,11 @@ export function finishPending(
   );
 }
 
-/** Agreements being finished right now in this object, so the alarm and a request don't overlap. */
-const finishing = new Set<string>();
+/**
+ * Agreements being finished right now, by database handle (one business's), so the alarm and a
+ * request don't overlap.
+ */
+const finishingByDb = new WeakMap<DatabaseClient, Set<string>>();
 
 /**
  * Runs what's left of completing an agreement, each part once: the signed PDF (skipped when it's
@@ -1726,6 +1729,8 @@ export async function finishAgreement(
   opts: { countersignerEmail?: string | null } = {},
 ): Promise<boolean> {
   const { db } = deps;
+  let finishing = finishingByDb.get(db);
+  if (!finishing) finishingByDb.set(db, (finishing = new Set()));
   if (finishing.has(sourceId)) return false;
   const row = loadAgreement(db, sourceId);
   if (!row || row.deletedAt || !finishPending(row)) return false;
