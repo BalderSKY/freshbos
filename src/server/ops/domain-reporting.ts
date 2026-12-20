@@ -166,6 +166,12 @@ export const ReportInput = z.object({
   period: z.string().max(120).optional(),
   /** Tax Payments: one tax's payments, by name (#970). */
   tax: z.string().max(100).optional(),
+  /** Profit and Loss and Revenue by Client: "show" adds the % of Income column (#964). */
+  percentOfIncome: reportParam,
+  /** Compared reports: "amount", "percent" or "none" change columns (#964; both when unset). */
+  changes: reportParam,
+  /** Revenue by Client: "outstanding" for Total Outstanding (#964). */
+  revenueType: reportParam,
   /** Audit Log: the previous page's `nextCursor`, for older events. */
   cursor: z.string().max(300).optional(),
 });

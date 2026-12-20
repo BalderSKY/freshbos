@@ -33,7 +33,9 @@ import { reportCsvRows, reportFileName, sortReportRows } from "../../shared/repo
 import type { SortDirection } from "../../shared/report-export";
 import { DialogBox } from "../components/form-bits";
 import {
+  applyQuickFilter,
   fieldParam,
+  isQuickFilterActive,
   ReportFilterFieldView,
   ReportPeriodField,
   reportFilters,
@@ -73,6 +75,8 @@ type ReportRow = {
   labelHref?: string;
   /** The row's money is in this currency (All Currencies, #969). */
   currency?: string;
+  /** A quieter second line under the label (Revenue by Client's primary contact). */
+  sublabel?: string;
 };
 
 type Report = {
@@ -1710,6 +1714,40 @@ function ReportDetailView() {
           </div>
         </div>
 
+        {/* Quick filters (FreshBooks' chips: This Year, This Year vs Last Year…, #964). */}
+        {filters.quickFilters.length > 0 && (
+          <div
+            className="no-print"
+            role="group"
+            aria-label="Quick filters"
+            style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 14 }}
+          >
+            {filters.quickFilters.map((quick) => {
+              const active = isQuickFilterActive(search, quick);
+              return (
+                <button
+                  key={quick.label}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => applySearch(applyQuickFilter(search, quick))}
+                  style={{
+                    background: active ? "var(--accent-soft)" : "var(--surface)",
+                    color: active ? "var(--accent)" : "var(--text-secondary)",
+                    border: `1px solid ${active ? "var(--accent)" : "var(--border-strong)"}`,
+                    borderRadius: 999,
+                    padding: "4px 12px",
+                    fontSize: 12.5,
+                    fontWeight: 600,
+                    cursor: "pointer",
+                  }}
+                >
+                  {quick.label}
+                </button>
+              );
+            })}
+          </div>
+        )}
+
         {/* The report's Summary figures, above its table (FreshBooks' top Summary block, #963). */}
         {data?.summaryCards && data.summaryCards.length > 0 && (
           <ReportSummaryCards cards={data.summaryCards} currency={cur} />
@@ -1900,6 +1938,18 @@ function ReportDetailView() {
                             <span>{formatDateText(row.label)}</span>
                           )}
                         </span>
+                        {row.sublabel && (
+                          <div
+                            style={{
+                              fontSize: compact ? 10.5 : 11.5,
+                              fontWeight: 400,
+                              color: "var(--text-muted)",
+                              marginTop: 2,
+                            }}
+                          >
+                            {row.sublabel}
+                          </div>
+                        )}
                       </td>
 
                       {row.cells.map((cell, cIdx) => {
@@ -1916,6 +1966,7 @@ function ReportDetailView() {
                           Boolean(row.badgeCells) &&
                           typeof cell === "string" &&
                           cell !== "0%" &&
+                          cell !== "—" &&
                           !cell.startsWith("-");
 
                         return (

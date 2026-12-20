@@ -35,7 +35,7 @@ import { X } from "lucide-react";
 import { DatePicker } from "../../components/date-input";
 import { ClientPicker } from "../../components/client-picker";
 import { useClientsByIds } from "../../lib/client-picker";
-import type { ReportFilterParam } from "../../lib/report-search";
+import type { ReportFilterParam, ReportSearch } from "../../lib/report-search";
 import {
   AS_OF_PRESET_KEYS,
   DEFAULT_RANGE_PRESETS,
@@ -43,6 +43,7 @@ import {
 } from "../../../shared/report-presets";
 import type { AsOfPresetKey, PresetOption, RangePresetKey } from "../../../shared/report-presets";
 import { isAsOfReport, usesAccountingMethod } from "./report-modes";
+import { DEFAULT_RANGE_PRESET } from "./report-period";
 import type { PeriodMode, ReportPeriod } from "./report-period";
 
 export type FilterOption = { value: string; label: string };
@@ -78,7 +79,46 @@ export type ReportFilterField =
   /** Group By: one of `options`; the first is the default (left out of the URL). */
   | { kind: "groupBy"; label?: string; options: FilterOption[] };
 
+/**
+ * A quick filter (FreshBooks' chips above a report). A period chip sets the period and comparison
+ * (QUICK_FILTER_KEYS) and keeps the rest; a `toggle` chip turns one setting on or off and keeps
+ * everything else, the period included.
+ */
+export type QuickFilter =
+  | { label: string; search: ReportSearch; toggle?: undefined }
+  | { label: string; toggle: "percentOfIncome"; value: string };
+export const QUICK_FILTER_KEYS = [
+  "preset",
+  "start",
+  "end",
+  "compare",
+] as const satisfies ReadonlyArray<keyof ReportSearch>;
+
+/** The search a quick filter makes from the current one. */
+export function applyQuickFilter(search: ReportSearch, quick: QuickFilter): ReportSearch {
+  const next: ReportSearch = { ...search };
+  if (quick.toggle) {
+    if (search[quick.toggle] === quick.value) delete next[quick.toggle];
+    else next[quick.toggle] = quick.value;
+    return next;
+  }
+  for (const key of QUICK_FILTER_KEYS) delete next[key];
+  return { ...next, ...quick.search };
+}
+
+/** True when the current search is what the quick filter sets (no period = This Year). */
+export function isQuickFilterActive(search: ReportSearch, quick: QuickFilter): boolean {
+  if (quick.toggle) return search[quick.toggle] === quick.value;
+  const current: ReportSearch =
+    search.preset || search.start || search.end
+      ? search
+      : { ...search, preset: DEFAULT_RANGE_PRESET };
+  return QUICK_FILTER_KEYS.every((key) => (current[key] ?? "") === (quick.search[key] ?? ""));
+}
+
 export type ReportFilterDecl = {
+  /** Chips above the report that apply common settings in one click. */
+  quickFilters?: QuickFilter[];
   presets?: readonly RangePresetKey[];
   asOfPresets?: readonly AsOfPresetKey[];
   /** Show the Currency select (default true). */
@@ -94,20 +134,76 @@ const AGING_GROUP_BY: FilterOption[] = [
   { value: "overdue", label: "Overdue" },
   { value: "outstanding", label: "Outstanding" },
 ];
+/**
+ * Profit and Loss and Revenue by Client (#964): FreshBooks' Break Down Totals, Compare Totals and
+ * the Comparisons options, and its quick filters.
+ */
+const BREAK_DOWN_TOTALS: ReportFilterField = {
+  kind: "groupBy",
+  label: "Break Down Totals",
+  options: [
+    { value: "auto", label: "Automatic (by month, up to a year)" },
+    { value: "month", label: "By Month" },
+    { value: "quarter", label: "By Quarter" },
+    { value: "year", label: "By Year" },
+    { value: "total", label: "Totals Only" },
+  ],
+};
+const COMPARISON_FIELDS: ReportFilterField[] = [
+  {
+    kind: "select",
+    param: "compare",
+    label: "Compare Totals",
+    allLabel: "Don't compare",
+    options: [
+      { value: "previous-period", label: "Previous Period" },
+      { value: "previous-year", label: "Previous Year" },
+    ],
+  },
+  {
+    kind: "select",
+    param: "changes",
+    label: "Change Columns (when comparing)",
+    allLabel: "Amount Change and % Change",
+    options: [
+      { value: "amount", label: "Amount Change" },
+      { value: "percent", label: "% Change" },
+      { value: "none", label: "None" },
+    ],
+  },
+  {
+    kind: "select",
+    param: "percentOfIncome",
+    label: "% of Income",
+    allLabel: "Hide",
+    options: [{ value: "show", label: "Show" }],
+  },
+];
+const INCOME_QUICK_FILTERS: QuickFilter[] = [
+  { label: "This Year", search: { preset: "thisYear" } },
+  { label: "Last Quarter", search: { preset: "lastQuarter" } },
+  { label: "This Year vs Last Year", search: { preset: "thisYear", compare: "previous-year" } },
+  { label: "% of Income", toggle: "percentOfIncome", value: "show" },
+];
 
 export const REPORT_FILTERS: Record<string, ReportFilterDecl> = {
   "profit-loss": {
+    quickFilters: INCOME_QUICK_FILTERS,
+    fields: [BREAK_DOWN_TOTALS, ...COMPARISON_FIELDS],
+  },
+  "revenue-by-client": {
+    quickFilters: INCOME_QUICK_FILTERS,
     fields: [
+      { kind: "clients" },
       {
         kind: "select",
-        param: "compare",
-        label: "Compare Totals",
-        allLabel: "Don't compare",
-        options: [
-          { value: "previous-period", label: "Previous Period" },
-          { value: "previous-year", label: "Previous Year" },
-        ],
+        param: "revenueType",
+        label: "Type",
+        allLabel: "Revenue (by Accounting Method)",
+        options: [{ value: "outstanding", label: "Total Outstanding" }],
       },
+      BREAK_DOWN_TOTALS,
+      ...COMPARISON_FIELDS,
     ],
   },
   // FreshBooks: https://support.freshbooks.com/hc/en-us/articles/115006895767 (#969).
@@ -231,6 +327,7 @@ export function reportFilters(reportId: string): ResolvedReportFilters {
     asOf: isAsOfReport(reportId),
     presets: decl.presets ?? DEFAULT_RANGE_PRESETS,
     asOfPresets: decl.asOfPresets ?? AS_OF_PRESET_KEYS,
+    quickFilters: decl.quickFilters ?? [],
     currency: decl.currency ?? true,
     allCurrencies: decl.allCurrencies ?? false,
     sortable: decl.sortable ?? true,

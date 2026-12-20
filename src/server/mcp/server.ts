@@ -300,7 +300,8 @@ const TOOLS: ToolDef[] = [
         compare: {
           type: "string",
           enum: ["previous-period", "previous-year"],
-          description: "Profit and Loss: compare with the previous period or year",
+          description:
+            "Profit and Loss and Revenue by Client: compare with the previous period or year",
         },
         account: {
           type: "string",
@@ -342,7 +343,24 @@ const TOOLS: ToolDef[] = [
         groupBy: {
           type: "string",
           description:
-            'Reports with a Group By option: the grouping (ignored by the others). Accounts Aging and Accounts Payable Aging: "overdue" (default, days past due) or "outstanding" (days since issue)',
+            'Reports with a Group By option: the grouping (ignored by the others). Accounts Aging and Accounts Payable Aging: "overdue" (default, days past due) or "outstanding" (days since issue). Profit and Loss and Revenue by Client: Break Down Totals by "month", "quarter", "year" or "total"',
+        },
+        percentOfIncome: {
+          type: "string",
+          enum: ["show"],
+          description: "Profit and Loss and Revenue by Client: add a % of Income column",
+        },
+        changes: {
+          type: "string",
+          enum: ["amount", "percent", "none"],
+          description:
+            "Profit and Loss and Revenue by Client with compare: which change columns to keep (both when unset)",
+        },
+        revenueType: {
+          type: "string",
+          enum: ["outstanding"],
+          description:
+            "Revenue by Client: what is still owed on the period's invoices (FreshBooks' Total Outstanding) instead of revenue",
         },
         client: {
           type: "string",
