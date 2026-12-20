@@ -572,8 +572,10 @@ export async function chargeSavedMethod(
       // Still unknown: it stays pending (no pay link, no second charge) until Stripe's webhook says,
       // or the alarm asks Stripe about it (../payments/saved-charge-reconcile.ts). Stripe said it
       // was still making it: it's never cleared for not being found.
-      if (result.stripeHasIt)
-        updateOwnCardCharge(ctx.db, inv.sourceId, requestId, { stripeHasIt: true });
+      updateOwnCardCharge(ctx.db, inv.sourceId, requestId, {
+        stripeHasIt: result.stripeHasIt === true,
+        replay: result.replay ?? null,
+      });
       await ctx.services.scheduleAlarm?.(Date.now() + SAVED_CHARGE_FIRST_CHECK_MS);
       throw new OpError(
         502,

@@ -934,7 +934,7 @@ export const paypalHold = defineOp({
   access: "session",
   input: PayPalHoldInput,
   run: (ctx, { sourceId }) => {
-    requireOwnerOrAdmin(ctx);
+    // Anyone who can see the invoice sees the hold; only owners and admins release it.
     const { note } = heldOrder(ctx, sourceId);
     return {
       ok: true as const,
@@ -946,23 +946,36 @@ export const paypalHold = defineOp({
 });
 
 /**
- * POST /api/invoices/:sourceId/charge/paypal-hold: the owner releases the hold after checking the
- * order in PayPal themselves (#659): needed when PayPal's credentials were removed, so the reconcile
- * step can't ask PayPal. A capture that did go through must then be recorded by hand.
+ * POST /api/invoices/:sourceId/charge/paypal-hold (owners and admins). With PayPal set up, PayPal is
+ * asked about the order now, as the reconcile step would: a capture that went through is recorded,
+ * one still being approved stays held; nothing is released blindly, so the client can't pay twice
+ * (#659). Without PayPal (its credentials were removed, so nobody can ask it), the hold is released
+ * after the owner checked the order in PayPal themselves; a capture there is then theirs to record.
  */
 export const releasePayPalHold = defineOp({
   access: "session",
   input: PayPalHoldInput,
-  run: (ctx, { sourceId }) => {
+  run: async (ctx, { sourceId }) => {
     requireOwnerOrAdmin(ctx);
     const { inv, note } = heldOrder(ctx, sourceId);
-    if (!note) return { ok: true as const, released: false };
+    if (!note) return { ok: true as const, released: false, outcome: "none" as const };
+    const paypal = getPayPalConfig(ctx);
+    if (paypal) {
+      let outcome: PayPalReconcileOutcome;
+      try {
+        outcome = await reconcilePayPalOrder(ctx, paypal, inv.sourceId);
+      } catch (err) {
+        throw new OpError(502, err instanceof Error ? err.message : "PayPal couldn't be reached.");
+      }
+      const after = heldOrder(ctx, sourceId).note;
+      return { ok: true as const, released: !after, outcome };
+    }
     updateOrderNote(ctx, inv.sourceId, note.id, { capturing: false, settled: true });
     ctx.services.recordEvent("paypal.hold_released", "domain-api", {
       userSourceId: sessionOf(ctx).userSourceId,
       invoiceSourceId: inv.sourceId,
       orderId: note.id,
     });
-    return { ok: true as const, released: true };
+    return { ok: true as const, released: true, outcome: "released" as const };
   },
 });

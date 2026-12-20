@@ -358,6 +358,11 @@ export type OffSessionChargeResult =
        * never made (#659).
        */
       stripeHasIt?: boolean;
+      /**
+       * The request as sent, for an answer that wasn't one (network_error): asked again with the
+       * same key later, Stripe replays what it did with it (#659; keys last 24 hours).
+       */
+      replay?: { key: string; body: string };
     };
 
 /**
@@ -401,6 +406,7 @@ export async function chargeSavedCard(
       paymentIntentId: null,
       code: "network_error",
       message: err instanceof Error ? err.message : String(err),
+      replay: { key: input.idempotencyKey, body: params.toString() },
     };
   }
   const { ok, status, json } = res;
@@ -414,6 +420,7 @@ export async function chargeSavedCard(
       code: "network_error",
       message: stripeError(status, json).message,
       ...(status === 409 ? { stripeHasIt: true } : {}),
+      replay: { key: input.idempotencyKey, body: params.toString() },
     };
   if (ok && json.id && (json.status === "succeeded" || json.status === "processing")) {
     return { outcome: "started", paymentIntentId: String(json.id), status: String(json.status) };
@@ -465,6 +472,7 @@ export async function chargeSavedCardPatiently(
 ): Promise<OffSessionChargeResult> {
   let result = await chargeSavedCard(config, input);
   let stripeHasIt = result.outcome === "failed" && result.stripeHasIt === true;
+  // Every try is the same request and key: any one of them replays the charge.
   for (const pause of CHARGE_RETRY_BACKOFF_MS) {
     if (!(result.outcome === "failed" && result.code === "network_error")) break;
     await new Promise((r) => setTimeout(r, pause));
@@ -916,6 +924,47 @@ export type StripePaymentIntentState = {
   /** `requires_payment_method`, `processing`, `succeeded`, `canceled`, ... */
   status: string;
 };
+
+export type ReplayAnswer =
+  /** Stripe has (or now made) a PaymentIntent for the key. */
+  | { kind: "intent"; paymentIntentId: string }
+  /** Still working on the key's first request. */
+  | { kind: "in_progress" }
+  /** The key's answer was an error with no PaymentIntent: nothing was charged. */
+  | { kind: "no_charge"; message: string }
+  /** Stripe couldn't be reached now. */
+  | { kind: "unknown" };
+
+/**
+ * Asks Stripe again with a saved-method charge's idempotency key and the same request (#659). Stripe
+ * answers with what it did the first time (its stored answer, a 500 included, for 24 hours), so a
+ * charge whose answer was lost is settled either way.
+ */
+export async function replayStripeCharge(
+  config: StripeConfig,
+  replay: { key: string; body: string },
+): Promise<ReplayAnswer> {
+  let res: Awaited<ReturnType<typeof stripeCall>>;
+  try {
+    res = await stripeCall(
+      config,
+      "POST",
+      "/v1/payment_intents",
+      new URLSearchParams(replay.body),
+      replay.key,
+    );
+  } catch {
+    return { kind: "unknown" };
+  }
+  const { ok, status, json } = res;
+  if (ok && typeof json.id === "string") return { kind: "intent", paymentIntentId: json.id };
+  const pi = json.error?.payment_intent?.id;
+  if (typeof pi === "string" && pi) return { kind: "intent", paymentIntentId: pi };
+  if (status === 409 && json.error?.code === "idempotency_key_in_use")
+    return { kind: "in_progress" };
+  if (status === 429) return { kind: "unknown" };
+  return { kind: "no_charge", message: stripeError(status, json).message };
+}
 
 /**
  * The customer's PaymentIntents created in a time window (List PaymentIntents: no Search lag, and

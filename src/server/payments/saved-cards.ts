@@ -291,6 +291,8 @@ export type AutoBillState = {
   customerId?: string | null;
   /** Stripe said it was still making the charge (409): never cleared because it isn't found. */
   stripeHasIt?: boolean;
+  /** The charge request as sent, when its answer was lost: asked again with its key later. */
+  replay?: { key: string; body: string } | null;
   at: string;
 };
 
@@ -323,6 +325,8 @@ export type CardChargeState = {
   customerId?: string | null;
   /** Stripe said it was still making the charge (409): never cleared because it isn't found. */
   stripeHasIt?: boolean;
+  /** The charge request as sent, when its answer was lost: asked again with its key later. */
+  replay?: { key: string; body: string } | null;
   at: string;
 };
 
@@ -730,6 +734,7 @@ export async function autoBillInvoice(
     message: undefined,
     customerId: card.customerId,
     stripeHasIt: false,
+    replay: null,
   });
   const charge = () =>
     chargeSavedCardPatiently(stripe, {
@@ -760,10 +765,13 @@ export async function autoBillInvoice(
     // automatically, so it can't be charged twice.
     const message =
       "Stripe didn't answer, so it's not known yet whether the card was charged. Freshbos is confirming it with Stripe; the invoice's pay link is off until then.";
-    if (result.stripeHasIt)
-      setAutoBillState(db, invoiceSourceId, { status: "pending", stripeHasIt: true });
+    setAutoBillState(db, invoiceSourceId, {
+      status: "pending",
+      stripeHasIt: result.stripeHasIt === true,
+      replay: result.replay ?? null,
+    });
     // Being confirmed, not declined (#659): the owner's email says so, and the client isn't emailed.
-    notify(`${label}: ${message}`, label, { unknown: true });
+    notify(`${label}: ${message}`, label, { unknown: true, method });
     return { status: "failed", message, card: label };
   }
   if (result.outcome === "started") {
