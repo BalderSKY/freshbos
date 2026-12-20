@@ -1554,7 +1554,7 @@ function updateLines(p: Record<string, unknown>): string[] {
   return [
     ...(text(links.runWorkflow)
       ? [
-          `1. Get the update ready: ${text(links.runWorkflow)} (click Run workflow, then Run workflow again)`,
+          `1. Get the update ready: ${text(links.runWorkflow)} (click Run workflow, then Run workflow again; it takes about a minute)`,
         ]
       : []),
     ...(text(links.pullRequest)
