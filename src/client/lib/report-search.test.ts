@@ -64,3 +64,39 @@ describe("a project's own report", () => {
     expect(validateReportSearch({ project: "1; drop" })).toEqual({});
   });
 });
+
+describe("report presets and filters (#962)", () => {
+  it("keeps the month, quarter, week and As Of presets", () => {
+    for (const preset of [
+      "thisMonth",
+      "lastMonth",
+      "thisQuarter",
+      "lastQuarter",
+      "thisWeek",
+      "lastWeek",
+      "today",
+      "endOfLastMonth",
+      "endOfLastQuarter",
+      "endOfLastYear",
+    ])
+      expect(validateReportSearch({ preset })).toEqual({ preset });
+    expect(validateReportSearch({ preset: "nextDecade" })).toEqual({});
+  });
+
+  it("keeps clients, group by and the sort column", () => {
+    expect(validateReportSearch({ clients: "c1,c-2", groupBy: "client" })).toEqual({
+      clients: "c1,c-2",
+      groupBy: "client",
+    });
+    expect(validateReportSearch({ clients: "c1,,c2", groupBy: "a b" })).toEqual({});
+    expect(validateReportSearch({ sort: "total", order: "desc" })).toEqual({
+      sort: "total",
+      order: "desc",
+    });
+    expect(validateReportSearch({ sort: "total", order: "sideways" })).toEqual({
+      sort: "total",
+      order: "asc",
+    });
+    expect(validateReportSearch({ order: "desc" })).toEqual({});
+  });
+});

@@ -74,6 +74,8 @@ export function sentEmailModuleAllows(
   if (type === "payment" || type === "refund" || type === "receipt")
     return modules.payments === true || modules.invoices === true;
   if (type === "bill") return modules.bills === true;
+  // An emailed report (#962): its log entry is for members who have Reports.
+  if (type === "report") return modules.reports === true && modules.invoices === true;
   return modules.invoices === true;
 }
 
