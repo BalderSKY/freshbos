@@ -33,6 +33,7 @@ export const REPORT_TYPES = [
   "account-balances",
   "general-ledger",
   "journal-entry",
+  "manual-journal-entry",
   "expense-report",
   "mileage",
   "revenue-by-client",

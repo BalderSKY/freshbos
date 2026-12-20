@@ -421,20 +421,29 @@ describe("MCP server (/api/mcp)", () => {
     const listRes = await mcpPost(app, { jsonrpc: "2.0", id: 1, method: "tools/list" }, token);
     const tool: { inputSchema: { properties: { type: { enum: string[] } } } } =
       listRes.json.result.tools.find((x: { name: string }) => x.name === "run_report");
-    // The other names runReport accepts are the ones the Reports page keeps for old links
-    // (REPORT_ALIASES in src/client/pages/reports.tsx).
-    const aliases = new Set([
-      "manual-journal-entry",
-      "time-entry",
-      "profitability-summary",
-      "bank-reconciliation-summary",
-    ]);
+    // The other names runReport accepts are true aliases for a listed report (same code and
+    // output). account-balances and manual-journal-entry return different output, so both stay
+    // listed.
+    const aliases = new Set(["time-entry", "profitability-summary", "bank-reconciliation-summary"]);
     expect([...tool.inputSchema.properties.type.enum].sort()).toEqual(
       [...KNOWN_REPORT_TYPES].filter((t) => !aliases.has(t)).sort(),
     );
     expect(Object.keys(tool.inputSchema.properties).sort()).toEqual(
       Object.keys(ReportInput.shape).sort(),
     );
+    // manual-journal-entry returns its own filtered report, not the full journal-entry ledger.
+    const manualRes = await mcpPost(
+      app,
+      {
+        jsonrpc: "2.0",
+        id: 2,
+        method: "tools/call",
+        params: { name: "run_report", arguments: { type: "manual-journal-entry" } },
+      },
+      token,
+    );
+    expect(manualRes.json.result.isError).toBeFalsy();
+    expect(JSON.parse(manualRes.json.result.content[0].text).title).toBe("Manual Journal Entries");
   });
 
   it("lists only invoice actions that exist (#360)", async () => {
