@@ -28,6 +28,7 @@ import { todayISO } from "../../shared/business";
 import { currencyMinor, formatCurrencyMinor, fromThousandths } from "../../shared/money";
 import {
   recordGatewayInvoicePayment,
+  keptCreditsOf,
   refundUnappliedPaymentCredit,
   tryRecordCardRounding,
 } from "../payments/unapplied-payment";
@@ -1024,7 +1025,12 @@ async function refundEvent(
   const payment = order?.paymentSourceId
     ? db.select().from(payments).where(eq(payments.sourceId, order.paymentSourceId)).get()
     : undefined;
-  if (!order || !payment) return refundKeptCredit(ctx, stripe, paymentIntentId, fromEvent);
+  if (!order || !payment) {
+    // None of the invoices took their part of one charge: a credit for each (#909).
+    if (keptCreditsOf(db, "Stripe", paymentIntentId).length > 1)
+      return sharedChargeRefundEvent(ctx, stripe, type, paymentIntentId, null);
+    return refundKeptCredit(ctx, stripe, paymentIntentId, fromEvent);
+  }
   if (isSharedCharge(order))
     return sharedChargeRefundEvent(ctx, stripe, type, paymentIntentId, payment);
 
@@ -1104,15 +1110,17 @@ async function refundKeptCredit(
 
 /**
  * A refund of a charge that paid several invoices (#698): Stripe's full list of the charge's refunds
- * is shared out across the invoices' payments (src/server/payments/refunds.ts). Needs the list, so a
- * refund isn't placed twice: when Stripe can't be read the webhook is retried.
+ * is shared out across the credits it was partly kept as (#909) and the invoices' payments
+ * (src/server/payments/refunds.ts). Needs the list, so a refund isn't placed twice: when Stripe can't
+ * be read the webhook is retried.
  */
 async function sharedChargeRefundEvent(
   ctx: OpContext,
   stripe: StripeConfig,
   type: string,
   paymentIntentId: string,
-  payment: typeof payments.$inferSelect,
+  /** One of the charge's payments, to tell the owner about; null when it was all kept as credit. */
+  payment: typeof payments.$inferSelect | null,
 ) {
   const { db, services } = ctx;
   let incoming: StripeRefund[];
@@ -1122,25 +1130,30 @@ async function sharedChargeRefundEvent(
     throw new OpError(502, err instanceof Error ? err.message : "Couldn't read the refunds");
   }
   try {
-    const { newlyRefunded, unplacedMinor } = applySharedChargeRefunds(db, services.recordEvent, {
-      orders: sharedChargeOrders(db, paymentIntentId),
-      incoming,
-      authoritative: true,
-      source: "stripe",
-      actor: "stripe-webhook",
-    });
+    const { newlyRefunded, creditsRefunded, unplacedMinor } = applySharedChargeRefunds(
+      db,
+      services.recordEvent,
+      {
+        paymentIntentId,
+        orders: sharedChargeOrders(db, paymentIntentId),
+        incoming,
+        authoritative: true,
+        source: "stripe",
+        actor: "stripe-webhook",
+      },
+    );
     // Told once per refund (charge.refunded; the refund.* events for it say nothing new).
     if (unplacedMinor > 0 && type === "charge.refunded")
       services.recordEvent("payments.refund_not_applied", "stripe-webhook", {
-        paymentSourceId: payment.sourceId,
-        invoiceSourceId: payment.invoiceSourceId,
-        message: `A refund made in Stripe is ${fromThousandths(unplacedMinor)} ${String(payment.currencyCode ?? "").toUpperCase()} more than is left of the invoices' payments it covered. Check the client's credit.`,
+        paymentSourceId: payment?.sourceId ?? null,
+        invoiceSourceId: payment?.invoiceSourceId ?? null,
+        message: `A refund made in Stripe is ${fromThousandths(unplacedMinor)} ${String(payment?.currencyCode ?? incoming[0]?.currency ?? "").toUpperCase()} more than is left of the invoices' payments it covered. Check the client's credit.`,
       });
-    return { ok: true as const, refunded: newlyRefunded.length };
+    return { ok: true as const, refunded: newlyRefunded.length + creditsRefunded };
   } catch (err) {
     services.recordEvent("payments.refund_not_applied", "stripe-webhook", {
-      paymentSourceId: payment.sourceId,
-      invoiceSourceId: payment.invoiceSourceId,
+      paymentSourceId: payment?.sourceId ?? null,
+      invoiceSourceId: payment?.invoiceSourceId ?? null,
       message: (err instanceof Error ? err.message : String(err)).slice(0, 500),
     });
     return { ok: true as const, ignored: true };
