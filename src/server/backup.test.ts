@@ -395,6 +395,18 @@ describe("backup export and restore", () => {
     });
   });
 
+  it("leaves the sign-in secret out of the backup", async () => {
+    const t = app();
+    await setUp(t);
+    // An install from before the directory keeps the secret it handed over to it.
+    t.sqlite
+      .prepare("INSERT INTO app_meta (key, value) VALUES ('better_auth_secret', 'secret-value-1')")
+      .run();
+    const backup = JSON.stringify(await backUp(t, 500));
+    expect(backup).toContain("app_meta");
+    expect(backup).not.toContain("secret-value-1");
+  });
+
   it("refuses raw seed SQL statements over the Durable Object limit", async () => {
     const t = app();
     const big = `INSERT INTO seed_check VALUES ('${"x".repeat(MAX_SQL_STATEMENT_BYTES)}')`;

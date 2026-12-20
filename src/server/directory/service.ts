@@ -629,6 +629,13 @@ export class DirectoryService {
 
   /** Creates or updates the person and makes them a member of the business. Returns their email. */
   ensureMember(businessId: string, userId: string, profile: IdentityProfile): string {
+    const email = this.ensureLogin(businessId, userId, profile);
+    this.addMembers(businessId, [userId], profile.roleLabel ?? null);
+    return email;
+  }
+
+  /** Creates or updates the person's login (not their membership). Returns their email. */
+  private ensureLogin(businessId: string, userId: string, profile: IdentityProfile): string {
     // A profile saved in My Account (#729) wins over any one business's copy of it.
     // So does an established login (a password, or another business): a business's copy of the
     // person never rewrites their sign-in. Only My Account (updateProfile) does.
@@ -639,12 +646,9 @@ export class DirectoryService {
     const own = this.sqlite
       .prepare("SELECT 1 AS x FROM user_profiles WHERE user_id = ?")
       .get(userId);
-    const email =
-      existing !== null && (own || established)
-        ? existing
-        : upsertAuthUser(this.sqlite, userId, profile);
-    this.addMembers(businessId, [userId], profile.roleLabel ?? null);
-    return email;
+    return existing !== null && (own || established)
+      ? existing
+      : upsertAuthUser(this.sqlite, userId, profile);
   }
 
   /**
@@ -802,7 +806,8 @@ export class DirectoryService {
     /** Better Auth's sign-in limiter refused the try (#754): seconds until it may be tried again. */
     retryAfterSeconds?: number;
   }> {
-    const email = this.ensureMember(businessId, userId, profile);
+    // The membership is made only once the password is right: a wrong one never joins (invitations).
+    const email = this.ensureLogin(businessId, userId, profile);
     if (!hasCredential(this.sqlite, userId)) {
       verifyPassword(this.sqlite, "__none__", password);
       return { ok: false, twoFactorRequired: false, cookies: [] };
@@ -828,6 +833,7 @@ export class DirectoryService {
         retryAfterSeconds: retryAfterOf(response),
       };
     if (!response.ok) return { ok: false, twoFactorRequired: false, cookies: [] };
+    this.addMembers(businessId, [userId], profile.roleLabel ?? null);
     const body = (await response.json().catch(() => ({}))) as { twoFactorRedirect?: boolean };
     return {
       ok: true,
@@ -1253,8 +1259,11 @@ export class DirectoryService {
     const pick = (sql: string, ...params: unknown[]) =>
       this.sqlite.prepare(sql).all(...(params as never[])) as Array<Record<string, unknown>>;
     const rows: IdentityRows = { auth_user: [], auth_account: [], auth_two_factor: [] };
+    const active = new Set(this.memberIds(businessId, { activeOnly: true }));
     for (const id of ids) {
       rows.auth_user!.push(...pick("SELECT * FROM auth_user WHERE id = ?", id));
+      // Someone only invited hasn't joined: their password and two-factor stay out of the backup.
+      if (!active.has(id)) continue;
       rows.auth_account!.push(...pick("SELECT * FROM auth_account WHERE user_id = ?", id));
       rows.auth_two_factor!.push(...pick("SELECT * FROM auth_two_factor WHERE user_id = ?", id));
     }
@@ -1265,10 +1274,12 @@ export class DirectoryService {
     return rows;
   }
 
-  private memberIds(businessId: string): string[] {
+  private memberIds(businessId: string, { activeOnly = false } = {}): string[] {
     return (
       this.sqlite
-        .prepare("SELECT user_id FROM business_memberships WHERE business_id = ?")
+        .prepare(
+          `SELECT user_id FROM business_memberships WHERE business_id = ?${activeOnly ? " AND status = 'active'" : ""}`,
+        )
         .all(businessId) as Array<{ user_id: string }>
     ).map((r) => r.user_id);
   }
@@ -1277,11 +1288,14 @@ export class DirectoryService {
    * After a backup file was restored into the business: its members are the restored ones. Those
    * who belong only to this business are signed out (sessions and connected apps) and get the
    * passwords, two-factor secrets and access tokens of the backup. Someone who also belongs to
-   * another business keeps all of their sign-in data as it is: password, two-factor, sessions,
-   * and their access tokens here too.
+   * another business, or is only invited here, keeps all of their sign-in data as it is: password,
+   * two-factor, sessions, and their access tokens here too.
    */
   replaceMembers(businessId: string, rows: IdentityRows, memberIds: string[]): void {
     const keep = new Set(memberIds);
+    const activeHere = new Set(this.memberIds(businessId, { activeOnly: true }));
+    // Invited here and not yet joined: like a shared login, their sign-in data isn't this backup's.
+    const invitedHere = new Set(this.memberIds(businessId).filter((id) => !activeHere.has(id)));
     for (const id of this.memberIds(businessId)) {
       if (keep.has(id)) continue;
       this.removeMember(businessId, id);
@@ -1296,7 +1310,7 @@ export class DirectoryService {
             .get(id, businessId) as { n: number }
         ).n,
       ) > 0;
-    const own = memberIds.filter((id) => !shared(id));
+    const own = memberIds.filter((id) => !shared(id) && !invitedHere.has(id));
     for (const id of own) {
       this.sqlite.prepare("DELETE FROM auth_session WHERE user_id = ?").run(id);
       for (const table of ["oauth_access_token", "oauth_refresh_token", "oauth_consent"])
@@ -1337,7 +1351,12 @@ export class DirectoryService {
         ownSet.has(String(r.user_source_id)),
       ),
     });
-    this.addMembers(businessId, memberIds);
+    // A restore never accepts an invitation, and a login that's also another business's joins here
+    // only by accepting: it stays a member only if it was one.
+    this.addMembers(
+      businessId,
+      memberIds.filter((id) => ownSet.has(id) || activeHere.has(id)),
+    );
   }
 
   /** Expired sessions, links, verification values and counters. */

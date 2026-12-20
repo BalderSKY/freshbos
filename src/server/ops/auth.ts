@@ -203,7 +203,11 @@ export const login = defineOp({
       if (!elsewhere?.ok || !elsewhere.businessId) throw await failed();
       return openElsewhere(elsewhere);
     }
-    if (INACTIVE_STATUSES.has(member.status)) {
+    // Invited with a login whose email isn't confirmed: signing in here doesn't join, as Accept
+    // doesn't (#809). They're signed in to a business they belong to, where they can confirm it.
+    const unconfirmedInvite =
+      member.status === "Invited" && !(await identity.isEmailVerified(member.userSourceId));
+    if (INACTIVE_STATUSES.has(member.status) || unconfirmedInvite) {
       if (!(await identity.verifyPassword(member.userSourceId, password))) throw await failed();
       // Left (or removed from) this business but still in another (#748): open that one.
       const loginEmail = await identity.loginEmailOf(member.userSourceId);
@@ -216,7 +220,12 @@ export const login = defineOp({
           )
         : null;
       if (elsewhere?.ok && elsewhere.businessId) return openElsewhere(elsewhere);
-      throw new OpError(403, "This account is disabled. Ask an owner to reactivate it.");
+      throw new OpError(
+        403,
+        unconfirmedInvite
+          ? "First confirm your email address, then accept the invitation."
+          : "This account is disabled. Ask an owner to reactivate it.",
+      );
     }
 
     // Better Auth's email/password sign-in in the directory (two-factor included); its cookies are

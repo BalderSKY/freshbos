@@ -240,16 +240,17 @@ export async function pushRestoredIdentity(deps: Deps & { businessId: string }):
     tableExists(sqlite, table)
       ? (sqlite.prepare(`SELECT * FROM "${table}"`).all() as Array<Record<string, unknown>>)
       : [];
-  await deps.directory.replaceMembers(
-    deps.businessId,
-    {
-      auth_user: all("auth_user"),
-      auth_account: all("auth_account"),
-      auth_two_factor: all("auth_two_factor"),
-      auth_api_tokens: all("auth_api_tokens"),
-    },
-    memberIds(deps.db),
-  );
+  const rows = {
+    auth_user: all("auth_user"),
+    auth_account: all("auth_account"),
+    auth_two_factor: all("auth_two_factor"),
+    auth_api_tokens: all("auth_api_tokens"),
+  };
+  // The directory decides whose restored tokens count: the rows left here would otherwise come in
+  // later as credentials made after the copy (authenticate), for anyone the file lists.
+  for (const table of ["auth_session", "auth_api_tokens"])
+    if (tableExists(sqlite, table)) sqlite.prepare(`DELETE FROM "${table}"`).run();
+  await deps.directory.replaceMembers(deps.businessId, rows, memberIds(deps.db));
 }
 
 /** The business's sign-in calls, with its id and its members' profiles filled in. */
