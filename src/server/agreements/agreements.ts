@@ -917,6 +917,60 @@ async function emailSigner(
       business,
     ].join("\n\n");
   const subject = t(subjectKey[kind], { title, business }).replaceAll(/\s+/g, " ").slice(0, 300);
+  // The completion email goes out at most once per signer (#910): finishing a signed agreement is
+  // retried from the alarm, so its copy in the email history is written, as "sending", before the
+  // send, under a key for this agreement and signer. A retry that finds it sends nothing; one left
+  // "sending" was cut off mid-send and may have gone out, so it is marked failed, not resent.
+  const once = kind === "completed";
+  const emailSourceId = once
+    ? `email-agreement-completed-${row.sourceId}-${signer.sourceId}`
+    : `email-${crypto.randomUUID()}`;
+  const record = (status: "sending" | "sent" | "failed", detail: string) => {
+    const sentAt = nowIso();
+    return {
+      status,
+      sentAt,
+      rawJson: {
+        id: emailSourceId,
+        entity_type: "agreement",
+        kind,
+        status,
+        sent_at: sentAt,
+        provider: transport.provider,
+        delivery_detail: detail,
+      },
+    };
+  };
+  const values = {
+    sourceId: emailSourceId,
+    clientSourceId: row.clientSourceId,
+    entityType: "agreement",
+    entitySourceId: row.sourceId,
+    toEmail: signer.email,
+    ccEmail: null,
+    subject,
+    body: compose("[private signing link, not stored]"),
+  };
+  if (once) {
+    const earlier = deps.db
+      .select({ status: sentEmails.status })
+      .from(sentEmails)
+      .where(eq(sentEmails.sourceId, emailSourceId))
+      .get();
+    if (earlier) {
+      if (earlier.status === "sending")
+        deps.db
+          .update(sentEmails)
+          .set(record("failed", "Error: interrupted while sending; not resent in case it went out"))
+          .where(eq(sentEmails.sourceId, emailSourceId))
+          .run();
+      return earlier.status === "sent";
+    }
+    deps.db
+      .insert(sentEmails)
+      .values({ ...values, ...record("sending", `Sending via ${transport.label}`) })
+      .run();
+  }
   let status: "sent" | "failed" = "sent";
   let errorMessage: string | null = null;
   try {
@@ -944,33 +998,17 @@ async function emailSigner(
     status = "failed";
     errorMessage = err instanceof Error ? err.message : String(err);
   }
-  const emailSourceId = `email-${crypto.randomUUID()}`;
-  const sentAt = nowIso();
-  deps.db
-    .insert(sentEmails)
-    .values({
-      sourceId: emailSourceId,
-      clientSourceId: row.clientSourceId,
-      entityType: "agreement",
-      entitySourceId: row.sourceId,
-      toEmail: signer.email,
-      ccEmail: null,
-      subject,
-      body: compose("[private signing link, not stored]"),
-      status,
-      sentAt,
-      rawJson: {
-        id: emailSourceId,
-        entity_type: "agreement",
-        kind,
-        status,
-        sent_at: sentAt,
-        provider: transport.provider,
-        delivery_detail:
-          status === "sent" ? `Delivered via ${transport.label}` : `Error: ${errorMessage}`,
-      },
-    })
-    .run();
+  const result = record(
+    status,
+    status === "sent" ? `Delivered via ${transport.label}` : `Error: ${errorMessage}`,
+  );
+  if (once)
+    deps.db.update(sentEmails).set(result).where(eq(sentEmails.sourceId, emailSourceId)).run();
+  else
+    deps.db
+      .insert(sentEmails)
+      .values({ ...values, ...result })
+      .run();
   return status === "sent";
 }
 

@@ -568,6 +568,67 @@ describe("a signed PDF that fails (#897)", () => {
     expect(sends.length).toBe(after);
   });
 
+  it("a retried finish doesn't email anyone the signed copy twice (#910)", async () => {
+    const a = await draft();
+    await as(owner).request("POST", `/api/agreements/${a.sourceId}/send`, {});
+    t.setCookie("");
+    expect(
+      (await sign(tokenFor("sam@example.com"), { type: "typed", text: "Sam Client" })).status,
+    ).toBe(200);
+    expect(
+      (await sign(tokenFor("pat@example.com"), { type: "typed", text: "Pat Partner" })).status,
+    ).toBe(200);
+    const signed = () => sends.filter((m) => m.subject.startsWith("Signed:")).map((m) => m.to[0]);
+    expect(signed().sort()).toEqual(["pat@example.com", "sam@example.com"]);
+    // The Worker stopped after the emails went out but before the finish was recorded.
+    t.db
+      .update(schema.agreements)
+      .set({ onSignedResult: null })
+      .where(eq(schema.agreements.sourceId, a.sourceId))
+      .run();
+    expect(agreementsPendingAt(t.db)).not.toBeNull();
+    await runAgreementsStep(deps());
+    expect(agreementRow(a.sourceId).onSignedResult).not.toBeNull();
+    expect(signed().sort()).toEqual(["pat@example.com", "sam@example.com"]);
+    const history = t.db
+      .select()
+      .from(schema.sentEmails)
+      .where(eq(schema.sentEmails.entitySourceId, a.sourceId))
+      .all()
+      .filter((e) => any(e.rawJson).kind === "completed");
+    expect(history.map((e) => `${e.toEmail} ${e.status}`).sort()).toEqual([
+      "pat@example.com sent",
+      "sam@example.com sent",
+    ]);
+  });
+
+  it("a completion email whose send was cut off isn't sent again (#910)", async () => {
+    const a = await draft({ signers: [{ name: "Sam Client", email: "sam@example.com" }] });
+    await as(owner).request("POST", `/api/agreements/${a.sourceId}/send`, {});
+    const token = tokenFor("sam@example.com");
+    // The Worker stops while the completion email is being handed to the provider: it may have
+    // gone out, so a retry must not send it again.
+    class WorkerStopped extends Error {}
+    const binding: EmailBinding = {
+      send: vi.fn(async (m) => {
+        if (String(m.subject).startsWith("Signed:")) throw new WorkerStopped();
+        return { messageId: "<x@example.com>" };
+      }),
+    };
+    configureEmailBinding(binding);
+    t.setCookie("");
+    expect((await sign(token, { type: "typed", text: "Sam Client" })).status).toBe(200);
+    t.db
+      .update(schema.agreements)
+      .set({ onSignedResult: null })
+      .where(eq(schema.agreements.sourceId, a.sourceId))
+      .run();
+    const calls = (binding.send as ReturnType<typeof vi.fn>).mock.calls.length;
+    await runAgreementsStep(deps());
+    expect((binding.send as ReturnType<typeof vi.fn>).mock.calls.length).toBe(calls);
+    expect(agreementRow(a.sourceId).onSignedResult).not.toBeNull();
+  });
+
   it("a download finishes an agreement whose PDF wasn't stored", async () => {
     const a = await draft({ signers: [{ name: "Sam Client", email: "sam@example.com" }] });
     await as(owner).request("POST", `/api/agreements/${a.sourceId}/send`, {});
