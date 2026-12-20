@@ -1,6 +1,15 @@
 import type { Page } from "@playwright/test";
 import { clientFromOwnAddress } from "./client-helpers";
-import { api, createClient, expect, simulatedEmailsSince, test, uniq } from "./helpers";
+import { createBusiness } from "./business-helpers";
+import {
+  api,
+  createClient,
+  expect,
+  signInToPortal,
+  simulatedEmailsSince,
+  test,
+  uniq,
+} from "./helpers";
 
 /**
  * Agreements: written and sent for e-signature, signed or declined by the client through the link
@@ -63,7 +72,13 @@ test("an agreement is written, sent, and signed by the client through the emaile
   await expect(main).toContainText(title);
   // The merge field is filled in with the client's name.
   await expect(main).toContainText(`for ${client.organization}`);
-  await signer.page.getByRole("textbox", { name: "Type your full name" }).fill("Jane Client");
+  const name = signer.page.getByRole("textbox", { name: "Type your full name" });
+  await expect(name).not.toHaveValue("");
+  await name.clear();
+  await signer.page.getByRole("button", { name: "Sign", exact: true }).click();
+  await expect(main.getByRole("alert")).toHaveText("Type your full name first.");
+  await expect(name).toHaveValue("");
+  await name.fill("Jane Client");
   await signer.page.getByRole("checkbox", { name: /legal equivalent of my handwritten/ }).check();
   await signer.page.getByRole("button", { name: "Sign", exact: true }).click();
   await expect(main).toContainText(/You signed this agreement on|Everyone signed this agreement/);
@@ -74,6 +89,52 @@ test("an agreement is written, sent, and signed by the client through the emaile
   await page.reload();
   await expect(page.getByRole("link", { name: "Download signed PDF" })).toBeVisible();
   await expect(page.getByRole("main")).toContainText("Jane Client");
+});
+
+test("a portal signer can clear and replace the name even when the agreement refreshes", async ({
+  page,
+  browser,
+}) => {
+  const client = await createClient(page);
+  const { data: created } = await api(page, "POST", "/api/agreements", {
+    title: uniq("Design agreement"),
+    bodyHtml: "<p>Design a logo.</p>",
+    clientSourceId: client.sourceId,
+    signers: [{ name: "J. Client", email: client.email }],
+  });
+  await api(page, "POST", `/api/agreements/${created.sourceId}/send`, {});
+  const { page: signer, context } = await clientFromOwnAddress(browser);
+  await signInToPortal(signer, client.email);
+  const path = `/portal/agreements/${created.sourceId}`;
+  await signer.goto(path);
+  const name = signer.getByRole("textbox", { name: "Type your full name" });
+  await expect(name).toHaveValue("J. Client");
+  await name.clear();
+  const refresh = signer.waitForResponse(`**/api${path}`);
+  await signer.evaluate(() => {
+    window.dispatchEvent(new Event("offline"));
+    window.dispatchEvent(new Event("online"));
+  });
+  await refresh;
+  await expect(name).toHaveValue("");
+  await name.fill("Jane Client");
+  await signer.getByRole("checkbox", { name: /legal equivalent of my handwritten/ }).check();
+  await signer.getByRole("button", { name: "Sign", exact: true }).click();
+  await expect(signer.getByRole("main")).toContainText("Everyone signed this agreement");
+  expect((await agreement(page, created.sourceId)).signers[0].signature.text).toBe("Jane Client");
+  await context.close();
+});
+
+test("an expired portal agreement returns to the same business's sign-in page", async ({
+  page,
+  browser,
+}) => {
+  const business = await createBusiness(page, uniq("Design studio"));
+  const { page: signer, context } = await clientFromOwnAddress(browser);
+  await signer.goto(`/portal/agreements/expired?business=${business}`);
+  await expect(signer).toHaveURL(`/portal?business=${business}`);
+  await expect(signer.getByLabel("Email")).toBeVisible();
+  await context.close();
 });
 
 test("the client declines an agreement, with a reason", async ({ page, browser }) => {
