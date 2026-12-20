@@ -910,7 +910,10 @@ async function prepareFiles(
     const hosts = deps.hosts ?? FRESHBOOKS_HOSTS;
     const url = `${isLogo ? hosts.imageUrl : hosts.attachmentUrl}/${jwt}`;
     try {
-      const { bytes, contentType } = await client.download(url);
+      const { bytes, contentType } = await client.download(url, {
+        maxBytes: MAX_FILE_BYTES,
+        tooLarge: `The file is larger than ${MAX_FILE_BYTES / 1024 / 1024} MB.`,
+      });
       if (bytes.byteLength === 0) throw new Error("FreshBooks returned an empty file.");
       if (bytes.byteLength > MAX_FILE_BYTES)
         throw new Error(`The file is larger than ${MAX_FILE_BYTES / 1024 / 1024} MB.`);

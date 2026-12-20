@@ -5,7 +5,7 @@
  */
 import type { SqliteDatabase } from "../../db/d1-adapter";
 import { perDatabase } from "../runtime/per-database";
-import { openSecret, sealSecret } from "../security/secret-box";
+import { openSealedSecret, sealSecret } from "../security/secret-box";
 
 export const OFFSITE_CONFIG_TABLE = "offsite_backup_config";
 export const OFFSITE_FILES_TABLE = "offsite_backup_files";
@@ -123,8 +123,8 @@ export function readOffsiteConfig(sqlite: SqliteDatabase): OffsiteConfig | null 
     bucket: str(r.bucket) ?? "",
     pathPrefix: str(r.path_prefix) ?? "",
     accessKeyId: str(r.access_key_id) ?? "",
-    secretAccessKey: secret ? openSecret(secret) : null,
-    passphrase: passphrase ? openSecret(passphrase) : null,
+    secretAccessKey: secret ? openSealedSecret(secret) : null,
+    passphrase: passphrase ? openSealedSecret(passphrase) : null,
     secretAccessKeySet: Boolean(secret),
     passphraseSet: Boolean(passphrase),
     schedule: r.schedule === "weekly" ? "weekly" : "daily",

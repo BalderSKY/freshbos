@@ -1076,6 +1076,25 @@ describe("banking and apps", () => {
     expect(imported.json.importedTransactionsCount).toBe(1);
   });
 
+  it("refuses a statement with more than 10,000 transactions, as FreshBooks does", async () => {
+    const { call } = await setupOwner();
+    const rows = (n: number) =>
+      `Date,Description,Amount\n${Array.from({ length: n }, (_, i) => `2026-01-02,Coffee ${i},-4.50`).join("\n")}\n`;
+    const big = await call("POST", "/api/banking/parse-preview", "banking.parsePreview", {
+      content: rows(10_001),
+      filename: "s.csv",
+    });
+    expect(big.status).toBe(400);
+    expect(big.json.error).toMatch(/more than 10,000 transactions/);
+    const ofx = `<OFX>${"<STMTTRN><TRNAMT>-1.00<DTPOSTED>20260102</STMTTRN>".repeat(10_001)}</OFX>`;
+    const bigOfx = await call("POST", "/api/banking/import-statement", "banking.importStatement", {
+      content: ofx,
+      filename: "s.ofx",
+    });
+    expect(bigOfx.status).toBe(400);
+    expect(bigOfx.json.error).toMatch(/Split it/);
+  });
+
   it("explains missing live-feed configuration instead of failing silently", async () => {
     const { call } = await setupOwner();
     const link = await call("POST", "/api/banking/plaid/link-token", "banking.plaidLinkToken");

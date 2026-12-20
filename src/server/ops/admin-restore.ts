@@ -20,7 +20,7 @@ import { migrateDatabase } from "../../db/migrations";
 import { RESTORE_CLEARED_TABLES } from "../../scripts/lib/backup-file";
 import type { AppServices } from "../app-context";
 import { clearMerchantModelCache } from "../services/banking-service";
-import { appTables, RESTORE_TABLE_PREFIX } from "./admin";
+import { appTables, BACKUP_EXCLUDED_TABLES, backupRowWhere, RESTORE_TABLE_PREFIX } from "./admin";
 import { defineOp, OpError } from "./types";
 
 /** Durable Object SQLite allows at most 100 bound parameters per statement. */
@@ -130,6 +130,16 @@ function stagedCount(sqlite: SqliteDatabase, table: string): number {
   return Number(row.n);
 }
 
+/**
+ * The backup's tables a restore loads: every table but those a backup leaves out
+ * (BACKUP_EXCLUDED_TABLES: sessions, connected apps, push keys, off-site backup settings, ...),
+ * which belong to this install. A real backup never has them; a hand-made one's are ignored, so
+ * they keep this install's rows (the ones a restore clears, ALWAYS_CLEARED, are still cleared).
+ */
+export function restorablePlan(plan: RestorePlan): RestorePlan {
+  return plan.filter((t) => !BACKUP_EXCLUDED_TABLES.has(t.name));
+}
+
 /** Checks the backup's tables and columns against this database. Throws 400 with every problem. */
 function validatePlan(sqlite: SqliteDatabase, plan: RestorePlan): void {
   const known = new Set(appTables(sqlite));
@@ -138,6 +148,7 @@ function validatePlan(sqlite: SqliteDatabase, plan: RestorePlan): void {
   for (const t of plan) {
     if (seen.has(t.name)) problems.push(`table '${t.name}' is listed twice`);
     seen.add(t.name);
+    if (BACKUP_EXCLUDED_TABLES.has(t.name)) continue;
     if (!known.has(t.name)) {
       problems.push(`table '${t.name}' doesn't exist here`);
       continue;
@@ -187,6 +198,7 @@ export function runRestore(sqlite: SqliteDatabase, input: RestoreInput) {
 
   if (input.step === "start") {
     validatePlan(sqlite, input.tables);
+    const tables = restorablePlan(input.tables);
     const restoreId = crypto.randomUUID();
     sqlite.transaction(() => {
       dropStaging(sqlite);
@@ -195,8 +207,8 @@ export function runRestore(sqlite: SqliteDatabase, input: RestoreInput) {
         .run();
       sqlite
         .prepare(`INSERT INTO ${ident(STATE_TABLE)} (id, plan) VALUES (?, ?)`)
-        .run(restoreId, JSON.stringify(input.tables));
-      for (const t of input.tables) {
+        .run(restoreId, JSON.stringify(tables));
+      for (const t of tables) {
         if (!t.columns.length) continue;
         // Untyped columns: values are kept exactly as sent and converted only when copied in.
         sqlite
@@ -212,6 +224,9 @@ export function runRestore(sqlite: SqliteDatabase, input: RestoreInput) {
   const plan = loadPlan(sqlite, input.restoreId);
 
   if (input.step === "rows") {
+    // A table a backup leaves out: its rows are dropped (see restorablePlan).
+    if (BACKUP_EXCLUDED_TABLES.has(input.table))
+      return { ok: true as const, step: input.step, staged: 0 };
     const table = plan.find((t) => t.name === input.table);
     if (!table) throw new OpError(400, `Table '${input.table}' isn't part of this restore`);
     const allowed = new Set(table.columns);
@@ -262,13 +277,15 @@ export function runRestore(sqlite: SqliteDatabase, input: RestoreInput) {
   let migrated: string[] = [];
   try {
     sqlite.transaction(() => {
-      for (const name of [...order].reverse()) sqlite.prepare(`DELETE FROM ${ident(name)}`).run();
+      // Rows a backup leaves out (backupRowWhere) are kept, and never taken from the backup.
+      for (const name of [...order].reverse())
+        sqlite.prepare(`DELETE FROM ${ident(name)} WHERE ${backupRowWhere(name)}`).run();
       for (const t of inserts) {
         if (!t.columns.length || !t.rows) continue;
         const cols = t.columns.map(ident).join(", ");
         rows += sqlite
           .prepare(
-            `INSERT OR REPLACE INTO ${ident(t.name)} (${cols}) SELECT ${cols} FROM ${ident(stagingTable(t.name))} ORDER BY rowid`,
+            `INSERT OR REPLACE INTO ${ident(t.name)} (${cols}) SELECT ${cols} FROM ${ident(stagingTable(t.name))} WHERE ${backupRowWhere(t.name)} ORDER BY rowid`,
           )
           .run().changes;
       }

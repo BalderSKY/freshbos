@@ -22,6 +22,7 @@ import { BackupEncryptor, encryptBytes, newBackupKey } from "./encryption";
 import type { BackupKey } from "./encryption";
 import { createS3Client, PART_BYTES, S3UploadWriter } from "./s3-client";
 import type { Fetch, S3Client } from "./s3-client";
+import type { HostResolver } from "../webhooks/destination";
 import {
   alreadyCopied,
   markCopied,
@@ -44,6 +45,8 @@ export type OffsiteRunDeps = {
   sqlite: SqliteDatabase;
   storage: FileStorage;
   fetch?: Fetch;
+  /** Resolves the endpoint's host, so one pointed at a private address is refused (DNS over HTTPS in the Worker). */
+  resolve?: HostResolver;
   recordEvent: (type: string, source: string, payload: Record<string, unknown>) => void;
   /** Brings the members' sign-in data into the database before it's exported. */
   mirrorForBackup: () => Promise<void>;
@@ -67,7 +70,21 @@ export function isConfigured(config: OffsiteConfig | null): config is OffsiteCon
   );
 }
 
-export function s3ClientFor(config: OffsiteConfig, fetchImpl?: Fetch): S3Client {
+/** An http://localhost endpoint: only saved in development (src/server/ops/offsite-backups.ts). */
+function isLocalEndpoint(endpoint: string): boolean {
+  try {
+    const url = new URL(endpoint);
+    return url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+  } catch {
+    return false;
+  }
+}
+
+export function s3ClientFor(
+  config: OffsiteConfig,
+  fetchImpl?: Fetch,
+  resolve?: HostResolver,
+): S3Client {
   if (!config.secretAccessKey)
     throw new Error(
       "The saved secret access key can't be read (was SETTINGS_ENCRYPTION_KEY changed?). Enter it again in Settings → Backups.",
@@ -81,6 +98,7 @@ export function s3ClientFor(config: OffsiteConfig, fetchImpl?: Fetch): S3Client 
       secretAccessKey: config.secretAccessKey,
     },
     fetchImpl,
+    { resolve, allowLocal: isLocalEndpoint(config.endpoint) },
   );
 }
 
@@ -195,7 +213,7 @@ export async function runOffsiteBackupStep(deps: OffsiteRunDeps): Promise<number
       throw new Error(
         "The saved backup passphrase can't be read (was SETTINGS_ENCRYPTION_KEY changed?). Enter it again in Settings → Backups.",
       );
-    const client = s3ClientFor(config, deps.fetch);
+    const client = s3ClientFor(config, deps.fetch, deps.resolve);
     const partBytes = deps.partBytes ?? PART_BYTES;
     let state = readOffsiteState(deps.sqlite);
     if (!state.runFolder) {
@@ -337,9 +355,10 @@ export async function runOffsiteBackupStep(deps: OffsiteRunDeps): Promise<number
 export async function testOffsiteConnection(
   config: OffsiteConfig,
   fetchImpl?: Fetch,
+  resolve?: HostResolver,
 ): Promise<string | null> {
   try {
-    const client = s3ClientFor(config, fetchImpl);
+    const client = s3ClientFor(config, fetchImpl, resolve);
     const key = `${config.pathPrefix}.freshbos-connection-test`;
     await client.putObject(key, new TextEncoder().encode("Freshbos connection test\n"));
     await client.listObjects(config.pathPrefix, { maxKeys: 1 });

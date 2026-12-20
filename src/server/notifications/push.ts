@@ -17,7 +17,7 @@ import { and, asc, eq, lte } from "drizzle-orm";
 import type { DatabaseClient, SqliteDatabase } from "../../db/d1-adapter";
 import { notificationPushes, pushSubscriptions, webPushKeys } from "../../db/schema";
 import { APP_NAME } from "../../shared/app-info";
-import { openSecret, sealSecret } from "../security/secret-box";
+import { openSealedSecret, sealSecret } from "../security/secret-box";
 import { getBusinessProfile } from "../settings-store";
 import { generateVapidKeys, sendWebPush } from "./web-push";
 import type { PushSendResult, VapidKeys } from "./web-push";
@@ -44,7 +44,7 @@ export const MAX_SUBSCRIPTIONS_PER_USER = 20;
 export async function getVapidKeys(deps: Deps): Promise<VapidKeys> {
   const row = deps.db.select().from(webPushKeys).where(eq(webPushKeys.id, 1)).get();
   if (row) {
-    const opened = openSecret(row.privateKey);
+    const opened = openSealedSecret(row.privateKey);
     if (opened) {
       try {
         return { publicKey: row.publicKey, privateKeyJwk: JSON.parse(opened) as JsonWebKey };

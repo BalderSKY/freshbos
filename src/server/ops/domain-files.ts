@@ -169,8 +169,11 @@ function linksAllowed(ctx: OpContext, links: LinkRef[], access: FileAccess): boo
       // document); only those who may change Settings (owners and admins) attach or change them.
       if (access !== "read" && !mayChangeBusinessProfile(ctx)) return false;
     } else if (link.entityType === "client") {
-      // A client's files: members who see only the clients they work with (employees) read the
+      // A client's files: the Clients permission, as for the client itself (reading also opens
+      // through Invoices, as the client record does). Then members who see only the clients they work with (employees) read the
       // files of those clients, and change none (their clients are read-only to them).
+      const path = `/api/clients/${encodeURIComponent(link.entitySourceId)}`;
+      if (!checkApiEndpointPermission(ACCESS_METHOD[access], path, perms).allowed) return false;
       projectScope ??= scopeOf(ctx);
       if (projectScope.clients === "related") {
         if (access !== "read") return false;

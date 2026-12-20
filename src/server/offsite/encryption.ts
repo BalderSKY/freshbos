@@ -27,6 +27,11 @@ const TAG_BYTES = 16;
  * rest (at least 12 characters, Settings → Backups).
  */
 export const PBKDF2_ITERATIONS = 100_000;
+/**
+ * The most PBKDF2 rounds a backup file's header may ask for when it's decrypted (other tools may
+ * write more than PBKDF2_ITERATIONS). A damaged or hand-made header can't make the key take hours.
+ */
+export const MAX_PBKDF2_ITERATIONS = 10_000_000;
 export const MIN_PASSPHRASE_LENGTH = 12;
 
 export class BackupDecryptError extends Error {
@@ -209,7 +214,12 @@ export async function* decryptChunks(
   const salt = header.slice(MAGIC.length + 4, MAGIC.length + 20);
   prefix = header.slice(MAGIC.length + 20, MAGIC.length + 28);
   chunkBytes = readU32(header, MAGIC.length + 28);
-  if (chunkBytes < 1 || chunkBytes > 64 * 1024 * 1024 || iterations < 1)
+  if (
+    chunkBytes < 1 ||
+    chunkBytes > 64 * 1024 * 1024 ||
+    iterations < 1 ||
+    iterations > MAX_PBKDF2_ITERATIONS
+  )
     throw new BackupDecryptError("This backup file's header is damaged.");
   key = await keyFor(salt, iterations);
   buffer = buffer.slice(HEADER_BYTES);
