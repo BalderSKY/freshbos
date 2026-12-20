@@ -219,6 +219,7 @@ export function RevenueExpensesCard({
                 {months.map((m, i) => (
                   <div
                     key={m.month}
+                    data-month={m.month}
                     onMouseEnter={() => setHovered(i)}
                     onMouseLeave={() => setHovered(null)}
                     style={{

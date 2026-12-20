@@ -594,7 +594,7 @@ test("keyboard month links show the chart totals and open invoices", async ({ pa
   const link = chart.locator('a[href*="/invoices?"]').last();
   const summary = chart.getByRole("status");
   await expect(summary).toBeEmpty();
-  await chart.locator('[title*=": received "]').last().hover();
+  await chart.locator("[data-month]").last().hover();
   await expect(summary).toContainText(/: received .*outstanding/);
   const totals = await summary.innerText();
   await page.mouse.move(0, 0);
