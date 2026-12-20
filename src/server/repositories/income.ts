@@ -16,7 +16,7 @@
  */
 import type { DatabaseClient } from "../../db/client";
 import { fromMinor, toMinor } from "../../shared/business";
-import { moneyScale } from "../../shared/money";
+import { minorStep, moneyScale } from "../../shared/money";
 
 /** Minor units of a currency (cents, or fils for KWD and the other three-decimal currencies, #481). */
 const minorIn = (v: number, currency?: string | null): number => toMinor(v, moneyScale(currency));
@@ -117,7 +117,8 @@ export function allocateInvoiceCash(
         date: (r.date ?? "").slice(0, 10),
         amountMinor: minorIn(r.amount, inv.currencyCode),
       })),
-      { capAtTotal: true },
+      // A whole-unit currency (JPY) is shared out in whole units (#858).
+      { capAtTotal: true, unitMinor: minorStep(inv.currencyCode) },
     );
     byInvoice.set(invoiceId, doc);
     for (const step of doc.steps) byEntry.set(step.id, step);
@@ -134,6 +135,7 @@ export function allocateInvoiceCash(
         date: (r.date ?? "").slice(0, 10),
         amountMinor: minorIn(r.amount, cn.currencyCode),
       })),
+      { unitMinor: minorStep(cn.currencyCode) },
     );
     byCredit.set(creditId, doc);
     for (const step of doc.steps) byEntry.set(step.id, step);

@@ -10,7 +10,12 @@ import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 import { eq } from "drizzle-orm";
 import { creditNotes, payments } from "../../db/schema";
 import { createTestApp, TEST_OWNER } from "../test-utils";
-import { allocateCash, cumulativeShareMinor, stepTaxPartsMinor } from "./cash-allocation";
+import {
+  allocateCash,
+  apportionMinor,
+  cumulativeShareMinor,
+  stepTaxPartsMinor,
+} from "./cash-allocation";
 import type { CashEntry } from "./cash-allocation";
 import { runReport } from "./reports";
 import { executeResourceAction } from "./resources";
@@ -463,3 +468,113 @@ function ledgerTie(end: string) {
   expect(out.income + out.clientCredits, JSON.stringify(out)).toBe(out.cash);
   return out;
 }
+
+// #858, #859: splitting each payment further (over categories, taxes, taxed lines).
+describe("apportioning cumulative amounts (property tests)", () => {
+  /** A small seeded generator, so a failure can be replayed. */
+  const rng = (seed: number) => () => {
+    seed = (seed * 1103515245 + 12345) % 2147483648;
+    return seed / 2147483648;
+  };
+  const int = (r: () => number, lo: number, hi: number) => lo + Math.floor(r() * (hi - lo + 1));
+
+  it("is monotone, capped, exact at the total and independent of part order", () => {
+    for (let seed = 1; seed <= 300; seed++) {
+      const r = rng(seed);
+      const unit = [1, 1, 100][seed % 3];
+      const parts = Array.from({ length: int(r, 1, 8) }, (_, i) => ({
+        minor: int(r, 0, r() < 0.3 ? 5 : 50_000) * unit,
+        key: `k${int(r, 0, 3)}-${i}`,
+      }));
+      const sum = parts.reduce((s, p) => s + p.minor, 0);
+      const shuffled = parts.map((p, i) => ({ p, i })).sort(() => r() - 0.5);
+      let prev = parts.map(() => 0);
+      const totals = [0, ...Array.from({ length: 12 }, () => int(r, 0, sum / unit) * unit)].sort(
+        (a, b) => a - b,
+      );
+      for (const total of [...totals, sum]) {
+        const a = apportionMinor(parts, total, unit);
+        expect(a.reduce((s, v) => s + v, 0)).toBe(total);
+        a.forEach((v, i) => {
+          expect(v).toBeGreaterThanOrEqual(prev[i]);
+          expect(v).toBeLessThanOrEqual(parts[i].minor);
+          expect(v % unit).toBe(0);
+        });
+        const b = apportionMinor(
+          shuffled.map((x) => x.p),
+          total,
+          unit,
+        );
+        shuffled.forEach((x, j) => expect(b[j]).toBe(a[x.i]));
+        prev = a;
+      }
+      expect(prev).toEqual(parts.map((p) => p.minor));
+    }
+  });
+
+  it("splits each positive payment's tax without a negative part, reconciling over the payments", () => {
+    for (let seed = 1; seed <= 300; seed++) {
+      const r = rng(seed);
+      const taxes = Array.from({ length: int(r, 1, 6) }, () => int(r, 0, 3_000));
+      const taxMinor = taxes.reduce((s, v) => s + v, 0);
+      const netMinor = int(r, 1, 100_000);
+      const gross = netMinor + taxMinor;
+      const payments: Array<{ id: string; date: string; amountMinor: number }> = [];
+      let left = gross;
+      for (let i = 0; left > 0 && i < 6; i++) {
+        const amt = i === 5 ? left : Math.min(left, int(r, 1, Math.max(1, Math.ceil(gross / 2))));
+        payments.push({ id: `p${i}`, date: `2026-0${i + 1}-01`, amountMinor: amt });
+        left -= amt;
+      }
+      const doc = allocateCash(gross, netMinor, payments, { capAtTotal: true });
+      const keys = taxes.map((_, i) => `T${i % 3}`);
+      const totals = taxes.map(() => 0);
+      for (const st of doc.steps) {
+        const parts = stepTaxPartsMinor(doc, st, taxes, keys);
+        expect(parts.reduce((s, v) => s + v, 0)).toBe(st.taxMinor);
+        parts.forEach((v, i) => {
+          expect(v).toBeGreaterThanOrEqual(0);
+          totals[i] += v;
+          expect(totals[i]).toBeLessThanOrEqual(taxes[i]);
+        });
+      }
+      if (left === 0) expect(totals).toEqual(taxes);
+    }
+  });
+
+  it("gives a refund back without going below zero", () => {
+    const doc = allocateCash(
+      2299,
+      2000,
+      [
+        { id: "a", date: "2026-01-01", amountMinor: 2299 },
+        { id: "b", date: "2026-02-01", amountMinor: -1000 },
+      ],
+      { capAtTotal: true },
+    );
+    const [pay, refund] = doc.steps.map((st) =>
+      stepTaxPartsMinor(doc, st, [100, 199], ["GST", "QST"]),
+    );
+    expect(pay).toEqual([100, 199]);
+    expect(refund.every((v) => v <= 0)).toBe(true);
+    expect(refund.reduce((s, v) => s + v, 0)).toBe(doc.steps[1].taxMinor);
+  });
+
+  it("allocates a whole-unit currency in whole units", () => {
+    // ¥10,000 + ¥1,000 tax, in cents (steps of 100), paid ¥3,333 then the rest.
+    const doc = allocateCash(
+      1_100_000,
+      1_000_000,
+      [
+        { id: "a", date: "2026-01-01", amountMinor: 333_300 },
+        { id: "b", date: "2026-02-01", amountMinor: 766_700 },
+      ],
+      { capAtTotal: true, unitMinor: 100 },
+    );
+    for (const st of doc.steps) {
+      expect(st.netMinor % 100).toBe(0);
+      expect(st.taxMinor % 100).toBe(0);
+    }
+    expect(doc.steps.reduce((s, st) => s + st.netMinor, 0)).toBe(1_000_000);
+  });
+});

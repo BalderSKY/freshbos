@@ -12,7 +12,7 @@ import { billLineCategory } from "../../shared/bill-category";
 import type { BillLineCategory } from "../../shared/bill-category";
 import type { DatabaseClient } from "../../db/client";
 import { billPayments, bills } from "../../db/schema";
-import { moneyScale, parseMinor, percentOfMinor } from "../../shared/money";
+import { minorStep, moneyScale, parseMinor, percentOfMinor } from "../../shared/money";
 import type { TaxRules } from "./account-mapping";
 import { allocateCash } from "./cash-allocation";
 import type { CashDocument, CashEntry, CashStep } from "./cash-allocation";
@@ -367,7 +367,7 @@ export function allocateBillCash(
   baseCurrency: string,
 ): { byBill: Map<string, CashDocument>; byPayment: Map<string, CashStep> } {
   const billRows = new Map<string, BillRow>();
-  const totals = new Map<string, { grossMinor: number; netMinor: number }>();
+  const totals = new Map<string, { grossMinor: number; netMinor: number; unitMinor: number }>();
   for (const b of db.select().from(bills).all()) {
     billRows.set(b.sourceId, b);
     // In the bill's currency's minor units (#481); its payments are in the same currency.
@@ -376,7 +376,12 @@ export function allocateBillCash(
     const recoverableMinor = billTaxes(b.rawJson, currency)
       .filter((t) => rules.recoverable(t.name, b.issueDate))
       .reduce((s, t) => s + t.amountMinor, 0);
-    totals.set(b.sourceId, { grossMinor, netMinor: grossMinor - recoverableMinor });
+    // A whole-unit currency (JPY) is shared out in whole units (#858).
+    totals.set(b.sourceId, {
+      grossMinor,
+      netMinor: grossMinor - recoverableMinor,
+      unitMinor: minorStep(currency),
+    });
   }
   const grouped = new Map<string, CashEntry[]>();
   const byPayment = new Map<string, CashStep>();
@@ -401,7 +406,10 @@ export function allocateBillCash(
   const byBill = new Map<string, CashDocument>();
   for (const [billId, list] of grouped) {
     const t = totals.get(billId)!;
-    const doc = allocateCash(t.grossMinor, t.netMinor, list, { capAtTotal: true });
+    const doc = allocateCash(t.grossMinor, t.netMinor, list, {
+      capAtTotal: true,
+      unitMinor: t.unitMinor,
+    });
     byBill.set(billId, doc);
     for (const step of doc.steps) byPayment.set(step.id, step);
   }

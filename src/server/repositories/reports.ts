@@ -72,7 +72,13 @@ import {
   loadRecoverableExpenseTaxMinor,
   receiptIncome,
 } from "./income";
-import { cumulativeShareMinor, stepShareMinor, stepTaxPartsMinor } from "./cash-allocation";
+import {
+  cumulativeShareMinor,
+  stepPartsMinor,
+  stepShareMinor,
+  stepTaxPartsMinor,
+} from "./cash-allocation";
+import type { CashDocument, CashStep } from "./cash-allocation";
 import { getBusinessProfile } from "../settings-store";
 import {
   AUDIT_RESOURCE_LABELS,
@@ -325,6 +331,41 @@ const sumMoney = (values: Iterable<number>): number => {
   for (const v of values) minor += mills(v);
   return minorToAmount(minor, 3);
 };
+
+/**
+ * Cash basis (#859): one payment's share of the taxable sales on a document's taxed lines, per line.
+ * The cumulative taxable amount at each position (the taxed lines' share of what is paid, rounded
+ * once, as the P&L's net) is apportioned over the lines by apportionMinor, so a receipt's taxable
+ * sales never exceed its income and don't depend on line order. `mag` turns stored amounts into
+ * sizes (-1 for a credit note's negative lines); the shares keep the payment's sign.
+ */
+function stepTaxableMinor(
+  doc: CashDocument,
+  step: CashStep,
+  lines: Array<{ lineKey: string; taxableMinor: number | null }>,
+  mag: 1 | -1,
+  keyOf: (lineKey: string) => string,
+): Map<string, number> {
+  const bases = new Map<string, number>();
+  for (const tl of lines)
+    if (!bases.has(tl.lineKey)) bases.set(tl.lineKey, mag * (tl.taxableMinor ?? 0));
+  const keys = [...bases.keys()];
+  const parts = keys.map((k) => ({ minor: bases.get(k)!, key: keyOf(k) }));
+  // A negative taxed line (a taxed discount) can't be apportioned as a size: each line then takes
+  // its own share, as before.
+  if (parts.some((p) => p.minor < 0))
+    return new Map(
+      keys.map((k, i) => [k, stepShareMinor(parts[i].minor, doc.grossMinor, step, doc.unitMinor)]),
+    );
+  const total = parts.reduce((s, p) => s + p.minor, 0);
+  const shares = stepPartsMinor(
+    parts,
+    (pos) => cumulativeShareMinor(total, doc.grossMinor, pos, doc.unitMinor),
+    step,
+    doc.unitMinor,
+  );
+  return new Map(keys.map((k, i) => [k, shares[i]]));
+}
 
 /**
  * Splits an amount (minor units) over weights in proportion, in whole units (largest remainder),
@@ -1917,17 +1958,27 @@ function buildReport(
           const weights = lines.map((d) => toMinor(d.debitAmount) - toMinor(d.creditAmount));
           // Cumulative, like the payment's own share (cash-allocation.ts): each payment takes the
           // change in each line's share of the cost paid so far, so a bill paid in full puts
-          // exactly each line's cost on the P&L, however many payments it took (QA round 3).
+          // exactly each line's cost on the P&L, however many payments it took (QA round 3). The
+          // share is apportioned by a divisor method keyed by the line's category, so a positive
+          // payment never takes a cent back from a category and line order doesn't matter (#858).
           const doc = billCash.byBill.get(bp.billSourceId!);
           const parts =
-            step && doc && doc.grossMinor > 0
-              ? (() => {
-                  const net = Math.min(doc.grossMinor, Math.max(0, doc.netMinor));
-                  const at = (pos: number) =>
-                    splitMinor(cumulativeShareMinor(net, doc.grossMinor, pos), weights);
-                  const before = at(step.beforeMinor);
-                  return at(step.afterMinor).map((v, i) => v - before[i]);
-                })()
+            step && doc && doc.grossMinor > 0 && weights.some((w) => w > 0)
+              ? stepPartsMinor(
+                  lines.map((d, i) => ({
+                    minor: weights[i],
+                    key: `${d.accountName ?? ""}|${d.subAccountName ?? ""}|${d.categorySourceId ?? ""}`,
+                  })),
+                  (pos) =>
+                    cumulativeShareMinor(
+                      Math.min(doc.grossMinor, Math.max(0, doc.netMinor)),
+                      doc.grossMinor,
+                      pos,
+                      doc.unitMinor,
+                    ),
+                  step,
+                  doc.unitMinor,
+                )
               : splitMinor(paidMinor, weights);
           parts.forEach((minor, i) => {
             if (minor !== 0)
@@ -2514,6 +2565,16 @@ function buildReport(
                   inRange(st.date, period.start, period.end),
               )
             : cashStepsInPeriod(id);
+        // Keys by content, never by line position, so the split doesn't depend on line order
+        // (#859): a line's taxes, and a tax line's name and rate.
+        const taxesOnLine = new Map<string, string[]>();
+        for (const tl of lines)
+          taxesOnLine.set(tl.lineKey, [...(taxesOnLine.get(tl.lineKey) ?? []), tl.taxName]);
+        const lineSignature = (lineKey: string) =>
+          `${[...(taxesOnLine.get(lineKey) ?? [])].sort().join("+")}|${lineKey}`;
+        const taxKeys = lines.map(
+          (tl) => `${tl.taxName}|${tl.rate ?? ""}|${lineSignature(tl.lineKey)}`,
+        );
         if (isCredit) {
           // Refund steps are negative; the credit's tax lines are negative too. Allocate the
           // magnitudes, so each refund gives back its share of each tax (and of the taxable sales).
@@ -2522,14 +2583,11 @@ function buildReport(
               doc,
               st,
               lines.map((tl) => -tl.owedMinor),
+              taxKeys,
             );
+            const taxable = stepTaxableMinor(doc, st, lines, -1, lineSignature);
             lines.forEach((tl, i) =>
-              addTaxLine(
-                tl,
-                owedParts[i],
-                (base) => stepShareMinor(-base, doc.grossMinor, st),
-                String(stepIndex),
-              ),
+              addTaxLine(tl, owedParts[i], () => taxable.get(tl.lineKey) ?? 0, String(stepIndex)),
             );
           }
           continue;
@@ -2541,12 +2599,16 @@ function buildReport(
             doc,
             st,
             lines.map((tl) => sign * tl.owedMinor),
+            taxKeys,
           );
+          const taxable = isBill
+            ? new Map<string, number>()
+            : stepTaxableMinor(doc, st, lines, 1, lineSignature);
           lines.forEach((tl, i) =>
             addTaxLine(
               tl,
               sign * owedParts[i],
-              (base) => stepShareMinor(base, doc.grossMinor, st),
+              () => taxable.get(tl.lineKey) ?? 0,
               String(stepIndex),
             ),
           );
