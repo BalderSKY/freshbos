@@ -721,6 +721,21 @@ export async function recordCheckoutSession(
         transactionId: chargeRef,
         note: `Paid online via checkout link (Stripe ${chargeRef})`,
       }) as Record<string, unknown>;
+      // Marked as a checkout link payment, for Payments Collected's Payment For filter (#969).
+      const paymentRaw = db
+        .select({ rawJson: payments.rawJson })
+        .from(payments)
+        .where(eq(payments.sourceId, String(payment.sourceId)))
+        .get();
+      db.update(payments)
+        .set({
+          rawJson: {
+            ...(isRecord(paymentRaw?.rawJson) ? paymentRaw.rawJson : {}),
+            checkout_link_source_id: link.sourceId,
+          },
+        })
+        .where(eq(payments.sourceId, String(payment.sourceId)))
+        .run();
       audit.created("payments", payment.sourceId);
       recordOrder(String(payment.sourceId), invoiceSourceId, clientSourceId);
       audit.record(services.recordEvent, "Stripe", "stripe-webhook");

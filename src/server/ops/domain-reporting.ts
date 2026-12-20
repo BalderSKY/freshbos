@@ -146,8 +146,12 @@ export const ReportInput = z.object({
   account: z.string().max(300).optional(),
   /** Audit Log: one record's changes, as "<resource>:<sourceId>". */
   record: z.string().max(120).optional(),
-  /** Payments Collected: "invoice" or "other-income" (FreshBooks' Payment For). */
+  /** Payments Collected: "invoice", "credit", "other-income" or "checkout-links" (Payment For). */
   paymentFor: reportParam,
+  /** Payments Collected: one payment method (#969). */
+  paymentMethod: z.string().max(60).optional(),
+  /** Payments Collected: "1" for every currency (#969). */
+  allCurrencies: reportParam,
   /** Time Entry Details: one team member's time (their user id, #588). */
   teamMember: z.string().max(200).optional(),
   /** Time Entry Details and Project Profitability: one project's source id. */

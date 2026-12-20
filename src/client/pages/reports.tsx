@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { useNavigate, useParams, useSearch } from "@tanstack/react-router";
+import { Link, useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import {
   ArrowDown,
@@ -63,8 +63,16 @@ type ReportRow = {
   icon?: "cogs" | "none";
   currencySuffix?: boolean;
   href?: string;
-  /** Where each cell opens when they differ (an aging bucket's invoices, #967). */
+  /**
+   * Where each cell opens, by cell index. On a `clickable` row, its amounts (an aging bucket's
+   * invoices, #967); otherwise a link on the cell's text (a client, an invoice number, #969).
+   */
   cellHrefs?: Array<string | null>;
+  pinned?: boolean;
+  /** A link on the label (a client's name), #969. */
+  labelHref?: string;
+  /** The row's money is in this currency (All Currencies, #969). */
+  currency?: string;
 };
 
 type Report = {
@@ -80,7 +88,14 @@ type Report = {
   columns: ReportColumn[];
   rows: ReportRow[];
   footnotes?: string[];
-  summaryCards?: Array<{ label: string; value: string | number; isMoney?: boolean }>;
+  summaryCards?: Array<{
+    label: string;
+    value: string | number;
+    isMoney?: boolean;
+    currency?: string;
+  }>;
+  /** Payments Collected: the payment methods it can be filtered to (#969). */
+  paymentMethods?: Array<{ value: string; label: string }>;
   /** Audit Log: the cursor of the next (older) page, when there is one. */
   nextCursor?: string;
   /** Time Entry Details: the team members it can be filtered to (#588). */
@@ -90,6 +105,9 @@ type Report = {
   retainerPeriods?: Array<{ value: string; label: string; client: string }>;
   generatedAt: string;
 };
+
+/** The Currency select's All Currencies choice (#969); `allCurrencies=1` in the URL. */
+const ALL_CURRENCIES = "*";
 
 type ReportIconKind =
   | "invoice-details"
@@ -1112,7 +1130,12 @@ function ReportDetailView() {
   const appliedEnd = appliedPeriod.end;
   const appliedMethod: "accrual" | "cash" = search.method ?? "accrual";
   // Reports that ignore the currency don't offer it (#962).
-  const appliedCurrency = filters.currency ? (search.currency ?? "") : "";
+  // All Currencies (#969) is `allCurrencies=1` in the URL, ALL_CURRENCIES here.
+  const appliedCurrency = !filters.currency
+    ? ""
+    : filters.allCurrencies && search.allCurrencies
+      ? ALL_CURRENCIES
+      : (search.currency ?? "");
   // The report's own filters (Compare Totals, Payment For, Team Member, Clients, Group By…).
   const appliedFilters: Partial<Record<ReportFilterParam, string>> = {};
   for (const field of filters.fields) {
@@ -1183,7 +1206,9 @@ function ReportDetailView() {
     }
     const next: ReportSearch = periodToSearch(draftPeriod, filters);
     if (draftMethod === "cash") next.method = "cash";
-    if (draftCurrency && filters.currency) next.currency = draftCurrency;
+    if (draftCurrency === ALL_CURRENCIES && filters.allCurrencies) next.allCurrencies = 1;
+    else if (draftCurrency && draftCurrency !== ALL_CURRENCIES && filters.currency)
+      next.currency = draftCurrency;
     for (const field of filters.fields) {
       const param = fieldParam(field);
       const value = draftFilters[param];
@@ -1200,7 +1225,11 @@ function ReportDetailView() {
     setDrawerOpenState(false);
     // Name only what this report uses: no currency on the Audit Log, no method on most (#962).
     const applied = [
-      filters.currency ? draftCurrency || profile.currency : "",
+      filters.currency
+        ? draftCurrency === ALL_CURRENCIES
+          ? "All Currencies"
+          : draftCurrency || profile.currency
+        : "",
       hasMethod ? (draftMethod === "cash" ? "Cash" : "Accrual") : "",
     ].filter(Boolean);
     toast(
@@ -1219,7 +1248,8 @@ function ReportDetailView() {
         ? { asOf: appliedEnd, end: appliedEnd, method: appliedMethod }
         : { start: appliedStart, end: appliedEnd, method: appliedMethod },
     );
-    if (appliedCurrency) qs.set("currency", appliedCurrency);
+    if (appliedCurrency === ALL_CURRENCIES) qs.set("allCurrencies", "1");
+    else if (appliedCurrency) qs.set("currency", appliedCurrency);
     for (const [param, value] of Object.entries(appliedFilters)) if (value) qs.set(param, value);
     if (appliedAccount) qs.set("account", appliedAccount);
     if (appliedRecord) qs.set("record", appliedRecord);
@@ -1246,7 +1276,10 @@ function ReportDetailView() {
     queryFn: () => fetchReport(auditCursor),
   });
 
-  const cur = data?.currency || appliedCurrency || profile.currency;
+  const cur =
+    data?.currency ||
+    (appliedCurrency !== ALL_CURRENCIES ? appliedCurrency : "") ||
+    profile.currency;
   const currencyOptions = (
     data?.availableCurrencies?.length ? data.availableCurrencies : [cur]
   ).map((c) => ({
@@ -1326,17 +1359,19 @@ function ReportDetailView() {
     if (col?.hours && typeof cell === "number") return `${cell.toFixed(2)}h`;
 
     if (col?.num && typeof cell === "number") {
+      // All Currencies (#969): each row in its own currency.
+      const rowCur = row.currency ?? cur;
       if (row.kind === "total") {
         // Total labels already name the currency ("Net Profit (USD)"), so no code suffix here.
-        return formatMoney2(cell, cur);
+        return formatMoney2(cell, rowCur);
       }
       if (row.kind === "subtotal") {
-        return formatMoney2(cell, cur);
+        return formatMoney2(cell, rowCur);
       }
       if (isProfitLoss) {
-        return formatNumber2(cell, cur);
+        return formatNumber2(cell, rowCur);
       }
-      return money(cell, cur);
+      return money(cell, rowCur);
     }
 
     // A date column (Issue Date, Due Date, Date): the business's date format (#692).
@@ -1842,7 +1877,13 @@ function ReportDetailView() {
                             />
                           )}
                           {/* A General Ledger row's date, in the business's date format (#761). */}
-                          <span>{formatDateText(row.label)}</span>
+                          {row.labelHref ? (
+                            <Link to={row.labelHref} style={{ color: "var(--accent)" }}>
+                              {formatDateText(row.label)}
+                            </Link>
+                          ) : (
+                            <span>{formatDateText(row.label)}</span>
+                          )}
                         </span>
                       </td>
 
@@ -1894,7 +1935,13 @@ function ReportDetailView() {
                                 : { whiteSpace: "nowrap" }),
                             }}
                           >
-                            {renderCell(row, cell, cIdx)}
+                            {!row.clickable && row.cellHrefs?.[cIdx] && cell !== "" ? (
+                              <Link to={row.cellHrefs[cIdx]!} style={{ color: "var(--accent)" }}>
+                                {renderCell(row, cell, cIdx)}
+                              </Link>
+                            ) : (
+                              renderCell(row, cell, cIdx)
+                            )}
                           </td>
                         );
                       })}
@@ -2206,6 +2253,9 @@ function ReportDetailView() {
                     onChange={(e) => setDraftCurrency(e.target.value)}
                     style={{ width: "100%" }}
                   >
+                    {filters.allCurrencies && (
+                      <option value={ALL_CURRENCIES}>All Currencies</option>
+                    )}
                     {currencyOptions.map((c) => (
                       <option key={c.value} value={c.value}>
                         {c.label}
@@ -2266,7 +2316,7 @@ function ReportSummaryCards({
   const shown = (card: (typeof cards)[number]) => {
     const num = typeof card.value === "number" ? card.value : Number(card.value);
     if (card.isMoney && card.value !== "" && Number.isFinite(num))
-      return formatMoney2(num, currency);
+      return formatMoney2(num, card.currency ?? currency);
     if (typeof card.value === "number")
       return new Intl.NumberFormat(defaultLocale(), { maximumFractionDigits: 2 }).format(
         card.value,

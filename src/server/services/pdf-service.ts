@@ -3794,7 +3794,12 @@ export type ReportPdfInput = ReportTable & {
   subtitle?: string;
   dateRangeLabel?: string;
   footnotes?: string[];
-  summaryCards?: Array<{ label: string; value: string | number; isMoney?: boolean }>;
+  summaryCards?: Array<{
+    label: string;
+    value: string | number;
+    isMoney?: boolean;
+    currency?: string;
+  }>;
 };
 
 /** `text` cut to fit `width` at `fontSize`, with an ellipsis when it was cut. */
@@ -3859,7 +3864,7 @@ function renderReportPdfBuffer(db: DatabaseClient, report: ReportPdfInput): Buff
     for (const [j, card] of cards.slice(i, i + 2).entries()) {
       const value =
         card.isMoney && card.value !== "" && Number.isFinite(Number(card.value))
-          ? pdfMoney(card.value, report.currency)
+          ? pdfMoney(card.value, card.currency ?? report.currency)
           : typeof card.value === "number"
             ? countFormat.format(card.value)
             : cellText(card.value, false);

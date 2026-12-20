@@ -284,3 +284,49 @@ test("Retainer Summary: a client's period, its hours used and its time by projec
   await page.getByRole("button", { name: "Report Settings" }).click();
   await expect(drawer.getByLabel("Period")).toContainText("(current)");
 });
+
+// #969: Payments Collected's Clients and Payment Method filters, and its client links.
+test("Payments Collected filters by client and payment method", async ({ page }) => {
+  const method = uniq("Barter");
+  const acme = await createClient(page, uniq("Paying Client"));
+  const other = await createClient(page, uniq("Other Client"));
+  for (const [client, amount, type] of [
+    [acme, 40, method],
+    [acme, 60, "Check"],
+    [other, 25, method],
+  ] as const) {
+    const invoice = await createInvoice(page, client.sourceId, amount, {
+      createDate: today(),
+      dueDate: today(),
+    });
+    await create(page, "payments", {
+      invoiceSourceId: invoice.sourceId,
+      amount,
+      date: today(),
+      type,
+    });
+  }
+
+  await page.goto("/reports/payments-collected?preset=thisYear");
+  await expect(page.getByRole("main")).toContainText(acme.organization);
+  await page.getByRole("button", { name: "Report Settings" }).click();
+  const drawer = page.getByRole("dialog", { name: "Report Settings" });
+  await expect(drawer.getByLabel("Payment For")).toBeVisible();
+  await drawer.getByLabel("Payment Method").selectOption({ label: method });
+  await drawer.getByLabel("Currency").selectOption({ label: "All Currencies" });
+  await drawer.getByRole("button", { name: "Apply" }).click();
+  await expect(page).toHaveURL(/paymentMethod=/);
+  await expect(page).toHaveURL(/allCurrencies=1/);
+  const main = page.getByRole("main");
+  await expect(main).toContainText(other.organization);
+
+  await page.goto(
+    `/reports/payments-collected?preset=thisYear&clients=${acme.sourceId}&paymentMethod=${encodeURIComponent(method)}`,
+  );
+  const row = main.getByRole("row").filter({ hasText: acme.organization });
+  await expect(row).toHaveCount(1);
+  await expect(row).toContainText("40");
+  await expect(main).not.toContainText(other.organization);
+  await row.getByRole("link", { name: acme.organization }).click();
+  await expect(page).toHaveURL(new RegExp(`/clients/${acme.sourceId}`));
+});
