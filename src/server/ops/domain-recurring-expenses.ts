@@ -273,14 +273,20 @@ export const update = defineOp({
           .where(eq(recurringExpenses.sourceId, sourceId))
           .get();
         const resumed = resumeNextDate(
-          { ...current, anchorDay: row?.anchorDay ?? null },
+          {
+            nextDate: current.nextDate,
+            frequency: set.frequency ?? current.frequency,
+            anchorDay: row?.anchorDay,
+          },
           businessToday(loadReportBusinessInfo(ctx.db)),
         );
-        if (resumed) set.nextDate = resumed;
+        if (resumed) Object.assign(set, resumed);
       }
     }
     const next = set.nextDate ?? current.nextDate;
-    checkDates(next, body.endDate === undefined ? current.endDate : body.endDate);
+    // A legacy schedule with inverted dates can still be paused without editing it.
+    const pauseOnly = body.status === "paused" && Object.keys(body).length === 1;
+    if (!pauseOnly) checkDates(next, body.endDate === undefined ? current.endDate : body.endDate);
     // A completed template that's given more to do (a new date, more expenses, a later end) runs again.
     const total = set.totalOccurrences ?? current.totalOccurrences;
     const reopened =

@@ -65,7 +65,14 @@ beforeAll(async () => {
 afterAll(() => t?.close());
 
 describe("mileage", () => {
-  it.each(["start=not-a-date", "end=2026-02-30"])(
+  it.each(["start=&end=", "start=&end=2026-12-31", "start=2026-01-01&end="])(
+    "ignores empty date filters in %s",
+    async (filter) => {
+      expect((await req(ownerCookie, "GET", `/api/expenses/mileage?${filter}`)).status).toBe(200);
+    },
+  );
+
+  it.each(["start=not-a-date", "end=2026-02-30", "start=2026-02-29"])(
     "rejects an invalid filter %s",
     async (filter) => {
       expect((await req(ownerCookie, "GET", `/api/expenses/mileage?${filter}`)).status).toBe(400);

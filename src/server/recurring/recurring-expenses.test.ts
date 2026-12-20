@@ -4,7 +4,7 @@
  * monthly, yearly or on a custom interval, for a number of times or until stopped.
  */
 import { eq } from "drizzle-orm";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vite-plus/test";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vite-plus/test";
 import * as schema from "../../db/schema";
 import { createTypedResource } from "../repositories/resources";
 import { writeSettingsSection } from "../settings-store";
@@ -19,6 +19,7 @@ import type { LockedSkip } from "./locked-skips";
 
 let apps: Array<ReturnType<typeof createTestApp>> = [];
 afterEach(() => {
+  vi.useRealTimers();
   for (const a of apps) a.close();
   apps = [];
 });
@@ -439,6 +440,61 @@ describe("recurring expenses API", () => {
     expect(resumed.json.data.status).toBe("active");
   });
 
+  it("allows a pause alone on a legacy schedule with inverted dates", async () => {
+    const created = await asOwner().request("POST", "/api/expenses/recurring", body());
+    const id = created.json.data.sourceId;
+    t.db
+      .update(schema.recurringExpenses)
+      .set({ endDate: "2099-01-14" })
+      .where(eq(schema.recurringExpenses.sourceId, id))
+      .run();
+    const edit = (changes: object) =>
+      asOwner().request("PUT", `/api/expenses/recurring/${id}`, changes);
+    expect((await edit({ status: "paused", endDate: "2099-01-13" })).status).toBe(400);
+    expect((await edit({ status: "paused" })).json.data).toMatchObject({
+      status: "paused",
+      nextDate: "2099-01-15",
+      endDate: "2099-01-14",
+    });
+    expect((await edit({ status: "active" })).status).toBe(400);
+  });
+
+  it.each([
+    ["y", "d", 200],
+    ["d", "y", 400],
+  ] as const)("uses the new frequency when resuming from %s to %s", async (from, to, status) => {
+    vi.useFakeTimers({ now: new Date("2026-02-15T12:00:00Z"), toFake: ["Date"] });
+    const dates = {
+      status: "paused",
+      frequency: from,
+      nextDate: "2026-01-10",
+      endDate: "2026-02-15",
+    };
+    const created = await asOwner().request("POST", "/api/expenses/recurring", body(dates));
+    const path = `/api/expenses/recurring/${created.json.data.sourceId}`;
+    const resumed = await asOwner().request("PUT", path, { status: "active", frequency: to });
+    expect(resumed.status).toBe(status);
+    expect((await asOwner().request("GET", path)).json.data).toMatchObject(
+      status === 200 ? { status: "active", frequency: to, nextDate: dates.endDate } : dates,
+    );
+  });
+
+  it("keeps the 31st after resuming a monthly schedule in February", async () => {
+    vi.useFakeTimers({ now: new Date("2026-02-15T12:00:00Z"), toFake: ["Date"] });
+    const created = await asOwner().request(
+      "POST",
+      "/api/expenses/recurring",
+      body({ status: "paused", nextDate: "2026-01-31" }),
+    );
+    const id = created.json.data.sourceId;
+    const path = `/api/expenses/recurring/${id}`;
+    const resumed = await asOwner().request("PUT", path, { status: "active" });
+    expect(resumed.json.data.nextDate).toBe("2026-02-28");
+    vi.setSystemTime(new Date("2026-02-28T12:00:00Z"));
+    await runRecurringExpensesStep({ db: t.db, sqlite: t.sqlite, recordEvent: () => {} });
+    expect((await asOwner().request("GET", path)).json.data.nextDate).toBe("2026-03-31");
+  });
+
   it("edits only what's to come, pauses and resumes, and deleting keeps the expenses", async () => {
     const id = (
       await asOwner().request("POST", "/api/expenses/recurring", body({ nextDate: "2020-01-01" }))
@@ -649,6 +705,10 @@ describe("when a team member leaves", () => {
           .prepare("SELECT * FROM recurring_expense_runs WHERE profile_source_id = ?")
           .all(recurringId);
       const before = runs();
+      const event =
+        kind === "member" ? "recurring_expenses.member_removed" : "recurring_expenses.delete";
+      const events = () => t.sqlite.prepare("SELECT id FROM app_events WHERE type = ?").all(event);
+      const beforeEvents = events();
       expect(before.length).toBeGreaterThan(0);
       t.sqlite
         .prepare(
@@ -663,6 +723,7 @@ describe("when a team member leaves", () => {
         expect((await t.request("DELETE", path)).status).toBe(500);
         expect(recurringIds()).toContain(recurringId);
         expect(runs()).toEqual(before);
+        expect(events()).toEqual(beforeEvents);
       } finally {
         t.sqlite.prepare("DROP TRIGGER fail_run_delete").run();
       }

@@ -114,7 +114,7 @@ export function recurringExpensesPendingAt(db: DatabaseClient, now = Date.now())
  * `today`, so the dates that fell due while it was paused aren't back-filled. The caller checks the
  * end date, which may change in the same edit.
  */
-export function resumeNextDate(r: Schedule, today: string): string | null {
+export function resumeNextDate(r: Schedule, today: string) {
   if (!r.nextDate || r.nextDate >= today || !parseFrequency(r.frequency)) return null;
   const anchorDay = scheduleAnchorDay(r);
   let next: string | null = r.nextDate;
@@ -122,7 +122,7 @@ export function resumeNextDate(r: Schedule, today: string): string | null {
   for (let i = 0; next && next < today && i < 40_000; i++) {
     next = nextIssueDate(next, r.frequency, anchorDay);
   }
-  return next;
+  return next ? { nextDate: next, anchorDay } : null;
 }
 
 /** The member each expense is logged as: the template's owner. */

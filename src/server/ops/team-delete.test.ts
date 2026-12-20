@@ -73,7 +73,7 @@ beforeAll(async () => {
 afterAll(() => t?.close());
 
 describe("team member profile", () => {
-  it("records every newly assigned project even beyond 100", async () => {
+  it("records each newly assigned project once even beyond 100", async () => {
     const { member } = await inviteAndAccept("many-projects@example.com", 0);
     const ids = Array.from({ length: 105 }, (_, i) => `project-${i}`);
     for (const sourceId of ids)
@@ -91,7 +91,7 @@ describe("team member profile", () => {
         .all(member.userSourceId);
     const before = events();
     const updated = await call(ownerCookie, "PUT", `/api/team-members/${member.userSourceId}`, {
-      assignedProjectIds: [projectId, "missing", ...ids],
+      assignedProjectIds: [projectId, "missing", ...ids, ids[0]],
     });
     expect(updated.status).toBe(200);
     expect(events()).toEqual([...before, ...ids.map((id) => ({ id }))]);

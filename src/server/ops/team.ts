@@ -55,7 +55,7 @@ function recordProjectsAdded(
   if (member.status !== "Active" && member.status !== "Invited") return;
   if (member.userSourceId === auth.userSourceId) return;
   const had = new Set(before);
-  const added = member.assignedProjectIds.filter((id) => !had.has(id));
+  const added = [...new Set(member.assignedProjectIds)].filter((id) => !had.has(id));
   if (!added.length) return;
   const found = new Map(
     ctx.db
