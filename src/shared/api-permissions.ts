@@ -343,6 +343,18 @@ export function checkApiEndpointPermission(
     return { allowed: true };
   }
 
+  // How many processing-fee expenses saving Payment Options adds (#785): for those who can save it.
+  if (pathname === "/api/settings/payment-options/fee-expenses-preview") {
+    if (!perms.modules.settings) return denyModule(perms, "settings", "Business Settings");
+    if (perms.level < ROLE_DEFINITIONS.admin.level)
+      return {
+        allowed: false,
+        requiredModule: "settings",
+        reason: "Only owners and admins can change settings",
+      };
+    return { allowed: true };
+  }
+
   if (
     pathname.startsWith("/api/settings") ||
     pathname.startsWith("/api/business-profile") ||
