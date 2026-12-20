@@ -185,6 +185,24 @@ describe("a business can't take over someone's login", { timeout: 60_000 }, () =
     expect(JSON.stringify(mine.json)).toContain('"status":"invited"');
   });
 
+  it("a wrong password at the inviting business doesn't join it", async () => {
+    const { acme, globex, globexId, janeId } = await install();
+    await inviteJane(globex);
+    globex.setCookie("");
+    const res = await globex.request(
+      "POST",
+      "/api/auth/login",
+      { identifier: TEST_OWNER.email, password: "not-her-password" },
+      { ...ip(), ...ORIGIN },
+    );
+    expect(res.status).toBe(401);
+    expect(
+      acme.world.directory.sqlite
+        .prepare("SELECT status FROM business_memberships WHERE user_id = ? AND business_id = ?")
+        .get(janeId, globexId),
+    ).toEqual({ status: "invited" });
+  });
+
   it("an invited login's password stays out of the business's backup, and a restore doesn't join it", async () => {
     const { acme, globex, globexId, janeId } = await install();
     await inviteJane(globex);

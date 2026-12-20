@@ -629,6 +629,13 @@ export class DirectoryService {
 
   /** Creates or updates the person and makes them a member of the business. Returns their email. */
   ensureMember(businessId: string, userId: string, profile: IdentityProfile): string {
+    const email = this.ensureLogin(businessId, userId, profile);
+    this.addMembers(businessId, [userId], profile.roleLabel ?? null);
+    return email;
+  }
+
+  /** Creates or updates the person's login (not their membership). Returns their email. */
+  private ensureLogin(businessId: string, userId: string, profile: IdentityProfile): string {
     // A profile saved in My Account (#729) wins over any one business's copy of it.
     // So does an established login (a password, or another business): a business's copy of the
     // person never rewrites their sign-in. Only My Account (updateProfile) does.
@@ -639,12 +646,9 @@ export class DirectoryService {
     const own = this.sqlite
       .prepare("SELECT 1 AS x FROM user_profiles WHERE user_id = ?")
       .get(userId);
-    const email =
-      existing !== null && (own || established)
-        ? existing
-        : upsertAuthUser(this.sqlite, userId, profile);
-    this.addMembers(businessId, [userId], profile.roleLabel ?? null);
-    return email;
+    return existing !== null && (own || established)
+      ? existing
+      : upsertAuthUser(this.sqlite, userId, profile);
   }
 
   /**
@@ -802,7 +806,8 @@ export class DirectoryService {
     /** Better Auth's sign-in limiter refused the try (#754): seconds until it may be tried again. */
     retryAfterSeconds?: number;
   }> {
-    const email = this.ensureMember(businessId, userId, profile);
+    // The membership is made only once the password is right: a wrong one never joins (invitations).
+    const email = this.ensureLogin(businessId, userId, profile);
     if (!hasCredential(this.sqlite, userId)) {
       verifyPassword(this.sqlite, "__none__", password);
       return { ok: false, twoFactorRequired: false, cookies: [] };
@@ -828,6 +833,7 @@ export class DirectoryService {
         retryAfterSeconds: retryAfterOf(response),
       };
     if (!response.ok) return { ok: false, twoFactorRequired: false, cookies: [] };
+    this.addMembers(businessId, [userId], profile.roleLabel ?? null);
     const body = (await response.json().catch(() => ({}))) as { twoFactorRedirect?: boolean };
     return {
       ok: true,
