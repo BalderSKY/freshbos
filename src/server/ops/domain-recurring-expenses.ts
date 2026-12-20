@@ -14,7 +14,7 @@ import { businessToday, loadReportBusinessInfo } from "../repositories/business-
 import { actorOf, isoDateField, PathId } from "./domain-shared";
 import { hasDuplicateTax } from "../repositories/validation";
 import { ExpenseWriteSchema } from "./domain-expenses";
-import { ownExpensesSql } from "./record-scope";
+import { assertClientRefsVisible, ownExpensesSql } from "./record-scope";
 import { defineOp, OpError } from "./types";
 import type { OpContext } from "./types";
 import { moneyAmountProblem } from "../../shared/money";
@@ -82,6 +82,8 @@ type Template = z.infer<typeof RecurringExpenseTemplateSchema>;
 
 /** Checks the expense a template will create, so problems show now rather than on the run date. */
 function checkTemplate(ctx: OpContext, template: Template): void {
+  // Each expense it makes carries the template's client and project.
+  assertClientRefsVisible(ctx, template as Record<string, unknown>);
   const amount = Number(template.amount);
   if (template.amount === undefined || template.amount === "" || !Number.isFinite(amount))
     throw new OpError(400, "Enter the expense amount");
