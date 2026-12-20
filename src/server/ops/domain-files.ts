@@ -289,6 +289,12 @@ export function assertFileAllowed(ctx: OpContext, fileSourceId: string, access: 
   }
 }
 
+/** A receipt picked by id (receiptFileSourceId) is linked like POST /api/files/:id/link: the member must be able to open it. */
+export function assertReceiptAllowed(ctx: OpContext, body: Record<string, unknown>): void {
+  const id = body.receiptFileSourceId;
+  if (id != null && id !== "") assertFileAllowed(ctx, String(id), "read");
+}
+
 export const ListFilesInput = z.object({
   /** Files per page; omit for every file. */
   limit: z.number().int().min(1).max(5000).optional(),

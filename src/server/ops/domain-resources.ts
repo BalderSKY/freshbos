@@ -83,7 +83,7 @@ import { getBusinessProfile } from "../settings-store";
 import { nextOpeningBalanceRaw } from "../repositories/opening-balance";
 import { loadDocumentAttachments } from "./document-attachments";
 import { prepareInboxDocument, fileInboxDocument } from "./document-inbox";
-import { assertFileAllowed } from "./domain-files";
+import { assertFileAllowed, assertReceiptAllowed } from "./domain-files";
 import { createDocumentNote } from "./document-notes";
 import { proposalSectionFileIds } from "../../shared/rich-text";
 import {
@@ -625,6 +625,7 @@ function recordNewItems(ctx: OpContext, sourceIds: string[]) {
 async function createResource(ctx: OpContext, input: z.infer<typeof CreateResourceInput>) {
   const resource = writableResource(input.resource);
   const body = scopeWriteBody(ctx, resource, stripProtectedKeys(input.body));
+  if (resource === "expenses") assertReceiptAllowed(ctx, body);
   const sendClientInvite = resource === "projects" && takeSendClientInvite(body);
   // Duplicate Project (#615): the copy keeps the source's settings, team and team rates.
   const duplicateOf = resource === "projects" ? takeDuplicateOf(ctx, body) : null;
@@ -766,6 +767,7 @@ async function updateResource(ctx: OpContext, input: z.infer<typeof UpdateResour
   delete body.sourceId;
   const sendClientInvite = resource === "projects" && takeSendClientInvite(body);
   if (resource === "estimates") assertProposalImagesReadable(ctx, body);
+  if (resource === "expenses") assertReceiptAllowed(ctx, body);
   if (resource === "projects") checkProjectManager(ctx, body, existing as Record<string, unknown>);
   const projectServiceList = resource === "projects" ? takeProjectServiceIds(ctx, body) : null;
   if (setsDeleted(body)) {
