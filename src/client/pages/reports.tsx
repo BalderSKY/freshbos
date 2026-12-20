@@ -1120,11 +1120,15 @@ function ReportDetailView() {
   const appliedAccount = reportId === "general-ledger" ? (search.account ?? "") : "";
   // Audit Log only: one record's changes, when opened from an invoice's View Audit Log.
   const appliedRecord = reportId === "audit-log" ? (search.record ?? "") : "";
-  // Time Entry Details and Project Profitability only: one project, from its Reports tab.
-  const appliedProject =
-    reportId === "time-entry-details" || reportId === "project-profitability"
-      ? (search.project ?? "")
-      : "";
+  // Time Entry Details and the profitability reports only: one project, as from its Reports tab.
+  const appliedProject = [
+    "time-entry-details",
+    "project-profitability",
+    "profitability-summary",
+    "profitability-details",
+  ].includes(reportId)
+    ? (search.project ?? "")
+    : "";
   // Payments Collected only: invoice payments or other income (FreshBooks' "Payment For").
   const appliedPaymentFor: ReportPaymentFor | "" =
     reportId === "payments-collected" ? (search.paymentFor ?? "") : "";
@@ -1808,8 +1812,11 @@ function ReportDetailView() {
                         const col = data.columns[cIdx + 1];
                         const isNum = Boolean(col?.num);
                         const numVal = typeof cell === "number" ? cell : Number(cell);
+                        // Looks like a link only when it opens something.
                         const isPositiveClickable =
-                          Boolean(row.clickable) && Number.isFinite(numVal) && numVal !== 0;
+                          Boolean(row.clickable && row.href) &&
+                          Number.isFinite(numVal) &&
+                          numVal !== 0;
                         const isGreenMargin =
                           Boolean(row.badgeCells) &&
                           typeof cell === "string" &&

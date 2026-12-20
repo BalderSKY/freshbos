@@ -2268,7 +2268,6 @@ function buildReport(
             kind: "line",
             indent: true,
             indentLevel: 1,
-            clickable: pGroup.children.size === 0,
           });
           const childrenSorted = Array.from(pGroup.children.values()).sort((a, b) =>
             a.name.localeCompare(b.name),
@@ -2280,7 +2279,6 @@ function buildReport(
               kind: "line",
               indent: true,
               indentLevel: 2,
-              clickable: true,
             });
           }
         }
@@ -2840,6 +2838,20 @@ function buildReport(
       });
       const owing = n(summary.summaryCards?.find((c) => c.label === "Net Tax Owing")?.value);
       const paid = amt(totalMinor);
+      // The figures the method changes, as rows: the report page doesn't show summary cards.
+      rows.push(
+        {
+          label: `Net Tax Owing (${accountingMethod === "cash" ? "cash" : "accrual"} basis)`,
+          cells: ["", "", "", "", owing],
+          kind: "subtotal",
+        },
+        {
+          label: `Balance Owing (${currency})`,
+          cells: ["", "", "", "", addMoney(owing, -paid)],
+          kind: "total",
+          currencySuffix: true,
+        },
+      );
       return {
         ...base,
         title: "Tax Payments",
@@ -3561,7 +3573,6 @@ function buildReport(
           label,
           cells: cellsFor(v.monthly, v.total),
           kind: "line" as const,
-          clickable: true,
         }));
 
       if (rows.length === 0) {
@@ -3778,7 +3789,6 @@ function buildReport(
           label: c.name,
           cells: cellsFor(c.monthly, c.total),
           kind: "line" as const,
-          clickable: true,
         }));
 
       if (otherIncome.total !== 0)
@@ -3986,7 +3996,6 @@ function buildReport(
           amount,
         ],
         kind: "line" as const,
-        clickable: true,
       });
       const incomeRow = (
         o: (typeof allIncomes)[number],
@@ -4168,7 +4177,6 @@ function buildReport(
             label,
             cells: [...b, rowTot],
             kind: "line" as const,
-            clickable: true,
           };
         })
         .sort((a, b) => n(b.cells[5]) - n(a.cells[5]));
@@ -4324,7 +4332,6 @@ function buildReport(
           label,
           cells: [v.qty, avgPrice, v.tax, v.amount],
           kind: "line",
-          clickable: true,
         };
       });
 
@@ -5177,6 +5184,7 @@ function buildReport(
               ],
               kind: "line",
               indent: true,
+              clickable: true,
               href: `/invoices/${r.invoiceSourceId}`,
             });
           }
@@ -5186,6 +5194,7 @@ function buildReport(
               cells: [e.vendor || e.notes || "Expense", "", "", n(e.amount), "", "", ""],
               kind: "line",
               indent: true,
+              clickable: true,
               href: `/expenses/${e.sourceId}`,
             });
           }
