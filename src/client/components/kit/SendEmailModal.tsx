@@ -489,8 +489,8 @@ export function SendEmailModal({
             >
               <div
                 style={{
-                  background: "#f0fdf4",
-                  border: "1px solid #86efac",
+                  background: "var(--green-soft)",
+                  border: "1px solid var(--green-border)",
                   borderRadius: 8,
                   padding: 16,
                   display: "flex",
@@ -503,7 +503,7 @@ export function SendEmailModal({
                     display: "flex",
                     alignItems: "center",
                     gap: 8,
-                    color: "#15803d",
+                    color: "var(--green)",
                     fontWeight: 700,
                     fontSize: 15,
                   }}
@@ -511,7 +511,7 @@ export function SendEmailModal({
                   <Check size={18} />
                   <span>Email sent to {to}</span>
                 </div>
-                <div style={{ fontSize: 13, color: "#166534", lineHeight: 1.5 }}>
+                <div style={{ fontSize: 13, color: "var(--green)", lineHeight: 1.5 }}>
                   Your mail server returned a preview link for this message (development mail
                   transport).
                 </div>
@@ -556,9 +556,9 @@ export function SendEmailModal({
                 <div
                   role="alert"
                   style={{
-                    background: "#fef2f2",
-                    border: "1px solid #fecaca",
-                    color: "#b91c1c",
+                    background: "var(--danger-bg)",
+                    border: "1px solid var(--danger-border)",
+                    color: "var(--danger-text)",
                     borderRadius: 6,
                     padding: "10px 12px",
                     fontSize: 13,
@@ -700,7 +700,7 @@ export function SendEmailModal({
                   fontSize: 13.5,
                   fontWeight: 500,
                   padding: "8px 12px",
-                  background: "#f8fafc",
+                  background: "var(--surface-subtle)",
                   border: "1px solid var(--border)",
                   borderRadius: 6,
                 }}
@@ -725,7 +725,7 @@ export function SendEmailModal({
                     fontWeight: 500,
                     padding: "8px 12px",
                     marginTop: 8,
-                    background: "#f8fafc",
+                    background: "var(--surface-subtle)",
                     border: "1px solid var(--border)",
                     borderRadius: 6,
                   }}

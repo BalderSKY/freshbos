@@ -191,7 +191,7 @@ export function HoursLoggedChart({
                       y={8}
                       width={slot}
                       height={plotH}
-                      fill={hover === i ? "#f1f5f9" : "transparent"}
+                      fill={hover === i ? "var(--surface-hover)" : "transparent"}
                     />
                     {bill > 0 ? (
                       <rect

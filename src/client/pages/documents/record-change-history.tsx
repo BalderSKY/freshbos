@@ -34,12 +34,12 @@ export function RecordChangeHistory({
           >
             <div>
               <strong>{AUDIT_ACTION_LABELS[c.action]}</strong> by {c.actor} ·{" "}
-              <span style={{ color: "#5a6b7c" }} title={c.timeZone}>
+              <span style={{ color: "var(--text-muted)" }} title={c.timeZone}>
                 {formatDate(c.localAt.slice(0, 10))} {c.localAt.slice(11, 16)}
               </span>
             </div>
             {c.action === "update" && c.changes.length === 0 ? (
-              <div style={{ color: "#5a6b7c" }}>{NO_TRACKED_CHANGES}</div>
+              <div style={{ color: "var(--text-muted)" }}>{NO_TRACKED_CHANGES}</div>
             ) : c.action === "update" || c.action === "restore" || c.action === "delete" ? (
               <ul style={{ margin: "4px 0 0", paddingLeft: 16 }}>
                 {c.changes.map((f) => (

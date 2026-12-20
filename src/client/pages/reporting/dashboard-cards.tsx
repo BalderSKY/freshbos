@@ -213,7 +213,7 @@ export function RevenueExpensesCard({
                   display: "grid",
                   gridTemplateColumns: `repeat(${months.length || 6}, minmax(0, 1fr))`,
                   gap: 8,
-                  borderBottom: "1px solid #cbd5e1",
+                  borderBottom: "1px solid var(--border-strong)",
                   position: "relative",
                 }}
               >
@@ -429,7 +429,7 @@ export function RecurringRevenueCard({
                     <div
                       style={{
                         height: 8,
-                        background: "#edf1f7",
+                        background: "var(--surface-muted)",
                         borderRadius: 4,
                         overflow: "hidden",
                       }}
@@ -446,7 +446,9 @@ export function RecurringRevenueCard({
                 ))
               )}
             </div>
-            <div style={{ borderLeft: "1px solid #e2e8f0", paddingLeft: 22, textAlign: "right" }}>
+            <div
+              style={{ borderLeft: "1px solid var(--border)", paddingLeft: 22, textAlign: "right" }}
+            >
               <div style={{ fontSize: 24, fontWeight: 700, color: "var(--accent)" }}>
                 {money(monthly, currency)}
               </div>
@@ -495,7 +497,7 @@ export function RecurringRevenueCard({
                   gap: 6,
                   height: 120,
                   alignItems: "end",
-                  borderBottom: "1px solid #cbd5e1",
+                  borderBottom: "1px solid var(--border-strong)",
                 }}
               >
                 {history.map((m, i) => (

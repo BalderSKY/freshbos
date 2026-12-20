@@ -554,7 +554,7 @@ export function ReportsPage() {
     <div style={{ maxWidth: 920, paddingBottom: 48 }}>
       <div
         style={{
-          borderBottom: "1px solid #e2e8f0",
+          borderBottom: "1px solid var(--border)",
           paddingBottom: 14,
           marginBottom: 22,
         }}
@@ -604,8 +604,8 @@ export function ReportsPage() {
                 style={{
                   width: 170,
                   height: 210,
-                  background: "#ffffff",
-                  border: "1px solid #cbd5e1",
+                  background: "var(--surface)",
+                  border: "1px solid var(--border-strong)",
                   borderRadius: 6,
                   boxShadow: "0 2px 5px rgba(15, 23, 42, 0.06)",
                   position: "relative",
@@ -626,7 +626,7 @@ export function ReportsPage() {
                     transform: "translateX(-50%)",
                     width: 68,
                     height: 10,
-                    background: "#cbd5e1",
+                    background: "var(--border-strong)",
                     borderRadius: "4px 4px 2px 2px",
                   }}
                 />
@@ -656,8 +656,8 @@ export function ReportsPage() {
                     width: 48,
                     height: 48,
                     borderRadius: "50%",
-                    border: "1.5px solid #bfdbfe",
-                    background: "#f0f7ff",
+                    border: "1.5px solid var(--accent-border)",
+                    background: "var(--info-bg)",
                     display: "grid",
                     placeItems: "center",
                     marginTop: 4,
@@ -671,7 +671,7 @@ export function ReportsPage() {
                   style={{
                     width: "86%",
                     height: 2,
-                    background: "#94a3b8",
+                    background: "var(--border-strong)",
                     marginTop: 14,
                     marginBottom: 12,
                   }}
@@ -703,13 +703,18 @@ export function ReportsPage() {
                 {/* Subtle bottom skeleton bars */}
                 <div style={{ width: "86%", display: "flex", flexDirection: "column", gap: 5 }}>
                   <div
-                    style={{ height: 4, width: "100%", background: "#e2e8f0", borderRadius: 2 }}
+                    style={{
+                      height: 4,
+                      width: "100%",
+                      background: "var(--surface-muted)",
+                      borderRadius: 2,
+                    }}
                   />
                   <div
                     style={{
                       height: 4,
                       width: "75%",
-                      background: "#e2e8f0",
+                      background: "var(--surface-muted)",
                       borderRadius: 2,
                       margin: "0 auto",
                     }}
@@ -718,7 +723,7 @@ export function ReportsPage() {
                     style={{
                       height: 4,
                       width: "55%",
-                      background: "#f1f5f9",
+                      background: "var(--surface-muted)",
                       borderRadius: 2,
                       margin: "0 auto",
                     }}
@@ -732,8 +737,8 @@ export function ReportsPage() {
                 style={{
                   width: 170,
                   height: 210,
-                  background: "#ffffff",
-                  border: "1px solid #dce3ec",
+                  background: "var(--surface)",
+                  border: "1px solid var(--border)",
                   borderRadius: 6,
                   position: "relative",
                   padding: "22px 18px 18px",
@@ -751,7 +756,7 @@ export function ReportsPage() {
                     transform: "translateX(-50%)",
                     width: 68,
                     height: 10,
-                    background: "#dce3ec",
+                    background: "var(--border)",
                     borderRadius: "4px 4px 2px 2px",
                   }}
                 />
@@ -762,7 +767,7 @@ export function ReportsPage() {
                     width: 44,
                     height: 44,
                     borderRadius: "50%",
-                    border: "2.5px solid #dbeafe",
+                    border: "2.5px solid var(--accent-border)",
                     marginTop: 6,
                   }}
                 />
@@ -772,7 +777,7 @@ export function ReportsPage() {
                   style={{
                     width: "92%",
                     height: 2,
-                    background: "#cbd5e1",
+                    background: "var(--border-strong)",
                     marginTop: 14,
                     marginBottom: 14,
                   }}
@@ -789,22 +794,37 @@ export function ReportsPage() {
                   }}
                 >
                   <div
-                    style={{ width: "68%", height: 7, background: "#e2e8f0", borderRadius: 2 }}
+                    style={{
+                      width: "68%",
+                      height: 7,
+                      background: "var(--surface-muted)",
+                      borderRadius: 2,
+                    }}
                   />
                   <div
                     style={{
                       width: "100%",
                       height: 7,
-                      background: "#dce3ec",
+                      background: "var(--border)",
                       borderRadius: 2,
                       marginTop: 4,
                     }}
                   />
                   <div
-                    style={{ width: "92%", height: 7, background: "#e2e8f0", borderRadius: 2 }}
+                    style={{
+                      width: "92%",
+                      height: 7,
+                      background: "var(--surface-muted)",
+                      borderRadius: 2,
+                    }}
                   />
                   <div
-                    style={{ width: "78%", height: 7, background: "#e2e8f0", borderRadius: 2 }}
+                    style={{
+                      width: "78%",
+                      height: 7,
+                      background: "var(--surface-muted)",
+                      borderRadius: 2,
+                    }}
                   />
                 </div>
               </div>
@@ -834,8 +854,8 @@ export function ReportsPage() {
                   key={r.id}
                   onClick={() => go(r.id)}
                   style={{
-                    background: "#ffffff",
-                    border: "1px solid #cbd5e1",
+                    background: "var(--surface)",
+                    border: "1px solid var(--border-strong)",
                     borderRadius: 6,
                     padding: "16px 34px 16px 16px",
                     display: "flex",
@@ -883,7 +903,7 @@ export function ReportsPage() {
                     <div
                       style={{
                         fontSize: 12.5,
-                        color: "#64748b",
+                        color: "var(--text-muted)",
                         lineHeight: 1.4,
                       }}
                     >
@@ -1402,7 +1422,7 @@ function ReportDetailView() {
                   gap: 6,
                   background: "none",
                   border: 0,
-                  color: "#475569",
+                  color: "var(--text-muted)",
                   fontSize: 16,
                   fontWeight: 700,
                   cursor: "pointer",
@@ -1424,8 +1444,8 @@ function ReportDetailView() {
                       position: "absolute",
                       right: 0,
                       top: "calc(100% + 4px)",
-                      background: "#ffffff",
-                      border: "1px solid #cbd5e1",
+                      background: "var(--surface)",
+                      border: "1px solid var(--border-strong)",
                       borderRadius: 6,
                       boxShadow: "0 10px 25px rgba(15, 23, 42, 0.12)",
                       minWidth: 220,
@@ -1446,7 +1466,7 @@ function ReportDetailView() {
                         border: 0,
                         textAlign: "left",
                         fontSize: 13.5,
-                        color: "#0f172a",
+                        color: "var(--text)",
                         cursor: "pointer",
                       }}
                     >
@@ -1466,7 +1486,7 @@ function ReportDetailView() {
                         border: 0,
                         textAlign: "left",
                         fontSize: 13.5,
-                        color: "#0f172a",
+                        color: "var(--text)",
                         cursor: "pointer",
                       }}
                     >
@@ -1495,12 +1515,12 @@ function ReportDetailView() {
           display: "inline-flex",
           alignItems: "center",
           gap: 4,
-          background: "#ffffff",
-          border: "1px solid #cbd5e1",
+          background: "var(--surface)",
+          border: "1px solid var(--border-strong)",
           borderRight: 0,
           borderRadius: "6px 0 0 6px",
           padding: "8px 10px",
-          color: "#475569",
+          color: "var(--text-muted)",
           cursor: "pointer",
           boxShadow: "0 2px 6px rgba(15, 23, 42, 0.08)",
         }}
@@ -1515,8 +1535,8 @@ function ReportDetailView() {
         style={{
           maxWidth: isSheetExpanded ? "100%" : 880,
           margin: "0 auto",
-          background: "#ffffff",
-          border: "1px solid #cbd5e1",
+          background: "var(--surface)",
+          border: "1px solid var(--border-strong)",
           borderRadius: 8,
           boxShadow: "0 2px 8px rgba(15, 23, 42, 0.05)",
           padding: isWideReport ? "28px 16px 40px" : "42px 44px 56px",
@@ -1549,10 +1569,10 @@ function ReportDetailView() {
             >
               {data?.title ?? def.title}
             </h2>
-            <div style={{ fontSize: 14, color: "#475569", lineHeight: 1.45 }}>
+            <div style={{ fontSize: 14, color: "var(--text-muted)", lineHeight: 1.45 }}>
               {data?.companyName || profile.name || "Your Company"}
             </div>
-            <div style={{ fontSize: 14, color: "#475569", lineHeight: 1.45 }}>
+            <div style={{ fontSize: 14, color: "var(--text-muted)", lineHeight: 1.45 }}>
               {data?.subtitle ??
                 (appliedMethod === "cash"
                   ? `Payments Collected (${cur})`
@@ -1591,7 +1611,7 @@ function ReportDetailView() {
                 </button>
               </div>
             ) : null}
-            <div style={{ fontSize: 14, color: "#475569", lineHeight: 1.45 }}>
+            <div style={{ fontSize: 14, color: "var(--text-muted)", lineHeight: 1.45 }}>
               {data?.dateRangeLabel ??
                 (asOfMode ? `As of ${appliedEnd}` : `For ${appliedStart} - ${appliedEnd}`)}
             </div>
@@ -1605,9 +1625,9 @@ function ReportDetailView() {
               type="button"
               onClick={() => setDrawerOpen(true)}
               style={{
-                background: "#f1f5f9",
-                color: "#334155",
-                border: "1px solid #cbd5e1",
+                background: "var(--surface-muted)",
+                color: "var(--text-secondary)",
+                border: "1px solid var(--border-strong)",
                 borderRadius: 999,
                 padding: "5px 12px",
                 fontSize: 12,
@@ -1662,7 +1682,7 @@ function ReportDetailView() {
             aria-label={`${data.title ?? def.title} table`}
             style={{
               overflowX: "auto",
-              borderBottom: "1px solid #e2e8f0",
+              borderBottom: "1px solid var(--border)",
               paddingBottom: 6,
             }}
           >
@@ -1693,7 +1713,7 @@ function ReportDetailView() {
                           whiteSpace: "nowrap",
                           position: idx === 0 ? "sticky" : undefined,
                           left: idx === 0 ? 0 : undefined,
-                          background: idx === 0 ? "#ffffff" : undefined,
+                          background: idx === 0 ? "var(--surface)" : undefined,
                           zIndex: idx === 0 ? 1 : undefined,
                         }}
                       >
@@ -1728,11 +1748,13 @@ function ReportDetailView() {
                       key={rIdx}
                       style={{
                         borderTop: isTotal
-                          ? "3px double #cbd5e1"
+                          ? "3px double var(--border-strong)"
                           : isSubtotal
-                            ? "1px solid #cbd5e1"
+                            ? "1px solid var(--border-strong)"
                             : undefined,
-                        borderBottom: isTotal ? "3px double var(--text)" : "1px solid #e2e8f0",
+                        borderBottom: isTotal
+                          ? "3px double var(--text)"
+                          : "1px solid var(--border)",
                       }}
                     >
                       <td
@@ -1750,7 +1772,7 @@ function ReportDetailView() {
                           whiteSpace: "nowrap",
                           position: "sticky",
                           left: 0,
-                          background: "#ffffff",
+                          background: "var(--surface)",
                           zIndex: 1,
                         }}
                       >
@@ -1762,7 +1784,10 @@ function ReportDetailView() {
                           }}
                         >
                           {row.icon === "cogs" && (
-                            <FileText size={12} style={{ color: "#475569", flexShrink: 0 }} />
+                            <FileText
+                              size={12}
+                              style={{ color: "var(--text-muted)", flexShrink: 0 }}
+                            />
                           )}
                           {/* A General Ledger row's date, in the business's date format (#761). */}
                           <span>{formatDateText(row.label)}</span>
@@ -1867,7 +1892,7 @@ function ReportDetailView() {
                 style={{
                   margin: 0,
                   fontSize: 12.5,
-                  color: "#64748b",
+                  color: "var(--text-muted)",
                   lineHeight: 1.5,
                 }}
               >
@@ -1901,8 +1926,8 @@ function ReportDetailView() {
               bottom: 0,
               width: 360,
               maxWidth: "92vw",
-              background: "#ffffff",
-              borderLeft: "1px solid #cbd5e1",
+              background: "var(--surface)",
+              borderLeft: "1px solid var(--border-strong)",
               boxShadow: "-8px 0 28px rgba(15, 23, 42, 0.14)",
               zIndex: 120,
               display: "flex",
@@ -1913,7 +1938,7 @@ function ReportDetailView() {
             <div
               style={{
                 padding: "18px 22px",
-                borderBottom: "1px solid #e2e8f0",
+                borderBottom: "1px solid var(--border)",
                 display: "flex",
                 alignItems: "center",
                 justifyContent: "space-between",
@@ -1953,7 +1978,7 @@ function ReportDetailView() {
                 style={{
                   background: "none",
                   border: 0,
-                  color: "#64748b",
+                  color: "var(--text-muted)",
                   cursor: "pointer",
                   padding: 4,
                 }}
@@ -1994,11 +2019,14 @@ function ReportDetailView() {
                     onChange={(v) => setDraftEnd(v)}
                     style={{ width: "100%" }}
                   />
-                  <div style={{ fontSize: 11.5, color: "#64748b", marginTop: 6 }}>
+                  <div style={{ fontSize: 11.5, color: "var(--text-muted)", marginTop: 6 }}>
                     Balances include every transaction up to and including this date.
                   </div>
                   {draftError && (
-                    <div role="alert" style={{ fontSize: 12, color: "#b91c1c", marginTop: 6 }}>
+                    <div
+                      role="alert"
+                      style={{ fontSize: 12, color: "var(--danger-text)", marginTop: 6 }}
+                    >
                       {draftError}
                     </div>
                   )}
@@ -2043,7 +2071,7 @@ function ReportDetailView() {
                         style={{
                           display: "block",
                           fontSize: 11.5,
-                          color: "#64748b",
+                          color: "var(--text-muted)",
                           marginBottom: 4,
                         }}
                       >
@@ -2063,7 +2091,7 @@ function ReportDetailView() {
                         style={{
                           display: "block",
                           fontSize: 11.5,
-                          color: "#64748b",
+                          color: "var(--text-muted)",
                           marginBottom: 4,
                         }}
                       >
@@ -2080,7 +2108,10 @@ function ReportDetailView() {
                     </div>
                   </div>
                   {draftError && (
-                    <div role="alert" style={{ fontSize: 12, color: "#b91c1c", marginTop: 8 }}>
+                    <div
+                      role="alert"
+                      style={{ fontSize: 12, color: "var(--danger-text)", marginTop: 8 }}
+                    >
                       {draftError}
                     </div>
                   )}
@@ -2111,8 +2142,9 @@ function ReportDetailView() {
                         border:
                           draftMethod === "accrual"
                             ? "1.5px solid var(--accent)"
-                            : "1px solid #cbd5e1",
-                        background: draftMethod === "accrual" ? "#f0f7ff" : "#ffffff",
+                            : "1px solid var(--border-strong)",
+                        background:
+                          draftMethod === "accrual" ? "var(--accent-soft)" : "var(--surface)",
                         borderRadius: 6,
                         cursor: "pointer",
                       }}
@@ -2128,7 +2160,7 @@ function ReportDetailView() {
                         <div style={{ fontSize: 13.5, fontWeight: 700, color: "var(--text)" }}>
                           Accrual (Income Billed)
                         </div>
-                        <div style={{ fontSize: 12, color: "#64748b" }}>
+                        <div style={{ fontSize: 12, color: "var(--text-muted)" }}>
                           Includes invoices and expenses as soon as they are issued
                         </div>
                       </div>
@@ -2143,8 +2175,9 @@ function ReportDetailView() {
                         border:
                           draftMethod === "cash"
                             ? "1.5px solid var(--accent)"
-                            : "1px solid #cbd5e1",
-                        background: draftMethod === "cash" ? "#f0f7ff" : "#ffffff",
+                            : "1px solid var(--border-strong)",
+                        background:
+                          draftMethod === "cash" ? "var(--accent-soft)" : "var(--surface)",
                         borderRadius: 6,
                         cursor: "pointer",
                       }}
@@ -2160,7 +2193,7 @@ function ReportDetailView() {
                         <div style={{ fontSize: 13.5, fontWeight: 700, color: "var(--text)" }}>
                           Cash (Payments Collected)
                         </div>
-                        <div style={{ fontSize: 12, color: "#64748b" }}>
+                        <div style={{ fontSize: 12, color: "var(--text-muted)" }}>
                           Includes income only when payments are collected
                         </div>
                       </div>
@@ -2290,7 +2323,7 @@ function ReportDetailView() {
             <div
               style={{
                 padding: "14px 22px",
-                borderTop: "1px solid #e2e8f0",
+                borderTop: "1px solid var(--border)",
                 display: "flex",
                 justifyContent: "flex-end",
                 gap: 10,

@@ -429,7 +429,9 @@ function DeliveryLog({ webhook }: { webhook: Webhook }) {
                             {d.durationMs !== null ? ` · ${d.durationMs} ms` : ""}
                           </div>
                           {d.error ? (
-                            <div style={{ color: "#b91c1c", fontSize: 12.5 }}>{d.error}</div>
+                            <div style={{ color: "var(--danger-text)", fontSize: 12.5 }}>
+                              {d.error}
+                            </div>
                           ) : null}
                           {d.responseBody ? (
                             <pre style={{ margin: 0, fontSize: 12, whiteSpace: "pre-wrap" }}>
@@ -511,7 +513,7 @@ function WebhookCard({ webhook, onSecret }: { webhook: Webhook; onSecret: (s: st
             {webhook.failedLast24h ? ` · ${webhook.failedLast24h} failed today` : ""}
           </div>
           {!webhook.actingFor.active ? (
-            <div style={{ color: "#b91c1c", fontSize: 12.5 }}>
+            <div style={{ color: "var(--danger-text)", fontSize: 12.5 }}>
               {webhook.actingFor.name} is no longer an active owner or admin, so nothing is sent.
               Save the webhook to make it act for you.
             </div>

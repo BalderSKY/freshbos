@@ -1210,7 +1210,7 @@ export function PaymentsPage() {
               <div
                 className="card pad"
                 style={{
-                  background: "#f8fafc",
+                  background: "var(--surface-subtle)",
                   border: "2px solid var(--ui-green)",
                   borderRadius: 8,
                   padding: "14px 16px",
@@ -2004,7 +2004,7 @@ function CreditNotePreviewModal({
         </div>
         <div
           className="modal-body"
-          style={{ overflowY: "auto", background: "#f1f5f9", padding: 24 }}
+          style={{ overflowY: "auto", background: "var(--surface-muted)", padding: 24 }}
         >
           <PaperDocumentSheet
             data={docData}
@@ -2848,7 +2848,7 @@ export function OnlinePaymentsPage() {
                 width: 44,
                 height: 44,
                 borderRadius: 10,
-                background: "#e2e8f0",
+                background: "var(--surface-muted)",
                 color: "var(--ui-navy)",
                 display: "grid",
                 placeItems: "center",
@@ -2907,8 +2907,8 @@ export function OnlinePaymentsPage() {
             display: "flex",
             alignItems: "center",
             justifyContent: "space-between",
-            background: "#ffffff",
-            border: "1px solid #cbd5e1",
+            background: "var(--surface)",
+            border: "1px solid var(--border-strong)",
             borderRadius: 6,
             padding: "6px 12px",
             marginBottom: 14,
@@ -2948,7 +2948,7 @@ export function OnlinePaymentsPage() {
             onClick={() => setFilterDrawerOpen((v) => !v)}
             style={{
               border: 0,
-              background: filterDrawerOpen ? "#f1f5f9" : "transparent",
+              background: filterDrawerOpen ? "var(--surface-hover)" : "transparent",
               color: "var(--ui-navy)",
               fontWeight: 700,
               fontSize: 13.5,
@@ -3434,7 +3434,7 @@ export function CheckoutLinksPage() {
             {url ? (
               <code
                 style={{
-                  background: "#f1f5f9",
+                  background: "var(--surface-muted)",
                   padding: "3px 8px",
                   borderRadius: 4,
                   fontSize: 12,
@@ -3780,7 +3780,7 @@ function CheckoutLinkModal({
               value={
                 shareUrl || "Save, then use Copy Checkout Link in the list to get this link's URL"
               }
-              style={{ flex: 1, background: "#f8fafc" }}
+              style={{ flex: 1, background: "var(--surface-subtle)" }}
             />
             <button
               type="button"

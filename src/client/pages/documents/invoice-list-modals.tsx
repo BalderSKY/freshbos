@@ -375,7 +375,7 @@ export function BulkMarkPaidModal({
         <DatePicker value={date} onChange={setDate} />
       </Field>
       {early > 0 ? (
-        <p className="muted" role="status" style={{ marginTop: 0, color: "#b45309" }}>
+        <p className="muted" role="status" style={{ marginTop: 0, color: "var(--amber)" }}>
           This date is before the issue date of {early} of the selected invoice(s).
         </p>
       ) : null}

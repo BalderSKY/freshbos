@@ -247,7 +247,7 @@ export function OtherIncomeForm({
     <div
       className="card pad"
       style={{
-        background: "#f8fafc",
+        background: "var(--surface-subtle)",
         border: "2px solid var(--ui-green)",
         borderRadius: 8,
         padding: "14px 16px",

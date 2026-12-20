@@ -195,7 +195,7 @@ export function ClientComments({
                   padding: "10px 12px",
                   borderRadius: 8,
                   marginBottom: 8,
-                  background: c.fromClient ? "#f1f5f9" : "#eff6ff",
+                  background: c.fromClient ? "var(--surface-muted)" : "var(--info-bg)",
                 }}
               >
                 {renderComment(c)}
@@ -205,7 +205,7 @@ export function ClientComments({
                       listStyle: "none",
                       padding: "0 0 0 12px",
                       margin: "8px 0 0",
-                      borderLeft: "2px solid #cbd5e1",
+                      borderLeft: "2px solid var(--border-strong)",
                     }}
                   >
                     {replies.map((r) => (
@@ -283,12 +283,12 @@ export function ClientComments({
         style={{ width: "100%", resize: "vertical" }}
       />
       {tooLong ? (
-        <div role="alert" style={{ color: "#b91c1c", fontSize: 13, marginTop: 6 }}>
+        <div role="alert" style={{ color: "var(--danger-text)", fontSize: 13, marginTop: 6 }}>
           {t("commentTooLong", { max: MAX_COMMENT_LENGTH })}
         </div>
       ) : null}
       {error ? (
-        <div role="alert" style={{ color: "#b91c1c", fontSize: 13, marginTop: 6 }}>
+        <div role="alert" style={{ color: "var(--danger-text)", fontSize: 13, marginTop: 6 }}>
           {error}
         </div>
       ) : null}

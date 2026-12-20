@@ -219,7 +219,7 @@ function BankExpenseForm({
             style={{
               gridColumn: "1 / -1",
               fontSize: 12.5,
-              background: "#f8fafc",
+              background: "var(--surface-subtle)",
               border: "1px solid var(--border)",
               borderRadius: 6,
               padding: "8px 10px",

@@ -172,7 +172,7 @@ export function ReconciliationsPage() {
         }
       />
       {list.isError ? (
-        <div className="card pad" style={{ color: "#b91c1c" }}>
+        <div className="card pad" style={{ color: "var(--danger-text)" }}>
           Couldn't load reconciliations: {errorMessage(list.error)}
         </div>
       ) : list.isLoading ? (
@@ -438,7 +438,7 @@ export function ReconciliationDetailPage({ reconciliationId }: { reconciliationI
   if (q.isLoading) return <div className="card pad muted">Loading…</div>;
   if (q.isError || !q.data)
     return (
-      <div className="card pad" style={{ color: "#b91c1c" }}>
+      <div className="card pad" style={{ color: "var(--danger-text)" }}>
         Couldn't load this reconciliation: {errorMessage(q.error)}
       </div>
     );

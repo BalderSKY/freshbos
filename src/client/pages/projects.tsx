@@ -199,7 +199,7 @@ function HoursProgressBar({ stats }: { stats: ProjectStats }) {
           width: 98,
           height: 6,
           borderRadius: 999,
-          background: "#e2e8f0",
+          background: "var(--surface-muted)",
           overflow: "hidden",
         }}
       >
@@ -637,8 +637,8 @@ export function ProjectsPage() {
                 borderRadius: 999,
                 height: 36,
                 padding: "0 14px",
-                borderColor: dateFrom || dateTo ? "var(--accent)" : "#6b7c93",
-                background: dateFrom || dateTo ? "var(--accent-soft)" : "#fff",
+                borderColor: dateFrom || dateTo ? "var(--accent)" : "var(--border-strong)",
+                background: dateFrom || dateTo ? "var(--accent-soft)" : "var(--surface)",
                 color: dateFrom || dateTo ? "var(--accent)" : "var(--text)",
               }}
               aria-expanded={dateFilterOpen}
@@ -823,7 +823,7 @@ export function ProjectsPage() {
           style={{
             position: "fixed",
             inset: 0,
-            background: "rgba(10, 31, 68, 0.45)",
+            background: "var(--scrim)",
             display: "grid",
             placeItems: "center",
             zIndex: 100,
@@ -1660,7 +1660,7 @@ export function ProjectDetailPage() {
             <div
               style={{
                 padding: 16,
-                background: "#f8fafc",
+                background: "var(--surface-subtle)",
                 borderBottom: "1px solid var(--border)",
                 display: "grid",
                 gridTemplateColumns: `${timeLog.canPick ? "180px " : ""}140px 180px 1fr 110px auto auto`,

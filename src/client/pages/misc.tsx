@@ -883,8 +883,8 @@ export function ItemsPage() {
           display: "flex",
           alignItems: "center",
           gap: 6,
-          background: "#ffffff",
-          border: "1px solid #cbd5e1",
+          background: "var(--surface)",
+          border: "1px solid var(--border-strong)",
           borderRadius: 6,
           padding: "6px 10px",
           marginBottom: 14,
@@ -898,7 +898,7 @@ export function ItemsPage() {
           onClick={() => setStatusFilter("all")}
           style={{
             border: 0,
-            background: statusFilter === "all" ? "#e1effe" : "transparent",
+            background: statusFilter === "all" ? "var(--accent-soft)" : "transparent",
             color: statusFilter === "all" ? "var(--accent)" : "var(--ui-navy)",
             fontWeight: 700,
             fontSize: 13.5,
@@ -917,7 +917,7 @@ export function ItemsPage() {
           onClick={() => setStatusFilter("archived")}
           style={{
             border: 0,
-            background: statusFilter === "archived" ? "#e1effe" : "transparent",
+            background: statusFilter === "archived" ? "var(--accent-soft)" : "transparent",
             color: statusFilter === "archived" ? "var(--accent)" : "var(--ui-navy)",
             fontWeight: 700,
             fontSize: 13.5,
@@ -1432,8 +1432,8 @@ function ImportItemsCsvModal({
             alignItems: "center",
             justifyContent: "space-between",
             padding: "12px 14px",
-            background: "#f8fafc",
-            border: "1px dashed #94a3b8",
+            background: "var(--surface-subtle)",
+            border: "1px dashed var(--control-border)",
             borderRadius: 8,
           }}
         >
@@ -1670,11 +1670,11 @@ const CAPABILITY_LABELS: Array<{ key: string; label: string }> = [
 ];
 
 const AVATAR_PALETTES = [
-  { bg: "#dbeafe", color: "#1e40af", border: "#93c5fd" },
-  { bg: "#fce7f3", color: "#9d174d", border: "#f48fb1" },
-  { bg: "#ffedd5", color: "#9a3412", border: "#fdba74" },
-  { bg: "#dcfce7", color: "#166534", border: "#86efac" },
-  { bg: "#ede9fe", color: "#5b21b6", border: "#c4b5fd" },
+  { bg: "var(--blue-soft)", color: "var(--blue-text)", border: "var(--info-border)" },
+  { bg: "var(--red-soft)", color: "var(--red-text)", border: "var(--danger-border)" },
+  { bg: "var(--amber-soft)", color: "var(--amber-text)", border: "var(--warning-border)" },
+  { bg: "var(--green-soft)", color: "var(--green-text)", border: "var(--green-border)" },
+  { bg: "var(--purple-soft)", color: "var(--purple)", border: "var(--border-strong)" },
 ];
 
 /** Stable avatar colours derived from a hash of the member id/name. */
@@ -2190,8 +2190,18 @@ export function TeamMembersPage() {
               fontWeight: 700,
               padding: "1px 7px",
               borderRadius: 999,
-              background: m.level >= 80 ? "#dbeafe" : m.level >= 50 ? "#ede9fe" : "#f1f5f9",
-              color: m.level >= 80 ? "#1d4ed8" : m.level >= 50 ? "#6d28d9" : "#475569",
+              background:
+                m.level >= 80
+                  ? "var(--blue-soft)"
+                  : m.level >= 50
+                    ? "var(--purple-soft)"
+                    : "var(--surface-muted)",
+              color:
+                m.level >= 80
+                  ? "var(--blue-text)"
+                  : m.level >= 50
+                    ? "var(--purple)"
+                    : "var(--text-muted)",
             }}
           >
             Level {m.level}
@@ -2210,7 +2220,7 @@ export function TeamMembersPage() {
           Object.keys(m.permissions?.customOverrides?.capabilities || {}).length > 0;
         return (
           <div style={{ display: "flex", flexDirection: "column", gap: 3 }}>
-            <span style={{ fontSize: 12.5, fontWeight: 600, color: "#334155" }}>
+            <span style={{ fontSize: 12.5, fontWeight: 600, color: "var(--text-secondary)" }}>
               {enabledModules} / {MODULE_LABELS.length} Modules
             </span>
             <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
@@ -2233,8 +2243,8 @@ export function TeamMembersPage() {
                     fontWeight: 700,
                     padding: "1px 5px",
                     borderRadius: 4,
-                    background: "#fef3c7",
-                    color: "#92400e",
+                    background: "var(--amber-soft)",
+                    color: "var(--amber-text)",
                   }}
                 >
                   Custom
@@ -2344,7 +2354,7 @@ export function TeamMembersPage() {
       />
 
       {teamApiQuery.isError ? (
-        <div className="card pad" style={{ marginBottom: 16, color: "#b91c1c" }}>
+        <div className="card pad" style={{ marginBottom: 16, color: "var(--danger-text)" }}>
           Couldn't load team members.{" "}
           <button type="button" className="btn sm" onClick={() => teamApiQuery.refetch()}>
             Retry
@@ -2473,7 +2483,7 @@ export function TeamMembersPage() {
                     padding: "12px 14px",
                     border: "1px solid var(--border)",
                     borderRadius: 8,
-                    background: "#f8fafc",
+                    background: "var(--surface-subtle)",
                   }}
                 >
                   <div
@@ -2493,8 +2503,8 @@ export function TeamMembersPage() {
                         fontWeight: 700,
                         padding: "2px 8px",
                         borderRadius: 999,
-                        background: "#dbeafe",
-                        color: "#1e40af",
+                        background: "var(--blue-soft)",
+                        color: "var(--blue-text)",
                       }}
                     >
                       Level {preset.level} · {enabledModules.length}/{MODULE_LABELS.length} Modules
@@ -2511,8 +2521,8 @@ export function TeamMembersPage() {
                           fontSize: 11,
                           padding: "1px 6px",
                           borderRadius: 4,
-                          background: "#e2e8f0",
-                          color: "#334155",
+                          background: "var(--surface-muted)",
+                          color: "var(--text-secondary)",
                         }}
                       >
                         {modLabel}
@@ -3295,8 +3305,8 @@ function TeamMemberFormModal({
                 justifyContent: "space-between",
                 alignItems: "center",
                 padding: "10px 12px",
-                background: "#f0f7ff",
-                border: "1px solid #bfdbfe",
+                background: "var(--info-bg)",
+                border: "1px solid var(--accent-border)",
                 borderRadius: 8,
                 fontSize: 12.5,
               }}
@@ -3313,7 +3323,9 @@ function TeamMemberFormModal({
             </div>
 
             <div>
-              <div style={{ fontWeight: 700, fontSize: 12.5, marginBottom: 8, color: "#0f172a" }}>
+              <div
+                style={{ fontWeight: 700, fontSize: 12.5, marginBottom: 8, color: "var(--text)" }}
+              >
                 Module Access ({MODULE_LABELS.length} Modules)
               </div>
               <div
@@ -3326,7 +3338,7 @@ function TeamMemberFormModal({
                   padding: 8,
                   border: "1px solid var(--border)",
                   borderRadius: 6,
-                  background: "#f8fafc",
+                  background: "var(--surface-subtle)",
                 }}
               >
                 {MODULE_LABELS.map((mod) => (
@@ -3355,7 +3367,9 @@ function TeamMemberFormModal({
             </div>
 
             <div>
-              <div style={{ fontWeight: 700, fontSize: 12.5, marginBottom: 8, color: "#0f172a" }}>
+              <div
+                style={{ fontWeight: 700, fontSize: 12.5, marginBottom: 8, color: "var(--text)" }}
+              >
                 Action Capabilities ({CAPABILITY_LABELS.length} Capabilities)
               </div>
               <div
@@ -3368,7 +3382,7 @@ function TeamMemberFormModal({
                   padding: 8,
                   border: "1px solid var(--border)",
                   borderRadius: 6,
-                  background: "#f8fafc",
+                  background: "var(--surface-subtle)",
                 }}
               >
                 {CAPABILITY_LABELS.map((cap) => (

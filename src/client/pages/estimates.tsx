@@ -409,7 +409,7 @@ export function EstimatesPage() {
         const isProposal = isProposalDocument(e as unknown as Raw);
         return (
           <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
-            <div className="cell-main" style={{ fontWeight: 600, color: "#0d1b2a" }}>
+            <div className="cell-main" style={{ fontWeight: 600, color: "var(--text)" }}>
               {cName}
             </div>
             <div className="cell-sub">
@@ -434,7 +434,7 @@ export function EstimatesPage() {
           <div
             className="cell-sub"
             style={{
-              color: "#213343",
+              color: "var(--text)",
               fontSize: 13,
               display: "block",
               maxWidth: 360,
@@ -474,7 +474,7 @@ export function EstimatesPage() {
         const st = displayEstimateStatus(e);
         return (
           <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 2 }}>
-            <div className="cell-main" style={{ fontWeight: 700, color: "#0d1b2a" }}>
+            <div className="cell-main" style={{ fontWeight: 700, color: "var(--text)" }}>
               {moneyCode(e.amount, e.currencyCode ?? defaultCurrency())}
             </div>
             <div className="cell-sub" style={{ marginTop: 2 }}>
@@ -1113,7 +1113,7 @@ export function EstimateDetailPage() {
           gap: 12,
         }}
       >
-        <h1 style={{ margin: 0, fontSize: 28, fontWeight: 700, color: "#0d1b2a" }}>
+        <h1 style={{ margin: 0, fontSize: 28, fontWeight: 700, color: "var(--text)" }}>
           {isProposal ? "Proposal" : w("Estimate")} {est.estimateNumber ?? est.sourceId}
         </h1>
 
@@ -1351,7 +1351,7 @@ export function EstimateDetailPage() {
               flexWrap: "wrap",
             }}
           >
-            <div style={{ fontSize: 13.5, color: "#213343" }}>
+            <div style={{ fontSize: 13.5, color: "var(--text)" }}>
               {`This ${isProposal ? "proposal" : w("estimate")} was converted to an invoice. Its status now follows the invoice.`}
             </div>
             {convertedInvoiceId ? (
@@ -1379,7 +1379,7 @@ export function EstimateDetailPage() {
               flexWrap: "wrap",
             }}
           >
-            <div style={{ fontSize: 13.5, color: "#213343" }}>
+            <div style={{ fontSize: 13.5, color: "var(--text)" }}>
               {String(statusLabel).toLowerCase() === "draft"
                 ? "This is a draft. Send it, or mark it as sent, before the client can accept it on the client portal."
                 : "Waiting for the client to accept. Share the client portal link so they can review and sign."}
@@ -1524,9 +1524,9 @@ export function EstimateDetailPage() {
                     borderBottom: idx < historyItems.length - 1 ? "1px solid #eef2f6" : "none",
                   }}
                 >
-                  <span style={{ color: "#5a6b7c" }}>{ev.date}</span>
-                  <span style={{ fontWeight: 600, color: "#0d1b2a" }}>{ev.actor}</span>
-                  <span style={{ color: "#213343" }}>{ev.text}</span>
+                  <span style={{ color: "var(--text-muted)" }}>{ev.date}</span>
+                  <span style={{ fontWeight: 600, color: "var(--text)" }}>{ev.actor}</span>
+                  <span style={{ color: "var(--text)" }}>{ev.text}</span>
                 </div>
               ))}
             </div>

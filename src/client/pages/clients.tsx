@@ -758,7 +758,7 @@ export function ClientsPage() {
                   style={{
                     border: "1px solid var(--border-strong)",
                     borderRadius: 6,
-                    background: "#fff",
+                    background: "var(--surface)",
                     color: "var(--accent)",
                     fontWeight: 700,
                     fontSize: 12.5,
@@ -875,7 +875,7 @@ export function ClientsPage() {
                       gap: 6,
                       background: "var(--accent-soft)",
                       color: "var(--accent)",
-                      border: "1px solid #9ec5fe",
+                      border: "1px solid var(--accent-border)",
                       borderRadius: 999,
                       padding: "3px 10px",
                       fontSize: 12.5,
@@ -1223,7 +1223,7 @@ export function ClientsPage() {
             <div className="modal-body">
               <div
                 style={{
-                  background: "#f8fafc",
+                  background: "var(--surface-subtle)",
                   border: "1px solid var(--border)",
                   borderRadius: 6,
                   padding: "12px 16px",
@@ -1257,7 +1257,7 @@ export function ClientsPage() {
                   border: "1px solid var(--border)",
                   borderRadius: 6,
                   padding: 18,
-                  background: "#fff",
+                  background: "var(--surface)",
                   whiteSpace: "pre-line",
                   fontSize: 13.5,
                   lineHeight: 1.6,
@@ -1277,7 +1277,7 @@ export function ClientsPage() {
                   style={{
                     color: "var(--accent)",
                     borderColor: "#93c5fd",
-                    background: "#eff6ff",
+                    background: "var(--info-bg)",
                     fontWeight: 700,
                     textDecoration: "none",
                   }}
@@ -2090,7 +2090,7 @@ export function ClientDetailPage() {
                 style={{
                   border: "1px solid var(--border)",
                   borderRadius: 6,
-                  background: "#f8fafc",
+                  background: "var(--surface-subtle)",
                   padding: "12px 16px",
                   display: "flex",
                   flexDirection: "column",
@@ -2228,7 +2228,7 @@ export function ClientDetailPage() {
                       style={{
                         border: "1px solid var(--border)",
                         borderRadius: 5,
-                        background: "#fff",
+                        background: "var(--surface)",
                         color: "var(--text-muted)",
                         fontSize: 12.5,
                         fontWeight: 600,
@@ -2267,7 +2267,7 @@ export function ClientDetailPage() {
                 <div
                   style={{
                     height: 26,
-                    background: "#edf1f7",
+                    background: "var(--surface-muted)",
                     borderRadius: 3,
                     overflow: "hidden",
                     marginBottom: 14,
@@ -2338,7 +2338,7 @@ export function ClientDetailPage() {
                   gridTemplateColumns: "repeat(3, minmax(0, 1fr))",
                   padding: "16px 12px",
                   textAlign: "center",
-                  background: "#fff",
+                  background: "var(--surface)",
                 }}
               >
                 <div
@@ -3193,11 +3193,11 @@ function ImportClientsModal({
 
           <div
             style={{
-              border: "2px dashed #94a3b8",
+              border: "2px dashed var(--control-border)",
               borderRadius: 8,
               padding: "18px 16px",
               textAlign: "center",
-              background: "#f8fafc",
+              background: "var(--surface-subtle)",
             }}
           >
             <div style={{ fontWeight: 600, color: "var(--ui-navy)", marginBottom: 6 }}>
@@ -3423,7 +3423,7 @@ function ClientStatementModal({ client, onClose }: { client: ClientRow; onClose:
 
         <div
           className="modal-body"
-          style={{ overflowY: "auto", background: "#f1f5f9", padding: 24 }}
+          style={{ overflowY: "auto", background: "var(--surface-muted)", padding: 24 }}
         >
           <div style={{ display: "flex", gap: 12, alignItems: "end", marginBottom: 14 }}>
             <div className="field">
@@ -3440,7 +3440,7 @@ function ClientStatementModal({ client, onClose }: { client: ClientRow; onClose:
             </div>
           </div>
           {statementQuery.isError ? (
-            <div className="form-error" role="alert" style={{ color: "#b42318" }}>
+            <div className="form-error" role="alert" style={{ color: "var(--danger-text)" }}>
               {errorMessage(statementQuery.error)}
             </div>
           ) : statement ? (
