@@ -1665,10 +1665,10 @@ function ProfitAndLossCard({
                 <Link
                   to="/reports/$reportId"
                   params={{ reportId: "profit-loss" }}
-                  search={reportSearch(range, currency, "cash")}
+                  search={reportSearch(range, currency, method === "cash" ? "accrual" : "cash")}
                   style={{ fontSize: 12.5, color: "var(--accent)", fontWeight: 600 }}
                 >
-                  View Cash-Based Profit and Loss →
+                  View {method === "cash" ? "Accrual" : "Cash"}-Based Profit and Loss →
                 </Link>
               </div>
             </div>
@@ -1761,6 +1761,7 @@ function RevenueStreamsCard({
           </h2>
           <PickerButton onClick={() => setPickerOpen((v) => !v)}>
             {periodText(period, today, fiscalStart)} ({currency})
+            {method === "cash" ? " · Cash-Based" : ""}
           </PickerButton>
           {pickerOpen && (
             <PickerPanel onDone={() => setPickerOpen(false)}>
