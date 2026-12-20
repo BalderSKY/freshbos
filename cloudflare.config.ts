@@ -122,6 +122,10 @@ export default defineConfig((ctx) => ({
       ...(process.env.FRESHBOS_E2E_APP_URL
         ? { APP_URL: bindings.text(process.env.FRESHBOS_E2E_APP_URL) }
         : {}),
+      // End-to-end tests only: a test-only BACKUP_TOKEN, for the backup export spec (businesses.spec.ts).
+      ...(process.env.FRESHBOS_E2E_BACKUP_TOKEN
+        ? { BACKUP_TOKEN: bindings.text(process.env.FRESHBOS_E2E_BACKUP_TOKEN) }
+        : {}),
       // End-to-end tests only: Stripe goes to scripts/mock-stripe.mjs, with test-only keys.
       ...(e2eStripe
         ? {
