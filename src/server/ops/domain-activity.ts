@@ -226,6 +226,8 @@ const QUIET_EVENTS = new Set([
   "client_portal.link_requested",
   // Each invoice it paid has its own "Payment received" (the emails are one per charge, #721).
   "invoices.paid_together",
+  // A PayPal payment recorded on a later check: its "Payment received" is the news (#834).
+  "paypal.order_reconciled",
 ]);
 
 /** The app page of a record named by a generic event (`projects.update` with its `sourceId`). */
@@ -330,6 +332,8 @@ const EVENT_TITLES: Record<string, string> = {
   "team_members.update": "Team member updated",
   "team_members.permissions.update": "Team member access changed",
   "team_members.delete": "Team member removed",
+  "team_members.invite_declined": "Invite declined",
+  "payments.recorded_as_credit": "Payment recorded as credit",
   "freshbooks.connected": "FreshBooks connected",
   "freshbooks.disconnected": "FreshBooks disconnected",
   "freshbooks.import.started": "FreshBooks import started",
@@ -755,6 +759,22 @@ function buildNotification(
       title = ev.type === "banking.sync" ? "Bank feed synced" : "Bank statement imported";
       message = `${p.syncedTransactions ?? p.importedTransactionsCount ?? 0} transactions processed.`;
       linkUrl = "/accounting";
+    } else if (ev.type === "team_members.invite_declined") {
+      const who = stringOrNull(p.name) || stringOrNull(p.email);
+      message = `${who ?? "Someone you invited"} declined the invitation to join your team.`;
+      linkUrl = "/team-members";
+    } else if (ev.type === "payments.recorded_as_credit") {
+      // An online payment for an invoice that was deleted (or can't take it) became client credit.
+      const who = clientNameOf(clientSourceId) || stringOrNull(p.organization) || "A client";
+      const number = stringOrNull(p.invoiceNumber);
+      const what = number
+        ? `${p.invoiceDeleted === true ? "deleted " : ""}invoice ${number}`
+        : "an invoice";
+      title = `Payment recorded as credit${number ? ` for invoice ${number}` : ""}`;
+      message = `${who} paid ${p.amount ? money(p.amount, p.currencyCode) : "online"} for ${what}. It is their credit now: apply it to another invoice or refund it.`;
+      entityType = clientSourceId ? "client" : null;
+      entitySourceId = clientSourceId;
+      linkUrl = clientSourceId ? `/clients/${clientSourceId}` : "/payments";
     } else if (ev.type === "auth.invite_accepted" && typeof p.userSourceId === "string") {
       const member = getTeamMemberByUserId(db, p.userSourceId);
       if (member) message = `${member.fullName || member.email} joined as ${member.roleLabel}.`;

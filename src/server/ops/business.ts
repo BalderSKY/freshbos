@@ -280,8 +280,11 @@ export const declineInvitation = defineOp({
     const member = await invitedMember(ctx);
     await ctx.services.identity.declineInvitation(member.userSourceId);
     deleteTeamMemberRecord(ctx.db, member.userSourceId);
+    // The member is gone, so the bell names them from here (#834).
     ctx.services.recordEvent("team_members.invite_declined", "auth-api", {
       userSourceId: member.userSourceId,
+      name: member.fullName || null,
+      email: member.email || null,
     });
     return { ok: true as const };
   },

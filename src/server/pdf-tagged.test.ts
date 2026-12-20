@@ -346,6 +346,7 @@ describe("tagged PDFs (#413)", () => {
       "P", // billed to
       "P", // date of issue
       "P", // due date
+      "P", // payment terms (#834)
       "P", // invoice number
       "P", // amount due
       "Table", // line items
@@ -357,22 +358,23 @@ describe("tagged PDFs (#413)", () => {
     expect(pdf.textOf(top[1])).toBe("INVOICE #0042");
     expect(pdf.textOf(top[3])).toBe("BILLED TO Client Co Jane Doe France");
     expect(pdf.textOf(top[5])).toBe("DUE DATE 04/04/2026");
-    expect(pdf.textOf(top[7])).toBe("AMOUNT DUE (EUR) €1,234.50");
-    expect(tableRows(pdf, top[8])).toEqual([
+    expect(pdf.textOf(top[6])).toBe("PAYMENT TERMS Net 30");
+    expect(pdf.textOf(top[8])).toBe("AMOUNT DUE (EUR) €1,234.50");
+    expect(tableRows(pdf, top[9])).toEqual([
       ["TH DESCRIPTION", "TH RATE", "TH QTY", "TH LINE TOTAL"],
       ["TD Website design Home page and two landing pages", "TD €600.00", "TD 2", "TD €1,200.00"],
       ["TD Hosting", "TD €34.50", "TD 1", "TD €34.50"],
     ]);
-    const headerCells = (top[8].kids[0] as Elem).kids as Elem[];
+    const headerCells = (top[9].kids[0] as Elem).kids as Elem[];
     expect(headerCells.every((c) => c.attrs === "<< /O /Table /Scope /Column >>")).toBe(true);
-    expect(tableRows(pdf, top[9])).toEqual([
+    expect(tableRows(pdf, top[10])).toEqual([
       ["TH Subtotal", "TD €1,234.50"],
       ["TH Total", "TD €1,234.50"],
       ["TH Amount Paid", "TD €0.00"],
       ["TH Amount Due (EUR)", "TD €1,234.50"],
     ]);
-    expect(pdf.textOf(top[10])).toBe("NOTES");
-    expect(pdf.textOf(top[11])).toBe("Thank you for your business.");
+    expect(pdf.textOf(top[11])).toBe("NOTES");
+    expect(pdf.textOf(top[12])).toBe("Thank you for your business.");
   });
 
   it("keeps a long invoice's table whole across pages, with running headers and page numbers as artifacts", async () => {

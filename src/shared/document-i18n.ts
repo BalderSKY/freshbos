@@ -49,6 +49,9 @@ const EN = {
   preparedFor: "Prepared For",
   dateOfIssue: "Date of Issue",
   dueDate: "Due Date",
+  paymentTermsLabel: "Payment Terms",
+  paymentTermsDueOnReceipt: "Due on receipt",
+  paymentTermsNet: "Net {days}",
   validUntil: "Valid Until",
   invoiceNumber: "Invoice Number",
   estimateNumber: "Estimate Number",
@@ -492,6 +495,8 @@ const EN = {
   refundSubject: "{business} has refunded {amount}",
   refundInvoiceLine:
     "{business} has refunded {amount} of your payment for invoice {number} on {date}.",
+  refundInvoicesLine:
+    "{business} has refunded {amount} of your payment for invoices {number} on {date}.",
   refundCreditLine: "{business} has refunded {amount} of your credit {number} on {date}.",
   refundTiming: "It can take a few business days for the money to reach your account.",
   accountLinkLine:
@@ -515,6 +520,9 @@ const FR: Dictionary = {
   preparedFor: "Préparé pour",
   dateOfIssue: "Date d'émission",
   dueDate: "Date d'échéance",
+  paymentTermsLabel: "Conditions de paiement",
+  paymentTermsDueOnReceipt: "Payable à réception",
+  paymentTermsNet: "À {days} jours",
   validUntil: "Valable jusqu'au",
   invoiceNumber: "Numéro de facture",
   estimateNumber: "Numéro de devis",
@@ -957,6 +965,8 @@ const FR: Dictionary = {
   refundSubject: "{business} vous a remboursé {amount}",
   refundInvoiceLine:
     "{business} vous a remboursé {amount} de votre paiement pour la facture {number} le {date}.",
+  refundInvoicesLine:
+    "{business} vous a remboursé {amount} de votre paiement pour les factures {number} le {date}.",
   refundCreditLine: "{business} vous a remboursé {amount} de votre crédit {number} le {date}.",
   refundTiming:
     "Il peut falloir quelques jours ouvrables pour que l'argent arrive sur votre compte.",
@@ -978,6 +988,9 @@ const ES: Dictionary = {
   preparedFor: "Preparado para",
   dateOfIssue: "Fecha de emisión",
   dueDate: "Fecha de vencimiento",
+  paymentTermsLabel: "Condiciones de pago",
+  paymentTermsDueOnReceipt: "Pago a la recepción",
+  paymentTermsNet: "A {days} días",
   validUntil: "Válido hasta",
   invoiceNumber: "Número de factura",
   estimateNumber: "Número de presupuesto",
@@ -1414,6 +1427,8 @@ const ES: Dictionary = {
   refundSubject: "{business} le ha reembolsado {amount}",
   refundInvoiceLine:
     "{business} le ha reembolsado {amount} de su pago de la factura {number} el {date}.",
+  refundInvoicesLine:
+    "{business} le ha reembolsado {amount} de su pago de las facturas {number} el {date}.",
   refundCreditLine: "{business} le ha reembolsado {amount} de su crédito {number} el {date}.",
   refundTiming: "El dinero puede tardar unos días hábiles en llegar a su cuenta.",
   accountLinkLine:
@@ -1434,6 +1449,9 @@ const DE: Dictionary = {
   preparedFor: "Erstellt für",
   dateOfIssue: "Ausstellungsdatum",
   dueDate: "Fälligkeitsdatum",
+  paymentTermsLabel: "Zahlungsbedingungen",
+  paymentTermsDueOnReceipt: "Zahlbar bei Erhalt",
+  paymentTermsNet: "Zahlbar in {days} Tagen",
   validUntil: "Gültig bis",
   invoiceNumber: "Rechnungsnummer",
   estimateNumber: "Angebotsnummer",
@@ -1886,6 +1904,8 @@ const DE: Dictionary = {
   refundSubject: "{business} hat Ihnen {amount} erstattet",
   refundInvoiceLine:
     "{business} hat Ihnen am {date} {amount} Ihrer Zahlung für Rechnung {number} erstattet.",
+  refundInvoicesLine:
+    "{business} hat Ihnen am {date} {amount} Ihrer Zahlung für die Rechnungen {number} erstattet.",
   refundCreditLine: "{business} hat Ihnen am {date} {amount} Ihrer Gutschrift {number} erstattet.",
   refundTiming: "Es kann einige Werktage dauern, bis das Geld auf Ihrem Konto eingeht.",
   accountLinkLine:
@@ -1906,6 +1926,9 @@ const IT: Dictionary = {
   preparedFor: "Preparato per",
   dateOfIssue: "Data di emissione",
   dueDate: "Data di scadenza",
+  paymentTermsLabel: "Termini di pagamento",
+  paymentTermsDueOnReceipt: "Pagamento alla ricezione",
+  paymentTermsNet: "Pagamento a {days} giorni",
   validUntil: "Valido fino al",
   invoiceNumber: "Numero fattura",
   estimateNumber: "Numero preventivo",
@@ -2345,6 +2368,8 @@ const IT: Dictionary = {
   refundSubject: "{business} ti ha rimborsato {amount}",
   refundInvoiceLine:
     "{business} ti ha rimborsato {amount} del pagamento per la fattura {number} il {date}.",
+  refundInvoicesLine:
+    "{business} ti ha rimborsato {amount} del pagamento per le fatture {number} il {date}.",
   refundCreditLine: "{business} ti ha rimborsato {amount} del credito {number} il {date}.",
   refundTiming:
     "Potrebbero volerci alcuni giorni lavorativi prima che il denaro arrivi sul tuo conto.",
@@ -2366,6 +2391,9 @@ const NL: Dictionary = {
   preparedFor: "Opgesteld voor",
   dateOfIssue: "Factuurdatum",
   dueDate: "Vervaldatum",
+  paymentTermsLabel: "Betalingsvoorwaarden",
+  paymentTermsDueOnReceipt: "Betaling bij ontvangst",
+  paymentTermsNet: "Betaling binnen {days} dagen",
   validUntil: "Geldig tot",
   invoiceNumber: "Factuurnummer",
   estimateNumber: "Offertenummer",
@@ -2803,6 +2831,8 @@ const NL: Dictionary = {
   refundSubject: "{business} heeft {amount} terugbetaald",
   refundInvoiceLine:
     "{business} heeft op {date} {amount} van uw betaling voor factuur {number} terugbetaald.",
+  refundInvoicesLine:
+    "{business} heeft op {date} {amount} van uw betaling voor facturen {number} terugbetaald.",
   refundCreditLine: "{business} heeft op {date} {amount} van uw tegoed {number} terugbetaald.",
   refundTiming: "Het kan enkele werkdagen duren voordat het geld op uw rekening staat.",
   accountLinkLine:
@@ -2823,6 +2853,9 @@ const PT: Dictionary = {
   preparedFor: "Preparado para",
   dateOfIssue: "Data de emissão",
   dueDate: "Data de vencimento",
+  paymentTermsLabel: "Condições de pagamento",
+  paymentTermsDueOnReceipt: "Pagamento no recebimento",
+  paymentTermsNet: "Pagamento em {days} dias",
   validUntil: "Válido até",
   invoiceNumber: "Número da fatura",
   estimateNumber: "Número do orçamento",
@@ -3255,6 +3288,8 @@ const PT: Dictionary = {
   refundSubject: "{business} reembolsou {amount}",
   refundInvoiceLine:
     "{business} reembolsou {amount} do seu pagamento da fatura {number} em {date}.",
+  refundInvoicesLine:
+    "{business} reembolsou {amount} do seu pagamento das faturas {number} em {date}.",
   refundCreditLine: "{business} reembolsou {amount} do seu crédito {number} em {date}.",
   refundTiming: "Pode demorar alguns dias úteis até o dinheiro chegar à sua conta.",
   accountLinkLine:
@@ -3275,6 +3310,9 @@ const SV: Dictionary = {
   preparedFor: "Upprättad för",
   dateOfIssue: "Fakturadatum",
   dueDate: "Förfallodatum",
+  paymentTermsLabel: "Betalningsvillkor",
+  paymentTermsDueOnReceipt: "Betalas vid mottagande",
+  paymentTermsNet: "Netto {days} dagar",
   validUntil: "Giltig till",
   invoiceNumber: "Fakturanummer",
   estimateNumber: "Offertnummer",
@@ -3707,6 +3745,8 @@ const SV: Dictionary = {
   refundSubject: "{business} har återbetalat {amount}",
   refundInvoiceLine:
     "{business} har återbetalat {amount} av din betalning för faktura {number} den {date}.",
+  refundInvoicesLine:
+    "{business} har återbetalat {amount} av din betalning för fakturorna {number} den {date}.",
   refundCreditLine: "{business} har återbetalat {amount} av din kredit {number} den {date}.",
   refundTiming: "Det kan ta några bankdagar innan pengarna når ditt konto.",
   accountLinkLine:
@@ -3727,6 +3767,9 @@ const DA: Dictionary = {
   preparedFor: "Udarbejdet til",
   dateOfIssue: "Fakturadato",
   dueDate: "Forfaldsdato",
+  paymentTermsLabel: "Betalingsbetingelser",
+  paymentTermsDueOnReceipt: "Betales ved modtagelse",
+  paymentTermsNet: "Netto {days} dage",
   validUntil: "Gyldig til",
   invoiceNumber: "Fakturanummer",
   estimateNumber: "Tilbudsnummer",
@@ -4159,6 +4202,8 @@ const DA: Dictionary = {
   refundSubject: "{business} har refunderet {amount}",
   refundInvoiceLine:
     "{business} har refunderet {amount} af din betaling for faktura {number} den {date}.",
+  refundInvoicesLine:
+    "{business} har refunderet {amount} af din betaling for fakturaerne {number} den {date}.",
   refundCreditLine: "{business} har refunderet {amount} af din kredit {number} den {date}.",
   refundTiming: "Der kan gå nogle bankdage, før pengene står på din konto.",
   accountLinkLine:
@@ -4179,6 +4224,9 @@ const NB: Dictionary = {
   preparedFor: "Utarbeidet for",
   dateOfIssue: "Fakturadato",
   dueDate: "Forfallsdato",
+  paymentTermsLabel: "Betalingsbetingelser",
+  paymentTermsDueOnReceipt: "Betales ved mottak",
+  paymentTermsNet: "Netto {days} dager",
   validUntil: "Gyldig til",
   invoiceNumber: "Fakturanummer",
   estimateNumber: "Tilbudsnummer",
@@ -4609,6 +4657,8 @@ const NB: Dictionary = {
   refundSubject: "{business} har refundert {amount}",
   refundInvoiceLine:
     "{business} har refundert {amount} av betalingen din for faktura {number} den {date}.",
+  refundInvoicesLine:
+    "{business} har refundert {amount} av betalingen din for fakturaene {number} den {date}.",
   refundCreditLine: "{business} har refundert {amount} av kreditten din {number} den {date}.",
   refundTiming: "Det kan ta noen virkedager før pengene er på kontoen din.",
   accountLinkLine:
@@ -4629,6 +4679,9 @@ const HR: Dictionary = {
   preparedFor: "Pripremljeno za",
   dateOfIssue: "Datum izdavanja",
   dueDate: "Datum dospijeća",
+  paymentTermsLabel: "Uvjeti plaćanja",
+  paymentTermsDueOnReceipt: "Plaćanje po primitku",
+  paymentTermsNet: "Plaćanje u roku od {days} dana",
   validUntil: "Vrijedi do",
   invoiceNumber: "Broj računa",
   estimateNumber: "Broj ponude",
@@ -5066,6 +5119,8 @@ const HR: Dictionary = {
   refundSubject: "{business} vam je vratio {amount}",
   refundInvoiceLine:
     "{business} vam je dana {date} vratio {amount} od vaše uplate za račun {number}.",
+  refundInvoicesLine:
+    "{business} vam je dana {date} vratio {amount} od vaše uplate za račune {number}.",
   refundCreditLine: "{business} vam je dana {date} vratio {amount} od vašeg kredita {number}.",
   refundTiming: "Može proći nekoliko radnih dana dok novac ne stigne na vaš račun.",
   accountLinkLine:
@@ -5086,6 +5141,9 @@ const ET: Dictionary = {
   preparedFor: "Koostatud kliendile",
   dateOfIssue: "Väljastamise kuupäev",
   dueDate: "Maksetähtaeg",
+  paymentTermsLabel: "Maksetingimused",
+  paymentTermsDueOnReceipt: "Tasuda kättesaamisel",
+  paymentTermsNet: "Maksetähtaeg {days} päeva",
   validUntil: "Kehtib kuni",
   invoiceNumber: "Arve number",
   estimateNumber: "Pakkumise number",
@@ -5511,6 +5569,7 @@ const ET: Dictionary = {
   creditUse: "See arvestatakse teie järgmiste arvete tasumisel.",
   refundSubject: "{business} tagastas {amount}",
   refundInvoiceLine: "{business} tagastas {date} {amount} teie maksest arve {number} eest.",
+  refundInvoicesLine: "{business} tagastas {date} {amount} teie maksest arvete {number} eest.",
   refundCreditLine: "{business} tagastas {date} {amount} teie krediidist {number}.",
   refundTiming: "Raha jõudmine teie kontole võib võtta mõne tööpäeva.",
   accountLinkLine: "Kõik {business} arved, pakkumised ja maksed leiate oma kliendikontolt: {link}",
@@ -5530,6 +5589,9 @@ const EL: Dictionary = {
   preparedFor: "Προς",
   dateOfIssue: "Ημερομηνία έκδοσης",
   dueDate: "Προθεσμία πληρωμής",
+  paymentTermsLabel: "Όροι πληρωμής",
+  paymentTermsDueOnReceipt: "Πληρωτέο με την παραλαβή",
+  paymentTermsNet: "Πληρωμή σε {days} ημέρες",
   validUntil: "Ισχύει έως",
   invoiceNumber: "Αριθμός τιμολογίου",
   estimateNumber: "Αριθμός προσφοράς",
@@ -5977,6 +6039,8 @@ const EL: Dictionary = {
   refundSubject: "Η {business} σας επέστρεψε {amount}",
   refundInvoiceLine:
     "Η {business} σας επέστρεψε {amount} από την πληρωμή σας για το τιμολόγιο {number} στις {date}.",
+  refundInvoicesLine:
+    "Η {business} σας επέστρεψε {amount} από την πληρωμή σας για τα τιμολόγια {number} στις {date}.",
   refundCreditLine: "Η {business} σας επέστρεψε {amount} από την πίστωσή σας {number} στις {date}.",
   refundTiming:
     "Μπορεί να χρειαστούν μερικές εργάσιμες ημέρες για να φτάσουν τα χρήματα στον λογαριασμό σας.",
@@ -5998,6 +6062,9 @@ const RO: Dictionary = {
   preparedFor: "Pregătit pentru",
   dateOfIssue: "Data emiterii",
   dueDate: "Data scadenței",
+  paymentTermsLabel: "Condiții de plată",
+  paymentTermsDueOnReceipt: "Plătibil la primire",
+  paymentTermsNet: "Plată în {days} zile",
   validUntil: "Valabil până la",
   invoiceNumber: "Număr factură",
   estimateNumber: "Număr ofertă",
@@ -6439,6 +6506,8 @@ const RO: Dictionary = {
   refundSubject: "{business} v-a rambursat {amount}",
   refundInvoiceLine:
     "{business} v-a rambursat {amount} din plata dvs. pentru factura {number} pe {date}.",
+  refundInvoicesLine:
+    "{business} v-a rambursat {amount} din plata dvs. pentru facturile {number} pe {date}.",
   refundCreditLine: "{business} v-a rambursat {amount} din creditul dvs. {number} pe {date}.",
   refundTiming: "Poate dura câteva zile lucrătoare până când banii ajung în contul dvs.",
   accountLinkLine:
@@ -6459,6 +6528,9 @@ const RU: Dictionary = {
   preparedFor: "Подготовлено для",
   dateOfIssue: "Дата выставления",
   dueDate: "Срок оплаты",
+  paymentTermsLabel: "Условия оплаты",
+  paymentTermsDueOnReceipt: "Оплата при получении",
+  paymentTermsNet: "Оплата в течение {days} дн.",
   validUntil: "Действительно до",
   invoiceNumber: "Номер счёта",
   estimateNumber: "Номер сметы",
@@ -6893,6 +6965,8 @@ const RU: Dictionary = {
   refundSubject: "{business} вернул(а) вам {amount}",
   refundInvoiceLine:
     "{business} вернул(а) вам {amount} из вашего платежа по счёту {number} {date}.",
+  refundInvoicesLine:
+    "{business} вернул(а) вам {amount} из вашего платежа по счетам {number} {date}.",
   refundCreditLine: "{business} вернул(а) вам {amount} из вашего кредита {number} {date}.",
   refundTiming: "Деньги могут поступить на ваш счёт в течение нескольких рабочих дней.",
   accountLinkLine:
@@ -7269,7 +7343,7 @@ export function defaultClientEmail(opts: {
   paidInFull?: boolean;
   /** Receipts: the invoice was withdrawn, so the payment became the client's credit. */
   asCredit?: boolean;
-  /** Receipts: one payment for several invoices (#721). */
+  /** Receipts: one payment for several invoices (#721); refunds: of a charge for several (#834). */
   manyInvoices?: boolean;
   /** Refunds: of a payment on an invoice, or of a credit. */
   refundOf?: "invoice" | "credit";
@@ -7392,7 +7466,14 @@ export function defaultClientEmail(opts: {
       return {
         subject: t("refundSubject", vars),
         body: lines(
-          t(credit ? "refundCreditLine" : "refundInvoiceLine", vars),
+          t(
+            credit
+              ? "refundCreditLine"
+              : opts.manyInvoices
+                ? "refundInvoicesLine"
+                : "refundInvoiceLine",
+            vars,
+          ),
           t("refundTiming"),
           "",
           account,
