@@ -1683,6 +1683,19 @@ describe("Settling a charge whose answer was lost (#659, fourth round)", () => {
     expect(stripe.taken()).toBe(0);
   });
 
+  it("asks again with the same key: a 503 is no answer, so it keeps waiting", async () => {
+    const s = await setup();
+    const stripe = fakeStripe();
+    stripe.hooks.unavailable = 1;
+    pending(s, {
+      stripeHasIt: true,
+      replay: { key: "freshbos-vt-saved-a1-req-four0003-10000", body: "amount=10000&currency=usd" },
+    });
+    const res = await s.t.request("POST", "/api/invoices/a1/charge/pending");
+    expect(res.json.outcome).toBe("waiting");
+    expect(isInvoicePayable(s.inv("a1"))).toBe(false);
+  });
+
   it("asks again with the same key: a charge Stripe made is recorded", async () => {
     const s = await setup();
     const stripe = fakeStripe();
