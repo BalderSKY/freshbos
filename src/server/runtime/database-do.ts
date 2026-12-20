@@ -114,6 +114,8 @@ import { tagErrors } from "../observability/sentry";
 import { configurePdfFontAssets } from "../services/pdf-font";
 import { loadRuntimeConfig } from "./env";
 import type { RuntimeConfig, WorkerEnv } from "./env";
+import { streamListResult } from "../streamed-result";
+import type { StreamedOpResult } from "../streamed-result";
 
 /** Key in the object's own storage (not its SQL tables, so a backup never carries it). */
 const STORED_DO_NAME_KEY = "freshbos:doName";
@@ -682,6 +684,15 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
     const notifyAt = earliest(this.notificationsAt(), this.webhooksAt());
     if (notifyAt !== null) await this.scheduleAlarm(notifyAt);
     return result;
+  }
+
+  /**
+   * Workers RPC: run one list op and send its `{ rows, ... }` answer as a JSON byte stream (`body`)
+   * instead of `data`, so "Select all" and exports can pass the 32 MiB an RPC result may hold
+   * (#898, src/server/streamed-result.ts). Any other answer comes back as `call` gives it.
+   */
+  async callStreamed(op: string, input: unknown, meta: RequestMeta): Promise<StreamedOpResult> {
+    return streamListResult(await this.call(op, input, meta));
   }
 
   /** Better Auth (/api/auth/*, OAuth discovery): runs against this object's database. */

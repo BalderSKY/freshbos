@@ -61,7 +61,7 @@ function listRouteFiles(dir: string): string[] {
 const staffRoutes = listRouteFiles(API_DIR).flatMap((file) => {
   const source = readFileSync(file, "utf-8");
   const id = relative(API_DIR, file).replace(/\.ts$/, "").split(sep).join("/");
-  const names = [...source.matchAll(/call(?:DbList|Db|Op)\(\s*request,\s*"([^"]+)"/g)].map(
+  const names = [...source.matchAll(/call(?:DbList|DbPage|Db|Op)\(\s*request,\s*"([^"]+)"/g)].map(
     (m) => m[1]!,
   );
   const access = (n: string) => (ops as Record<string, { access: string }>)[n]?.access;

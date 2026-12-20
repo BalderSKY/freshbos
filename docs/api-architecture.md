@@ -204,7 +204,13 @@ One RPC argument or result is capped at 32 MiB. Anything that can grow past
 that must not come back from one op call:
 
 - Long lists: stream them with `callDbList` (pages of `LIST_PAGE_ROWS`). An op
-  that drops rows after paging (permissions) answers `nextOffset`.
+  that drops rows after paging (permissions) answers `nextOffset`. Rows are
+  told apart by `sourceId` unless the route passes its own key (client
+  contacts share source ids, so they use the row id).
+- Every matching row of a list page (`all`: "Select all N matching", CSV
+  exports): `callDbPage`. The Durable Object runs the op once and returns its
+  `{ data: { rows, ... } }` answer as a byte stream (`callStreamed`,
+  `src/server/streamed-result.ts`), which RPC carries past 32 MiB.
 - ZIP downloads: the op returns only the list of entries; the route reads each
   file from `env.FILES` (or makes one small op call per file or PDF) and
   streams the archive with `zipDownloadResponse()` from
