@@ -19,6 +19,7 @@ import {
 import type { TeamMemberRecord } from "../services/auth-service";
 import {
   durableRateLimit,
+  durableRateLimitReached,
   markHasPassword,
   resetDurableRateLimit,
   retryAfterText,
@@ -99,6 +100,9 @@ export const LoginInput = z.object({
  * two-factor authentication, answers `twoFactorRequired` instead of starting a session. The second
  * step is Better Auth's /api/auth/two-factor/verify-totp (or verify-backup-code).
  */
+const LOGIN_FAILURES_PER_IP = 30;
+const LOGIN_FAILURES_PER_ACCOUNT = 10;
+
 export const login = defineOp({
   access: "public",
   input: LoginInput,
@@ -109,11 +113,21 @@ export const login = defineOp({
     if (!identifier || !password)
       throw new OpError(400, "Email/username and password are required");
 
-    // Kept in the database, so a restart of the Durable Object doesn't hand out fresh tries.
-    const byIp = durableRateLimit(sqlite, `login-ip:${ctx.request.clientIp}`, 30, FIFTEEN_MIN);
+    // Kept in the database, so a restart of the Durable Object doesn't hand out fresh tries. Only
+    // failed sign-ins count (#833): an office behind one IP signing in each morning, or a script,
+    // never locks anyone out. 30 failures per IP and 10 per account in 15 minutes.
+    const ipKey = `login-ip:${ctx.request.clientIp}`;
+    const accountKey = `login-id:${identifier.toLowerCase()}`;
+    const byIp = durableRateLimitReached(sqlite, ipKey, LOGIN_FAILURES_PER_IP);
     const byAccount = byIp.allowed
-      ? durableRateLimit(sqlite, `login-id:${identifier.toLowerCase()}`, 10, FIFTEEN_MIN)
+      ? durableRateLimitReached(sqlite, accountKey, LOGIN_FAILURES_PER_ACCOUNT)
       : byIp;
+    /** A wrong email or password: counts against the IP and the account. */
+    const failed = () => {
+      durableRateLimit(sqlite, ipKey, LOGIN_FAILURES_PER_IP, FIFTEEN_MIN);
+      durableRateLimit(sqlite, accountKey, LOGIN_FAILURES_PER_ACCOUNT, FIFTEEN_MIN);
+      return new OpError(401, GENERIC_LOGIN_ERROR);
+    };
     if (!byIp.allowed || !byAccount.allowed) {
       const lockedAccount = byIp.allowed ? findLoginMember(db, identifier) : null;
       if (lockedAccount)
@@ -166,12 +180,11 @@ export const login = defineOp({
         ? await identity.signInAnywhere(identifier, password, requestInfo(ctx))
         : (await identity.verifyPassword("__none__", password), null);
       if (elsewhere?.retryAfterSeconds) throw tooManySignIns(elsewhere.retryAfterSeconds);
-      if (!elsewhere?.ok || !elsewhere.businessId) throw new OpError(401, GENERIC_LOGIN_ERROR);
+      if (!elsewhere?.ok || !elsewhere.businessId) throw failed();
       return openElsewhere(elsewhere);
     }
     if (INACTIVE_STATUSES.has(member.status)) {
-      if (!(await identity.verifyPassword(member.userSourceId, password)))
-        throw new OpError(401, GENERIC_LOGIN_ERROR);
+      if (!(await identity.verifyPassword(member.userSourceId, password))) throw failed();
       // Left (or removed from) this business but still in another (#748): open that one.
       const loginEmail = await identity.loginEmailOf(member.userSourceId);
       const elsewhere = loginEmail
@@ -190,7 +203,7 @@ export const login = defineOp({
     // passed on. No password on file fails like a wrong one.
     const result = await identity.signIn(member.userSourceId, password, requestInfo(ctx));
     if (result.retryAfterSeconds) throw tooManySignIns(result.retryAfterSeconds);
-    if (!result.ok) throw new OpError(401, GENERIC_LOGIN_ERROR);
+    if (!result.ok) throw failed();
     for (const cookie of result.cookies) ctx.appendHeader("Set-Cookie", cookie);
     resetDurableRateLimit(sqlite, `login-id:${identifier.toLowerCase()}`);
     if (member.status === "Invited") activateInvitedMember(db, member.userSourceId);
