@@ -282,6 +282,7 @@ import { Route as ApiPublicCheckoutLinksSlugRouteImport } from "./routes/api/pub
 import { Route as ApiPublicEstimatesTokenRouteImport } from "./routes/api/public/estimates/$token"
 import { Route as ApiPublicInvoicesTokenRouteImport } from "./routes/api/public/invoices/$token"
 import { Route as ApiResourcesResourceSourceIdRouteImport } from "./routes/api/resources/$resource/$sourceId"
+import { Route as ApiSettingsPaymentOptionsFeeExpensesPreviewRouteImport } from "./routes/api/settings/payment-options/fee-expenses-preview"
 import { Route as ApiSettingsStripeSavedCardsApplyRouteImport } from "./routes/api/settings/stripe-saved-cards/apply"
 import { Route as ApiSettingsStripeSavedCardsPreviewRouteImport } from "./routes/api/settings/stripe-saved-cards/preview"
 import { Route as ApiTaxPaymentsSourceIdHistoryRouteImport } from "./routes/api/tax-payments/$sourceId/history"
@@ -1804,6 +1805,12 @@ const ApiResourcesResourceSourceIdRoute =
     path: "/$sourceId",
     getParentRoute: () => ApiResourcesResourceRoute,
   } as any)
+const ApiSettingsPaymentOptionsFeeExpensesPreviewRoute =
+  ApiSettingsPaymentOptionsFeeExpensesPreviewRouteImport.update({
+    id: "/payment-options/fee-expenses-preview",
+    path: "/payment-options/fee-expenses-preview",
+    getParentRoute: () => ApiSettingsRoute,
+  } as any)
 const ApiSettingsStripeSavedCardsApplyRoute =
   ApiSettingsStripeSavedCardsApplyRouteImport.update({
     id: "/stripe-saved-cards/apply",
@@ -2487,6 +2494,7 @@ export interface FileRoutesByFullPath {
   "/api/public/estimates/$token": typeof ApiPublicEstimatesTokenRouteWithChildren
   "/api/public/invoices/$token": typeof ApiPublicInvoicesTokenRouteWithChildren
   "/api/resources/$resource/$sourceId": typeof ApiResourcesResourceSourceIdRouteWithChildren
+  "/api/settings/payment-options/fee-expenses-preview": typeof ApiSettingsPaymentOptionsFeeExpensesPreviewRoute
   "/api/settings/stripe-saved-cards/apply": typeof ApiSettingsStripeSavedCardsApplyRoute
   "/api/settings/stripe-saved-cards/preview": typeof ApiSettingsStripeSavedCardsPreviewRoute
   "/api/tax-payments/$sourceId/history": typeof ApiTaxPaymentsSourceIdHistoryRoute
@@ -2830,6 +2838,7 @@ export interface FileRoutesByTo {
   "/api/public/estimates/$token": typeof ApiPublicEstimatesTokenRouteWithChildren
   "/api/public/invoices/$token": typeof ApiPublicInvoicesTokenRouteWithChildren
   "/api/resources/$resource/$sourceId": typeof ApiResourcesResourceSourceIdRouteWithChildren
+  "/api/settings/payment-options/fee-expenses-preview": typeof ApiSettingsPaymentOptionsFeeExpensesPreviewRoute
   "/api/settings/stripe-saved-cards/apply": typeof ApiSettingsStripeSavedCardsApplyRoute
   "/api/settings/stripe-saved-cards/preview": typeof ApiSettingsStripeSavedCardsPreviewRoute
   "/api/tax-payments/$sourceId/history": typeof ApiTaxPaymentsSourceIdHistoryRoute
@@ -3174,6 +3183,7 @@ export interface FileRoutesById {
   "/api/public/estimates/$token": typeof ApiPublicEstimatesTokenRouteWithChildren
   "/api/public/invoices/$token": typeof ApiPublicInvoicesTokenRouteWithChildren
   "/api/resources/$resource/$sourceId": typeof ApiResourcesResourceSourceIdRouteWithChildren
+  "/api/settings/payment-options/fee-expenses-preview": typeof ApiSettingsPaymentOptionsFeeExpensesPreviewRoute
   "/api/settings/stripe-saved-cards/apply": typeof ApiSettingsStripeSavedCardsApplyRoute
   "/api/settings/stripe-saved-cards/preview": typeof ApiSettingsStripeSavedCardsPreviewRoute
   "/api/tax-payments/$sourceId/history": typeof ApiTaxPaymentsSourceIdHistoryRoute
@@ -3519,6 +3529,7 @@ export interface FileRouteTypes {
     | "/api/public/estimates/$token"
     | "/api/public/invoices/$token"
     | "/api/resources/$resource/$sourceId"
+    | "/api/settings/payment-options/fee-expenses-preview"
     | "/api/settings/stripe-saved-cards/apply"
     | "/api/settings/stripe-saved-cards/preview"
     | "/api/tax-payments/$sourceId/history"
@@ -3862,6 +3873,7 @@ export interface FileRouteTypes {
     | "/api/public/estimates/$token"
     | "/api/public/invoices/$token"
     | "/api/resources/$resource/$sourceId"
+    | "/api/settings/payment-options/fee-expenses-preview"
     | "/api/settings/stripe-saved-cards/apply"
     | "/api/settings/stripe-saved-cards/preview"
     | "/api/tax-payments/$sourceId/history"
@@ -4205,6 +4217,7 @@ export interface FileRouteTypes {
     | "/api/public/estimates/$token"
     | "/api/public/invoices/$token"
     | "/api/resources/$resource/$sourceId"
+    | "/api/settings/payment-options/fee-expenses-preview"
     | "/api/settings/stripe-saved-cards/apply"
     | "/api/settings/stripe-saved-cards/preview"
     | "/api/tax-payments/$sourceId/history"
@@ -6399,6 +6412,13 @@ declare module "@tanstack/react-router" {
       preLoaderRoute: typeof ApiResourcesResourceSourceIdRouteImport
       parentRoute: typeof ApiResourcesResourceRoute
     }
+    "/api/settings/payment-options/fee-expenses-preview": {
+      id: "/api/settings/payment-options/fee-expenses-preview"
+      path: "/payment-options/fee-expenses-preview"
+      fullPath: "/api/settings/payment-options/fee-expenses-preview"
+      preLoaderRoute: typeof ApiSettingsPaymentOptionsFeeExpensesPreviewRouteImport
+      parentRoute: typeof ApiSettingsRoute
+    }
     "/api/settings/stripe-saved-cards/apply": {
       id: "/api/settings/stripe-saved-cards/apply"
       path: "/stripe-saved-cards/apply"
@@ -7160,12 +7180,15 @@ const ApiNotificationsRouteWithChildren =
 
 interface ApiSettingsRouteChildren {
   ApiSettingsSectionRoute: typeof ApiSettingsSectionRoute
+  ApiSettingsPaymentOptionsFeeExpensesPreviewRoute: typeof ApiSettingsPaymentOptionsFeeExpensesPreviewRoute
   ApiSettingsStripeSavedCardsApplyRoute: typeof ApiSettingsStripeSavedCardsApplyRoute
   ApiSettingsStripeSavedCardsPreviewRoute: typeof ApiSettingsStripeSavedCardsPreviewRoute
 }
 
 const ApiSettingsRouteChildren: ApiSettingsRouteChildren = {
   ApiSettingsSectionRoute: ApiSettingsSectionRoute,
+  ApiSettingsPaymentOptionsFeeExpensesPreviewRoute:
+    ApiSettingsPaymentOptionsFeeExpensesPreviewRoute,
   ApiSettingsStripeSavedCardsApplyRoute: ApiSettingsStripeSavedCardsApplyRoute,
   ApiSettingsStripeSavedCardsPreviewRoute:
     ApiSettingsStripeSavedCardsPreviewRoute,

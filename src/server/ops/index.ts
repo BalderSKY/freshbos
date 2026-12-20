@@ -25,6 +25,7 @@ import * as connectedApps from "./connected-apps";
 import { projectTeamRateOps } from "./project-team-rates";
 import { publicOps } from "./public-registry";
 import * as setup from "./setup";
+import { feeExpensesPreview } from "./fee-expenses-preview";
 import { stripeCardLinkOps } from "./stripe-card-link";
 import * as system from "./system";
 import { webhookOps } from "./webhooks";
@@ -74,6 +75,7 @@ export const ops = {
   ...webhookOps,
   ...projectTeamRateOps,
   ...stripeCardLinkOps,
+  "settings.feeExpensesPreview": feeExpensesPreview,
 } satisfies Record<string, OpDefinition<any, any>>;
 
 export type Ops = typeof ops;

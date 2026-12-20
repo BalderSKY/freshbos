@@ -2946,6 +2946,7 @@ export function SettingsDetailPage() {
                     hint="Payments from this date on get their expense when you save. Leave out those whose fees you already entered, so they aren't counted twice."
                   >
                     <DatePicker value={str("feeExpensesFrom")} onChange={set("feeExpensesFrom")} />
+                    <FeeExpensesPreview from={str("feeExpensesFrom")} />
                   </Field>
                 </div>
               ) : null}
@@ -3659,6 +3660,32 @@ function ToggleRow({
         onChange={onChange}
         ariaLabel={typeof label === "string" ? label : undefined}
       />
+    </div>
+  );
+}
+
+/**
+ * Under "For payments from": how many fee expenses saving adds right away (#785), for the date
+ * chosen.
+ */
+function FeeExpensesPreview({ from }: { from: string }) {
+  const day = /^\d{4}-\d{2}-\d{2}$/.test(from) ? from : "";
+  const preview = useQuery({
+    queryKey: ["fee-expenses-preview", day],
+    queryFn: () =>
+      apiGet<{ data: { count: number } }>(
+        `/api/settings/payment-options/fee-expenses-preview?from=${encodeURIComponent(day)}`,
+      ),
+    enabled: Boolean(day),
+    staleTime: 30_000,
+  });
+  const count = preview.data?.data.count;
+  if (!day || count === undefined) return null;
+  return (
+    <div role="status" style={{ fontSize: 12.5, color: "var(--text-muted)", marginTop: 6 }}>
+      {count === 0
+        ? `No payments since ${formatDate(day)} need a fee expense.`
+        : `Saving adds ${count} expense${count === 1 ? "" : "s"} for payments since ${formatDate(day)}.`}
     </div>
   );
 }
