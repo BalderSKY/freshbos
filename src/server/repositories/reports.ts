@@ -448,11 +448,12 @@ const AGING_BUCKETS: Record<AgingMode, Array<{ key: string; label: string }>> = 
     { key: "3", label: "61–90" },
     { key: "4", label: "91+" },
   ],
+  // Keys of their own, so a sort by an Overdue column doesn't silently sort another (#992 review).
   outstanding: [
-    { key: "0", label: "0–30" },
-    { key: "1", label: "31–60" },
-    { key: "2", label: "61–90" },
-    { key: "3", label: "91+" },
+    { key: "o0", label: "0–30" },
+    { key: "o1", label: "31–60" },
+    { key: "o2", label: "61–90" },
+    { key: "o3", label: "91+" },
   ],
 };
 /** The column (index into AGING_BUCKETS[mode]) an amount `days` past its due or issue date goes in. */
@@ -4305,15 +4306,19 @@ function buildReport(
       // a past aging report matches Accounts Receivable on the balance sheet. Any difference
       // between today's stored balance and its payments (an imported balance) carries through.
       const paidMinor = new Map<string, { all: number; byEnd: number }>();
+      /** Invoices with a payment or refund dated after the report date (#992 review). */
+      const changedLater = new Set<string>();
       for (const p of getPayments()) {
         if (p.visibilityState === 1 || !p.invoiceSourceId) continue;
         const m = paidMinor.get(p.invoiceSourceId) ?? { all: 0, byEnd: 0 };
         m.all += toMinor(p.amount);
         // What was received by then: a later refund doesn't change a past date (#712).
         if (!p.date || p.date.slice(0, 10) <= period.end) m.byEnd += toMinor(receivedAmount(p));
+        else changedLater.add(p.invoiceSourceId);
         paidMinor.set(p.invoiceSourceId, m);
       }
       for (const r of getPaymentRefundReceipts()) {
+        if (r.invoiceSourceId && r.date > period.end) changedLater.add(r.invoiceSourceId);
         if (!r.invoiceSourceId || r.date > period.end) continue;
         const m = paidMinor.get(r.invoiceSourceId);
         if (m) m.byEnd += toMinor(r.amount);
@@ -4341,7 +4346,10 @@ function buildReport(
       const mode = agingModeOf(params.groupBy);
       const bucketCols = AGING_BUCKETS[mode];
       // Grouped by client (not by name: two clients can share one).
-      const buckets = new Map<string, { label: string; clientId: string | null; b: number[] }>();
+      const buckets = new Map<
+        string,
+        { label: string; clientId: string | null; b: number[]; changedLater: boolean }
+      >();
       for (const i of invs) {
         const key = i.clientSourceId ?? `name:${i.clientFallbackName ?? ""}`;
         // Plain calendar-date difference as of the report date: past the due date, or since issue.
@@ -4353,7 +4361,9 @@ function buildReport(
           label: clientName(i.clientSourceId, i.clientFallbackName),
           clientId: i.clientSourceId ?? null,
           b: bucketCols.map(() => 0),
+          changedLater: false,
         };
+        if (changedLater.has(i.sourceId)) entry.changedLater = true;
         const idx = agingBucketIndex(mode, days);
         entry.b[idx] = addMoney(entry.b[idx], i.outstanding);
         buckets.set(key, entry);
@@ -4362,14 +4372,15 @@ function buildReport(
       // The invoices behind a row or a cell (#967). The invoice list shows today's balances, so
       // the links are only there when the report is as of today.
       const linked = period.end === businessToday(business);
+      // Issued by the report date, as the report counts them (not an invoice dated later).
       const invoicesHref = (clientId: string, extra: Record<string, string> = {}) =>
-        `/invoices?${new URLSearchParams({ client: clientId, bucket: "outstanding", currency, ...extra })}`;
+        `/invoices?${new URLSearchParams({ client: clientId, bucket: "outstanding", currency, to: period.end, ...extra })}`;
       const bucketHref = (clientId: string, idx: number): string | null => {
         if (mode === "overdue") {
           // Not yet due has no list filter of its own; the ranges are the invoice list's aging.
           const range = ["", "1-30", "31-60", "61-90", "91+"][idx];
           return range
-            ? `/invoices?${new URLSearchParams({ client: clientId, aging: range, currency })}`
+            ? `/invoices?${new URLSearchParams({ client: clientId, aging: range, currency, to: period.end })}`
             : null;
         }
         // Issued in the range of days before the report date.
@@ -4385,11 +4396,15 @@ function buildReport(
         });
       };
 
+      let laterPayments = false;
       const rows: ReportRow[] = Array.from(buckets.values())
-        .map(({ label, clientId, b }) => {
+        .map(({ label, clientId, b, changedLater: later }) => {
           const rowTot = sumMoney(b);
           const row: ReportRow = { label, cells: [...b, rowTot], kind: "line" as const };
-          if (linked && clientId) {
+          // A payment dated after today isn't taken off here yet, but the invoice list's balance
+          // already has it: the two would disagree, so that client's amounts don't link.
+          if (later) laterPayments = true;
+          if (linked && clientId && !later) {
             row.clickable = true;
             row.href = invoicesHref(clientId);
             row.cellHrefs = [...b.map((_, idx) => bucketHref(clientId, idx)), row.href];
@@ -4432,6 +4447,11 @@ function buildReport(
             : [
                 "The amounts open the invoices behind them only when the report is as of today, because the invoice list shows today's balances.",
               ]),
+          ...(laterPayments
+            ? [
+                "Payments and refunds dated after the report date aren't taken off yet. A client with one has no links, because the invoice list already counts it.",
+              ]
+            : []),
         ],
         summaryCards: agingSummaryCards(mode, totals),
       };
@@ -4446,34 +4466,41 @@ function buildReport(
       // Accounts Receivable Aging handles later payments, so this agrees with the trial balance.
       const mode = agingModeOf(params.groupBy);
       const bucketCols = AGING_BUCKETS[mode];
-      const buckets = new Map<string, number[]>();
+      // By vendor, not by name: two vendors can share one (#992 review).
+      const buckets = new Map<string, { label: string; b: number[] }>();
       for (const { bill: b, outstandingMinor } of billsOutstandingAsOf(
         db,
         currency,
         baseCurrency,
         period.end,
       )) {
-        const key = vendorName(b.vendorSourceId);
+        const key = b.vendorSourceId ?? `name:${vendorName(b.vendorSourceId)}`;
         // Plain calendar-date difference as of the report date: past the due date, or since issue.
         const from =
           mode === "outstanding"
             ? b.issueDate || period.end
             : b.dueDate || b.issueDate || period.end;
         const days = calendarDaysBetween(from.slice(0, 10), period.end);
-        const arr = buckets.get(key) ?? bucketCols.map(() => 0);
+        const entry = buckets.get(key) ?? {
+          label: vendorName(b.vendorSourceId),
+          b: bucketCols.map(() => 0),
+        };
         const idx = agingBucketIndex(mode, days);
-        arr[idx] = addMoney(arr[idx], fromMinor(outstandingMinor));
-        buckets.set(key, arr);
+        entry.b[idx] = addMoney(entry.b[idx], fromMinor(outstandingMinor));
+        buckets.set(key, entry);
       }
 
       // Largest balance first, as on Accounts Aging; headers sort it by vendor (#967).
       const rows: ReportRow[] = Array.from(buckets.entries())
-        .map(([label, b]): ReportRow => ({ label, cells: [...b, sumMoney(b)], kind: "line" }))
         .sort(
-          (a, b) =>
-            n(b.cells[bucketCols.length]) - n(a.cells[bucketCols.length]) ||
-            a.label.localeCompare(b.label),
-        );
+          ([ka, a], [kb, b]) =>
+            sumMoney(b.b) - sumMoney(a.b) || a.label.localeCompare(b.label) || ka.localeCompare(kb),
+        )
+        .map(([, { label, b }]): ReportRow => ({
+          label,
+          cells: [...b, sumMoney(b)],
+          kind: "line",
+        }));
       const totals = rows.reduce(
         (acc, r) => acc.map((x, i) => addMoney(x, n(r.cells[i]))),
         [...bucketCols.map(() => 0), 0],
