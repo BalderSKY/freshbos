@@ -55,26 +55,45 @@ import type { OpContext } from "./types";
 // Email
 // ---------------------------------------------------------------------------
 
+/** Most sent emails one call of GET /api/emails answers (`limit`). */
+export const MAX_EMAILS_PAGE = 500;
+
 export const ListEmailsInput = z.object({
   entityType: z.string().max(100).optional(),
   entitySourceId: z.string().max(300).optional(),
   clientSourceId: z.string().max(300).optional(),
   q: z.string().max(500).optional(),
+  /** A page of at most MAX_EMAILS_PAGE (the route streams the whole list without one). */
+  limit: z.number().int().min(1).max(MAX_EMAILS_PAGE).optional(),
+  offset: z.number().int().min(0).max(10_000_000).optional(),
 });
 
 export const listEmails = defineOp({
   access: "session",
   input: ListEmailsInput,
-  run: (ctx, filters) => {
-    // Invite, reset and sign-in emails: owners only (canSeeSentEmail).
-    const rows = listSentEmails(ctx.db, filters).filter((row) => canSeeSentEmail(ctx, row));
+  run: (ctx, { limit, offset, ...filters }) => {
     // Client Access: emails to clients the member can't see are left out.
     const allow = clientFilterOf(ctx);
-    const shown = allow
-      ? rows.filter((r) => allow((r as { clientSourceId?: string | null }).clientSourceId ?? null))
-      : rows;
-    // Members who see only the clients they work with see only those clients' emails.
-    return { data: filterVisible(ctx, "sentEmails", shown).map((r) => visibleSentEmail(ctx, r)) };
+    const keep = <R extends { clientSourceId: string | null }>(rows: R[]): R[] => {
+      // Invite, reset and sign-in emails: owners only (canSeeSentEmail).
+      const seen = rows.filter((row) => canSeeSentEmail(ctx, row));
+      const shown = allow ? seen.filter((r) => allow(r.clientSourceId ?? null)) : seen;
+      // Members who see only the clients they work with see only those clients' emails.
+      return filterVisible(ctx, "sentEmails", shown);
+    };
+    const page = listSentEmails(
+      ctx.db,
+      filters,
+      // No limit (another op, an older caller): every email, still read a chunk at a time.
+      { limit: limit ?? Number.MAX_SAFE_INTEGER, offset },
+      keep,
+    );
+    const start = offset ?? 0;
+    return {
+      data: page.rows.map((r) => visibleSentEmail(ctx, r)),
+      // Where the next page starts (null on the last), for API callers paging with `limit`.
+      ...(limit !== undefined ? { nextOffset: page.more ? start + page.rows.length : null } : {}),
+    };
   },
 });
 

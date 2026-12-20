@@ -41,7 +41,10 @@ export const Route = createFileRoute("/api/resources/$resource")({
             limit: queryInt(request, "limit"),
             offset: queryInt(request, "offset"),
           },
-          LIST_PAGE_ROWS,
+          // Sent emails carry their bodies: fewer per call (#899).
+          params.resource === "sentemails" || params.resource === "sentEmails"
+            ? 200
+            : LIST_PAGE_ROWS,
           // Contacts of different clients share source ids (`primary`, #898).
           params.resource === "clientContacts" ? clientContactRowKey : undefined,
         );

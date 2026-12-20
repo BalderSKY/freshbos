@@ -1,7 +1,8 @@
 import { EMAIL_PROVIDER_NAMES } from "../../shared/email-providers";
 import { formatBusinessDate } from "../../shared/field-date-format";
 import type { EmailProvider } from "../../shared/email-providers";
-import { desc, eq } from "drizzle-orm";
+import { and, desc, eq, sql } from "drizzle-orm";
+import type { SQL } from "drizzle-orm";
 import type { DatabaseClient } from "../../db/client";
 import { clients, estimates, invoices, sentEmails } from "../../db/schema";
 import { storedEmailBody } from "../../shared/account-emails";
@@ -570,36 +571,94 @@ function createPostmarkTransport(serverToken: string): EmailTransport {
   };
 }
 
-export function listSentEmails(db: DatabaseClient, filters?: ListSentEmailsFilter) {
-  const rows = db
-    .select()
-    .from(sentEmails)
-    .orderBy(desc(sentEmails.sentAt), desc(sentEmails.id))
-    .all();
-
-  return rows.filter((row) => {
-    if (filters?.clientSourceId && row.clientSourceId !== filters.clientSourceId) return false;
-    if (filters?.entityType && row.entityType !== filters.entityType) return false;
-    if (filters?.entitySourceId && row.entitySourceId !== filters.entitySourceId) return false;
-    if (filters?.q) {
-      const needle = filters.q.toLowerCase();
-      const hay = [
-        row.toEmail,
-        row.ccEmail,
-        row.subject,
-        row.body,
-        row.entityType,
-        row.entitySourceId,
-        row.clientSourceId,
-        row.status,
-      ]
-        .filter(Boolean)
-        .join(" ")
-        .toLowerCase();
-      if (!hay.includes(needle)) return false;
+/**
+ * Sent emails, newest first, `limit` at a time from `offset` (counted in the emails `keep` lets
+ * through: the member's view). The filters run in SQL; the search narrows in SQL and is decided by
+ * `matchesSentEmailQuery`. Rows are read a chunk at a time, so a long mail history (bodies included)
+ * is never held whole (#899). `more`: there are more after this page.
+ */
+export function listSentEmails(
+  db: DatabaseClient,
+  filters: ListSentEmailsFilter | undefined,
+  page: { limit: number; offset?: number },
+  keep: (rows: Array<typeof sentEmails.$inferSelect>) => Array<typeof sentEmails.$inferSelect> = (
+    rows,
+  ) => rows,
+): { rows: Array<typeof sentEmails.$inferSelect>; more: boolean } {
+  const q = filters?.q?.trim().toLowerCase() || undefined;
+  const parts: SQL[] = [];
+  if (filters?.clientSourceId) parts.push(eq(sentEmails.clientSourceId, filters.clientSourceId));
+  if (filters?.entityType) parts.push(eq(sentEmails.entityType, filters.entityType));
+  if (filters?.entitySourceId) parts.push(eq(sentEmails.entitySourceId, filters.entitySourceId));
+  // Narrowing only: lower() and instr() in SQLite fold ASCII letters alone.
+  if (q && /^[ -~]+$/.test(q))
+    parts.push(
+      sql`(${sql.join(
+        SEARCHED_COLUMNS.map((c) => sql`instr(lower(coalesce(${c}, '')), ${q}) > 0`),
+        sql` or `,
+      )})`,
+    );
+  const where = parts.length ? and(...parts) : undefined;
+  const offset = Math.max(0, page.offset ?? 0);
+  const limit = Math.max(1, page.limit);
+  const rows: Array<typeof sentEmails.$inferSelect> = [];
+  let matched = 0;
+  let read = 0;
+  for (;;) {
+    const chunk = db
+      .select()
+      .from(sentEmails)
+      .where(where)
+      .orderBy(desc(sentEmails.sentAt), desc(sentEmails.id))
+      .limit(SENT_EMAIL_CHUNK)
+      .offset(read)
+      .all();
+    read += chunk.length;
+    const shown = new Set(keep(chunk.filter((row) => matchesSentEmailQuery(row, q))));
+    for (const row of chunk) {
+      if (!shown.has(row)) continue;
+      if (matched >= offset + limit) return { rows, more: true };
+      if (matched >= offset) rows.push(row);
+      matched += 1;
     }
-    return true;
-  });
+    if (chunk.length < SENT_EMAIL_CHUNK) return { rows, more: false };
+  }
+}
+
+/** Sent emails read per SQL query while listing (bodies included). */
+const SENT_EMAIL_CHUNK = 200;
+
+const SEARCHED_COLUMNS = [
+  sentEmails.toEmail,
+  sentEmails.ccEmail,
+  sentEmails.subject,
+  sentEmails.body,
+  sentEmails.entityType,
+  sentEmails.entitySourceId,
+  sentEmails.clientSourceId,
+  sentEmails.status,
+];
+
+/** The search of GET /api/emails: any of the email's addresses, subject, body, document or status. */
+function matchesSentEmailQuery(
+  row: typeof sentEmails.$inferSelect,
+  q: string | undefined,
+): boolean {
+  if (!q) return true;
+  const hay = [
+    row.toEmail,
+    row.ccEmail,
+    row.subject,
+    row.body,
+    row.entityType,
+    row.entitySourceId,
+    row.clientSourceId,
+    row.status,
+  ]
+    .filter(Boolean)
+    .join(" ")
+    .toLowerCase();
+  return hay.includes(q);
 }
 
 const ENGLISH_FILE_WORD = { invoice: "Invoice", estimate: "Estimate", proposal: "Proposal" };
