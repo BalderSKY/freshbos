@@ -34,6 +34,8 @@ type ReportColumn = {
   key: string;
   label: string;
   num?: boolean;
+  /** A number of hours, shown as "1.50h" (#975). */
+  hours?: boolean;
   align?: "left" | "right" | "center";
 };
 
@@ -1351,6 +1353,9 @@ function ReportDetailView() {
       return String(cell);
     }
 
+    // Hours are a number in the data (so a CSV export adds up) and read "1.50h" on screen (#975).
+    if (col?.hours && typeof cell === "number") return `${cell.toFixed(2)}h`;
+
     if (col?.num && typeof cell === "number") {
       if (row.kind === "total") {
         // Total labels already name the currency ("Net Profit (USD)"), so no code suffix here.
@@ -1848,7 +1853,11 @@ function ReportDetailView() {
                                   ? "var(--accent)"
                                   : "var(--text)",
                               cursor: isPositiveClickable ? "pointer" : "default",
-                              whiteSpace: "nowrap",
+                              // Long text (a time entry's whole note, #975) wraps instead of
+                              // stretching the table.
+                              ...(!isNum && typeof cell === "string" && cell.length > 60
+                                ? { whiteSpace: "normal", minWidth: 260, overflowWrap: "anywhere" }
+                                : { whiteSpace: "nowrap" }),
                             }}
                           >
                             {renderCell(row, cell, cIdx)}

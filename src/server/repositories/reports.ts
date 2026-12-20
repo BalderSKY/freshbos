@@ -142,6 +142,8 @@ export type ReportColumn = {
   key: string;
   label: string;
   num?: boolean;
+  /** A number of hours: shown as "1.50h", exported as the number (#975). */
+  hours?: boolean;
   align?: "left" | "right" | "center";
 };
 
@@ -298,6 +300,7 @@ const lazy = <T>(load: () => T): (() => T) => {
 
 /** Hours and quantities to 2 decimals (not money: money is rounded with roundAmount). */
 const round2 = (v: number): number => Math.round((v + Number.EPSILON) * 100) / 100;
+const round4 = (v: number): number => Math.round((v + Number.EPSILON) * 10000) / 10000;
 
 /**
  * Money in a report (#481). Every report is in one currency, and its "minor units" are that
@@ -4857,7 +4860,8 @@ function buildReport(
         .map((t) => {
           const secs = t.duration ?? 0;
           totalSeconds += secs;
-          const hrs = round2(secs / 3600);
+          // Four decimals, as FreshBooks exports hours: a number, so a CSV export adds up (#975).
+          const hrs = round4(secs / 3600);
           const proj = t.projectSourceId ? projById.get(t.projectSourceId) : undefined;
           const srv = t.serviceSourceId ? srvById.get(t.serviceSourceId) : undefined;
           const tsk = t.taskSourceId ? taskById.get(t.taskSourceId) : undefined;
@@ -4884,9 +4888,10 @@ function buildReport(
               clientName(t.clientSourceId ?? proj?.clientSourceId),
               proj?.title ?? "General",
               srv?.name || tsk?.name || "—",
-              (t.note ?? "—").slice(0, 70),
+              // The whole note: it's the billing narrative, and the CSV export carries it (#975).
+              t.note ?? "—",
               t.billed ? "Billed" : t.billable ? "Billable" : "Non-Billable",
-              `${hrs.toFixed(2)}h`,
+              hrs,
               val,
             ],
             kind: "line",
@@ -4911,7 +4916,7 @@ function buildReport(
           "",
           "",
           `${entries.length} entries`,
-          `${totalHours.toFixed(2)}h`,
+          round4(totalSeconds / 3600),
           totalValue,
         ],
         kind: "total",
@@ -4948,7 +4953,7 @@ function buildReport(
           { key: "service", label: "Service / Task" },
           { key: "note", label: "Notes" },
           { key: "status", label: "Status" },
-          { key: "hours", label: "Hours", num: true },
+          { key: "hours", label: "Hours", num: true, hours: true },
           { key: "amount", label: "Billable Value", num: true },
         ],
         rows,
