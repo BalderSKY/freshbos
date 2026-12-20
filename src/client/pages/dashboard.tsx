@@ -355,6 +355,8 @@ export function DashboardPage() {
       <BankConnectionsCard
         connections={bankConnections.data ?? []}
         loading={bankConnections.isLoading}
+        loadError={bankConnections.data ? undefined : bankConnections.error}
+        onRetry={() => void bankConnections.refetch()}
       />
     ) : null,
     pl: canSeeProfitLoss ? (
@@ -1035,9 +1037,13 @@ const BANK_CONNECTIONS_SHOWN = 5;
 function BankConnectionsCard({
   connections,
   loading,
+  loadError,
+  onRetry,
 }: {
   connections: BankConnectionRow[];
   loading: boolean;
+  loadError?: unknown;
+  onRetry?: () => void;
 }) {
   const [showAll, setShowAll] = useState(false);
   // Connections with issues first (#568).
@@ -1071,6 +1077,8 @@ function BankConnectionsCard({
       <div className="card">
         {loading ? (
           <Loading />
+        ) : loadError ? (
+          <LoadError what="bank connections" onRetry={onRetry} />
         ) : connections.length === 0 ? (
           <NoBankConnections />
         ) : (
@@ -1361,6 +1369,8 @@ function ProfitAndLossCard({
       <div className="card" style={{ padding: "22px 24px" }}>
         {loading ? (
           <Loading />
+        ) : plQuery.error && !plQuery.data ? (
+          <LoadError what="profit and loss" onRetry={() => void plQuery.refetch()} />
         ) : (
           <div className="dash-split dash-split--pl">
             {/* Left (70%): Rich SVG Combo Chart */}
