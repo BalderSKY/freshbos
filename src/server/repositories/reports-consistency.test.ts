@@ -281,6 +281,43 @@ describe("discounts", () => {
   });
 });
 
+describe("item sales", () => {
+  // Was a bug: the totals added up only the 200 items shown, while Distinct Items counted them all.
+  it("totals every item, not only the 200 shown, and says the list is cut short", () => {
+    const { db } = setup();
+    const lines = Array.from({ length: 205 }, (_, i) => ({
+      name: `Item ${i}`,
+      qty: 1,
+      unitCost: 10,
+    }));
+    createTypedResource(db, "invoices", { status: "sent", createDate: "2024-04-01", lines });
+    const items = runReport(db, "item-sales", YEAR);
+    // The setup invoice's 100.00 "Work" line plus 205 lines of 10.00.
+    expect(card(items, "Distinct Items")).toBe(206);
+    expect(card(items, "Total Units Sold")).toBe(206);
+    expect(card(items, "Total Revenue")).toBe(2150);
+    expect(items.rows.at(-1)?.cells).toEqual([206, "", 0, 2150]);
+    expect(items.rows.some((r) => r.label === "Showing the top 200 of 206 items")).toBe(true);
+  });
+
+  // Was a bug: `l.quantity || 1` counted a line of quantity 0 as one unit sold, and the average
+  // price of a quantity-0 item was the sum of its unit costs.
+  it("keeps a quantity of 0 at 0", () => {
+    const { db } = setup();
+    createTypedResource(db, "invoices", {
+      status: "sent",
+      createDate: "2024-04-01",
+      lines: [
+        { name: "Zero Qty Line", qty: 0, unitCost: 50 },
+        { name: "Zero Qty Line", qty: 0, unitCost: 30 },
+      ],
+    });
+    const items = runReport(db, "item-sales", YEAR);
+    expect(items.rows.find((r) => r.label === "Zero Qty Line")?.cells.slice(0, 2)).toEqual([0, 40]);
+    expect(card(items, "Total Units Sold")).toBe(1);
+  });
+});
+
 describe("accounts aging as of a date", () => {
   it("adds back only the payments received after the date", () => {
     const { db, inv } = setup();

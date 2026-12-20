@@ -377,6 +377,8 @@ const OTHER_INCOME_ROW = "Other Income (not billed to a client)";
 
 /** Transactions listed per account on the Bank Reconciliation Summary. */
 const BANK_REC_ROW_LIMIT = 100;
+/** Items listed on the Item Sales report; its totals cover every item. */
+const ITEM_SALES_ROW_LIMIT = 200;
 const txCount = (count: number): string =>
   `${count} ${count === 1 ? "transaction" : "transactions"}`;
 const inRange = (date: string | null | undefined, start: string, end: string): boolean => {
@@ -4306,7 +4308,7 @@ function buildReport(
         if (!validInvs.has(l.invoiceSourceId)) continue;
         const key = (l.name || l.description || "General Item").trim();
         const cur = byItem.get(key) ?? { qty: 0, unitTotal: 0, count: 0, tax: 0, amount: 0 };
-        cur.qty = round2(cur.qty + (l.quantity || 1));
+        cur.qty = round2(cur.qty + l.quantity);
         cur.unitTotal = addMoney(cur.unitTotal, l.unitCostAmount);
         cur.count += 1;
         cur.tax = addMoney(cur.tax, l.taxAmount1, l.taxAmount2);
@@ -4314,12 +4316,11 @@ function buildReport(
         byItem.set(key, cur);
       }
 
-      const sorted = Array.from(byItem.entries())
-        .sort((a, b) => b[1].amount - a[1].amount)
-        .slice(0, 200);
+      const sorted = Array.from(byItem.entries()).sort((a, b) => b[1].amount - a[1].amount);
 
-      const rows: ReportRow[] = sorted.map(([label, v]) => {
-        const avgPrice = v.qty > 0 ? roundAmount(v.amount / v.qty) : v.unitTotal;
+      const rows: ReportRow[] = sorted.slice(0, ITEM_SALES_ROW_LIMIT).map(([label, v]) => {
+        const avgPrice =
+          v.qty > 0 ? roundAmount(v.amount / v.qty) : roundAmount(v.unitTotal / v.count);
         return {
           label,
           cells: [v.qty, avgPrice, v.tax, v.amount],
@@ -4332,6 +4333,13 @@ function buildReport(
       const totTax = sumMoney(sorted.map(([, v]) => v.tax));
       const totAmt = sumMoney(sorted.map(([, v]) => v.amount));
 
+      if (sorted.length > ITEM_SALES_ROW_LIMIT) {
+        rows.push({
+          label: `Showing the top ${ITEM_SALES_ROW_LIMIT} of ${sorted.length} items`,
+          cells: ["", "", "", ""],
+          kind: "line",
+        });
+      }
       rows.push({
         label: `Total Item Sales (${currency})`,
         cells: [totQty, "", totTax, totAmt],
