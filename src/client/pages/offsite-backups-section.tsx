@@ -12,6 +12,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CloudUpload } from "lucide-react";
 import { APP_NAME, REPO_URL } from "../../shared/app-info";
 import { ApiError, apiGet, apiSend, errorMessage } from "../lib/api";
+import { DecimalInput } from "../components/decimal-input";
 import { Modal } from "../components/form-bits";
 import { useToast } from "../components/toast";
 
@@ -432,14 +433,13 @@ export function OffsiteBackupsSection({ twoFactorRequired }: { twoFactorRequired
           </label>
           <label style={{ display: "grid", gap: 4 }}>
             <span>Copies to keep</span>
-            <input
+            <DecimalInput
               className="input"
-              type="number"
-              min={1}
-              max={365}
+              maxDecimals={0}
+              maxIntegerDigits={3}
               value={form.keepCopies}
-              onChange={(e) =>
-                set("keepCopies", Math.max(1, Math.min(365, Number(e.target.value) || 1)))
+              onValueChange={(n) =>
+                set("keepCopies", Math.max(1, Math.min(365, Math.round(n) || 1)))
               }
               style={{ width: 100 }}
             />
