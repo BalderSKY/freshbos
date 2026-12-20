@@ -5,6 +5,7 @@
  */
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { CANT_CONFIRM_EMAIL } from "./ops/auth";
+import { getTeamMemberByUserId } from "./services/auth-service";
 import { configureEmailBinding } from "./services/email-service";
 import type { EmailBinding } from "./services/email-service";
 import { writeSettingsSection } from "./settings-store";
@@ -165,6 +166,23 @@ describe("a business can't take over someone's login", { timeout: 60_000 }, () =
     await janeCanSignIn(acme);
     expect((await accept()).status).toBe(200);
     expect(acme.world.directory.service.isEmailVerified(janeId)).toBe(true);
+  });
+
+  it("signing in at the inviting business doesn't join it without a confirmed email", async () => {
+    const { acme, globex, globexId, janeId } = await install({ verified: false });
+    await inviteJane(globex);
+    globex.setCookie("");
+    const res = await globex.request(
+      "POST",
+      "/api/auth/login",
+      { identifier: TEST_OWNER.email, password: TEST_OWNER.password },
+      { ...ip(), ...ORIGIN },
+    );
+    expect(res.status).toBe(200);
+    expect(res.json.switchBusiness).not.toBe(globexId);
+    expect(getTeamMemberByUserId(globex.db, janeId)?.status).toBe("Invited");
+    const mine = await acme.request("GET", "/api/businesses");
+    expect(JSON.stringify(mine.json)).toContain('"status":"invited"');
   });
 
   it("says email must be set up when the address can't be confirmed", async () => {
