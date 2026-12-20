@@ -255,17 +255,22 @@ export function patchOffsiteState(sqlite: SqliteDatabase, patch: Partial<Record<
     .run(...cols.map((c) => (patch[c] === undefined ? null : patch[c])));
 }
 
-/** Whether a stored file was already copied as it is now (same size and R2 etag). */
+/**
+ * Whether a stored file was already copied as it is now: the same size, and the same fingerprint
+ * (its SHA-256, or R2's etag) unless `etag` is undefined (not known without asking R2: a file's key
+ * is new for every upload, so the size is enough then).
+ */
 export function alreadyCopied(
   sqlite: SqliteDatabase,
   key: string,
   size: number,
-  etag: string | null,
+  etag: string | null | undefined,
 ): boolean {
   const r = sqlite
     .prepare(`SELECT size, etag FROM ${OFFSITE_FILES_TABLE} WHERE key = ?`)
     .get(key) as { size: number; etag: string | null } | undefined;
-  return Boolean(r && Number(r.size) === size && (r.etag ?? null) === (etag ?? null));
+  if (!r || Number(r.size) !== size) return false;
+  return etag === undefined || (r.etag ?? null) === (etag ?? null);
 }
 
 export function markCopied(

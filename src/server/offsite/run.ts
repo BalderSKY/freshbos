@@ -260,7 +260,8 @@ export async function runOffsiteBackupStep(deps: OffsiteRunDeps): Promise<number
     for (const file of bucketFiles(deps.sqlite)) {
       let size = file.size === null ? null : Number(file.size);
       let etag = file.sha256;
-      if (size !== null && alreadyCopied(deps.sqlite, file.key, size, etag)) continue;
+      // Known size (and SHA-256, when recorded): no need to ask R2.
+      if (size !== null && alreadyCopied(deps.sqlite, file.key, size, etag ?? undefined)) continue;
       if (now() - started > budget) {
         patchOffsiteState(deps.sqlite, { run_files: copied, run_bytes: bytes });
         return now();
