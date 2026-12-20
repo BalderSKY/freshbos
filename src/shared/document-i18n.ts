@@ -127,6 +127,8 @@ const EN = {
   payByCard: "Card or bank account",
   openingCheckout: "Opening secure checkout…",
   payError: "Online payment couldn't be started. Please try again later.",
+  amountTooSmallOnline:
+    "This amount is below the smallest amount that can be paid online by card. Please pay a larger amount.",
   paymentProcessing:
     "Thank you! Your payment is being processed. This page will show it as paid once the payment is confirmed.",
   paymentCancelled: "Payment cancelled. Nothing was charged.",
@@ -586,6 +588,8 @@ const FR: Dictionary = {
   payByCard: "Carte ou compte bancaire",
   openingCheckout: "Ouverture du paiement sécurisé…",
   payError: "Le paiement en ligne n'a pas pu démarrer. Veuillez réessayer plus tard.",
+  amountTooSmallOnline:
+    "Ce montant est inférieur au plus petit montant payable en ligne par carte. Veuillez payer un montant plus élevé.",
   paymentProcessing:
     "Merci ! Votre paiement est en cours de traitement. Cette page l'affichera comme payé dès que le paiement sera confirmé.",
   paymentCancelled: "Paiement annulé. Aucun montant n'a été débité.",
@@ -1049,6 +1053,8 @@ const ES: Dictionary = {
   payByCard: "Tarjeta o cuenta bancaria",
   openingCheckout: "Abriendo el pago seguro…",
   payError: "No se pudo iniciar el pago en línea. Inténtelo de nuevo más tarde.",
+  amountTooSmallOnline:
+    "Este importe es inferior al mínimo que se puede pagar en línea con tarjeta. Pague un importe mayor.",
   paymentProcessing:
     "¡Gracias! Su pago se está procesando. Esta página lo mostrará como pagado cuando se confirme el pago.",
   paymentCancelled: "Pago cancelado. No se ha realizado ningún cargo.",
@@ -1506,6 +1512,8 @@ const DE: Dictionary = {
   openingCheckout: "Sichere Zahlung wird geöffnet…",
   payError:
     "Die Online-Zahlung konnte nicht gestartet werden. Bitte versuchen Sie es später erneut.",
+  amountTooSmallOnline:
+    "Dieser Betrag liegt unter dem kleinsten Betrag, der online per Karte bezahlt werden kann. Bitte zahlen Sie einen höheren Betrag.",
   paymentProcessing:
     "Vielen Dank! Ihre Zahlung wird bearbeitet. Diese Seite zeigt sie als bezahlt an, sobald die Zahlung bestätigt ist.",
   paymentCancelled: "Zahlung abgebrochen. Es wurde nichts belastet.",
@@ -1977,6 +1985,8 @@ const IT: Dictionary = {
   payByCard: "Carta o conto bancario",
   openingCheckout: "Apertura del pagamento sicuro…",
   payError: "Non è stato possibile avviare il pagamento online. Riprova più tardi.",
+  amountTooSmallOnline:
+    "Questo importo è inferiore all'importo minimo pagabile online con carta. Paga un importo maggiore.",
   paymentProcessing:
     "Grazie! Il pagamento è in elaborazione. Questa pagina lo mostrerà come pagato non appena il pagamento sarà confermato.",
   paymentCancelled: "Pagamento annullato. Non è stato addebitato nulla.",
@@ -2437,6 +2447,8 @@ const NL: Dictionary = {
   payByCard: "Kaart of bankrekening",
   openingCheckout: "Beveiligde betaling wordt geopend…",
   payError: "De online betaling kon niet worden gestart. Probeer het later opnieuw.",
+  amountTooSmallOnline:
+    "Dit bedrag is lager dan het kleinste bedrag dat online met een kaart kan worden betaald. Betaal een hoger bedrag.",
   paymentProcessing:
     "Bedankt! Uw betaling wordt verwerkt. Deze pagina toont de factuur als betaald zodra de betaling is bevestigd.",
   paymentCancelled: "Betaling geannuleerd. Er is niets afgeschreven.",
@@ -2894,6 +2906,8 @@ const PT: Dictionary = {
   payByCard: "Cartão ou conta bancária",
   openingCheckout: "Abrindo o pagamento seguro…",
   payError: "Não foi possível iniciar o pagamento online. Tente novamente mais tarde.",
+  amountTooSmallOnline:
+    "Este valor é inferior ao valor mínimo que pode ser pago online com cartão. Pague um valor maior.",
   paymentProcessing:
     "Obrigado! Seu pagamento está sendo processado. Esta página o mostrará como pago assim que o pagamento for confirmado.",
   paymentCancelled: "Pagamento cancelado. Nada foi cobrado.",
@@ -3346,6 +3360,8 @@ const SV: Dictionary = {
   payByCard: "Kort eller bankkonto",
   openingCheckout: "Öppnar säker betalning…",
   payError: "Onlinebetalningen kunde inte startas. Försök igen senare.",
+  amountTooSmallOnline:
+    "Beloppet är lägre än det minsta belopp som kan betalas online med kort. Betala ett högre belopp.",
   paymentProcessing:
     "Tack! Din betalning behandlas. Sidan visar fakturan som betald när betalningen har bekräftats.",
   paymentCancelled: "Betalningen avbröts. Inget har debiterats.",
@@ -3798,6 +3814,8 @@ const DA: Dictionary = {
   payByCard: "Kort eller bankkonto",
   openingCheckout: "Åbner sikker betaling…",
   payError: "Onlinebetalingen kunne ikke startes. Prøv igen senere.",
+  amountTooSmallOnline:
+    "Beløbet er lavere end det mindste beløb, der kan betales online med kort. Betal et højere beløb.",
   paymentProcessing:
     "Tak! Din betaling behandles. Siden viser fakturaen som betalt, når betalingen er bekræftet.",
   paymentCancelled: "Betalingen blev annulleret. Der er ikke trukket noget.",
@@ -4250,6 +4268,8 @@ const NB: Dictionary = {
   payByCard: "Kort eller bankkonto",
   openingCheckout: "Åpner sikker betaling…",
   payError: "Nettbetalingen kunne ikke startes. Prøv igjen senere.",
+  amountTooSmallOnline:
+    "Beløpet er lavere enn det minste beløpet som kan betales på nett med kort. Betal et høyere beløp.",
   paymentProcessing:
     "Takk! Betalingen din behandles. Siden viser fakturaen som betalt når betalingen er bekreftet.",
   paymentCancelled: "Betalingen ble avbrutt. Ingenting ble belastet.",
@@ -4700,6 +4720,8 @@ const HR: Dictionary = {
   payByCard: "Kartica ili bankovni račun",
   openingCheckout: "Otvaranje sigurnog plaćanja…",
   payError: "Online plaćanje nije moguće pokrenuti. Pokušajte ponovno kasnije.",
+  amountTooSmallOnline:
+    "Ovaj je iznos manji od najmanjeg iznosa koji se može platiti online karticom. Platite veći iznos.",
   paymentProcessing:
     "Hvala! Vaša se uplata obrađuje. Ova će stranica prikazati račun kao plaćen čim uplata bude potvrđena.",
   paymentCancelled: "Plaćanje je otkazano. Ništa nije naplaćeno.",
@@ -5157,6 +5179,8 @@ const ET: Dictionary = {
   payByCard: "Kaart või pangakonto",
   openingCheckout: "Turvalise makse avamine…",
   payError: "Veebimakset ei õnnestunud alustada. Palun proovige hiljem uuesti.",
+  amountTooSmallOnline:
+    "See summa on väiksem kui väikseim summa, mida saab kaardiga veebis maksta. Palun makske suurem summa.",
   paymentProcessing:
     "Aitäh! Teie makset töödeldakse. Kui makse on kinnitatud, näitab see leht arvet tasutuna.",
   paymentCancelled: "Makse tühistati. Midagi ei võetud.",
@@ -5601,6 +5625,8 @@ const EL: Dictionary = {
   payByCard: "Κάρτα ή τραπεζικός λογαριασμός",
   openingCheckout: "Άνοιγμα ασφαλούς πληρωμής…",
   payError: "Δεν ήταν δυνατή η έναρξη της ηλεκτρονικής πληρωμής. Δοκιμάστε ξανά αργότερα.",
+  amountTooSmallOnline:
+    "Αυτό το ποσό είναι μικρότερο από το ελάχιστο ποσό που μπορεί να πληρωθεί ηλεκτρονικά με κάρτα. Πληρώστε μεγαλύτερο ποσό.",
   paymentProcessing:
     "Ευχαριστούμε! Η πληρωμή σας βρίσκεται σε επεξεργασία. Η σελίδα θα εμφανίσει το τιμολόγιο ως εξοφλημένο μόλις επιβεβαιωθεί η πληρωμή.",
   paymentCancelled: "Η πληρωμή ακυρώθηκε. Δεν έγινε καμία χρέωση.",
@@ -6069,6 +6095,8 @@ const RO: Dictionary = {
   payByCard: "Card sau cont bancar",
   openingCheckout: "Se deschide plata securizată…",
   payError: "Plata online nu a putut fi inițiată. Vă rugăm să încercați din nou mai târziu.",
+  amountTooSmallOnline:
+    "Această sumă este mai mică decât suma minimă care poate fi plătită online cu cardul. Vă rugăm să plătiți o sumă mai mare.",
   paymentProcessing:
     "Vă mulțumim! Plata dvs. este în curs de procesare. Această pagină o va afișa ca plătită după confirmarea plății.",
   paymentCancelled: "Plata a fost anulată. Nu s-a debitat nimic.",
@@ -6530,6 +6558,8 @@ const RU: Dictionary = {
   payByCard: "Карта или банковский счёт",
   openingCheckout: "Открываем защищённую оплату…",
   payError: "Не удалось начать онлайн-оплату. Пожалуйста, повторите попытку позже.",
+  amountTooSmallOnline:
+    "Эта сумма меньше минимальной суммы, которую можно оплатить онлайн картой. Пожалуйста, оплатите большую сумму.",
   paymentProcessing:
     "Спасибо! Ваш платёж обрабатывается. Как только он будет подтверждён, счёт на этой странице будет отмечен как оплаченный.",
   paymentCancelled: "Платёж отменён. Деньги не списаны.",

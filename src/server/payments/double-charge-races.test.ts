@@ -1819,3 +1819,66 @@ describe("Check with Stripe never makes a charge (#659, fifth round)", () => {
     expect(isInvoicePayable(s.inv("a1"))).toBe(true);
   }, 10000);
 });
+
+describe("QA round 9 payments (#828, #829, #830)", () => {
+  it("learns the smallest JPY charge from Stripe's refusal, and offers it (#828)", async () => {
+    const s = await setup();
+    const stripe = fakeStripe();
+    writeSettingsSection(s.t.db, "payment-options", { allowPartial: true });
+    const token = s.invoice("j9", "10000", "JPY");
+    stripe.hooks.amountTooSmall = true;
+    const res = await s.t.request(
+      "POST",
+      `/api/public/invoices/${token}/checkout`,
+      { amount: "55" },
+      { "CF-Connecting-IP": nextIp() },
+    );
+    expect(res.status).toBe(400);
+    expect(res.json).toMatchObject({ code: "amount_too_small" });
+    // ¥55 converts to about $0.49: at least ¥57 works, and the page now says so.
+    const page = await s.t.request("GET", `/api/public/invoices/${token}`);
+    expect(JSON.stringify(page.json)).toMatch(/"minimum":"57(\.00)?"/);
+    const one = await s.t.request(
+      "POST",
+      `/api/public/invoices/${token}/checkout`,
+      { amount: "1" },
+      { "CF-Connecting-IP": nextIp() },
+    );
+    expect(one.status).toBe(400);
+    expect(JSON.stringify(one.json)).toMatch(/between 57 and 10000\./);
+  });
+
+  it("Charge Card refuses an amount above what's due now, saying what is (#829)", async () => {
+    const s = await setup();
+    const stripe = fakeStripe();
+    s.t.db
+      .update(schema.invoices)
+      .set({ outstanding: "30.00", paidAmount: "70.00" })
+      .where(eq(schema.invoices.sourceId, "a1"))
+      .run();
+    // The dialog opened at $100.00 sends that amount, not "the balance".
+    const res = await s.charge("a1", {
+      amount: "100.00",
+      useSavedMethod: true,
+      requestId: "req-stale001",
+    });
+    expect(res.status).toBe(400);
+    expect(JSON.stringify(res.json)).toMatch(/has \$?30\.00 due now/);
+    expect(stripe.intents.size).toBe(0);
+  });
+
+  it("records a paid Checkout when the client comes back to the invoice, without its webhook (#830)", async () => {
+    const s = await setup();
+    const stripe = fakeStripe();
+    const co = await s.shareCheckout(s.tokens.a1);
+    expect(co.status).toBe(200);
+    const id = [...stripe.sessions.keys()].at(-1)!;
+    stripe.payCheckout(id);
+    // Back from Checkout's success page: no webhook came.
+    await s.t.request("GET", `/api/public/invoices/${s.tokens.a1}`);
+    expect(s.paymentsOf("a1")).toHaveLength(1);
+    // Again: once.
+    await s.t.request("GET", `/api/public/invoices/${s.tokens.a1}`);
+    expect(s.paymentsOf("a1")).toHaveLength(1);
+  });
+});

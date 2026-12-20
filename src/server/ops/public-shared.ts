@@ -7,6 +7,7 @@
  * - Online payment only exists when Stripe is configured, and only goes through Stripe Checkout.
  */
 import { PRIMARY_DO_NAME } from "../directory/identity";
+import { writeSettingsSection } from "../settings-store";
 import { eq } from "drizzle-orm";
 import { documentAddress } from "../../shared/address";
 import { todayISO } from "../../shared/business";
@@ -632,11 +633,44 @@ export function prefillEmail(value: unknown): string | null {
 }
 
 /**
+ * The smallest charge learned from Stripe's refusals per currency, in minor units (moneyScale):
+ * Stripe's own minimum is in the account's settlement currency, so a ¥50 charge on a CAD account
+ * is refused (#828). Kept in Settings → Payments, never lowered.
+ */
+export function learnedStripeMinimumMinor(ctx: Pick<OpContext, "db">, currency: string): number {
+  const learned = settingsOf(ctx).payments?.stripeLearnedMinimums;
+  const value = isRecord(learned) ? Number(learned[currency.toUpperCase()]) : 0;
+  return Number.isFinite(value) && value > 0 ? value : 0;
+}
+
+/** Reads "¥50 converts to approximately $0.45" with "at least 50 cents" and keeps the least that works. */
+function learnStripeMinimum(ctx: Pick<OpContext, "db">, currency: string, message: string) {
+  const converted = /(\d+(?:[.,]\d+)*) converts to approximately \D*(\d+(?:[.,]\d+)*)/i.exec(
+    message,
+  );
+  const atLeast = /at least (\d+) cents/i.exec(message);
+  if (!converted || !atLeast) return;
+  const attempted = Number(converted[1].replaceAll(",", ""));
+  const worth = Number(converted[2].replaceAll(",", ""));
+  const needed = Number(atLeast[1]) / 100;
+  if (!(attempted > 0 && worth > 0 && needed > 0)) return;
+  // A little above what converts to the minimum, rounded up to a whole unit of the currency.
+  const least = Math.ceil((attempted * needed) / worth + 1e-9);
+  const minor = currencyMinor(least, currency);
+  const code = currency.toUpperCase();
+  if (minor <= learnedStripeMinimumMinor(ctx, code)) return;
+  const prev = settingsOf(ctx).payments?.stripeLearnedMinimums;
+  writeSettingsSection(ctx.db, "payments", {
+    stripeLearnedMinimums: { ...(isRecord(prev) ? prev : {}), [code]: minor },
+  });
+}
+
+/**
  * A Stripe failure while starting a Checkout. The client gets a plain, translatable answer
  * (`code: "payment_unavailable"`); Stripe's own message goes to the event log for the owner.
  */
 export function checkoutFailure(
-  ctx: Pick<OpContext, "services">,
+  ctx: Pick<OpContext, "services" | "db">,
   err: unknown,
   where: Record<string, unknown> = {},
 ): OpError {
@@ -645,12 +679,17 @@ export function checkoutFailure(
   console.warn("[Freshbos] Stripe Checkout couldn't be started:", message);
   // Below Stripe's smallest charge (in the currency, or once converted to the account's): a larger
   // amount works, trying again later never will (#764).
-  if (isRecord(err) && (err as { code?: unknown }).code === "amount_too_small")
+  if (isRecord(err) && (err as { code?: unknown }).code === "amount_too_small") {
+    // Stripe says what the amount converted to: the smallest one that works is learned, so the pay
+    // page offers it from then on (#828: ¥50 is about CAD 0.45, so ¥56 is the least).
+    const currency = typeof where.currencyCode === "string" ? where.currencyCode : null;
+    if (currency) learnStripeMinimum(ctx, currency, message);
     return new OpError(
       400,
       "This amount is below the smallest amount that can be paid online by card. Please pay a larger amount.",
       { code: "amount_too_small" },
     );
+  }
   return new OpError(502, "Online payment couldn't be started. Please try again later.", {
     code: "payment_unavailable",
   });

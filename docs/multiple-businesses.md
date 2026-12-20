@@ -94,7 +94,24 @@ set up before you added a business keeps working.
 - `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` and `STRIPE_PUBLISHABLE_KEY` set
   on the Worker apply to **business #1 only**.
 - Another business connects its own Stripe account in **Settings →
-  Payments**, with its own webhook URL (above).
+  Payments**, with its own webhook URL (above). In production, add a webhook
+  endpoint in Stripe for **each** business's URL.
+- Two businesses can share one Stripe or PayPal account. Every Stripe object
+  and PayPal order Freshbos makes names its business, and each business records
+  only its own payments, even though Stripe sends every event to every endpoint
+  on the account.
+- In development, run one `stripe listen` per business, each forwarding to that
+  business's URL and printing its own signing secret (enter it in that
+  business's Settings → Payments):
+
+  ```sh
+  stripe listen --forward-to localhost:5173/api/webhooks/stripe              # business #1
+  stripe listen --forward-to localhost:5173/api/webhooks/stripe/biz_...      # another business
+  ```
+
+  If a webhook doesn't arrive, the payment is still recorded when the client
+  comes back to the invoice from Checkout, or in the background within the hour.
+
 - Other environment settings (email, Plaid, AI) apply to every business.
 
 ## Backups and restores

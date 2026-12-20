@@ -119,7 +119,9 @@ Charge card don't try them, and Settings → Payments lists the currencies of op
 clients it can't charge. Until the list has been read, nothing is blocked.
 
 In development, forward the same events with the Stripe CLI (use the signing
-secret it prints as `STRIPE_WEBHOOK_SECRET`):
+secret it prints as `STRIPE_WEBHOOK_SECRET`). This forwards to business #1; a
+second business has its own URL, `/api/webhooks/stripe/<business id>`, so run one
+more `stripe listen` for it (see [multiple-businesses.md](multiple-businesses.md#stripe-keys)):
 
 ```sh
 stripe listen --forward-to localhost:5173/api/webhooks/stripe --events \
@@ -136,7 +138,8 @@ to `https://api.stripe.com`.
 
 If a "Pay now" webhook is missed (the endpoint was down, the signing secret was
 wrong, or `stripe listen` stopped in development), the invoice isn't left
-waiting: Freshbos reads the Checkout Session from Stripe the next time someone
+waiting: Freshbos reads the Checkout Session from Stripe when the client comes
+back to the invoice from Checkout (or opens it later), the next time someone
 tries to pay the invoice, and in the background an hour after the Checkout
 started and again when Stripe expires it (24 hours). A paid session is recorded
 then, once; a late webhook for it is ignored as a duplicate. An expired session
@@ -153,8 +156,9 @@ payment is recorded (and from `charge.updated`), so Online Payments shows Fee an
 Net for Stripe payments as it does for PayPal. Stripe payments recorded in the
 last 90 days without a fee are filled in the background, a few at a time. A fee
 already set is never changed. When your Stripe account settles in another
-currency than the payment's (a EUR payment on a USD account), no fee is filled,
-since Stripe's fee isn't in the payment's currency.
+currency than the payment's (a EUR payment on a USD account), the fee is
+converted into the payment's currency at Stripe's exchange rate for that payment,
+and marked approximate.
 
 Settings → Payment Options → Processing Fees records each Stripe or PayPal fee as
 an expense, from a date you choose. It is off until you switch it on.

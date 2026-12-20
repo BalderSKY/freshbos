@@ -298,7 +298,8 @@ function chargeAmountMinor(
   if (amountMinor > outstandingMinor)
     throw new OpError(
       400,
-      `You can charge up to ${formatCurrencyMinor(outstandingMinor, inv.currencyCode)} on this invoice`,
+      // Also a dialog opened before another payment (#829): it shows what's due now.
+      `This invoice has ${formatCurrencyMinor(outstandingMinor, inv.currencyCode)} due now. Check the amount and try again.`,
     );
   // Staff get the next step (record the fraction, or charge the whole units first), not the client's
   // "contact the business" (#545).
