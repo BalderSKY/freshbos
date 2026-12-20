@@ -28,6 +28,7 @@ const DAY_MS = 24 * HOUR_MS;
 /** When to check GitHub next (app_meta, epoch ms). */
 const NEXT_CHECK_KEY = "security_alerts_next_at";
 const VERSION = /\b\d+\.\d+\.\d+\b/;
+const PATCHED_VERSION = /(?:^|[^a-z0-9.])v?(\d+\.\d+\.\d+)(?![\d.])/gi;
 const SEVERITIES = new Set(["low", "medium", "high", "critical"]);
 
 const repo = () => new URL(REPO_URL).pathname.replaceAll(/^\/|\/$/g, "");
@@ -56,8 +57,11 @@ function newerFixes(json: unknown) {
     const id = String(a?.ghsa_id ?? "");
     if (!/^GHSA(-[a-z0-9]{4}){3}$/i.test(id) || !Array.isArray(a.vulnerabilities)) return [];
     const fixed = a.vulnerabilities
-      .map((v: any) => String(v?.patched_versions ?? "").match(VERSION)?.[0])
-      .find(Boolean) as string | undefined;
+      .flatMap((v: any) =>
+        [...String(v?.patched_versions ?? "").matchAll(PATCHED_VERSION)].map((m) => m[1]!),
+      )
+      .sort(compareVersions)
+      .at(-1);
     if (!fixed || compareVersions(fixed, APP_VERSION) <= 0) return [];
     return [{ ghsaId: id, severity: severityOf(a.severity), fixedVersion: fixed }];
   });

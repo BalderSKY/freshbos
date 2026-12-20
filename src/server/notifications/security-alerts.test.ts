@@ -167,6 +167,23 @@ describe("security advisory emails", () => {
     expect(securityAlertsPendingAt(t, { UPDATE_CHECK: "off" }, NOW)).toBeNull();
   });
 
+  it("picks the highest patched version across entries and allows a leading v", async () => {
+    const { step, emails } = await setup();
+    const fetch = github([
+      {
+        ...advisory("GHSA-2222-3333-4444", "high", "0.0.1"),
+        vulnerabilities: [{ patched_versions: "0.0.1" }, { patched_versions: "999.2.0" }],
+      },
+      advisory("GHSA-5555-6666-7777", "medium", "0.0.1, v999.3.0"),
+      advisory("GHSA-8888-9999-bbbb", "low", "999.4.0.1"),
+    ]);
+    await step(fetch, NOW);
+    const body = emails("security_advisory")[0].body;
+    expect(body).toContain("High severity, fixed in 999.2.0");
+    expect(body).toContain("Medium severity, fixed in 999.3.0");
+    expect(body).not.toContain("GHSA-8888-9999-bbbb");
+  });
+
   it("waits, without asking GitHub, until email is set up", async () => {
     const { t, step } = await setup();
     configureEmailBinding(null);
