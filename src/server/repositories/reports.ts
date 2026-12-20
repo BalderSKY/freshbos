@@ -2422,7 +2422,13 @@ function buildReport(
 
     case "tax-summary": {
       const allTaxes = db.select().from(taxes).all();
-      const taxByName = new Map(allTaxes.map((t) => [(t.name ?? "").trim(), t]));
+      // Taxes are matched by name without regard to case (#970): "gst" on a line is the GST tax.
+      const taxKey = (name: string) => name.trim().toLowerCase();
+      const taxByName = new Map<string, (typeof allTaxes)[number]>();
+      for (const t of allTaxes) {
+        const key = taxKey(t.name ?? "");
+        if (!taxByName.has(key)) taxByName.set(key, t);
+      }
 
       // Accrual: invoices issued in the period, full tax. Cash: invoices with cash received or
       // refunded in the period, each receipt carrying its allocated share of the invoice's tax
@@ -2516,12 +2522,13 @@ function buildReport(
       const buckets = new Map<string, TaxBucket>();
 
       const ensureBucket = (rawName: string, fallbackRate?: string | null): TaxBucket => {
-        const cleanName = rawName.trim();
-        let b = buckets.get(cleanName);
+        const key = taxKey(rawName);
+        let b = buckets.get(key);
         if (!b) {
-          const def = taxByName.get(cleanName);
+          const def = taxByName.get(key);
           b = {
-            name: cleanName,
+            // The configured tax's name, else the name as first written.
+            name: def?.name?.trim() || rawName.trim(),
             number: def?.number ?? null,
             rate: fallbackRate || def?.amount || "0",
             taxableMinor: 0,
@@ -2529,7 +2536,7 @@ function buildReport(
             paidMinor: 0,
             remittedMinor: 0,
           };
-          buckets.set(cleanName, b);
+          buckets.set(key, b);
         } else if (!b.rate && fallbackRate) {
           b.rate = fallbackRate;
         }
@@ -2740,8 +2747,20 @@ function buildReport(
       const totRemitted = remitted(allBuckets.reduce((sum, b) => sum + b.remittedMinor, 0));
       const totBalance = addMoney(totNet, -totRemitted);
 
+      // FreshBooks' wording follows the basis: invoiced and billed on accrual, collected on cash.
+      const w = isCashTax
+        ? {
+            taxable: "Taxable Collected",
+            sales: "Taxes Collected (Sales)",
+            total: "Total Collected",
+          }
+        : {
+            taxable: "Taxable Invoiced",
+            sales: "Taxes Billed (Sales)",
+            total: "Total Invoiced",
+          };
       rows.push({
-        label: "Total Invoiced (Including Tax-Exempt)",
+        label: `${w.total} (Including Tax-Exempt)`,
         cells: ["—", totalInvoiced, totBilled, totPaid, totNet, totRemitted, totBalance],
         kind: "subtotal",
       });
@@ -2759,8 +2778,8 @@ function buildReport(
         columns: [
           { key: "taxName", label: "Tax Name" },
           { key: "taxRate", label: "Tax Rate" },
-          { key: "taxableInvoiced", label: "Taxable Invoiced", num: true },
-          { key: "taxesBilled", label: "Taxes Billed (Sales)", num: true },
+          { key: "taxableInvoiced", label: w.taxable, num: true },
+          { key: "taxesBilled", label: w.sales, num: true },
           { key: "taxesPaid", label: "Taxes Paid (Expenses)", num: true },
           { key: "netTaxOwing", label: "Net Tax Owing", num: true },
           { key: "taxPayments", label: "Tax Payments", num: true },
@@ -2768,8 +2787,8 @@ function buildReport(
         ],
         rows,
         summaryCards: [
-          { label: "Total Invoiced", value: totalInvoiced, isMoney: true },
-          { label: "Taxes Billed (Sales)", value: totBilled, isMoney: true },
+          { label: w.total, value: totalInvoiced, isMoney: true },
+          { label: w.sales, value: totBilled, isMoney: true },
           { label: "Taxes Paid (Expenses)", value: totPaid, isMoney: true },
           { label: "Net Tax Owing", value: totNet, isMoney: true },
           { label: "Tax Payments", value: totRemitted, isMoney: true },

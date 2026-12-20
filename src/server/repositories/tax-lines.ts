@@ -99,8 +99,6 @@ const num = (v: unknown): number => {
   return 0;
 };
 
-const rateOf = (v: unknown): number => num(v);
-
 /** An amount in minor units of its currency (moneyScale): cents, or fils for KWD (#481). */
 export const minorIn = (v: unknown, currency?: string | null): number =>
   toMinor(num(v), moneyScale(currency));
@@ -161,8 +159,9 @@ export function invoiceTaxLines(
       [l.taxName2, l.taxRate2, l.taxAmount2],
     ];
     for (const [name, rate, amount] of slots) {
-      // A named tax with a rate counts toward the taxable base even when it rounds to nothing.
-      if (minorIn(amount, currency) === 0 && !(name?.trim() && rateOf(rate) > 0)) continue;
+      // A named tax counts toward the taxable base even when it comes to nothing: a 0% tax
+      // (zero-rated sales) or one that rounds to zero (#970). The ledger posts no $0 lines.
+      if (minorIn(amount, currency) === 0 && !name?.trim()) continue;
       out.push({
         source: "invoice",
         sourceId: inv.sourceId,
@@ -216,7 +215,8 @@ export function creditNoteTaxLines(db: DatabaseClient, baseCurrency: string): Ta
     ];
     for (const [name, amount] of slots) {
       const minor = minorIn(amount, currency);
-      if (minor === 0) continue;
+      // A named 0% tax still takes the credited sales off its taxable amount (#970).
+      if (minor === 0 && !name?.trim()) continue;
       out.push({
         source: "credit-note",
         sourceId: cn.sourceId,
@@ -238,14 +238,22 @@ export function otherIncomeTaxes(
   taxesJson: unknown,
   currency?: string | null,
 ): Array<{ name: string; rate: string | null; amountMinor: number }> {
-  return (Array.isArray(taxesJson) ? (taxesJson as Array<Record<string, unknown>>) : [])
-    .map((t) => ({
-      name: String(t.name ?? t.taxName ?? "Tax").trim() || "Tax",
-      rate: t.percent ?? t.rate ?? t.taxPercent ?? null,
-      amountMinor: minorIn(t.amount ?? t.taxAmount, currency),
-    }))
-    .map((t) => ({ ...t, rate: t.rate === null ? null : String(t.rate) }))
-    .filter((t) => t.amountMinor !== 0);
+  return (
+    (Array.isArray(taxesJson) ? (taxesJson as Array<Record<string, unknown>>) : [])
+      .map((t) => ({
+        named: String(t.name ?? t.taxName ?? "").trim() !== "",
+        name: String(t.name ?? t.taxName ?? "Tax").trim() || "Tax",
+        rate: t.percent ?? t.rate ?? t.taxPercent ?? null,
+        amountMinor: minorIn(t.amount ?? t.taxAmount, currency),
+      }))
+      // A named 0% tax stays: its taxable amount counts in the Sales Tax Summary (#970).
+      .filter((t) => t.amountMinor !== 0 || t.named)
+      .map(({ name, rate, amountMinor }) => ({
+        name,
+        rate: rate === null ? null : String(rate),
+        amountMinor,
+      }))
+  );
 }
 
 /**

@@ -133,7 +133,11 @@ function reports(app: ReturnType<typeof createTestApp>, method: string): Totals 
     gst: tax("GST"),
     pst: tax("PST"),
     netTax: Number(tx.summaryCards?.find((c) => c.label === "Net Tax Owing")?.value),
-    gross: Number(tx.summaryCards?.find((c) => c.label === "Total Invoiced")?.value),
+    gross: Number(
+      tx.summaryCards?.find(
+        (c) => c.label === (method === "cash" ? "Total Collected" : "Total Invoiced"),
+      )?.value,
+    ),
   };
 }
 
