@@ -159,19 +159,23 @@ export function isBankTransactionMatched(db: DatabaseClient, sourceId: string): 
   return Boolean(bankTransactionMatch(db, sourceId)?.matched);
 }
 
-/** A transfer without a target is an independent mark. A paired one needs a live reverse link. */
-export const validBankMatch = sql`(
-  ${bankTransactionMatches.matchType} <> 'transfer'
-  or ${bankTransactionMatches.matchSourceId} is null
+/**
+ * A transfer without a target is an independent mark. A paired one needs a live reverse link.
+ * `m` names the bank_transaction_matches row; as raw SQL for the FreshBooks importer.
+ */
+export const validBankMatchOn = (m: string) => `(
+  ${m}.match_type <> 'transfer'
+  or ${m}.match_source_id is null
   or exists (
     select 1 from bank_transaction_matches as other
     join bank_transactions as counterpart on counterpart.source_id = other.bank_transaction_source_id
-    where other.bank_transaction_source_id = ${bankTransactionMatches.matchSourceId}
+    where other.bank_transaction_source_id = ${m}.match_source_id
       and other.match_type = 'transfer'
-      and other.match_source_id = ${bankTransactionMatches.bankTransactionSourceId}
+      and other.match_source_id = ${m}.bank_transaction_source_id
       and other.bank_transaction_source_id <> other.match_source_id
   )
 )`;
+export const validBankMatch = sql.raw(validBankMatchOn("bank_transaction_matches"));
 
 function bankTransactionMatch(db: DatabaseClient, sourceId: string) {
   const tx = db

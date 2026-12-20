@@ -14,6 +14,7 @@ import {
   mergeUncategorizedCategories,
 } from "../db/merge-uncategorized";
 import { isUncategorizedName } from "../shared/uncategorized";
+import { validBankMatchOn } from "../server/repositories/lock-date";
 
 /** A transaction the owner matched to something else since an earlier import stays matched to it. */
 const MATCHED_HERE = `EXISTS (SELECT 1 FROM bank_transaction_matches m
@@ -151,6 +152,13 @@ export function importExpense(ctx: ImportContext, raw: JsonRecord) {
         )
         .get(expenseSourceId),
     );
+    // A one-way transfer link left from before both sides were released together matches nothing.
+    ctx.sqlite
+      .prepare(
+        `DELETE FROM bank_transaction_matches WHERE bank_transaction_source_id = ?
+          AND NOT ${validBankMatchOn("bank_transaction_matches")}`,
+      )
+      .run(bankTxSourceId);
     ctx.sqlite
       .prepare(
         `INSERT INTO bank_transactions (
