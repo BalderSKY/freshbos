@@ -511,4 +511,33 @@ describe("BACKUP_TOKEN", () => {
       404,
     );
   });
+
+  it("caps authenticated raw-text seed-sql bodies at the seed limit", async () => {
+    const t = app();
+    await setUp(t);
+    const chunk = new Uint8Array(1024 * 1024);
+    let sent = 0;
+    const body = new ReadableStream(
+      {
+        pull(controller) {
+          if (sent >= 27) {
+            controller.close();
+            return;
+          }
+          sent += 1;
+          controller.enqueue(chunk);
+        },
+      },
+      { highWaterMark: 0 },
+    );
+    const res = await t.app.request("https://books.example.com/api/admin/seed-sql", {
+      method: "POST",
+      headers: { ...auth, "Content-Type": "text/plain" },
+      body,
+      // @ts-expect-error Node's fetch needs this for a streamed body.
+      duplex: "half",
+    });
+    expect(res.status).toBe(413);
+    expect(sent).toBeLessThan(27);
+  });
 });

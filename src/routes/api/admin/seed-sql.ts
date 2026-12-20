@@ -1,5 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { SeedSqlInput } from "../../../server/ops/admin";
+import { readLimitedText } from "../../../server/request-body";
 import { apiHandlers, callDb, readJson, requireAdminToken } from "../../../server/rpc";
 
 /** Seed batches stay well under the 32 MiB Workers RPC message limit. */
@@ -18,7 +19,7 @@ export const Route = createFileRoute("/api/admin/seed-sql")({
         const isJson = (request.headers.get("content-type") ?? "").includes("application/json");
         const input = isJson
           ? await readJson(request, SeedSqlInput, SEED_BODY_LIMIT)
-          : { sql: await request.text() };
+          : { sql: await readLimitedText(request, SEED_BODY_LIMIT) };
         return callDb(request, "admin.seedSql", input);
       },
     }),
