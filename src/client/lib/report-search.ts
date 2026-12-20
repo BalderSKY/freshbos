@@ -43,6 +43,10 @@ export type ReportSearch = {
   clients?: string;
   /** Reports with a Group By select: the grouping chosen (each report names its own). */
   groupBy?: string;
+  /** Retainer Summary: the retainer client shown (#973). */
+  client?: string;
+  /** Retainer Summary: one retainer period, as "<retainerSourceId>:<periodStart>" (#973). */
+  period?: string;
   /** Sortable headers: the column key the rows are sorted by, and which way. */
   sort?: string;
   order?: "asc" | "desc";
@@ -59,6 +63,8 @@ export const REPORT_FILTER_PARAMS = {
   teamMember: /^[\w.@:-]{1,200}$/,
   clients: /^[\w.-]+(,[\w.-]+){0,99}$/,
   groupBy: /^[\w-]{1,40}$/,
+  client: /^[\w.-]{1,100}$/,
+  period: /^[\w.-]{1,100}:\d{4}-\d{2}-\d{2}$/,
 } as const satisfies Partial<Record<keyof ReportSearch, RegExp>>;
 export type ReportFilterParam = keyof typeof REPORT_FILTER_PARAMS;
 
@@ -124,6 +130,10 @@ export function validateReportSearch(search: Record<string, unknown>): ReportSea
   if (clients && REPORT_FILTER_PARAMS.clients.test(clients)) out.clients = clients;
   const groupBy = str(search.groupBy);
   if (groupBy && REPORT_FILTER_PARAMS.groupBy.test(groupBy)) out.groupBy = groupBy;
+  const client = str(search.client, 100);
+  if (client && REPORT_FILTER_PARAMS.client.test(client)) out.client = client;
+  const reportPeriod = str(search.period, 120);
+  if (reportPeriod && REPORT_FILTER_PARAMS.period.test(reportPeriod)) out.period = reportPeriod;
   const sort = str(search.sort, 60);
   if (sort && /^[\w-]+$/.test(sort)) {
     out.sort = sort;

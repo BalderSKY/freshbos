@@ -50,7 +50,13 @@ export type FilterOption = { value: string; label: string };
 /** What a field's options may be built from: the report the API returned (team members…). */
 export type ReportFilterData = {
   teamMembers?: Array<{ value: string; label: string }>;
+  /** Retainer Summary (#973): the retainer clients, and every period of their retainers. */
+  retainerClients?: Array<{ value: string; label: string }>;
+  retainerPeriods?: Array<{ value: string; label: string; client: string }>;
 };
+
+/** The drawer's filter values as being edited (before Apply). */
+export type DraftFilters = Partial<Record<ReportFilterParam, string>>;
 
 export type ReportFilterField =
   /** One choice from a list; `allLabel` is the "no filter" choice (its value is ""). */
@@ -59,7 +65,10 @@ export type ReportFilterField =
       param: ReportFilterParam;
       label: string;
       allLabel?: string;
-      options: FilterOption[] | ((report: ReportFilterData | undefined) => FilterOption[]);
+      /** Built from the report, and the drawer's other choices (Period follows Client). */
+      options:
+        | FilterOption[]
+        | ((report: ReportFilterData | undefined, draft: DraftFilters) => FilterOption[]);
     }
   /** Any number of clients (FreshBooks' Clients filter): ?clients=id1,id2. None = all clients. */
   | { kind: "clients"; label?: string }
@@ -140,6 +149,37 @@ export const REPORT_FILTERS: Record<string, ReportFilterDecl> = {
       ...DEFAULT_RANGE_PRESETS,
     ],
     fields: [{ kind: "clients" }],
+  },
+  // FreshBooks' Retainer Summary (#973): a client, one of its retainer periods, and how to group
+  // the period's time. With no client it lists the retainers. Grouped time reads top to bottom.
+  "retainer-summary": {
+    sortable: false,
+    fields: [
+      {
+        kind: "select",
+        param: "client",
+        label: "Client",
+        allLabel: "All Retainers",
+        options: (report) => report?.retainerClients ?? [],
+      },
+      {
+        kind: "select",
+        param: "period",
+        label: "Period",
+        allLabel: "Current Period",
+        options: (report, draft) =>
+          (report?.retainerPeriods ?? []).filter((p) => draft.client && p.client === draft.client),
+      },
+      {
+        kind: "groupBy",
+        options: [
+          { value: "team-member", label: "Team Member" },
+          { value: "client", label: "Client" },
+          { value: "project", label: "Project" },
+          { value: "service", label: "Service" },
+        ],
+      },
+    ],
   },
   "audit-log": { currency: false },
   // A running balance only reads top to bottom.
@@ -443,11 +483,13 @@ export function ReportFilterFieldView({
   value,
   onChange,
   report,
+  draft = {},
 }: {
   field: ReportFilterField;
   value: string;
   onChange: (value: string) => void;
   report: ReportFilterData | undefined;
+  draft?: DraftFilters;
 }) {
   switch (field.kind) {
     case "clients":
@@ -469,7 +511,9 @@ export function ReportFilterFieldView({
           value={value}
           onChange={onChange}
           allLabel={field.allLabel}
-          options={typeof field.options === "function" ? field.options(report) : field.options}
+          options={
+            typeof field.options === "function" ? field.options(report, draft) : field.options
+          }
         />
       );
   }

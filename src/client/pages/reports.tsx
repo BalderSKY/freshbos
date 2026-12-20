@@ -85,6 +85,9 @@ type Report = {
   nextCursor?: string;
   /** Time Entry Details: the team members it can be filtered to (#588). */
   teamMembers?: Array<{ value: string; label: string; status: string }>;
+  /** Retainer Summary: the Client and Period filters' choices (#973). */
+  retainerClients?: Array<{ value: string; label: string }>;
+  retainerPeriods?: Array<{ value: string; label: string; client: string }>;
   generatedAt: string;
 };
 
@@ -2167,8 +2170,16 @@ function ReportDetailView() {
                     key={param}
                     field={field}
                     value={draftFilters[param] ?? ""}
-                    onChange={(value) => setDraftFilters((d) => ({ ...d, [param]: value }))}
+                    onChange={(value) =>
+                      // A new Client starts from its current Period (Retainer Summary, #973).
+                      setDraftFilters((d) => ({
+                        ...d,
+                        [param]: value,
+                        ...(param === "client" ? { period: "" } : {}),
+                      }))
+                    }
                     report={data}
+                    draft={draftFilters}
                   />
                 );
               })}

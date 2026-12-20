@@ -3981,7 +3981,14 @@ export function RetainersPage() {
 
   // ?new=retainer (the dashboard's Create New… menu) opens New Retainer.
   const [showModal, setShowModal] = useState(useOpenNewParam("retainer"));
-  const [usageFor, setUsageFor] = useState<string | null>(null);
+  // ?usage=<retainer id> opens that retainer's usage (a Retainer Summary row links here, #973).
+  const usageParam = (useSearch({ strict: false }) as Record<string, unknown>).usage;
+  const [usageFor, setUsageFor] = useState<string | null>(
+    // A numeric id in a hand-written link parses as a number.
+    typeof usageParam === "string" || typeof usageParam === "number"
+      ? String(usageParam) || null
+      : null,
+  );
 
   // The retainers' clients only (#492).
   const retainerClients = useClientsByIds((retainers.data ?? []).map((r) => r.clientSourceId));
