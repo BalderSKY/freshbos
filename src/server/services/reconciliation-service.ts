@@ -51,11 +51,13 @@ import {
 } from "../repositories/bank-match-records";
 import {
   assertBankTransactionUnlocked,
+  removeBankMatch,
   isBankTransactionReconciled,
 } from "../repositories/reconciliation-lock";
 import {
   POSTING_BANK_MATCH_TYPES,
   assertBankMatchUnlocked,
+  validBankMatch,
   assertDateUnlocked,
   assertTransactionUnlocked,
 } from "../repositories/lock-date";
@@ -428,6 +430,19 @@ function parseCreditRefundId(id: string) {
   return { creditNoteSourceId: id.slice(0, at), refundId: id.slice(at + 1) };
 }
 
+/** Banking and the generic resource list must agree with Reconcile, including old one-way transfers. */
+export function bankTransactionListRow(db: DatabaseClient, tx: BankTransactionRow) {
+  const marked = tx.status === "matched" && !tx.matchedExpenseSourceId;
+  const match = marked ? transactionMatch(db, tx) : null;
+  return {
+    ...tx,
+    title: tx.merchant || tx.description,
+    issueDate: tx.date,
+    status: marked && !match ? "unmatched" : tx.status,
+    matchLabel: match?.label ?? null,
+  };
+}
+
 /** How a bank transaction is accounted for, or null when it is unmatched. */
 export function transactionMatch(
   db: DatabaseClient,
@@ -445,7 +460,7 @@ export function transactionMatch(
   const row = db
     .select()
     .from(bankTransactionMatches)
-    .where(eq(bankTransactionMatches.bankTransactionSourceId, tx.sourceId))
+    .where(and(eq(bankTransactionMatches.bankTransactionSourceId, tx.sourceId), validBankMatch(db)))
     .get();
   if (!row) return null;
   if (row.matchType === MULTIPLE_MATCH) {
@@ -811,9 +826,7 @@ function dropCurrentMatch(db: DatabaseClient, tx: BankTransactionRow, keepExpens
       .run();
     deletedExpenseSourceId = oldExpense;
   }
-  db.delete(bankTransactionMatches)
-    .where(eq(bankTransactionMatches.bankTransactionSourceId, tx.sourceId))
-    .run();
+  removeBankMatch(db, tx.sourceId);
   return deletedExpenseSourceId;
 }
 
@@ -1069,14 +1082,15 @@ export function unmatchBankTransaction(db: DatabaseClient, txSourceId: string) {
     // Lock Date: unmarking owner's equity or a loan removes its posting.
     assertTransactionUnlocked(db, "bankTransactions", tx.sourceId);
     if (matchedRecords(db, tx.sourceId).length > 0) removeMultipleMatch(db, tx.sourceId);
-    db.delete(bankTransactionMatches)
-      .where(eq(bankTransactionMatches.bankTransactionSourceId, tx.sourceId))
-      .run();
+    const counterpartSourceId = removeBankMatch(db, tx.sourceId);
     db.update(bankTransactions)
       .set({ matchedExpenseSourceId: null, status: "unmatched" })
       .where(eq(bankTransactions.sourceId, tx.sourceId))
       .run();
-    return { transaction: describeTransaction(db, getTransaction(db, tx.sourceId)) };
+    return {
+      transaction: describeTransaction(db, getTransaction(db, tx.sourceId)),
+      counterpartSourceId,
+    };
   });
 }
 

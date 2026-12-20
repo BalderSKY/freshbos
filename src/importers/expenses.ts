@@ -14,6 +14,8 @@ import {
   mergeUncategorizedCategories,
 } from "../db/merge-uncategorized";
 import { isUncategorizedName } from "../shared/uncategorized";
+import { validBankMatchOn } from "../server/repositories/lock-date";
+import { importLockDate } from "./records";
 
 /** A transaction the owner matched to something else since an earlier import stays matched to it. */
 const MATCHED_HERE = `EXISTS (SELECT 1 FROM bank_transaction_matches m
@@ -151,6 +153,13 @@ export function importExpense(ctx: ImportContext, raw: JsonRecord) {
         )
         .get(expenseSourceId),
     );
+    // A one-way transfer link left from before both sides were released together matches nothing.
+    ctx.sqlite
+      .prepare(
+        `DELETE FROM bank_transaction_matches WHERE bank_transaction_source_id = ?
+          AND NOT ${validBankMatchOn("bank_transaction_matches", importLockDate(ctx.sqlite))}`,
+      )
+      .run(bankTxSourceId);
     ctx.sqlite
       .prepare(
         `INSERT INTO bank_transactions (
@@ -248,7 +257,8 @@ function ensureImportedBankConnection(
 
 /**
  * The starter categories a fresh install seeds (src/server/repositories/expense-categories.ts),
- * by normalized name. Kept here (not imported) so the importers stay free of server code.
+ * by normalized name. Kept here (not imported) so the importer doesn't load the resources
+ * repository that file depends on.
  */
 const SEEDED_CATEGORY_NAMES = new Set(
   [

@@ -20,14 +20,10 @@ import {
   startReconciliation,
   suggestExpenseForTransaction,
   undoReconciliation,
+  unmatchBankTransaction,
   updateReconciliation,
 } from "../services/reconciliation-service";
-import {
-  recordTransfer,
-  suggestTransfers,
-  transferCandidates,
-  unmatchWithTransferPair,
-} from "../banking/transfers";
+import { recordTransfer, suggestTransfers, transferCandidates } from "../banking/transfers";
 import { aiCategoryForBankTransaction } from "../ai/bank-category";
 import { actorOf, asClientError, PathId } from "./domain-shared";
 import { defineOp } from "./types";
@@ -198,7 +194,7 @@ export const unmatch = defineOp({
   input: TransactionIdInput,
   run: async (ctx, { transactionId }) => {
     // A transfer recorded with both sides is unmatched on both.
-    const result = await asClientError(() => unmatchWithTransferPair(ctx.db, transactionId));
+    const result = await asClientError(() => unmatchBankTransaction(ctx.db, transactionId));
     ctx.services.recordEvent("banking.transaction.unmatch", "reconciliation", {
       transactionId,
       ...(result.counterpartSourceId ? { counterpartSourceId: result.counterpartSourceId } : {}),

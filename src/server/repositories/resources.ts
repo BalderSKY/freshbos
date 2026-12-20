@@ -14,7 +14,11 @@ import {
 import { and, asc, desc, eq, getTableName, inArray, isNull, ne, sql } from "drizzle-orm";
 import type { SQL, SQLWrapper } from "drizzle-orm";
 import { transactionsMatchedTo, unmatchFromOthers } from "./bank-match-records";
-import { assertRecordDeletable, assertRecordUpdatable } from "./reconciliation-lock";
+import {
+  assertRecordDeletable,
+  assertRecordUpdatable,
+  dropOneWayTransfer,
+} from "./reconciliation-lock";
 import { assertDocumentNumberFree, nextDocumentNumber } from "./document-numbers";
 import {
   baselineItemInventory,
@@ -192,7 +196,7 @@ import {
 } from "./retainer-usage";
 import { monthlyProfitLoss, summarizeUnbilledTime } from "./reports";
 import { expenseCost, loadRecoverableExpenseTaxMinor } from "./income";
-import { transactionMatch } from "../services/reconciliation-service";
+import { bankTransactionListRow } from "../services/reconciliation-service";
 import {
   canonicalUncategorized,
   isUncategorizedName,
@@ -2894,17 +2898,7 @@ function listResourcesUnpaged(
         .orderBy(desc(bankTransactions.date), desc(bankTransactions.id))
         .all();
       return applyCommonFilters(
-        rows.map((r) => ({
-          ...r,
-          title: r.merchant || r.description,
-          issueDate: r.date,
-          // How a line matched to something other than an expense is accounted for, by name
-          // ("Transfer to Savings · Example Bank", "Owner's equity"), for Banking's Matched cell.
-          matchLabel:
-            r.status === "matched" && !r.matchedExpenseSourceId
-              ? (transactionMatch(db, r)?.label ?? null)
-              : null,
-        })),
+        rows.map((r) => bankTransactionListRow(db, r)),
         query,
         { ...opts, visibilityState: "all" },
       );
@@ -3360,12 +3354,14 @@ export function getResource(db: DatabaseClient, resource: ResourceName, sourceId
         .get();
       return row ? withSafeRaw(row) : undefined;
     }
-    case "bankTransactions":
-      return db
+    case "bankTransactions": {
+      const row = db
         .select()
         .from(bankTransactions)
         .where(eq(bankTransactions.sourceId, sourceId))
         .get();
+      return row ? bankTransactionListRow(db, row) : undefined;
+    }
     // Never fall back to some other record when the ID is not found: callers use
     // getResource as an existence check before writing.
     case "users": {
@@ -11990,6 +11986,8 @@ function rematchRestoredRecord(db: DatabaseClient, matchType: string, sourceId: 
   for (const tx of txs) {
     const raw = isRecord(tx.rawJson) ? { ...tx.rawJson } : {};
     delete raw.deletedMatch;
+    // A dead one-way transfer link isn't a match to leave alone.
+    dropOneWayTransfer(db, tx.sourceId);
     const other = db
       .select({ id: bankTransactionMatches.bankTransactionSourceId })
       .from(bankTransactionMatches)
@@ -12041,6 +12039,7 @@ function rematchRestoredExpense(db: DatabaseClient, expenseSourceId: string) {
     )
     .all();
   for (const tx of txs) {
+    dropOneWayTransfer(db, tx.sourceId);
     const other = db
       .select({ id: bankTransactionMatches.bankTransactionSourceId })
       .from(bankTransactionMatches)
