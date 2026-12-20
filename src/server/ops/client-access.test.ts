@@ -9,6 +9,7 @@
  */
 import { beforeAll, describe, expect, it } from "vite-plus/test";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
+import { opCaller } from "./domain-test-helpers";
 
 type App = ReturnType<typeof createTestApp>;
 let t: App;
@@ -332,6 +333,17 @@ describe("REST", () => {
       expect((await as("admin").request("GET", path)).status, path).toBe(404);
     }
     expect((await as("admin").request("GET", `/api/invoices/${acmeInvoice}/pdf`)).status).toBe(200);
+    // A hidden client's project files, opened through /api/files.
+    const file = await opCaller(as("owner"))("POST", "/api/files/upload", "files.upload", {
+      filename: "brief.png",
+      bytes: new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2]),
+      entityType: "project",
+      entitySourceId: globexProject,
+      relation: "attachment",
+    });
+    expect(file.status).toBe(201);
+    const fileId = encodeURIComponent(file.json.data.sourceId as string);
+    expect((await as("admin").request("GET", `/api/files/${fileId}/content`)).status).toBe(404);
   });
 
   it("an employee sees the clients picked for them, read-only", async () => {

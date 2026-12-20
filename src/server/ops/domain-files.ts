@@ -183,7 +183,7 @@ function linksAllowed(ctx: OpContext, links: LinkRef[], access: FileAccess): boo
       }
       if (!ownedExpense(link.entitySourceId)) return false;
     }
-    // Client Access: files of a hidden client's invoice, estimate, expense or client record.
+    // Client Access: files of a hidden client's invoice, estimate, expense, project or client record.
     const parentKey =
       link.entityType === "invoice"
         ? "invoiceSourceId"
@@ -193,7 +193,9 @@ function linksAllowed(ctx: OpContext, links: LinkRef[], access: FileAccess): boo
             ? "expenseSourceId"
             : link.entityType === "client"
               ? "clientSourceId"
-              : null;
+              : link.entityType === "project"
+                ? "projectSourceId"
+                : null;
     if (parentKey) {
       try {
         assertClientRefsVisible(ctx, { [parentKey]: link.entitySourceId });
