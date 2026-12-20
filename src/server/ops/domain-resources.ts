@@ -4,6 +4,11 @@
  * transactions have small dedicated writers; anything else is a generic `business_resources` row.
  */
 import { scopeClientBalances } from "./client-balance-visibility";
+import {
+  giveNewBankAccountLedgerAccount,
+  removeBankLedgerAccount,
+  replaceableBankLedgerAccount,
+} from "../banking/ledger-account";
 import { copyProjectTeam, takeDuplicateOf } from "./project-duplicate";
 import { invalidDateMessage, isRealIsoDate, isRealIsoDay } from "../../shared/iso-date";
 import { moneyAmountProblem, storedMoney } from "../../shared/money";
@@ -389,6 +394,11 @@ function createBankConnection(
     balance,
     status,
   };
+  const isNew = !ctx.db
+    .select({ id: bankConnections.id })
+    .from(bankConnections)
+    .where(eq(bankConnections.sourceId, sourceId))
+    .get();
   ctx.db
     .insert(bankConnections)
     .values({
@@ -406,6 +416,9 @@ function createBankConnection(
     })
     .onConflictDoNothing()
     .run();
+  // Its own ledger account, as in FreshBooks (#832), unless one was chosen (or Cash, with null).
+  const chosen = body.accountSourceId !== undefined || body.account_source_id !== undefined;
+  if (isNew && !chosen) giveNewBankAccountLedgerAccount(ctx.db, sourceId);
   ctx.services.recordEvent("bankConnections.create", "local-api", {
     userSourceId: ctx.session?.userSourceId ?? null,
     sourceId,
@@ -819,12 +832,21 @@ async function updateResource(ctx: OpContext, input: z.infer<typeof UpdateResour
     const credit = isCreditAccount(accountType, currentRaw);
     // A bank account that becomes a card (or the other way round) needs an account of its new kind.
     const kept = ledgerAccount === undefined || stringOrNull(ledgerAccount) === accountSourceId;
+    // One it was given of its own and nothing else uses yet is swapped for one of the new kind (#832).
+    let replaced: string | null = null;
     if (
       kept &&
       accountSourceId &&
       credit !== isCreditAccount(stringOrNull(existingRecord.accountType), currentRaw)
-    )
-      throw new OpError(409, "Choose another Posts To account before you change the account type.");
+    ) {
+      replaced = replaceableBankLedgerAccount(db, sourceId, accountSourceId);
+      if (!replaced)
+        throw new OpError(
+          409,
+          "Choose another Posts To account before you change the account type.",
+        );
+      accountSourceId = null;
+    }
     if (!kept) {
       requirePermission(ctx, "POST", "/api/resources/journalEntryAccounts");
       accountSourceId = await asClientError(() =>
@@ -854,6 +876,10 @@ async function updateResource(ctx: OpContext, input: z.infer<typeof UpdateResour
       })
       .where(eq(bankConnections.sourceId, sourceId))
       .run();
+    if (replaced) {
+      removeBankLedgerAccount(db, replaced);
+      giveNewBankAccountLedgerAccount(db, sourceId);
+    }
     return { ok: true as const, data: getResource(db, "bankConnections", sourceId) };
   }
 

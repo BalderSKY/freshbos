@@ -2806,7 +2806,7 @@ function buildReport(
         const acctLabel = g.accountNumber ? `${g.accountName} (${g.accountNumber})` : g.accountName;
         const label =
           g.subAccountName && g.subAccountName !== g.accountName
-            ? `${acctLabel} — ${g.subAccountName}${g.subAccountNumber ? ` (${g.subAccountNumber})` : ""}`
+            ? `${acctLabel} — ${g.subAccountName}${g.subAccountNumber ? ` (${[g.accountNumber, g.subAccountNumber].filter(Boolean).join("-")})` : ""}`
             : acctLabel;
         rows.push({
           label,

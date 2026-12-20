@@ -163,7 +163,7 @@ test("a payout is matched to its payments less the fee", async ({ page }) => {
   await expect(page.getByRole("row", { name: /Example Payout/ })).toContainText("3 records");
 });
 
-test("a bank account gets an account of its own in the chart of accounts", async ({ page }) => {
+test("a new bank account gets an account of its own in the chart of accounts", async ({ page }) => {
   const name = uniq("Own Checking");
   const bank = await create(page, "bankConnections", {
     institutionName: "Example Bank",
@@ -186,8 +186,8 @@ test("a bank account gets an account of its own in the chart of accounts", async
   });
 
   await page.goto("/accounting");
+  // As in FreshBooks, it has one from the start (#832).
   const postsTo = page.getByRole("row", { name: new RegExp(name) }).getByRole("combobox");
-  await postsTo.selectOption({ label: "Add an account for it" });
   await expect(postsTo.locator("option:checked")).toContainText(name);
 
   await page.goto(`/reports/trial-balance?asOf=${today()}`);
