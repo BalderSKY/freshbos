@@ -214,8 +214,8 @@ test("an existing login is invited to a second business: accept, roles per busin
   await expect(nav.getByRole("link", { name: "Settings", exact: true })).toHaveCount(0);
   menu = await openSwitcher(pat.page);
   await expect(menu.getByRole("menuitem", { name: "Business settings" })).toHaveCount(0);
-  // Still an owner of their own business, so Create a business stays.
-  await expect(menu.getByRole("menuitem", { name: "Create a business" })).toBeVisible();
+  // A contractor in Beta has no Create New Business Entities there (Pat creates from their own).
+  await expect(menu.getByRole("menuitem", { name: "Create a business" })).toHaveCount(0);
   await expect(menu.getByRole("menuitem").filter({ hasText: patHomeName })).toContainText("Owner");
   await apiIn(
     pat.page,

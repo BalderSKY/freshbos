@@ -91,17 +91,20 @@ export const listBusinesses = defineOp({
     // setup, or renamed since): put it right, so the person's other businesses list it too (#861).
     const listed = list.find((b) => b.businessId === current);
     if (name && listed && listed.name !== name) await ctx.services.identity.setBusinessName(name);
-    const data = list.map((b) => ({
-      ...b,
-      name: b.businessId === current ? name || b.name : b.name,
-      current: b.businessId === current,
-    }));
+    const switches = mayListOtherBusinesses(auth);
+    const data = list
+      .filter((b) => switches || b.businessId === current || b.status === "invited")
+      .map((b) => ({
+        ...b,
+        name: b.businessId === current ? name || b.name : b.name,
+        current: b.businessId === current,
+      }));
     return {
       ok: true as const,
       data,
       current,
       activeBusiness: data.find((b) => b.current) ?? null,
-      canCreate: ownsABusiness(auth, list),
+      canCreate: mayCreateBusiness(auth),
     };
   },
 });
@@ -109,18 +112,21 @@ export const listBusinesses = defineOp({
 export const CreateBusinessInput = SetupInput.shape.business;
 
 /**
- * Who may create a business (Wes's decision on #290): an Owner of at least one business on the
- * install, from any business they're in. Someone who is only an employee or contractor everywhere
- * can't.
+ * Who may create a business: a member with Create New Business Entities in this business. Owners
+ * always have it (Wes's decision on #290: any Owner can create a business); an owner can give it to
+ * someone else. It's checked here, in the business they're in: an owner of another business who is
+ * only a contractor here creates theirs from the business they own.
  */
-function ownsABusiness(
-  auth: NonNullable<OpContext["session"]>,
-  memberships: Array<{ status: string; roleLabel: string | null }>,
-): boolean {
-  if (auth.member.role === "owner") return true;
-  return memberships.some(
-    (b) => b.status === "active" && b.roleLabel === ROLE_DEFINITIONS.owner.label,
-  );
+function mayCreateBusiness(auth: NonNullable<OpContext["session"]>): boolean {
+  return auth.member.permissions.capabilities.canCreateBusiness === true;
+}
+
+/**
+ * Switch & Manage Multiple Businesses: without it, this business's switcher lists only this
+ * business (and invitations, which the inviting business answers). Every role has it by default.
+ */
+function mayListOtherBusinesses(auth: NonNullable<OpContext["session"]>): boolean {
+  return auth.member.permissions.capabilities.canManageMultipleBusinesses === true;
 }
 
 /**
@@ -160,7 +166,8 @@ export function emailSetupToCopy(db: OpContext["db"]): EmailSetup | null {
 }
 
 /**
- * POST /api/businesses: anyone signed in creates another business, with themselves as its owner. The route
+ * POST /api/businesses: a member with Create New Business Entities creates another business, with
+ * themselves as its owner. The route
  * then sets it up in its own Durable Object (initialize).
  */
 export const createBusiness = defineOp({
@@ -171,8 +178,11 @@ export const createBusiness = defineOp({
     // A personal access token or a connected app acts in this business only: never makes another.
     if (auth.apiTokenId || auth.oauthGrantId)
       throw new OpError(403, "Create a business while signed in to Freshbos.");
-    if (!ownsABusiness(auth, await ctx.services.identity.listBusinessesOf(auth.userSourceId)))
-      throw new OpError(403, "Only an owner of a business can create another business.");
+    if (!mayCreateBusiness(auth))
+      throw new OpError(
+        403,
+        "You don't have permission to create a business from this one (Create New Business Entities).",
+      );
     const created = await ctx.services.identity.createBusiness(auth.userSourceId, input.name);
     ctx.services.recordEvent("business.created", "settings-api", {
       userSourceId: auth.userSourceId,

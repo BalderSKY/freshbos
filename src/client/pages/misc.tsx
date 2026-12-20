@@ -1579,6 +1579,7 @@ type TeamMemberRow = {
   email: string;
   phone?: string;
   address?: string;
+  /** Billable rate. Only owners and admins see other members' (#935): 0 when not shown. */
   billableRate: number;
   /** Cost Rate (#560): owners and admins only; 0 for everyone else. */
   costRate: number;
@@ -1666,7 +1667,8 @@ const CAPABILITY_LABELS: Array<{ key: string; label: string }> = [
   { key: "canDeleteRecords", label: "Delete Financial Records" },
   { key: "canManageMultipleBusinesses", label: "Switch & Manage Multiple Businesses" },
   { key: "canCreateBusiness", label: "Create New Business Entities" },
-  { key: "canManageBilling", label: "Manage Subscription & Billing" },
+  // Manage Subscription & Billing (canManageBilling) isn't listed: Freshbos is self-hosted, with
+  // no subscription or plan to manage, so the toggle would change nothing (see src/shared/roles.ts).
 ];
 
 const AVATAR_PALETTES = [
@@ -2276,25 +2278,31 @@ export function TeamMembersPage() {
       sortValue: (m) => m.email.toLowerCase(),
       render: (m) => <span className="muted">{m.email}</span>,
     },
-    {
-      key: "rate",
-      header: "Billable Rate",
-      sortable: true,
-      num: true,
-      width: "11%",
-      sortValue: (m) => m.billableRate,
-      render: (m) =>
-        m.billableRate > 0 ? (
-          <span style={{ fontWeight: 600, fontVariantNumeric: "tabular-nums" }}>
-            {money(m.billableRate)}{" "}
-            <span className="muted" style={{ fontSize: 11.5 }}>
-              / hr
-            </span>
-          </span>
-        ) : (
-          <span className="faint">—</span>
-        ),
-    },
+    // Other members' rates are for owners and admins (FreshBooks: Managers "can't view team
+    // members' billable rates", #935); the server leaves them out for everyone else.
+    ...(canEditTeam
+      ? [
+          {
+            key: "rate",
+            header: "Billable Rate",
+            sortable: true,
+            num: true,
+            width: "11%",
+            sortValue: (m) => m.billableRate,
+            render: (m) =>
+              m.billableRate > 0 ? (
+                <span style={{ fontWeight: 600, fontVariantNumeric: "tabular-nums" }}>
+                  {money(m.billableRate)}{" "}
+                  <span className="muted" style={{ fontSize: 11.5 }}>
+                    / hr
+                  </span>
+                </span>
+              ) : (
+                <span className="faint">—</span>
+              ),
+          } satisfies ListColumn<TeamMemberRow>,
+        ]
+      : []),
     {
       key: "status",
       header: "Status",
@@ -2901,6 +2909,8 @@ function TeamMemberFormModal({
   const [applyRatesToExistingProjects, setApplyRatesToExistingProjects] = useState(false);
   // Cost rates are for owners and admins (members who edit the team), as in FreshBooks.
   const seesCostRates = session?.permissions?.capabilities?.canEditTeamRoles === true;
+  // Another member's billable rate likewise (#935): everyone else sees only their own.
+  const seesBillableRate = seesCostRates || isSelf || mode === "create";
   const amountOf = (v: string) => Number(parseLocalizedAmount(v, defaultLocale()) ?? v) || 0;
   // The projects a rate change keeps the old rate on: assigned, or with time they logged (#728).
   const existingRateProjects = new Set([
@@ -3256,16 +3266,18 @@ function TeamMemberFormModal({
                 <Select value={role} options={ROLE_OPTIONS} onChange={handleRoleChange} />
               </Field>
             </fieldset>
-            <Field
-              label={`Billable Rate (${businessCurrency} per hour, optional)`}
-              hint={`Used on projects billed at "Team member rates", for time billed in ${businessCurrency}: rates aren't converted, so set a project's rate in its client's currency in the project's Team Rates. Copied to each project they join: a change applies to new projects moving forward.`}
-            >
-              <MoneyInput
-                value={billableRate}
-                onChange={setBillableRate}
-                currency={businessCurrency}
-              />
-            </Field>
+            {seesBillableRate ? (
+              <Field
+                label={`Billable Rate (${businessCurrency} per hour, optional)`}
+                hint={`Used on projects billed at "Team member rates", for time billed in ${businessCurrency}: rates aren't converted, so set a project's rate in its client's currency in the project's Team Rates. Copied to each project they join: a change applies to new projects moving forward.`}
+              >
+                <MoneyInput
+                  value={billableRate}
+                  onChange={setBillableRate}
+                  currency={businessCurrency}
+                />
+              </Field>
+            ) : null}
             {seesCostRates ? (
               <Field
                 label={`Cost Rate (${businessCurrency} per hour, optional)`}

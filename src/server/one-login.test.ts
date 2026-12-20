@@ -178,7 +178,7 @@ describe("one login across businesses", { timeout: 60_000 }, () => {
     ).toEqual(["Acme Holdings", "Initech Group"]);
   });
 
-  it("lets an owner of one business create another from a business where they're a contractor", async () => {
+  it("lets a contractor create a business once their business gives them Create New Business Entities", async () => {
     const { acme, globex, globexId } = await install();
     // Jane owns Acme and joins Globex as a contractor.
     await globex.request("POST", "/api/team-members", {
@@ -192,6 +192,24 @@ describe("one login across businesses", { timeout: 60_000 }, () => {
     });
     expect((await acme.request("POST", `/api/businesses/${globexId}/accept`, {})).status).toBe(200);
     const inGlobex = { "x-freshbos-business": globexId };
+    // Owning Acme doesn't count in Globex, where she's a contractor: Globex's owner decides.
+    expect((await acme.request("GET", "/api/businesses", undefined, inGlobex)).json.canCreate).toBe(
+      false,
+    );
+    const janeInGlobex = (
+      globex.sqlite
+        .prepare("SELECT source_id FROM users WHERE email = ?")
+        .get(TEST_OWNER.email) as {
+        source_id: string;
+      }
+    ).source_id;
+    expect(
+      (
+        await globex.request("PUT", `/api/team-members/${janeInGlobex}/permissions`, {
+          customPermissions: { capabilities: { canCreateBusiness: true } },
+        })
+      ).status,
+    ).toBe(200);
     expect((await acme.request("GET", "/api/businesses", undefined, inGlobex)).json.canCreate).toBe(
       true,
     );
@@ -256,7 +274,7 @@ describe("one login across businesses", { timeout: 60_000 }, () => {
     ).toEqual(["Globex Ltd."]);
   });
 
-  it("follows role changes elsewhere: a demoted or suspended owner can't create a business", async () => {
+  it("checks Create New Business Entities in the business they're in, following role changes there", async () => {
     const { acme, globex, globexId } = await install();
     // Lee: a contractor in Acme, and an admin in Globex.
     const lee = await globex.request("POST", "/api/team-members", {
@@ -311,33 +329,28 @@ describe("one login across businesses", { timeout: 60_000 }, () => {
       );
     const setInGlobex = (body: Record<string, unknown>) =>
       globex.request("PUT", `/api/team-members/${leeId}`, body);
+    const canCreateInGlobex = async () =>
+      (await acme.request("GET", "/api/businesses", undefined, inGlobex)).json.canCreate;
     expect(await canCreate()).toBe(false);
-    // Promoted to Owner in Globex: may create, from Acme where they're a contractor.
+    expect(await canCreateInGlobex()).toBe(false);
+    // Promoted to Owner in Globex: may create from Globex, but not from Acme, where they're a contractor.
     expect((await setInGlobex({ role: "owner" })).status).toBe(200);
-    expect(await canCreate()).toBe(true);
-    // Demoted: no longer, at once (no visit to Globex needed).
-    expect((await setInGlobex({ role: "employee" })).status).toBe(200);
+    expect(await canCreateInGlobex()).toBe(true);
     expect(await canCreate()).toBe(false);
     expect((await create()).status).toBe(403);
-    // An owner who is suspended doesn't count either.
-    expect((await setInGlobex({ role: "owner" })).status).toBe(200);
-    expect((await setInGlobex({ status: "Suspended" })).status).toBe(200);
-    // (A suspension signs Lee out; Lee signs in again at Acme.)
-    acme.setCookie("");
+    // Demoted: no longer, at once.
+    expect((await setInGlobex({ role: "employee" })).status).toBe(200);
+    expect(await canCreateInGlobex()).toBe(false);
     expect(
       (
         await acme.request(
           "POST",
-          "/api/auth/login",
-          { identifier: "lee@example.com", password: "A-good-new-password-1" },
-          { ...inAcme, ...ORIGIN },
+          "/api/businesses",
+          { name: "Lee's Shop", country: "US", currency: "USD", timezone: "America/Chicago" },
+          inGlobex,
         )
       ).status,
-    ).toBe(200);
-    expect(await canCreate()).toBe(false);
-    expect((await setInGlobex({ status: "Active" })).status).toBe(200);
-    expect(await canCreate()).toBe(true);
-    expect((await create()).status).toBe(201);
+    ).toBe(403);
   });
 
   it("suspending someone in one business leaves their other businesses signed in (#814)", async () => {
