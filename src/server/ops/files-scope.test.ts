@@ -244,6 +244,15 @@ describe("images pasted into rich text (#379)", () => {
     MIGRATIONS.find((m) => m.id === 59)!.up(t.sqlite as never);
     expect(inlineLinks(inAgreement)).toHaveLength(1);
     expect(inlineLinks(inTemplate)).toHaveLength(1);
+
+    // Once sent, the agreement's images are part of what's signed: Uploads can't delete them.
+    t.sqlite
+      .prepare("UPDATE agreements SET status = 'sent' WHERE title = 'Website agreement'")
+      .run();
+    const path = `/api/files/${encodeURIComponent(inAgreement)}`;
+    const del = await call(ownerCookie, "DELETE", path, "files.delete", { sourceId: inAgreement });
+    expect(del.status).toBe(409);
+    expect(await content(ownerCookie, inAgreement)).toBe(200);
   });
 });
 

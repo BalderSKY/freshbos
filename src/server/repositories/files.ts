@@ -240,6 +240,19 @@ export function deleteFileRecord(
       { status: 409 },
     );
   }
+  // An image in an agreement that was sent is part of what was signed (its fingerprint, #409).
+  const inSentAgreement = links.some((l) => {
+    if (l.entityType !== "agreement") return false;
+    const row = db.get<{ status: string }>(
+      sql`SELECT status FROM agreements WHERE source_id = ${l.entitySourceId}`,
+    );
+    return row !== undefined && row.status !== "draft";
+  });
+  if (inSentAgreement)
+    throw Object.assign(
+      new Error("This image is part of an agreement that was sent, so it can't be deleted."),
+      { status: 409 },
+    );
   const attachmentRows = db
     .select()
     .from(expenseAttachments)
