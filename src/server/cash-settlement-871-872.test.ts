@@ -70,13 +70,42 @@ async function books(run: (h: Helpers) => Promise<void>) {
         .all()
         .map(() => 0),
     );
-    result = { cash: reports(app, "cash"), accrual: reports(app, "accrual") };
+    const owing = (method: string) =>
+      Number(
+        runReport(app.db, "tax-summary", {
+          currency: "CAD",
+          start: "2026-10-01",
+          end: "2026-12-31",
+          asOf: "2026-12-31",
+          method,
+        }).summaryCards?.find((c) => c.label === "Balance Owing")?.value,
+      );
+    const tb = runReport(app.db, "trial-balance", { asOf: "2026-12-31" });
+    const payableLine = tb.rows.find(
+      (row) => /Sales Taxes Payable/.test(row.label) && row.kind !== "section",
+    );
+    result = {
+      cash: reports(app, "cash"),
+      accrual: reports(app, "accrual"),
+      owing: { cash: owing("cash"), accrual: owing("accrual") },
+      // Trial balance cells: type, debit, credit.
+      payable: payableLine
+        ? Number(payableLine.cells[2] || 0) - Number(payableLine.cells[1] || 0)
+        : 0,
+    };
   } finally {
     app.close();
   }
   return result!;
 }
-let result: { cash: Totals; accrual: Totals } | undefined;
+let result:
+  | {
+      cash: Totals;
+      accrual: Totals;
+      owing: { cash: number; accrual: number };
+      payable: number;
+    }
+  | undefined;
 
 type Helpers = {
   post: (path: string, body: unknown) => Promise<any>;
@@ -254,4 +283,75 @@ describe("every fully settled document: cash totals equal accrual (property test
       expect(cash, JSON.stringify({ cash, accrual })).toEqual(accrual);
     });
   }
+});
+
+// Suggested by ApicVir on #873: a return against the original invoice through an applied credit
+// note, with no exchange or replacement invoice.
+describe("a return credited against the original invoice reconciles (#873)", () => {
+  for (const [returned, gst, profit] of [
+    ["taxable", 0, 14000],
+    ["untaxed", 500, 13500],
+  ] as const) {
+    for (const variant of ["credit first", "payment first", "split payment"]) {
+      it(`${returned} item returned, ${variant}`, async () => {
+        const { cash, accrual } = await books(async (h) => {
+          const untaxed = h.line("Untaxed item", 10500, 0);
+          const taxable = h.line("Taxable item", 10000, 5);
+          const a = await h.invoice(first, [untaxed, taxable]);
+          expect(Number(a.amount)).toBe(21000);
+          const b = await h.invoice(first, [h.line("Other sale", 3500, 0)]);
+          const note = await h.add("creditNotes", {
+            ...h.doc,
+            lines: [returned === "taxable" ? taxable : untaxed],
+            date: next,
+            description: "Returned item",
+          });
+          expect(Number(note.amount)).toBe(10500);
+          const apply = () =>
+            h.post(`resources/invoices/${a.sourceId}/actions/apply_credit`, {
+              creditNoteSourceId: note.sourceId,
+              amount: 10500,
+              date: next,
+            });
+          if (variant === "credit first") {
+            await apply();
+            await h.pay(a.sourceId, 10500, "2026-11-05");
+          } else if (variant === "payment first") {
+            await h.pay(a.sourceId, 10500, "2026-10-20");
+            await apply();
+          } else {
+            await apply();
+            await h.pay(a.sourceId, 4000, "2026-11-05");
+            await h.pay(a.sourceId, 6500, "2026-12-05");
+          }
+          await h.pay(b.sourceId, 3500, "2026-10-20");
+        });
+        const expected = { profit, gst, pst: 0, netTax: gst, gross: profit + gst };
+        expect(accrual).toEqual(expected);
+        expect(cash, JSON.stringify(cash)).toEqual(expected);
+      });
+    }
+  }
+});
+
+describe("a GST payment leaves the rest payable on both bases (#873)", () => {
+  it("pays $500 of the $1,000 GST from the #871 exchange", async () => {
+    const r = await books(async (h) => {
+      const old = h.line("Original", 10500, 0);
+      const original = await h.invoice(first, [old]);
+      await h.pay(original.sourceId, 10500, first);
+      const note = await h.add("creditNotes", { ...h.doc, lines: [old], date: next });
+      const replacement = await h.invoice(next, [h.line("Replacement", 20000, 5)]);
+      await h.post(`resources/invoices/${replacement.sourceId}/actions/apply_credit`, {
+        creditNoteSourceId: note.sourceId,
+        amount: 10500,
+        date: next,
+      });
+      await h.pay(replacement.sourceId, 10500, "2026-11-05");
+      await h.post("tax-payments", { taxName: "GST", date: "2026-12-15", amount: "500.00" });
+    });
+    expect(r.cash.gst).toBe(1000);
+    expect(r.owing).toEqual({ cash: 500, accrual: 500 });
+    expect(r.payable).toBe(500);
+  });
 });
