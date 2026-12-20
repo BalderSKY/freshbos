@@ -507,7 +507,7 @@ export const vendorBills = defineOp({
             Number(b.visibilityState ?? 0) !== 1 &&
             status !== "draft" &&
             status !== "paid" &&
-            (!currency || String(b.currencyCode || currency).toUpperCase() === currency) &&
+            (!currency || String(b.currencyCode || base).toUpperCase() === currency) &&
             Number(b.outstandingAmount ?? b.amount ?? 0) > 0 &&
             (wanted === null || (wanted !== "" && normName(billVendor) === wanted))
           );

@@ -71,6 +71,7 @@ export const CLIENT_LINKED_TABLES = [
   ["journal_entry_details", "journalLines"],
   ["business_resources", "otherRecords"],
   ["mileage_trips", "mileageTrips"],
+  ["other_incomes", "otherIncome"],
 ] as const;
 
 /** Keys FreshBooks-shaped raw records use for the client id. */
