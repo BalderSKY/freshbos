@@ -262,6 +262,20 @@ function fileLinksOf(ctx: OpContext, fileSourceId: string): LinkRef[] {
   ).map((l) => ({ entityType: l.entity_type, entitySourceId: l.entity_source_id }));
 }
 
+/**
+ * The Document inbox (Expenses → Document inbox): an unfiled receipt or bill document waiting for
+ * review, either uploaded (`upload`) or emailed in (`email`). Project files, logos, inline images
+ * and imports are not inbox documents. Null when the file isn't one.
+ */
+export function inboxOrigin(row: Record<string, unknown>): "upload" | "email" | null {
+  const meta = rawJsonOf(row.raw_json);
+  if (row.storage_status !== "stored" || !row.local_path || meta.entitySourceId) return null;
+  if (meta.origin === "email") return "email";
+  return meta.origin === "upload" && (meta.entityType === "expense" || meta.entityType === "bill")
+    ? "upload"
+    : null;
+}
+
 /** 404 (not 403, so IDs leak nothing) when the file is linked to a record the member can't use. */
 export function assertFileAllowed(ctx: OpContext, fileSourceId: string, access: FileAccess): void {
   const links = fileLinksOf(ctx, fileSourceId);
@@ -324,7 +338,11 @@ export const list = defineOp({
           ? unlinkedAllowed(ctx, rawJsonOf(row.raw_json), "read", true)
           : linksAllowed(ctx, links, "read"),
       )
-      .map(({ row, links }) => ({ ...row, links }));
+      .map(({ row, links }) => ({
+        ...row,
+        links,
+        inbox_origin: links.length ? null : inboxOrigin(row),
+      }));
     const nextOffset = paged && byFile.size >= limit ? offset + byFile.size : null;
     return { data, nextOffset };
   },

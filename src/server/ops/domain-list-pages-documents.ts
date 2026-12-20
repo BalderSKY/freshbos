@@ -448,8 +448,13 @@ export const VendorBillsInput = z.object({
   vendor: text,
   /** The open bills of the vendor with this name (an expense's merchant), to pay from expenses. */
   vendorName: text,
-  /** With vendorName: only bills in this currency. */
+  /** With vendorName or open: only bills in this currency. */
   currency: z.string().trim().max(10).optional(),
+  /**
+   * true: every vendor's open bills (Document inbox → Bill payment, where the receipt may not name
+   * the vendor). Only open bills, never every bill.
+   */
+  open: z.boolean().optional(),
 });
 
 const normName = (v: unknown) =>
@@ -461,6 +466,7 @@ const normName = (v: unknown) =>
  * GET /api/bills/vendors: what the Vendors page shows. With no vendor, the open bills' totals per
  * currency (cents) overall, per vendor id and per vendor name (older imported bills with no vendor
  * id). With `vendor`, that vendor's bills. With `vendorName`, its open bills (Mark as Bill Payment).
+ * With `open=1`, every vendor's open bills (the Document inbox's bill payment).
  */
 export const vendorBills = defineOp({
   access: "session",
@@ -486,8 +492,8 @@ export const vendorBills = defineOp({
         .map((b) => b.sourceId);
       return { data: { rows: billsByIds(ctx, ids, new Map()) } };
     }
-    if (input.vendorName) {
-      const wanted = normName(input.vendorName);
+    if (input.vendorName || input.open) {
+      const wanted = input.vendorName ? normName(input.vendorName) : null;
       const currency = (input.currency ?? "").toUpperCase();
       const ids = every
         .filter((b) => {
@@ -503,8 +509,7 @@ export const vendorBills = defineOp({
             status !== "paid" &&
             (!currency || String(b.currencyCode || currency).toUpperCase() === currency) &&
             Number(b.outstandingAmount ?? b.amount ?? 0) > 0 &&
-            wanted !== "" &&
-            normName(billVendor) === wanted
+            (wanted === null || (wanted !== "" && normName(billVendor) === wanted))
           );
         })
         .map((b) => b.sourceId);

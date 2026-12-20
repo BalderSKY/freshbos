@@ -4,7 +4,7 @@
  * bills work?"): vendor, bill number, issue and due dates, currency, lines (category, description,
  * rate × qty and tax), notes and attached documents. A saved bill opens in the same form to edit it.
  */
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { tabUrl } from "../lib/tab-business";
 import type { ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -34,6 +34,8 @@ import {
   blankBillLine,
 } from "./bill-lines";
 import type { BillLineDraft, BillTaxOption } from "./bill-lines";
+import { documentRef, OriginalDocument } from "./document-inbox";
+import type { InboxItem } from "./document-inbox";
 import { DecimalInput } from "../components/decimal-input";
 import {
   formatCurrencyMinor,
@@ -182,9 +184,11 @@ export type BillFormApi = {
  */
 export function useBillForm({
   bill,
+  inboxItem,
   onSaved,
 }: {
   bill?: GenericRow | null;
+  inboxItem?: InboxItem;
   onSaved: (sourceId: string) => void;
 }): BillFormApi {
   const toast = useToast();
@@ -269,7 +273,7 @@ export function useBillForm({
     setLines(lines.map((l) => (l.key === key ? { ...l, ...patch } : l)));
 
   const [fileId, setFileId] = useState<string | null>(null);
-  const [scanning, setScanning] = useState(false);
+  const [scanning, setScanning] = useState(Boolean(inboxItem));
   const [scanNote, setScanNote] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -294,6 +298,16 @@ export function useBillForm({
     if (typeof vCur === "string" && vCur) setCurrency(vCur);
   }
 
+  // Review the already stored upload once. Only Save Bill can attach it or consume a draft.
+  const inboxId = inboxItem?.file.source_id;
+  const scanned = useRef<string | null>(null);
+  useEffect(() => {
+    if (inboxId && scanned.current !== inboxId) {
+      scanned.current = inboxId;
+      void readBill(inboxId);
+    }
+  }, [inboxId]);
+
   // Scan a bill (FreshBooks: New Bill → Upload Bill): the picked PDF or photo is uploaded, read with
   // receipt scanning's provider (Settings → AI) to fill in the form, and attached to the bill.
   async function pickFile(f: File | null) {
@@ -310,8 +324,18 @@ export function useBillForm({
         setScanNote("The document will be attached when you save.");
         return;
       }
+      await readBill(uploaded.sourceId);
+    } catch (err) {
+      setScanNote("The bill couldn't be uploaded: " + (err as Error).message);
+    } finally {
+      setScanning(false);
+    }
+  }
+
+  async function readBill(fileSourceId: string) {
+    try {
       const res = await apiSend<BillScanResponse>("/api/bills/scan", "POST", {
-        fileSourceId: uploaded.sourceId,
+        fileSourceId,
       });
       if (!res.scanned) {
         setScanNote(`${res.reason} The document will still be attached to the bill.`);
@@ -407,6 +431,7 @@ export function useBillForm({
         currencyCode: cur,
         notes: notes.trim() || null,
         lines: body,
+        ...(inboxItem ? { inboxDocument: documentRef(inboxItem) } : {}),
       };
       let savedId: string;
       if (bill) {
@@ -482,17 +507,21 @@ export function useBillForm({
 
   const fields = (
     <div className="bill-form">
-      <div className="field">
-        <label htmlFor="bill-file" id="bill-file-label">
-          {editing ? "Attach a document (PDF or photo)" : "Upload a bill (PDF or photo)"}
-        </label>
-        <FileButton
-          id="bill-file"
-          labelledBy="bill-file-label"
-          accept={RECEIPT_ACCEPT}
-          onFile={(f) => void pickFile(f ?? null)}
-        />
-      </div>
+      {inboxItem ? (
+        <OriginalDocument item={inboxItem} />
+      ) : (
+        <div className="field">
+          <label htmlFor="bill-file" id="bill-file-label">
+            {editing ? "Attach a document (PDF or photo)" : "Upload a bill (PDF or photo)"}
+          </label>
+          <FileButton
+            id="bill-file"
+            labelledBy="bill-file-label"
+            accept={RECEIPT_ACCEPT}
+            onFile={(f) => void pickFile(f ?? null)}
+          />
+        </div>
+      )}
       {scanning ? (
         <div className="notice" role="status">
           Reading the bill…
@@ -756,5 +785,5 @@ export function useBillForm({
     linesState,
     fileId,
   };
-  return { fields, save, saving, values };
+  return { fields, save, saving: saving || scanning, values };
 }

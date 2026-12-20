@@ -17,16 +17,37 @@ import { useToast } from "../components/toast";
 
 const text = (v: unknown) => (v === null || v === undefined ? "" : String(v));
 
-/** Open bills (posted, not paid, not deleted) in `currency` from the selected expenses' vendor. */
+/**
+ * Open bills (posted, not paid, not deleted) in `currency` from the selected expenses' vendor. With
+ * `anyVendor`, every vendor's open bills, the vendor's own first (`sameVendor`): the Document inbox
+ * pays a bill from a receipt that may not name its vendor the way the bill does.
+ */
 export function billsToPay(
   bills: GenericRow[],
   vendorNames: Map<string, string>,
   currency: string,
   vendor: string,
-): Array<{ id: string; label: string; owed: number }> {
+  { anyVendor = false }: { anyVendor?: boolean } = {},
+): Array<{
+  id: string;
+  label: string;
+  owed: number;
+  sameVendor: boolean;
+  vendorSourceId: string | null;
+}> {
   return bills
-    .filter((b) => {
+    .map((b) => {
       const r = b as Record<string, unknown>;
+      const sameVendor = isSameVendor(
+        { vendor },
+        {
+          vendorSourceId: text(r.vendorSourceId),
+          vendorName: vendorNames.get(text(r.vendorSourceId)) ?? null,
+        },
+      );
+      return { r, sameVendor };
+    })
+    .filter(({ r, sameVendor }) => {
       const status = text(r.status).toLowerCase();
       return (
         Number(r.visibilityState ?? 0) !== 1 &&
@@ -34,17 +55,10 @@ export function billsToPay(
         status !== "paid" &&
         text(r.currencyCode || currency).toUpperCase() === currency.toUpperCase() &&
         Number(r.outstandingAmount ?? r.amount ?? 0) > 0 &&
-        isSameVendor(
-          { vendor },
-          {
-            vendorSourceId: text(r.vendorSourceId),
-            vendorName: vendorNames.get(text(r.vendorSourceId)) ?? null,
-          },
-        )
+        (anyVendor || sameVendor)
       );
     })
-    .map((b) => {
-      const r = b as Record<string, unknown>;
+    .map(({ r, sameVendor }) => {
       const vendorName = vendorNames.get(text(r.vendorSourceId)) || "No vendor";
       const owed = Number(r.outstandingAmount ?? r.amount ?? 0);
       const number = text(r.billNumber) || text(r.sourceId);
@@ -52,9 +66,11 @@ export function billsToPay(
         id: text(r.sourceId),
         label: `${vendorName} · Bill ${number} · ${text(r.issueDate).slice(0, 10)} · ${money(owed, currency)} owed`,
         owed,
+        sameVendor,
+        vendorSourceId: text(r.vendorSourceId) || null,
       };
     })
-    .sort((a, b) => a.label.localeCompare(b.label));
+    .sort((a, b) => Number(b.sameVendor) - Number(a.sameVendor) || a.label.localeCompare(b.label));
 }
 
 export function MarkAsBillPaymentModal({

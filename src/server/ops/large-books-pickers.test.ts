@@ -165,6 +165,19 @@ describe("Vendors page and bill payment from expenses", () => {
     expect(
       (await get("/api/bills/vendors?vendorName=Paper%20%26%20Co.&currency=EUR")).rows,
     ).toEqual([]);
+    // Document inbox → Bill payment: every vendor's open bills in the currency, never paid ones.
+    const f1 = await bill(fiber.sourceId, 20, "2999-01-01");
+    await add("billPayments", {
+      billSourceId: f1.sourceId,
+      amount: "20.00",
+      currencyCode: "USD",
+      date: "2026-01-03",
+      type: "Cash",
+    });
+    const every = await get("/api/bills/vendors?open=1&currency=USD");
+    expect(ids(every.rows)).toHaveLength(3);
+    expect(ids(every.rows)).not.toContain(f1.sourceId);
+    expect((await get("/api/bills/vendors?open=1&currency=EUR")).rows).toEqual([]);
   });
 });
 

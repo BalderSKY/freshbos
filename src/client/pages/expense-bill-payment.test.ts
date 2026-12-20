@@ -45,4 +45,19 @@ describe("billsToPay", () => {
     expect(billsToPay([bill({})], names, "CAD", "Paper Company")).toEqual([]);
     expect(billsToPay([bill({})], names, "CAD", "")).toEqual([]);
   });
+
+  it("with anyVendor, offers every vendor's open bills, the receipt's vendor's first", () => {
+    const names = new Map([
+      ["v1", "Paper Co"],
+      ["v2", "Example Supplier"],
+    ]);
+    const bills = [bill({ sourceId: "a" }), bill({ sourceId: "b", vendorSourceId: "v2" })];
+    const out = billsToPay(bills, names, "CAD", "Example Supplier", { anyVendor: true });
+    expect(out.map((b) => [b.id, b.sameVendor])).toEqual([
+      ["b", true],
+      ["a", false],
+    ]);
+    // A receipt that names no vendor still finds the open bills.
+    expect(billsToPay(bills, names, "CAD", "", { anyVendor: true })).toHaveLength(2);
+  });
 });
