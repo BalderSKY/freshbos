@@ -92,6 +92,7 @@ import { Route as appSignDottokenRouteImport } from "./routes/app/sign.$token"
 import { Route as appVendorsDotnewRouteImport } from "./routes/app/vendors.new"
 import { Route as appAgreementsDotagreementIdDoteditRouteImport } from "./routes/app/agreements.$agreementId.edit"
 import { Route as ApiAdminExportRouteImport } from "./routes/api/admin/export"
+import { Route as ApiAdminExportFileRouteImport } from "./routes/api/admin/export-file"
 import { Route as ApiAdminRestoreRouteImport } from "./routes/api/admin/restore"
 import { Route as ApiAdminSeedSqlRouteImport } from "./routes/api/admin/seed-sql"
 import { Route as ApiAdminSetPasswordRouteImport } from "./routes/api/admin/set-password"
@@ -770,6 +771,11 @@ const appAgreementsDotagreementIdDoteditRoute =
 const ApiAdminExportRoute = ApiAdminExportRouteImport.update({
   id: "/api/admin/export",
   path: "/api/admin/export",
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiAdminExportFileRoute = ApiAdminExportFileRouteImport.update({
+  id: "/api/admin/export-file",
+  path: "/api/admin/export-file",
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiAdminRestoreRoute = ApiAdminRestoreRouteImport.update({
@@ -2304,6 +2310,7 @@ export interface FileRoutesByFullPath {
   "/vendors/new": typeof appVendorsDotnewRoute
   "/agreements/$agreementId/edit": typeof appAgreementsDotagreementIdDoteditRoute
   "/api/admin/export": typeof ApiAdminExportRoute
+  "/api/admin/export-file": typeof ApiAdminExportFileRoute
   "/api/admin/restore": typeof ApiAdminRestoreRoute
   "/api/admin/seed-sql": typeof ApiAdminSeedSqlRoute
   "/api/admin/set-password": typeof ApiAdminSetPasswordRoute
@@ -2648,6 +2655,7 @@ export interface FileRoutesByTo {
   "/vendors/new": typeof appVendorsDotnewRoute
   "/agreements/$agreementId/edit": typeof appAgreementsDotagreementIdDoteditRoute
   "/api/admin/export": typeof ApiAdminExportRoute
+  "/api/admin/export-file": typeof ApiAdminExportFileRoute
   "/api/admin/restore": typeof ApiAdminRestoreRoute
   "/api/admin/seed-sql": typeof ApiAdminSeedSqlRoute
   "/api/admin/set-password": typeof ApiAdminSetPasswordRoute
@@ -2993,6 +3001,7 @@ export interface FileRoutesById {
   "/vendors/new": typeof appVendorsDotnewRoute
   "/agreements/$agreementId/edit": typeof appAgreementsDotagreementIdDoteditRoute
   "/api/admin/export": typeof ApiAdminExportRoute
+  "/api/admin/export-file": typeof ApiAdminExportFileRoute
   "/api/admin/restore": typeof ApiAdminRestoreRoute
   "/api/admin/seed-sql": typeof ApiAdminSeedSqlRoute
   "/api/admin/set-password": typeof ApiAdminSetPasswordRoute
@@ -3339,6 +3348,7 @@ export interface FileRouteTypes {
     | "/vendors/new"
     | "/agreements/$agreementId/edit"
     | "/api/admin/export"
+    | "/api/admin/export-file"
     | "/api/admin/restore"
     | "/api/admin/seed-sql"
     | "/api/admin/set-password"
@@ -3683,6 +3693,7 @@ export interface FileRouteTypes {
     | "/vendors/new"
     | "/agreements/$agreementId/edit"
     | "/api/admin/export"
+    | "/api/admin/export-file"
     | "/api/admin/restore"
     | "/api/admin/seed-sql"
     | "/api/admin/set-password"
@@ -4027,6 +4038,7 @@ export interface FileRouteTypes {
     | "/vendors/new"
     | "/agreements/$agreementId/edit"
     | "/api/admin/export"
+    | "/api/admin/export-file"
     | "/api/admin/restore"
     | "/api/admin/seed-sql"
     | "/api/admin/set-password"
@@ -4372,6 +4384,7 @@ export interface RootRouteChildren {
   appVendorsDotnewRoute: typeof appVendorsDotnewRoute
   appAgreementsDotagreementIdDoteditRoute: typeof appAgreementsDotagreementIdDoteditRoute
   ApiAdminExportRoute: typeof ApiAdminExportRoute
+  ApiAdminExportFileRoute: typeof ApiAdminExportFileRoute
   ApiAdminRestoreRoute: typeof ApiAdminRestoreRoute
   ApiAdminSeedSqlRoute: typeof ApiAdminSeedSqlRoute
   ApiAdminSetPasswordRoute: typeof ApiAdminSetPasswordRoute
@@ -5080,6 +5093,13 @@ declare module "@tanstack/react-router" {
       path: "/api/admin/export"
       fullPath: "/api/admin/export"
       preLoaderRoute: typeof ApiAdminExportRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    "/api/admin/export-file": {
+      id: "/api/admin/export-file"
+      path: "/api/admin/export-file"
+      fullPath: "/api/admin/export-file"
+      preLoaderRoute: typeof ApiAdminExportFileRouteImport
       parentRoute: typeof rootRouteImport
     }
     "/api/admin/restore": {
@@ -7841,6 +7861,7 @@ const rootRouteChildren: RootRouteChildren = {
   appAgreementsDotagreementIdDoteditRoute:
     appAgreementsDotagreementIdDoteditRoute,
   ApiAdminExportRoute: ApiAdminExportRoute,
+  ApiAdminExportFileRoute: ApiAdminExportFileRoute,
   ApiAdminRestoreRoute: ApiAdminRestoreRoute,
   ApiAdminSeedSqlRoute: ApiAdminSeedSqlRoute,
   ApiAdminSetPasswordRoute: ApiAdminSetPasswordRoute,
