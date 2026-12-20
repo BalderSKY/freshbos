@@ -703,6 +703,7 @@ describe("Charge Card with a typed card and the client's own payment (#558)", ()
 describe("Charge Card with a typed card and PayPal (#632)", () => {
   const turnOnPayPal = async (s: Awaited<ReturnType<typeof setup>>) => {
     const saved = await s.t.request("PUT", "/api/settings/payments", {
+      password: TEST_OWNER.password,
       stripe: true,
       stripePublishableKey: "pk_test_races",
       paypal: true,
@@ -1397,6 +1398,7 @@ describe("Charges left 'not known yet' are settled with Stripe (#659, second rou
 describe("A PayPal capture whose answer is lost (#659, second round)", () => {
   const turnOnPayPal = async (s: Awaited<ReturnType<typeof setup>>) => {
     const saved = await s.t.request("PUT", "/api/settings/payments", {
+      password: TEST_OWNER.password,
       stripe: true,
       stripePublishableKey: "pk_test_races",
       paypal: true,
@@ -1564,6 +1566,7 @@ describe("A PayPal hold when PayPal is no longer set up (#659, third round)", ()
     const s = await setup();
     const stripe = fakeStripe();
     const saved = await s.t.request("PUT", "/api/settings/payments", {
+      password: TEST_OWNER.password,
       stripe: true,
       stripePublishableKey: "pk_test_races",
       paypal: true,
@@ -1593,6 +1596,7 @@ describe("A PayPal hold when PayPal is no longer set up (#659, third round)", ()
     expect(isInvoicePayable(s.inv("a1"))).toBe(false);
     // PayPal is removed from Settings: the reconcile step can't ask it any more.
     await s.t.request("PUT", "/api/settings/payments", {
+      password: TEST_OWNER.password,
       stripe: true,
       stripePublishableKey: "pk_test_races",
       paypal: false,
@@ -1780,6 +1784,7 @@ describe("The PayPal hold with PayPal still set up (#659, fourth round)", () => 
     const s = await setup();
     const stripe = fakeStripe();
     const saved = await s.t.request("PUT", "/api/settings/payments", {
+      password: TEST_OWNER.password,
       stripe: true,
       stripePublishableKey: "pk_test_races",
       paypal: true,

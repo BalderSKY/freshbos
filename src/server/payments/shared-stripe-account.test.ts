@@ -46,6 +46,7 @@ async function sharedAccount() {
   expect(
     (
       await globex.request("PUT", "/api/settings/payments", {
+        password: TEST_OWNER.password,
         stripe: true,
         stripeSecretKey: "sk_test_shared",
         stripeWebhookSecret: SECRET,

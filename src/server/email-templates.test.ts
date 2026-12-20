@@ -137,6 +137,7 @@ describe("email templates", () => {
 
     // With Stripe ready, the line says "Pay now".
     await t.request("PUT", "/api/settings/payments", {
+      password: TEST_OWNER.password,
       stripe: true,
       stripeSecretKey: "sk_test_abcdef123456",
       stripeWebhookSecret: "whsec_abcdef123456",
@@ -161,6 +162,7 @@ describe("email templates", () => {
 
     // PayPal only: "Pay now" for a currency it takes, but not for KWD, which nothing can charge.
     await t.request("PUT", "/api/settings/payments", {
+      password: TEST_OWNER.password,
       stripe: false,
       paypal: true,
       paypalClientId: "client-id",

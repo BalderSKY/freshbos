@@ -180,6 +180,7 @@ async function setup(opts: { stripe?: boolean } = {}) {
   ).toBe(200);
   // Through the settings API, as the owner saves them.
   const saved = await t.request("PUT", "/api/settings/payments", {
+    password: TEST_OWNER.password,
     stripe: Boolean(opts.stripe),
     paypal: true,
     paypalClientId: "client-id",

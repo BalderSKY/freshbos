@@ -1062,7 +1062,14 @@ type PublicEstimatePayload = {
   client?: unknown;
   business?: Raw;
   /** The deposit the estimate asks for: payable once accepted; then on the invoice it became. */
-  deposit?: (PortalDeposit & { payable?: boolean; invoiceUrl?: string | null }) | null;
+  deposit?:
+    | (PortalDeposit & {
+        payable?: boolean;
+        invoiceUrl?: string | null;
+        /** Can't be paid here (staff deleted its invoice): the client contacts the business. */
+        contactToPay?: boolean;
+      })
+    | null;
   pdfUrl?: string;
   documentLocale?: DocumentLocale;
   attachments?: PortalAttachment[];
@@ -1269,9 +1276,14 @@ export function PublicEstimatePortalPage() {
               message={
                 deposit.status === "paid"
                   ? t("depositPaidThanks", { amount: fmtMoney(num(deposit.amount), currency) })
-                  : isAccepted
-                    ? `${t("depositDue")}: ${fmtMoney(depositDue, currency)}.`
-                    : t("depositAfterAccept", { amount: fmtMoney(depositDue, currency) })
+                  : isAccepted && deposit.contactToPay
+                    ? t("depositContactToPay", {
+                        amount: fmtMoney(depositDue, currency),
+                        name: company.name || t("theSender"),
+                      })
+                    : isAccepted
+                      ? `${t("depositDue")}: ${fmtMoney(depositDue, currency)}.`
+                      : t("depositAfterAccept", { amount: fmtMoney(depositDue, currency) })
               }
             />
           </div>

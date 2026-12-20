@@ -162,6 +162,7 @@ const EN = {
     "Deposit due: {amount} of {deposit}. Pay the rest of the deposit now, or the full {total}.",
   depositPaidBanner: "Deposit of {amount} paid. {remaining} remains due.",
   depositPaidThanks: "Deposit of {amount} paid. Thank you!",
+  depositContactToPay: "Deposit due: {amount}. To pay it, please contact {name}.",
   depositAfterAccept: "Deposit due: {amount}. You can pay it once you accept this document.",
   payDeposit: "Pay deposit {amount}",
   payInFull: "Pay in full {amount}",
@@ -631,6 +632,7 @@ const FR: Dictionary = {
     "Acompte dû : {amount} sur {deposit}. Payez le reste de l'acompte maintenant, ou la totalité de {total}.",
   depositPaidBanner: "Acompte de {amount} payé. Il reste {remaining} à payer.",
   depositPaidThanks: "Acompte de {amount} payé. Merci !",
+  depositContactToPay: "Acompte dû : {amount}. Pour le régler, veuillez contacter {name}.",
   depositAfterAccept:
     "Acompte dû : {amount}. Vous pourrez le payer après avoir accepté ce document.",
   payDeposit: "Payer l'acompte de {amount}",
@@ -1105,6 +1107,8 @@ const ES: Dictionary = {
     "Depósito pendiente: {amount} de {deposit}. Pague el resto del depósito ahora o el total de {total}.",
   depositPaidBanner: "Depósito de {amount} pagado. Quedan {remaining} por pagar.",
   depositPaidThanks: "Depósito de {amount} pagado. ¡Gracias!",
+  depositContactToPay:
+    "Depósito pendiente: {amount}. Para pagarlo, póngase en contacto con {name}.",
   depositAfterAccept: "Depósito pendiente: {amount}. Podrá pagarlo cuando acepte este documento.",
   payDeposit: "Pagar depósito de {amount}",
   payInFull: "Pagar el total de {amount}",
@@ -1574,6 +1578,7 @@ const DE: Dictionary = {
     "Anzahlung fällig: {amount} von {deposit}. Zahlen Sie jetzt den Rest der Anzahlung oder den vollen Betrag von {total}.",
   depositPaidBanner: "Anzahlung von {amount} bezahlt. {remaining} sind noch offen.",
   depositPaidThanks: "Anzahlung von {amount} bezahlt. Vielen Dank!",
+  depositContactToPay: "Anzahlung fällig: {amount}. Bitte wenden Sie sich zur Zahlung an {name}.",
   depositAfterAccept:
     "Anzahlung fällig: {amount}. Sie können sie zahlen, sobald Sie dieses Dokument angenommen haben.",
   payDeposit: "Anzahlung von {amount} zahlen",
@@ -2055,6 +2060,7 @@ const IT: Dictionary = {
     "Acconto dovuto: {amount} su {deposit}. Paga ora il resto dell'acconto o l'intero importo di {total}.",
   depositPaidBanner: "Acconto di {amount} pagato. Restano da pagare {remaining}.",
   depositPaidThanks: "Acconto di {amount} pagato. Grazie!",
+  depositContactToPay: "Acconto dovuto: {amount}. Per pagarlo, contatta {name}.",
   depositAfterAccept:
     "Acconto dovuto: {amount}. Potrai pagarlo dopo aver accettato questo documento.",
   payDeposit: "Paga l'acconto di {amount}",
@@ -2527,6 +2533,8 @@ const NL: Dictionary = {
     "Aanbetaling verschuldigd: {amount} van {deposit}. Betaal nu de rest van de aanbetaling of het volledige bedrag van {total}.",
   depositPaidBanner: "Aanbetaling van {amount} betaald. Er staat nog {remaining} open.",
   depositPaidThanks: "Aanbetaling van {amount} betaald. Bedankt!",
+  depositContactToPay:
+    "Aanbetaling verschuldigd: {amount}. Neem contact op met {name} om te betalen.",
   depositAfterAccept:
     "Aanbetaling verschuldigd: {amount}. U kunt deze betalen zodra u dit document hebt geaccepteerd.",
   payDeposit: "Aanbetaling van {amount} betalen",
@@ -2994,6 +3002,7 @@ const PT: Dictionary = {
     "Sinal em dívida: {amount} de {deposit}. Pague o restante do sinal agora ou o total de {total}.",
   depositPaidBanner: "Sinal de {amount} pago. Faltam pagar {remaining}.",
   depositPaidThanks: "Sinal de {amount} pago. Obrigado!",
+  depositContactToPay: "Sinal em dívida: {amount}. Para o pagar, contacte {name}.",
   depositAfterAccept: "Sinal em dívida: {amount}. Poderá pagá-lo depois de aceitar este documento.",
   payDeposit: "Pagar sinal de {amount}",
   payInFull: "Pagar o total de {amount}",
@@ -3458,6 +3467,7 @@ const SV: Dictionary = {
     "Handpenning att betala: {amount} av {deposit}. Betala resten av handpenningen nu, eller hela beloppet {total}.",
   depositPaidBanner: "Handpenning på {amount} betald. {remaining} återstår att betala.",
   depositPaidThanks: "Handpenning på {amount} betald. Tack!",
+  depositContactToPay: "Handpenning att betala: {amount}. Kontakta {name} för att betala.",
   depositAfterAccept:
     "Handpenning att betala: {amount}. Du kan betala den när du har godkänt detta dokument.",
   payDeposit: "Betala handpenning {amount}",
@@ -3921,6 +3931,7 @@ const DA: Dictionary = {
     "Depositum forfalden: {amount} af {deposit}. Betal resten af depositummet nu, eller hele beløbet på {total}.",
   depositPaidBanner: "Depositum på {amount} betalt. {remaining} mangler at blive betalt.",
   depositPaidThanks: "Depositum på {amount} betalt. Tak!",
+  depositContactToPay: "Depositum forfalden: {amount}. Kontakt {name} for at betale.",
   depositAfterAccept:
     "Depositum forfalden: {amount}. Du kan betale det, når du har accepteret dette dokument.",
   payDeposit: "Betal depositum {amount}",
@@ -4384,6 +4395,7 @@ const NB: Dictionary = {
     "Depositum forfalt: {amount} av {deposit}. Betal resten av depositumet nå, eller hele beløpet på {total}.",
   depositPaidBanner: "Depositum på {amount} betalt. {remaining} gjenstår å betale.",
   depositPaidThanks: "Depositum på {amount} betalt. Takk!",
+  depositContactToPay: "Depositum forfalt: {amount}. Kontakt {name} for å betale.",
   depositAfterAccept:
     "Depositum forfalt: {amount}. Du kan betale det når du har godtatt dette dokumentet.",
   payDeposit: "Betal depositum {amount}",
@@ -4845,6 +4857,7 @@ const HR: Dictionary = {
     "Predujam za plaćanje: {amount} od {deposit}. Platite ostatak predujma sada ili cijeli iznos od {total}.",
   depositPaidBanner: "Predujam od {amount} je plaćen. Za plaćanje preostaje {remaining}.",
   depositPaidThanks: "Predujam od {amount} je plaćen. Hvala!",
+  depositContactToPay: "Predujam za plaćanje: {amount}. Za plaćanje se obratite {name}.",
   depositAfterAccept:
     "Predujam za plaćanje: {amount}. Možete ga platiti nakon što prihvatite ovaj dokument.",
   payDeposit: "Plati predujam {amount}",
@@ -5312,6 +5325,7 @@ const ET: Dictionary = {
     "Tasuda ettemaks: {amount} summast {deposit}. Makske kohe ülejäänud ettemaks või kogu summa {total}.",
   depositPaidBanner: "Ettemaks {amount} on tasutud. Tasuda jääb {remaining}.",
   depositPaidThanks: "Ettemaks {amount} on tasutud. Aitäh!",
+  depositContactToPay: "Ettemaks tasumisele: {amount}. Tasumiseks võtke ühendust: {name}.",
   depositAfterAccept:
     "Tasuda ettemaks: {amount}. Saate selle tasuda pärast selle dokumendi kinnitamist.",
   payDeposit: "Maksa ettemaks {amount}",
@@ -5767,6 +5781,8 @@ const EL: Dictionary = {
     "Οφειλόμενη προκαταβολή: {amount} από {deposit}. Πληρώστε τώρα το υπόλοιπο της προκαταβολής ή ολόκληρο το ποσό των {total}.",
   depositPaidBanner: "Η προκαταβολή των {amount} εξοφλήθηκε. Απομένουν {remaining} προς πληρωμή.",
   depositPaidThanks: "Η προκαταβολή των {amount} εξοφλήθηκε. Ευχαριστούμε!",
+  depositContactToPay:
+    "Προκαταβολή προς πληρωμή: {amount}. Για να την πληρώσετε, επικοινωνήστε με {name}.",
   depositAfterAccept:
     "Οφειλόμενη προκαταβολή: {amount}. Μπορείτε να την πληρώσετε αφού αποδεχθείτε αυτό το έγγραφο.",
   payDeposit: "Πληρωμή προκαταβολής {amount}",
@@ -6245,6 +6261,7 @@ const RO: Dictionary = {
     "Avans de plată: {amount} din {deposit}. Plătiți acum restul avansului sau întreaga sumă de {total}.",
   depositPaidBanner: "Avansul de {amount} a fost plătit. Rămân de plată {remaining}.",
   depositPaidThanks: "Avansul de {amount} a fost plătit. Vă mulțumim!",
+  depositContactToPay: "Avans de plată: {amount}. Pentru a-l plăti, contactați {name}.",
   depositAfterAccept: "Avans de plată: {amount}. Îl puteți plăti după ce acceptați acest document.",
   payDeposit: "Plătește avansul de {amount}",
   payInFull: "Plătește integral {amount}",
@@ -6718,6 +6735,7 @@ const RU: Dictionary = {
     "Предоплата: {amount} из {deposit}. Внесите остаток предоплаты сейчас или оплатите всю сумму {total}.",
   depositPaidBanner: "Предоплата {amount} внесена. Осталось оплатить {remaining}.",
   depositPaidThanks: "Предоплата {amount} внесена. Спасибо!",
+  depositContactToPay: "К оплате аванс: {amount}. Чтобы оплатить его, свяжитесь с {name}.",
   depositAfterAccept:
     "Предоплата: {amount}. Вы сможете внести её после того, как примете этот документ.",
   payDeposit: "Внести предоплату {amount}",
