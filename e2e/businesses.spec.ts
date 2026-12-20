@@ -652,6 +652,24 @@ test("a portal sign-in keeps its business through cleanup, sign-out and expired 
   await p.goto(portal + "&card=add");
   await expect(p.getByRole("main")).toContainText("Studio Client");
   await expect(p).toHaveURL(portal);
+  // An image in an agreement's text loads from the business, not business #1.
+  const { data: image } = await apiIn(page, beta, "POST", "/api/files/upload", {
+    filename: "map.png",
+    base64:
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+    entityType: "estimate",
+    relation: "inline-image",
+  });
+  const { data: agreement } = await apiIn(page, beta, "POST", "/api/agreements", {
+    title: "Services agreement",
+    bodyHtml: `<p>The site map:</p><img data-file-id="${image.sourceId}" alt="Site map">`,
+    clientSourceId: client.sourceId,
+    signers: [{ name: "Jane Client", email }],
+  });
+  await apiIn(page, beta, "POST", `/api/agreements/${agreement.sourceId}/send`, {});
+  await p.goto(`/portal/agreements/${agreement.sourceId}?business=${beta}`);
+  await expect(p.getByRole("img", { name: "Site map" })).toHaveJSProperty("naturalWidth", 1);
+  await p.goto(portal);
   await p.getByRole("button", { name: "Sign out" }).click();
   await expect(p.getByLabel("Email")).toBeVisible();
   await expect(p).toHaveURL(portal);

@@ -398,7 +398,7 @@ function AgreementSigning({ url, portal }: { url: string; portal?: string }) {
           </div>
           <RichTextView
             html={agreement.contentHtml}
-            imageSrc={(fileId) => `${url}/images/${encodeURIComponent(fileId)}`}
+            imageSrc={(fileId) => withPageBusiness(`${url}/images/${encodeURIComponent(fileId)}`)}
           />
         </article>
 
