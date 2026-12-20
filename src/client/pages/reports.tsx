@@ -63,6 +63,8 @@ type ReportRow = {
   icon?: "cogs" | "none";
   currencySuffix?: boolean;
   href?: string;
+  /** Where each cell opens when they differ (an aging bucket's invoices, #967). */
+  cellHrefs?: Array<string | null>;
 };
 
 type Report = {
@@ -1846,8 +1848,9 @@ function ReportDetailView() {
                         const isNum = Boolean(col?.num);
                         const numVal = typeof cell === "number" ? cell : Number(cell);
                         // Looks like a link only when it opens something.
+                        const cellHref = row.cellHrefs ? row.cellHrefs[cIdx] : row.href;
                         const isPositiveClickable =
-                          Boolean(row.clickable && row.href) &&
+                          Boolean(row.clickable && cellHref) &&
                           Number.isFinite(numVal) &&
                           numVal !== 0;
                         const isGreenMargin =
@@ -1860,8 +1863,8 @@ function ReportDetailView() {
                           <td
                             key={cIdx}
                             onClick={() => {
-                              if (isPositiveClickable && row.href) {
-                                navigate({ to: row.href });
+                              if (isPositiveClickable && cellHref) {
+                                navigate({ href: cellHref });
                               }
                             }}
                             style={{

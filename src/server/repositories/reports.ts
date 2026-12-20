@@ -164,6 +164,11 @@ export type ReportRow = {
   icon?: "cogs" | "none";
   currencySuffix?: boolean;
   href?: string;
+  /**
+   * Where each cell opens, by cell index, when they differ (an aging bucket opens its own invoices,
+   * #967): a cell without one opens nothing. Without this, every amount opens `href`.
+   */
+  cellHrefs?: Array<string | null>;
   /** Stays where it is when the page sorts by a column: a summary or notice row (#962). */
   pinned?: boolean;
 };
@@ -403,6 +408,64 @@ const OTHER_INCOME_ROW = "Other Income (not billed to a client)";
 const BANK_REC_ROW_LIMIT = 100;
 /** Items listed on the Item Sales report; its totals cover every item. */
 const ITEM_SALES_ROW_LIMIT = 200;
+
+/**
+ * Accounts Aging and Accounts Payable Aging's Group By (#967), as in FreshBooks: "overdue" (our
+ * default) ages what is owed by days past its due date, with a Current column for what isn't due
+ * yet; "outstanding" ages it by days since its issue date, 0–30 to 91+.
+ */
+type AgingMode = "overdue" | "outstanding";
+const agingModeOf = (groupBy: string | undefined): AgingMode =>
+  groupBy === "outstanding" ? "outstanding" : "overdue";
+const AGING_BUCKETS: Record<AgingMode, Array<{ key: string; label: string }>> = {
+  overdue: [
+    { key: "cur", label: "Current" },
+    { key: "1", label: "1–30" },
+    { key: "2", label: "31–60" },
+    { key: "3", label: "61–90" },
+    { key: "4", label: "91+" },
+  ],
+  outstanding: [
+    { key: "0", label: "0–30" },
+    { key: "1", label: "31–60" },
+    { key: "2", label: "61–90" },
+    { key: "3", label: "91+" },
+  ],
+};
+/** The column (index into AGING_BUCKETS[mode]) an amount `days` past its due or issue date goes in. */
+function agingBucketIndex(mode: AgingMode, days: number): number {
+  const ranged = days <= 30 ? 0 : days <= 60 ? 1 : days <= 90 ? 2 : 3;
+  return mode === "outstanding" ? ranged : days <= 0 ? 0 : ranged + 1;
+}
+/** The summary cards of an aging report: the total, then its ranges (`totals` ends with the total). */
+function agingSummaryCards(mode: AgingMode, totals: number[]) {
+  const total = totals[totals.length - 1];
+  const first = mode === "outstanding" ? 0 : 1;
+  return [
+    { label: "Total Outstanding", value: total, isMoney: true },
+    {
+      label: mode === "outstanding" ? "0–30 Days" : "1–30 Days",
+      value: totals[first],
+      isMoney: true,
+    },
+    {
+      label: "31–90 Days",
+      value: addMoney(totals[first + 1], totals[first + 2]),
+      isMoney: true,
+    },
+    {
+      label: mode === "outstanding" ? "91+ Days" : "91+ Days Overdue",
+      value: totals[first + 3],
+      isMoney: true,
+    },
+  ];
+}
+/** A calendar date `days` before `iso` (YYYY-MM-DD). */
+function daysBefore(iso: string, days: number): string {
+  const d = new Date(`${iso.slice(0, 10)}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() - days);
+  return d.toISOString().slice(0, 10);
+}
 const txCount = (count: number): string =>
   `${count} ${count === 1 ? "transaction" : "transactions"}`;
 const inRange = (date: string | null | undefined, start: string, end: string): boolean => {
@@ -4203,35 +4266,69 @@ function buildReport(
         .map((i) => ({ ...i, outstanding: outstandingAsOf(i) }))
         .filter((i) => i.outstanding > 0);
 
-      const buckets = new Map<string, [number, number, number, number, number]>();
+      const mode = agingModeOf(params.groupBy);
+      const bucketCols = AGING_BUCKETS[mode];
+      // Grouped by client (not by name: two clients can share one).
+      const buckets = new Map<string, { label: string; clientId: string | null; b: number[] }>();
       for (const i of invs) {
-        const key = clientName(i.clientSourceId, i.clientFallbackName);
-        // Plain calendar-date difference: overdue days as of the report date.
-        const days = daysOverdue(i, period.end);
-        const b = buckets.get(key) ?? [0, 0, 0, 0, 0];
-        const out = i.outstanding;
-        if (days <= 0) b[0] = addMoney(b[0], out);
-        else if (days <= 30) b[1] = addMoney(b[1], out);
-        else if (days <= 60) b[2] = addMoney(b[2], out);
-        else if (days <= 90) b[3] = addMoney(b[3], out);
-        else b[4] = addMoney(b[4], out);
-        buckets.set(key, b);
+        const key = i.clientSourceId ?? `name:${i.clientFallbackName ?? ""}`;
+        // Plain calendar-date difference as of the report date: past the due date, or since issue.
+        const days =
+          mode === "outstanding"
+            ? calendarDaysBetween((i.createDate ?? period.end).slice(0, 10), period.end)
+            : daysOverdue(i, period.end);
+        const entry = buckets.get(key) ?? {
+          label: clientName(i.clientSourceId, i.clientFallbackName),
+          clientId: i.clientSourceId ?? null,
+          b: bucketCols.map(() => 0),
+        };
+        const idx = agingBucketIndex(mode, days);
+        entry.b[idx] = addMoney(entry.b[idx], i.outstanding);
+        buckets.set(key, entry);
       }
 
-      const rows: ReportRow[] = Array.from(buckets.entries())
-        .map(([label, b]) => {
+      // The invoices behind a row or a cell (#967). The invoice list shows today's balances, so
+      // the links are only there when the report is as of today.
+      const linked = period.end === businessToday(business);
+      const invoicesHref = (clientId: string, extra: Record<string, string> = {}) =>
+        `/invoices?${new URLSearchParams({ client: clientId, bucket: "outstanding", currency, ...extra })}`;
+      const bucketHref = (clientId: string, idx: number): string | null => {
+        if (mode === "overdue") {
+          // Not yet due has no list filter of its own; the ranges are the invoice list's aging.
+          const range = ["", "1-30", "31-60", "61-90", "91+"][idx];
+          return range
+            ? `/invoices?${new URLSearchParams({ client: clientId, aging: range, currency })}`
+            : null;
+        }
+        // Issued in the range of days before the report date.
+        const [newest, oldest] = [
+          [0, 30],
+          [31, 60],
+          [61, 90],
+          [91, null],
+        ][idx] as [number, number | null];
+        return invoicesHref(clientId, {
+          ...(oldest === null ? {} : { from: daysBefore(period.end, oldest) }),
+          to: daysBefore(period.end, newest),
+        });
+      };
+
+      const rows: ReportRow[] = Array.from(buckets.values())
+        .map(({ label, clientId, b }) => {
           const rowTot = sumMoney(b);
-          return {
-            label,
-            cells: [...b, rowTot],
-            kind: "line" as const,
-          };
+          const row: ReportRow = { label, cells: [...b, rowTot], kind: "line" as const };
+          if (linked && clientId) {
+            row.clickable = true;
+            row.href = invoicesHref(clientId);
+            row.cellHrefs = [...b.map((_, idx) => bucketHref(clientId, idx)), row.href];
+          }
+          return row;
         })
-        .sort((a, b) => n(b.cells[5]) - n(a.cells[5]));
+        .sort((a, b) => n(b.cells[bucketCols.length]) - n(a.cells[bucketCols.length]));
 
       const totals = rows.reduce(
         (acc, r) => acc.map((x, i) => addMoney(x, n(r.cells[i]))),
-        [0, 0, 0, 0, 0, 0],
+        [...bucketCols.map(() => 0), 0],
       );
 
       rows.push({
@@ -4244,23 +4341,27 @@ function buildReport(
       return {
         ...base,
         title: "Accounts Aging",
-        subtitle: `Unpaid Invoices Aging as of ${humanDate(period.end, locale)} (${currency})`,
+        subtitle:
+          mode === "outstanding"
+            ? `Unpaid Invoices by Days Outstanding as of ${humanDate(period.end, locale)} (${currency})`
+            : `Unpaid Invoices Aging as of ${humanDate(period.end, locale)} (${currency})`,
         columns: [
           { key: "client", label: "Client" },
-          { key: "cur", label: "Current", num: true },
-          { key: "1", label: "1–30", num: true },
-          { key: "2", label: "31–60", num: true },
-          { key: "3", label: "61–90", num: true },
-          { key: "4", label: "91+", num: true },
+          ...bucketCols.map((c) => ({ ...c, num: true })),
           { key: "tot", label: "Total", num: true },
         ],
         rows,
-        summaryCards: [
-          { label: "Total Outstanding", value: totals[5], isMoney: true },
-          { label: "1–30 Days", value: totals[1], isMoney: true },
-          { label: "31–90 Days", value: addMoney(totals[2], totals[3]), isMoney: true },
-          { label: "91+ Days Overdue", value: totals[4], isMoney: true },
+        footnotes: [
+          mode === "outstanding"
+            ? "Grouped by Outstanding: days since each invoice's issue date."
+            : "Grouped by Overdue: days past each invoice's due date. Current is not due yet.",
+          ...(linked || rows.length <= 1
+            ? []
+            : [
+                "The amounts open the invoices behind them only when the report is as of today, because the invoice list shows today's balances.",
+              ]),
         ],
+        summaryCards: agingSummaryCards(mode, totals),
       };
     }
 
@@ -4271,7 +4372,9 @@ function buildReport(
 
       // As of the report date (#158): bills and payments dated after it don't count, the same way
       // Accounts Receivable Aging handles later payments, so this agrees with the trial balance.
-      const buckets = new Map<string, [number, number, number, number, number]>();
+      const mode = agingModeOf(params.groupBy);
+      const bucketCols = AGING_BUCKETS[mode];
+      const buckets = new Map<string, number[]>();
       for (const { bill: b, outstandingMinor } of billsOutstandingAsOf(
         db,
         currency,
@@ -4279,33 +4382,36 @@ function buildReport(
         period.end,
       )) {
         const key = vendorName(b.vendorSourceId);
-        const dueStr = b.dueDate || b.issueDate || period.end;
-        // Plain calendar-date difference: overdue days as of the report date.
-        const days = calendarDaysBetween(dueStr.slice(0, 10), period.end);
-        const arr = buckets.get(key) ?? [0, 0, 0, 0, 0];
-        const out = fromMinor(outstandingMinor);
-        if (days <= 0) arr[0] = addMoney(arr[0], out);
-        else if (days <= 30) arr[1] = addMoney(arr[1], out);
-        else if (days <= 60) arr[2] = addMoney(arr[2], out);
-        else if (days <= 90) arr[3] = addMoney(arr[3], out);
-        else arr[4] = addMoney(arr[4], out);
+        // Plain calendar-date difference as of the report date: past the due date, or since issue.
+        const from =
+          mode === "outstanding"
+            ? b.issueDate || period.end
+            : b.dueDate || b.issueDate || period.end;
+        const days = calendarDaysBetween(from.slice(0, 10), period.end);
+        const arr = buckets.get(key) ?? bucketCols.map(() => 0);
+        const idx = agingBucketIndex(mode, days);
+        arr[idx] = addMoney(arr[idx], fromMinor(outstandingMinor));
         buckets.set(key, arr);
       }
 
-      const rows: ReportRow[] = Array.from(buckets.entries()).map(([label, b]) => ({
-        label,
-        cells: [...b, sumMoney(b)],
-        kind: "line",
-      }));
+      // Largest balance first, as on Accounts Aging; headers sort it by vendor (#967).
+      const rows: ReportRow[] = Array.from(buckets.entries())
+        .map(([label, b]): ReportRow => ({ label, cells: [...b, sumMoney(b)], kind: "line" }))
+        .sort(
+          (a, b) =>
+            n(b.cells[bucketCols.length]) - n(a.cells[bucketCols.length]) ||
+            a.label.localeCompare(b.label),
+        );
       const totals = rows.reduce(
         (acc, r) => acc.map((x, i) => addMoney(x, n(r.cells[i]))),
-        [0, 0, 0, 0, 0, 0],
+        [...bucketCols.map(() => 0), 0],
       );
       if (rows.length === 0) {
         rows.push({
           label: "No outstanding vendor bills for this currency",
-          cells: [0, 0, 0, 0, 0, 0],
+          cells: totals.map(() => 0),
           kind: "line",
+          pinned: true,
         });
       }
       rows.push({
@@ -4318,24 +4424,23 @@ function buildReport(
       return {
         ...base,
         title: "Accounts Payable Aging",
-        subtitle: `Unpaid Bills by Vendor as of ${humanDate(period.end, locale)} (${currency})`,
+        subtitle:
+          mode === "outstanding"
+            ? `Unpaid Bills by Days Outstanding as of ${humanDate(period.end, locale)} (${currency})`
+            : `Unpaid Bills by Vendor as of ${humanDate(period.end, locale)} (${currency})`,
         columns: [
           { key: "vendor", label: "Vendor" },
-          { key: "cur", label: "Current", num: true },
-          { key: "1", label: "1–30", num: true },
-          { key: "2", label: "31–60", num: true },
-          { key: "3", label: "61–90", num: true },
-          { key: "4", label: "91+", num: true },
+          ...bucketCols.map((c) => ({ ...c, num: true })),
           { key: "tot", label: "Total", num: true },
         ],
         rows,
-        // The same cards as Accounts Aging (receivables).
-        summaryCards: [
-          { label: "Total Outstanding", value: totals[5], isMoney: true },
-          { label: "1–30 Days", value: totals[1], isMoney: true },
-          { label: "31–90 Days", value: addMoney(totals[2], totals[3]), isMoney: true },
-          { label: "91+ Days Overdue", value: totals[4], isMoney: true },
+        footnotes: [
+          mode === "outstanding"
+            ? "Grouped by Outstanding: days since each bill's issue date."
+            : "Grouped by Overdue: days past each bill's due date. Current is not due yet.",
         ],
+        // The same cards as Accounts Aging (receivables).
+        summaryCards: agingSummaryCards(mode, totals),
       };
     }
 

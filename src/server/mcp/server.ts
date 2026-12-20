@@ -331,7 +331,8 @@ const TOOLS: ToolDef[] = [
         },
         groupBy: {
           type: "string",
-          description: "Reports with a Group By option: the grouping (ignored by the others)",
+          description:
+            'Reports with a Group By option: the grouping (ignored by the others). Accounts Aging and Accounts Payable Aging: "overdue" (default, days past due) or "outstanding" (days since issue)',
         },
         cursor: {
           type: "string",
