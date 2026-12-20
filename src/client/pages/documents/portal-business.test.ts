@@ -42,5 +42,9 @@ describe("client-facing requests in one tab", () => {
     }
     location.href = new URL("/sign/biz_abcdefabcd.token?business=biz_0123456789", location).href;
     expect(withPageBusiness(path)).toBe(path + "?business=biz_abcdefabcd");
+    // A URL that already names its business (wrapped once by the caller) keeps it once.
+    expect(withPageBusiness(withPageBusiness(path + "?x=1"))).toBe(
+      path + "?x=1&business=biz_abcdefabcd",
+    );
   });
 });

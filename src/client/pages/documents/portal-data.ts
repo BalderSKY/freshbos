@@ -83,7 +83,7 @@ export function clientPortalHref(): string {
 /** Add the current page's business to a client-facing link or request. */
 export function withPageBusiness(url: string): string {
   const business = shownBusiness();
-  if (!business) return url;
+  if (!business || /[?&]business=/.test(url)) return url;
   return `${url}${url.includes("?") ? "&" : "?"}business=${encodeURIComponent(business)}`;
 }
 

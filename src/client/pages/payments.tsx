@@ -84,7 +84,6 @@ import {
 import { useToast } from "../components/toast";
 import { stripeConvertedFeeNote } from "../../shared/gateway-amounts";
 import { useMyBusinesses } from "../lib/businesses";
-import { tabBusiness } from "../lib/tab-business";
 import { useCanRead, useCanRequest } from "../lib/can";
 import { exportCsv, parseCsv, readFileText } from "../lib/csv";
 import { defaultCurrency, formatDate, formatDateShort, money } from "../lib/format";
@@ -3320,10 +3319,10 @@ type CheckoutLinkRow = GenericRow & {
 
 function useCheckoutUrl() {
   const current = useMyBusinesses().data?.data.find((b) => b.current);
-  const business = current?.businessId ?? tabBusiness();
+  // Until the business list loads, Copy and Open ask the server for the link (fetchShareLink).
   return (slug: string) => {
-    if (!business || slug.length < 16) return "";
-    const suffix = current?.primary ? "" : `?business=${encodeURIComponent(business)}`;
+    if (!current || slug.length < 16) return "";
+    const suffix = current.primary ? "" : `?business=${encodeURIComponent(current.businessId)}`;
     return `${window.location.origin}/checkout/${encodeURIComponent(slug)}${suffix}`;
   };
 }
