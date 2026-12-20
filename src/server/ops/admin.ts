@@ -150,6 +150,13 @@ export const ExportTableInput = z.object({
   limit: z.number().int().min(1).max(2000).default(500),
 });
 
+/**
+ * Rows a backup leaves out: the sign-in secret business #1 had before the directory, which the
+ * directory took over and signs every business's sessions with.
+ */
+const exportWhere = (table: string) =>
+  table === "app_meta" ? `"key" IS NOT 'better_auth_secret'` : "1";
+
 function exportableTables(sqlite: SqliteDatabase): string[] {
   return appTables(sqlite).filter((name) => !EXPORT_EXCLUDED_TABLES.has(name));
 }
@@ -171,9 +178,9 @@ export const exportTables = defineOp({
 /** Every exportable table with its row count (also Settings → Backups, src/server/ops/backups.ts). */
 export function listExportTables(sqlite: SqliteDatabase) {
   const tables = exportableTables(sqlite).map((name) => {
-    const row = sqlite.prepare(`SELECT COUNT(*) AS cnt FROM "${name}"`).get() as
-      | { cnt: number }
-      | undefined;
+    const row = sqlite
+      .prepare(`SELECT COUNT(*) AS cnt FROM "${name}" WHERE ${exportWhere(name)}`)
+      .get() as { cnt: number } | undefined;
     return { name, rows: Number(row?.cnt ?? 0) };
   });
   return { ok: true as const, exportedAt: new Date().toISOString(), tables };
@@ -215,7 +222,9 @@ export function exportTablePage(
   }
   const lastRowid = take ? Number(sizes[take - 1]!.r) : afterRowid;
   const rows = sqlite
-    .prepare(`SELECT * FROM "${table}" WHERE rowid > ? AND rowid <= ? ORDER BY rowid`)
+    .prepare(
+      `SELECT * FROM "${table}" WHERE rowid > ? AND rowid <= ? AND ${exportWhere(table)} ORDER BY rowid`,
+    )
     .all(afterRowid, lastRowid) as Array<Record<string, unknown>>;
   const out = rows.map((row) => {
     const copy: Record<string, unknown> = {};
@@ -234,7 +243,11 @@ export function exportTablePage(
   const tableRows =
     nextAfterRowid === null
       ? Number(
-          (sqlite.prepare(`SELECT COUNT(*) AS cnt FROM "${table}"`).get() as { cnt: number }).cnt,
+          (
+            sqlite
+              .prepare(`SELECT COUNT(*) AS cnt FROM "${table}" WHERE ${exportWhere(table)}`)
+              .get() as { cnt: number }
+          ).cnt,
         )
       : undefined;
   return { ok: true as const, table, rows: out, nextAfterRowid, tableRows };

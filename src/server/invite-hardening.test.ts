@@ -185,6 +185,36 @@ describe("a business can't take over someone's login", { timeout: 60_000 }, () =
     expect(JSON.stringify(mine.json)).toContain('"status":"invited"');
   });
 
+  it("an invited login's password stays out of the business's backup, and a restore doesn't join it", async () => {
+    const { acme, globex, globexId, janeId } = await install();
+    await inviteJane(globex);
+    const directory = acme.world.directory;
+    const exported = directory.service.exportMembers(globexId);
+    expect(exported.auth_user!.map((r) => r.id)).toContain(janeId);
+    expect(exported.auth_account!.map((r) => r.user_id)).not.toContain(janeId);
+    // A backup that lists her as a member (an old or edited file) leaves the invitation pending.
+    const members = (
+      directory.sqlite
+        .prepare("SELECT user_id FROM business_memberships WHERE business_id = ?")
+        .all(globexId) as Array<{ user_id: string }>
+    ).map((r) => r.user_id);
+    const status = () =>
+      directory.sqlite
+        .prepare("SELECT status FROM business_memberships WHERE user_id = ? AND business_id = ?")
+        .get(janeId, globexId);
+    directory.service.replaceMembers(globexId, {}, members);
+    expect(status()).toEqual({ status: "invited" });
+    // Also once her other business removed her: she keeps her password and her invitation.
+    directory.sqlite
+      .prepare("DELETE FROM business_memberships WHERE user_id = ? AND business_id != ?")
+      .run(janeId, globexId);
+    directory.service.replaceMembers(globexId, exported, members);
+    expect(status()).toEqual({ status: "invited" });
+    expect(
+      directory.sqlite.prepare("SELECT 1 AS x FROM auth_account WHERE user_id = ?").get(janeId),
+    ).toEqual({ x: 1 });
+  });
+
   it("says email must be set up when the address can't be confirmed", async () => {
     const { acme, globex, globexId, janeId } = await install({ verified: false });
     // The inviting owner is told (Settings → Email).
