@@ -32,15 +32,15 @@ const SEVERITIES = new Set(["low", "medium", "high", "critical"]);
 
 const repo = () => new URL(REPO_URL).pathname.replaceAll(/^\/|\/$/g, "");
 
-/** GitHub's JSON, or undefined when it can't be read. 404 is null: no announcement file. */
-async function getJson(fetchImpl: Fetch, url: string): Promise<unknown> {
+/** GitHub's JSON, or undefined when it can't be read. With `allow404`, 404 is null (no file). */
+async function getJson(fetchImpl: Fetch, url: string, allow404 = false): Promise<unknown> {
   try {
     const res = await fetchImpl(url, {
       // Only the app name: no install, business or user details leave the Worker.
       headers: { Accept: "application/vnd.github+json", "User-Agent": APP_NAME },
       signal: AbortSignal.timeout(5000),
     });
-    if (res.status === 404) return null;
+    if (allow404 && res.status === 404) return null;
     return res.ok ? await res.json() : undefined;
   } catch {
     return undefined;
@@ -99,7 +99,11 @@ export async function runSecurityAlertsStep(deps: {
         fetchImpl,
         `https://api.github.com/repos/${repo()}/security-advisories?state=published&per_page=100`,
       ),
-      getJson(fetchImpl, `https://raw.githubusercontent.com/${repo()}/main/security-releases.json`),
+      getJson(
+        fetchImpl,
+        `https://raw.githubusercontent.com/${repo()}/main/security-releases.json`,
+        true,
+      ),
     ]);
     const links = { updateLinks: updateLinks(deps.vars) };
     const fixes = newerFixes(advisories).filter((f) =>

@@ -144,6 +144,18 @@ describe("security advisory emails", () => {
     expect(securityAlertsPendingAt(t, {}, NOW + DAY + 1000)).toBe(NOW + DAY + HOUR);
     expect(await step(down, NOW + DAY + 1000)).toBe(NOW + DAY + HOUR);
     expect(down).toHaveBeenCalledTimes(2);
+
+    // 404 on the announcement file means none (wait a day); 404 on advisories retries in an hour.
+    const noNotice = vi.fn(async (url: string) =>
+      url === ADVISORIES_URL ? Response.json([]) : new Response("not found", { status: 404 }),
+    );
+    expect(await step(noNotice, NOW + DAY + HOUR)).toBe(NOW + 2 * DAY + HOUR);
+    const noAdvisories = vi.fn(async (url: string) =>
+      url === NOTICE_URL
+        ? Response.json({ announcements: [] })
+        : new Response("not found", { status: 404 }),
+    );
+    expect(await step(noAdvisories, NOW + 2 * DAY + HOUR)).toBe(NOW + 2 * DAY + 2 * HOUR);
   });
 
   it("is off with UPDATE_CHECK=off", async () => {
