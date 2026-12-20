@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Check,
   Clock,
@@ -165,6 +165,7 @@ export function FloatingTimer({ popout = false }: { popout?: boolean } = {}) {
   /** Inline "+ New client / project / service" (FreshBooks creates them from the timer). */
   const [creating, setCreating] = useState<"client" | "project" | "service" | null>(null);
   const [newName, setNewName] = useState("");
+  const creatingInline = useRef(false);
 
   const { timezone, timeEntryFormat } = useBusinessProfile();
   // Settings → Time Tracking → Start and end times: the timer has an editable start and no Pause.
@@ -335,7 +336,8 @@ export function FloatingTimer({ popout = false }: { popout?: boolean } = {}) {
 
   const createInline = async () => {
     const name = newName.trim();
-    if (!name || !creating) return;
+    if (!name || !creating || creatingInline.current) return;
+    creatingInline.current = true;
     try {
       if (creating === "client") {
         const res = await createClient.mutateAsync({ organization: name });
@@ -365,6 +367,8 @@ export function FloatingTimer({ popout = false }: { popout?: boolean } = {}) {
       setNewName("");
     } catch (err) {
       toast(`Couldn't create the ${creating}: ${(err as Error).message}`, "error");
+    } finally {
+      creatingInline.current = false;
     }
   };
 
@@ -674,7 +678,12 @@ export function FloatingTimer({ popout = false }: { popout?: boolean } = {}) {
                 type="button"
                 className="btn primary sm"
                 onClick={() => void createInline()}
-                disabled={!newName.trim()}
+                disabled={
+                  !newName.trim() ||
+                  createClient.isPending ||
+                  createProject.isPending ||
+                  createService.isPending
+                }
               >
                 Add
               </button>

@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, ExternalLink, Mail, Paperclip, Send, X } from "lucide-react";
 import { useToast } from "../toast";
@@ -203,8 +203,12 @@ const EMAIL_KINDS: Record<string, DocumentEmailKind> = {
  * Email dialog used to send invoices, estimates, proposals and statements:
  * To, Cc, Subject, Message and an "Attach PDF" checkbox.
  */
-export function SendEmailModal({
-  open,
+export function SendEmailModal(props: SendEmailModalProps) {
+  if (!props.open) return null;
+  return <EmailForm key={`${props.documentType}:${props.documentNumber}`} {...props} />;
+}
+
+function EmailForm({
   onClose,
   documentType = "Invoice",
   documentNumber = "",
@@ -240,7 +244,6 @@ export function SendEmailModal({
   const templatesQuery = useQuery({
     queryKey: ["email-templates"],
     queryFn: async () => (await apiGet<{ data: EmailTemplates }>("/api/emails/templates")).data,
-    enabled: open,
     staleTime: 60_000,
     meta: { silentError: true },
   });
@@ -255,7 +258,7 @@ export function SendEmailModal({
           )
         ).data,
       ),
-    enabled: open && Boolean(clientSourceId),
+    enabled: Boolean(clientSourceId),
     staleTime: 30_000,
     meta: { silentError: true },
   });
@@ -269,12 +272,11 @@ export function SendEmailModal({
           `/api/resources/sentEmails?clientSourceId=${encodeURIComponent(clientSourceId ?? "")}&limit=20`,
         )
       ).data ?? [],
-    enabled: open && Boolean(clientSourceId),
+    enabled: Boolean(clientSourceId),
     staleTime: 30_000,
     meta: { silentError: true },
   });
   const recentRecipients = recentContactRecipients(contacts, recentEmailsQuery.data ?? []);
-  const recentKey = `${recentRecipients.to.join(",")}|${recentRecipients.cc.join(",")}`;
   // The client's language, or the business's when the client has none.
   const docLocale = resolveDocumentLocale({
     clientLanguage: language,
@@ -344,50 +346,24 @@ export function SendEmailModal({
       (list, email) => toggleAddress(list, email, true),
       templates?.ccSelf && selfEmail ? selfEmail : "",
     );
-  const initialAttachPdf = () => templates?.attachPdf ?? true;
-
-  const [to, setTo] = useState(initialTo);
-  const [cc, setCc] = useState(initialCc);
+  // Until a field is edited it follows the latest defaults, including late client and template data.
   const fieldId = useId();
-  const [subject, setSubject] = useState(initialSubject);
-  const [message, setMessage] = useState(initialMessage);
-  const [attachPdf, setAttachPdf] = useState(initialAttachPdf);
+  const [editedTo, setTo] = useState<string>();
+  const [editedCc, setCc] = useState<string>();
+  const [editedSubject, setSubject] = useState<string>();
+  const [editedMessage, setMessage] = useState<string>();
+  const [editedPdf, setAttachPdf] = useState<boolean>();
+  const to = editedTo ?? initialTo();
+  const cc = editedCc ?? initialCc();
+  const subject = editedSubject ?? initialSubject();
+  const message = editedMessage ?? initialMessage();
+  const attachPdf = editedPdf ?? templates?.attachPdf ?? true;
   const [includeAttachments, setIncludeAttachments] = useState(true);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [sentResult, setSentResult] = useState<{ previewUrl?: string | null } | null>(null);
 
-  // Reset the form whenever the dialog opens or the document/recipient changes, so stale values
-  // captured on first render (before the client or business profile loaded) never stick.
-  useEffect(() => {
-    if (!open) return;
-    setTo(initialTo());
-    setCc(initialCc());
-    setSubject(initialSubject());
-    setMessage(initialMessage());
-    setAttachPdf(initialAttachPdf());
-    setIncludeAttachments(true);
-    setError(null);
-    setSentResult(null);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [
-    open,
-    recipientEmail,
-    recipientName,
-    documentType,
-    documentNumber,
-    amountFormatted,
-    amount,
-    currencyCode,
-    defaultSubject,
-    defaultMessage,
-    businessName,
-    templates,
-    selfEmail,
-    recentKey,
-  ]);
-
-  if (!open) return null;
+  const inFlight = useRef(false);
 
   const handleClose = () => {
     setSentResult(null);
@@ -397,10 +373,12 @@ export function SendEmailModal({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (inFlight.current) return;
     if (!to.trim()) {
       setError("Please enter a recipient email address.");
       return;
     }
+    inFlight.current = true;
     setSending(true);
     setError(null);
     try {
@@ -462,6 +440,7 @@ export function SendEmailModal({
       setError(msg);
       toast(msg, "error");
     } finally {
+      inFlight.current = false;
       setSending(false);
     }
   };
@@ -609,8 +588,8 @@ export function SendEmailModal({
                             aria-label={`Send to ${c.email}`}
                             checked={hasAddress(to, c.email)}
                             onChange={(e) => {
-                              setTo((v) => toggleAddress(v, c.email, e.target.checked));
-                              if (e.target.checked) setCc((v) => toggleAddress(v, c.email, false));
+                              setTo(toggleAddress(to, c.email, e.target.checked));
+                              if (e.target.checked) setCc(toggleAddress(cc, c.email, false));
                             }}
                           />
                           To
@@ -622,8 +601,8 @@ export function SendEmailModal({
                             aria-label={`Cc ${c.email}`}
                             checked={hasAddress(cc, c.email)}
                             onChange={(e) => {
-                              setCc((v) => toggleAddress(v, c.email, e.target.checked));
-                              if (e.target.checked) setTo((v) => toggleAddress(v, c.email, false));
+                              setCc(toggleAddress(cc, c.email, e.target.checked));
+                              if (e.target.checked) setTo(toggleAddress(to, c.email, false));
                             }}
                           />
                           Cc

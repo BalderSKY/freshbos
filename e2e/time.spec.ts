@@ -152,3 +152,32 @@ test.describe("on a phone", () => {
     expect(box!.x + box!.width).toBeLessThanOrEqual(390);
   });
 });
+
+test("pending timer Add ignores a second Enter and recovers after failure", async ({ page }) => {
+  await page.goto("/timer");
+  await page.getByLabel("Project", { exact: true }).selectOption({ label: "+ New Project" });
+  const name = page.getByLabel("New project name");
+  const add = page.getByRole("button", { name: "Add", exact: true });
+  await name.fill(uniq("Planning"));
+  let posts = 0;
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route("**/api/resources/projects", async (route) => {
+    if (route.request().method() !== "POST") return route.continue();
+    posts++;
+    if (posts > 1) return route.continue();
+    await gate;
+    await route.fulfill({ status: 500, json: { error: "Unavailable" } });
+  });
+  await name.press("Enter");
+  await name.press("Enter");
+  await expect.poll(() => posts).toBe(1);
+  await expect(add).toBeDisabled();
+  release();
+  await expect(add).toBeEnabled();
+  await add.click();
+  await expect(name).toBeHidden();
+  expect(posts).toBe(2);
+});

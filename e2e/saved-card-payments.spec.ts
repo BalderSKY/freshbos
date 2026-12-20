@@ -215,3 +215,82 @@ test("a saved-card charge left processing: Check with Stripe waits, then records
     await mockControl(page, "processing", { payment_method: paymentMethod, processing: false });
   }
 });
+
+for (const source of ["portal", "invoice", "installment"]) {
+  test(`pending saved payment blocks other actions on the ${source} until Checkout or failure`, async ({
+    page,
+    browser,
+  }) => {
+    const { client, portal } = await clientWithSavedCard(page, browser);
+    const invoice = await createInvoice(
+      page,
+      client.sourceId,
+      80,
+      source === "installment"
+        ? {
+            paymentSchedule: {
+              mode: "percent",
+              installments: [
+                { dueDate: today(1), value: "25" },
+                { dueDate: today(30), value: "75" },
+              ],
+            },
+          }
+        : { depositPercent: 25 },
+    );
+    const buyer = portal.page;
+    if (source === "portal") {
+      await buyer.reload();
+      await buyer
+        .getByRole("checkbox", { name: `Select invoice ${invoice.invoiceNumber}` })
+        .check();
+    } else {
+      const { url } = await api(page, "GET", `/api/invoices/${invoice.sourceId}/share-link`);
+      await buyer.goto(url);
+    }
+    let attempts = 0;
+    let checkouts = 0;
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await buyer.route("**/api/portal/pay-saved", async (route) => {
+      if (route.request().method() !== "POST") return route.continue();
+      attempts++;
+      await gate;
+      if (attempts === 1) return route.fulfill({ status: 500, json: { error: "Unavailable" } });
+      await route.fulfill({
+        json: { data: { status: "requires_authentication", amount: "80.00" } },
+      });
+    });
+    await buyer.route("**/api/**/checkout", (route) => {
+      checkouts++;
+      return route.fulfill({ json: { url: "#checkout-held" } });
+    });
+    const saved = buyer.getByRole("button", { name: "Pay with Visa ending 4242" });
+    const ordinary = buyer.getByRole("button", { name: "Pay $80.00", exact: true });
+    await saved.click();
+    await expect.poll(() => attempts).toBe(1);
+    await expect(ordinary).toBeDisabled();
+    if (source !== "portal") {
+      const name = source === "invoice" ? /Pay deposit/ : /Pay installment/;
+      await expect(buyer.getByRole("button", { name })).toBeDisabled();
+      await expect(buyer.getByRole("button", { name: /Pay in full/ })).toBeDisabled();
+    }
+    await ordinary.evaluate((button) => (button as HTMLButtonElement).click());
+    expect(checkouts).toBe(0);
+    release();
+    await expect(ordinary).toBeEnabled();
+    await saved.click();
+    await expect(buyer).toHaveURL(/#checkout-held$/);
+    await expect(saved).toBeDisabled();
+    expect(attempts).toBe(2);
+    expect(checkouts).toBe(1);
+    await buyer.evaluate(() =>
+      window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })),
+    );
+    await expect(ordinary).toBeEnabled();
+    await expect(saved).toBeEnabled();
+    await portal.context.close();
+  });
+}

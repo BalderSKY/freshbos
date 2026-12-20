@@ -37,7 +37,12 @@ import {
   uploadProjectFile,
 } from "../../shared/project-files";
 import { clientPayError, withPageBusiness } from "./documents/portal-data";
-import { payWithSavedMethod, savedMethodName, useSavedMethod } from "./documents/saved-method-pay";
+import {
+  payWithSavedMethod,
+  savedMethodName,
+  usePaymentAction,
+  useSavedMethod,
+} from "./documents/saved-method-pay";
 import { DecimalInput } from "../components/decimal-input";
 
 type Money = { currencyCode: string; amount: string };
@@ -787,8 +792,7 @@ function InvoiceTable({
   const canSelect = rows.length > 0;
   // token -> amount to pay
   const [selected, setSelected] = useState<Record<string, string>>({});
-  const [paying, setPaying] = useState(false);
-  const [payingSaved, setPayingSaved] = useState(false);
+  const payment = usePaymentAction();
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [savedVersion, setSavedVersion] = useState(0);
@@ -850,8 +854,8 @@ function InvoiceTable({
   };
 
   const pay = async () => {
+    if (!payment.begin("checkout")) return;
     setError(null);
-    setPaying(true);
     try {
       const res = await publicPost<{ url?: string }>("/api/portal/checkout", {
         invoices: chosen.map((r) => ({ token: r.token, amount: selected[r.token] })),
@@ -864,7 +868,7 @@ function InvoiceTable({
     } catch {
       setError(t("payError"));
     }
-    setPaying(false);
+    payment.finish();
   };
 
   // The account holder's saved card or bank account pays the selection in one charge (#553, #604),
@@ -874,15 +878,14 @@ function InvoiceTable({
   const savedTakes = useSavedMethod(Boolean(savedTarget), savedTarget?.token, savedVersion);
 
   const payWithSaved = async () => {
-    if (!savedTarget || !savedTakes) return;
+    if (!savedTarget || !savedTakes || !payment.begin("saved")) return;
     setError(null);
     setNotice(null);
-    setPayingSaved(true);
     const outcome = await payWithSavedMethod(t, savedTakes, {
       invoices: chosen.map((r) => ({ token: r.token, amount: selected[r.token] })),
       formatAmount: (amount) => money(amount, savedTarget.currencyCode, locale),
     });
-    setPayingSaved(false);
+    payment.finish();
     if (outcome.kind === "confirm") {
       // The bank wants the cardholder to confirm: Checkout asks them.
       await pay();
@@ -961,10 +964,10 @@ function InvoiceTable({
                   <button
                     type="button"
                     className="btn primary"
-                    disabled={paying || mixed || chosen.some(invalid)}
+                    disabled={!!payment.pending || mixed || chosen.some(invalid)}
                     onClick={pay}
                   >
-                    {paying
+                    {payment.pending === "checkout"
                       ? t("openingCheckout")
                       : t("payAmount", {
                           amount: mixed ? "" : money(fromMinor(totalMinor), currencies[0], locale),
@@ -974,10 +977,10 @@ function InvoiceTable({
                     <button
                       type="button"
                       className="btn"
-                      disabled={paying || payingSaved}
+                      disabled={!!payment.pending}
                       onClick={payWithSaved}
                     >
-                      {payingSaved
+                      {payment.pending === "saved"
                         ? t("payingWithSaved", { method: savedMethodName(t, savedTakes) })
                         : t("payWithSaved", { method: savedMethodName(t, savedTakes) })}
                     </button>
