@@ -318,6 +318,7 @@ export function PayPalHoldBar({ invoiceSourceId }: { invoiceSourceId: string }) 
   if (!canRead || !state?.held) return null;
   const release = async () => {
     if (
+      !state.paypalConfigured &&
       !window.confirm(
         `Check PayPal first: open order ${state.orderId} in your PayPal account. If it was captured, the client paid: record that payment on this invoice yourself. Release the hold, so the invoice can be paid or charged again?`,
       )
@@ -325,8 +326,18 @@ export function PayPalHoldBar({ invoiceSourceId }: { invoiceSourceId: string }) 
       return;
     setReleasing(true);
     try {
-      await apiSend(path, "POST", {});
-      toast("PayPal hold released", "success");
+      const res = await apiSend<{ released: boolean; outcome: string }>(path, "POST", {});
+      // With PayPal set up, PayPal is asked about the order rather than the hold being let go.
+      toast(
+        res.outcome === "released"
+          ? "PayPal hold released"
+          : res.outcome === "recorded"
+            ? "PayPal took the payment: it's recorded on the invoice"
+            : res.released
+              ? "PayPal didn't take the payment: the invoice can be paid again"
+              : "PayPal hasn't confirmed it yet. Try again in a few minutes.",
+        "success",
+      );
     } catch (err) {
       toast(errorMessage(err, "Couldn't release the hold"), "error");
     } finally {
@@ -334,6 +345,7 @@ export function PayPalHoldBar({ invoiceSourceId }: { invoiceSourceId: string }) 
       await Promise.all([
         qc.invalidateQueries({ queryKey: ["paypal-hold", invoiceSourceId] }),
         qc.invalidateQueries({ queryKey: ["resource", "invoices", invoiceSourceId] }),
+        qc.invalidateQueries({ queryKey: ["resources", "payments"] }),
       ]);
     }
   };
@@ -346,7 +358,7 @@ export function PayPalHoldBar({ invoiceSourceId }: { invoiceSourceId: string }) 
       </span>
       {can("POST", path) ? (
         <button type="button" className="btn sm" onClick={release} disabled={releasing}>
-          {releasing ? "Releasing…" : "Release hold"}
+          {releasing ? "Checking…" : state.paypalConfigured ? "Check with PayPal" : "Release hold"}
         </button>
       ) : null}
     </div>

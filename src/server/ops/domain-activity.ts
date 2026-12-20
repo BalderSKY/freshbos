@@ -647,12 +647,20 @@ function buildNotification(
       title = `Automatic payment failed, retrying${p.invoiceNumber ? ` for invoice ${p.invoiceNumber}` : ""}`;
       message = `${p.organization ? `${p.organization}: ` : ""}${p.message ?? "The payment failed."} It will be tried again${typeof p.retryAt === "string" ? ` on ${day(p.retryAt)}` : " within 24 hours"}.`;
       linkUrl = entitySourceId ? `/invoices/${entitySourceId}` : "/invoices";
+    } else if (ev.type === "invoice.saved_charge_cleared") {
+      // A charge "being confirmed" turned out not to have taken money (#659).
+      entityType = "invoice";
+      entitySourceId = stringOrNull(p.invoiceSourceId);
+      const what = `${p.kind === "autobill" ? "automatic " : ""}${p.method === "bank" ? "debit" : "charge"}`;
+      title = `${what.charAt(0).toUpperCase()}${what.slice(1)} wasn't made${p.invoiceNumber ? ` for invoice ${p.invoiceNumber}` : ""}`;
+      message = String(p.message ?? "Nothing was charged.");
+      linkUrl = entitySourceId ? `/invoices/${entitySourceId}` : "/invoices";
     } else if (ev.type === "invoice.autobill_failed") {
       entityType = "invoice";
       entitySourceId = stringOrNull(p.invoiceSourceId);
       title =
         p.unknown === true
-          ? `Automatic charge being confirmed${p.invoiceNumber ? ` for invoice ${p.invoiceNumber}` : ""}`
+          ? `Automatic ${p.method === "bank" ? "debit" : "charge"} being confirmed${p.invoiceNumber ? ` for invoice ${p.invoiceNumber}` : ""}`
           : `Automatic charge didn't go through${p.invoiceNumber ? ` for invoice ${p.invoiceNumber}` : ""}`;
       message = `${p.organization ? `${p.organization}: ` : ""}${p.message ?? "The saved card wasn't charged."}`;
       linkUrl = entitySourceId ? `/invoices/${entitySourceId}` : "/invoices";

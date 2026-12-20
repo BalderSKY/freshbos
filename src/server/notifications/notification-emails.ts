@@ -235,6 +235,7 @@ const NOTIFYING_EVENTS = new Set([
   "payments.create",
   "payments.recorded_as_credit",
   "invoice.autobill_failed",
+  "invoice.saved_charge_cleared",
   "invoice.autobill_retrying",
   "invoice.card_charge_failed",
   "client_portal.saved_method_charge_failed",
@@ -649,6 +650,7 @@ function buildMessages(
   if (type === "invoice.autobill_failed" || type === "invoice.autobill_retrying") {
     return autoBillFailureMessages(ctx, type, p);
   }
+  if (type === "invoice.saved_charge_cleared") return savedChargeClearedMessages(ctx, p);
 
   if (type === "invoice.card_charge_failed") {
     // Declines staff saw in the Charge Card modal email no one; a bank debit that fails days later does.
@@ -975,6 +977,53 @@ export function plainPaymentReason(message: string): string {
   if (/requires authentication|authentication_required|off session/i.test(message))
     return "The client's bank wants them to confirm this payment themselves, so it wasn't charged.";
   return message;
+}
+
+/**
+ * A saved-method charge that was "being confirmed" (Stripe's answer was lost) turned out not to
+ * have been made, or not to have taken money (#659): the owner hears, as they heard it was being
+ * confirmed, and the invoice can be paid or charged again.
+ */
+function savedChargeClearedMessages(ctx: Context, p: Record<string, unknown>): QueuedEmail[] {
+  const { db } = ctx.deps;
+  const inv = loadInvoice(db, p.invoiceSourceId);
+  if (!inv) return [];
+  const client = loadClient(db, inv.clientSourceId);
+  const who = clientName(client, inv.organization);
+  const number = inv.invoiceNumber || inv.sourceId;
+  const bank = p.method === "bank";
+  const what = bank ? "debit" : "charge";
+  const path = `/invoices/${inv.sourceId}`;
+  const link = ctx.appLink(path);
+  const autoPay = p.kind === "autobill";
+  return toOwners(
+    ctx,
+    "paymentFailed",
+    `saved_charge_cleared:${inv.sourceId}:${text(p.at) || text(p.message)}`,
+    { path, summary: `The ${what} being confirmed for invoice ${number} wasn't made.` },
+    (owner) => ({
+      kind: "payment_failed",
+      entityType: "notification",
+      entitySourceId: inv.sourceId,
+      clientSourceId: inv.clientSourceId,
+      subject: `The ${autoPay ? "automatic " : ""}${what} on invoice ${number} wasn't made`,
+      body: ownerBody(
+        ctx,
+        owner,
+        [
+          `The ${autoPay ? "automatic " : ""}${what} for invoice ${number} (${who}) that was being confirmed with Stripe didn't take any money.`,
+          "",
+          plainPaymentReason(text(p.message)) || "Nothing was charged.",
+          "",
+          autoPay
+            ? "The invoice is still unpaid and its pay link is on again. You can use Retry payment on the invoice, or the client can pay it with the invoice's link."
+            : "The invoice is still unpaid and its pay link is on again. You can charge it again with Charge Card, or the client can pay it with the invoice's link.",
+          ...(link ? ["", `View the invoice: ${link}`] : []),
+        ],
+        PAYMENT_FAILED_SETTING,
+      ),
+    }),
+  );
 }
 
 function declinedMessages(ctx: Context, p: Record<string, unknown>): QueuedEmail[] {
@@ -1741,7 +1790,8 @@ function autoBillFailureMessages(
       ...toOwners(
         ctx,
         "paymentFailed",
-        `autobill_${retrying ? "retrying" : "failed"}:${inv.sourceId}${attempt > 1 ? `:${attempt}` : ""}`,
+        // "Being confirmed" has its own key: the decline that may follow it is emailed too (#659).
+        `autobill_${unknown ? "unknown" : retrying ? "retrying" : "failed"}:${inv.sourceId}${attempt > 1 ? `:${attempt}` : ""}`,
         push,
         (owner) => ({
           kind: "payment_failed",
