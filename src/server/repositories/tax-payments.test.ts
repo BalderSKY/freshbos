@@ -240,6 +240,9 @@ describe("reports", () => {
     expect(card(report, "Tax Payments")).toBe(card(summary, "Tax Payments"));
     expect(card(report, "Balance Owing")).toBe(19);
 
+    expect(report.footnotes?.[0]).toMatch(/counts on its payment date/i);
+    expect(report.footnotes?.[0]).toMatch(/period it covers is for information only/i);
+
     // Q4 2025 and Q1 2026 together: 65 + 104 owing, 85 paid: 84, the GST payable on 03-31.
     const both = runReport(db, "tax-summary", { start: "2025-10-01", end: "2026-03-31" });
     expect(card(both, "Balance Owing")).toBe(84);

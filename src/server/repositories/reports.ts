@@ -2832,7 +2832,7 @@ function buildReport(
           { label: "Balance Owing", value: addMoney(owing, -paid), isMoney: true },
         ],
         footnotes: [
-          "Payments to the tax agency are positive, refunds from it negative. A payment counts in the period it covers (its period end), or on its payment date when no period is given.",
+          "Payments to the tax agency are positive, refunds from it negative. A payment counts on its payment date. The period it covers is for information only.",
           `Net Tax Owing is the Sales Tax Summary for the same dates (${accountingMethod === "cash" ? "cash" : "accrual"} basis). Balance Owing is what is left to pay for the period.`,
         ],
       };
