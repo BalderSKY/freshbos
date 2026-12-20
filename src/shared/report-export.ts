@@ -13,6 +13,8 @@ export type ReportTableRow = {
   indentLevel?: 0 | 1 | 2;
   /** Stays where it is when sorting: a summary or notice row ("Showing the top 200 of 203"). */
   pinned?: boolean;
+  /** The row's money is in this currency, not the report's (All Currencies, #969). */
+  currency?: string;
 };
 export type ReportTable = {
   type?: string;

@@ -5,12 +5,14 @@
  * applications listed with Method "Credit" and a "*" but left out of the total.
  */
 import { afterEach, describe, expect, it } from "vite-plus/test";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import * as schema from "../../db/schema";
 import { createTestApp } from "../test-utils";
 import { runReport } from "./reports";
 import type { Report } from "./reports";
 import { createTypedResource, executeResourceAction } from "./resources";
+import { generateReportPdfBuffer, pdfWithFonts } from "../services/pdf-service";
+import { readablePdf } from "../pdf-test-text";
 
 let t: ReturnType<typeof createTestApp> | undefined;
 afterEach(() => {
@@ -205,7 +207,89 @@ describe("Payments Collected filters (#969)", () => {
   });
 });
 
+describe("Payments Collected review fixes (#997)", () => {
+  it("All Currencies lists currencies only other income or a prepayment uses", async () => {
+    const { db, acme } = await setup();
+    createTypedResource(db, "otherIncomes", {
+      sourceName: "Example Shop",
+      categoryName: "Royalties",
+      paymentType: "Bank Transfer",
+      amount: 100,
+      currencyCode: "EUR",
+      date: "2024-05-01",
+    });
+    createTypedResource(db, "creditNotes", {
+      clientSourceId: acme.sourceId,
+      amount: 75,
+      currencyCode: "GBP",
+      date: "2024-05-02",
+      credit_type: "prepayment",
+    });
+    const all = runReport(db, "payments-collected", { ...YEAR, allCurrencies: "1" });
+    expect(all.rows.filter((r) => r.kind === "total").map((r) => [r.label, r.cells[5]])).toEqual([
+      ["Total Collected (EUR)", 100],
+      ["Total Collected (GBP)", 75],
+      ["Total Collected (USD)", 300],
+    ]);
+  });
+
+  it("a prepayment has the Unspecified payment method, so a method filter can keep it", async () => {
+    const { db, acme } = await setup();
+    createTypedResource(db, "creditNotes", {
+      clientSourceId: acme.sourceId,
+      amount: 50,
+      currencyCode: "USD",
+      date: "2024-04-01",
+      credit_type: "prepayment",
+    });
+    const credit = runReport(db, "payments-collected", { ...YEAR, paymentFor: "credit" });
+    expect(credit.paymentMethods?.map((m) => m.value)).toContain("Unspecified");
+    const r = runReport(db, "payments-collected", {
+      ...YEAR,
+      paymentFor: "credit",
+      paymentMethod: "Unspecified",
+    });
+    expect(card(r, "Total Collected")).toBe(50);
+  });
+
+  it("a payment with malformed raw JSON doesn't break the report", async () => {
+    const { db } = await setup();
+    db.run(sql`update payments set raw_json = 'not-json'`);
+    expect(card(runReport(db, "payments-collected", YEAR), "Total Collected")).toBe(300);
+  });
+
+  it("the PDF prints each currency's rows with its own decimals", async () => {
+    const { db, acme, invoice, pay } = await setup();
+    pay(invoice(acme.sourceId, 12.345, "KWD"), 12.345, "Bank Transfer");
+    const report = runReport(db, "payments-collected", { ...YEAR, allCurrencies: "1" });
+    const bytes = await pdfWithFonts(() => generateReportPdfBuffer(db, report));
+    const text = readablePdf(new Uint8Array(bytes!));
+    expect(text).toContain("12.345");
+    expect(text).not.toContain("12.35");
+    expect(text).toContain("300.00");
+  });
+});
+
 describe("Credit Balance (#969)", () => {
+  it("leaves out clients Client Access hides, from the rows and the total", async () => {
+    const { db, acme, globex } = await setup();
+    for (const [client, amount] of [
+      [acme, 110],
+      [globex, 40],
+    ] as const)
+      createTypedResource(db, "creditNotes", {
+        clientSourceId: client.sourceId,
+        amount,
+        currencyCode: "USD",
+        date: "2024-04-01",
+        credit_type: "prepayment",
+      });
+    const r = runReport(db, "credit-balance", YEAR, { allowClient: (id) => id === acme.sourceId });
+    expect(r.rows.filter((x) => x.kind === "line").map((x) => x.label)).toEqual(["Acme Inc."]);
+    expect(r.rows.some((x) => x.labelHref === `/clients/${globex.sourceId}`)).toBe(false);
+    expect(r.rows.at(-1)?.cells.at(-1)).toBe(110);
+  });
+
   it("links each client, and its footnote names prepayments", async () => {
     const { db, acme } = await setup();
     createTypedResource(db, "creditNotes", {

@@ -331,6 +331,10 @@ function storedCurrencies(db: DatabaseClient): string[] {
       .from(recurringProfiles)
       .all(),
   );
+  // Other income and credits (a prepayment in another currency): Payments Collected's All
+  // Currencies lists them (#969).
+  add(db.selectDistinct({ currencyCode: otherIncomes.currencyCode }).from(otherIncomes).all());
+  add(db.selectDistinct({ currencyCode: creditNotes.currencyCode }).from(creditNotes).all());
   add(
     db
       .selectDistinct({ currencyCode: journalEntryDetails.currencyCode })
@@ -1533,6 +1537,8 @@ function teamMemberNamer(db: DatabaseClient): (identity: string | null) => strin
 
 /** Payments Collected's Payment For choices (#969). */
 const PAYMENT_FOR = ["invoice", "credit", "other-income", "checkout-links"] as const;
+/** Payments Collected: the Payment Method of money received with none recorded (a prepayment). */
+const UNSPECIFIED_METHOD = "Unspecified";
 
 export type ReportOptions = {
   /** Client Access: only rows of clients this allows are counted (rows with no client pass). */
@@ -4184,7 +4190,7 @@ function buildReport(
           .select({ sourceId: payments.sourceId })
           .from(payments)
           .where(
-            sql`json_extract(${payments.rawJson}, '$.checkout_link_source_id') is not null or ${payments.note} like 'Paid online via checkout link%'`,
+            sql`(case when json_valid(${payments.rawJson}) then json_extract(${payments.rawJson}, '$.checkout_link_source_id') end) is not null or ${payments.note} like 'Paid online via checkout link%'`,
           )
           .all()
           .map((p) => p.sourceId),
@@ -4342,7 +4348,8 @@ function buildReport(
             out.push({
               date: d.userEnteredDate,
               amount,
-              method: "",
+              // No method is recorded on a credit: "Unspecified" in the Payment Method filter.
+              method: UNSPECIFIED_METHOD,
               row: {
                 label: d.userEnteredDate,
                 cells: [
@@ -4908,6 +4915,8 @@ function buildReport(
         breaks: [period.start],
       })) {
         if (d.currencyCode !== currency || d.accountType !== "liability") continue;
+        // Client Access: a client the member can't see is neither listed nor in the total.
+        if (allowClient && !allowClient(d.clientSourceId ?? null)) continue;
         const credit = toMinor(d.creditAmount);
         const debit = toMinor(d.debitAmount);
         // Which lines are Client Credits: what a credit note or an overpayment credits, what
