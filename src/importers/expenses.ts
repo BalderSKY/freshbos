@@ -256,7 +256,8 @@ function ensureImportedBankConnection(
 
 /**
  * The starter categories a fresh install seeds (src/server/repositories/expense-categories.ts),
- * by normalized name. Kept here (not imported) so the importers stay free of server code.
+ * by normalized name. Kept here (not imported) so the importer doesn't load the resources
+ * repository that file depends on.
  */
 const SEEDED_CATEGORY_NAMES = new Set(
   [
