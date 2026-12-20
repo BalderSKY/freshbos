@@ -228,3 +228,59 @@ test("Recurring Revenue Details: This Year (From Today) for one client", async (
     .click();
   await expect(page).toHaveURL(/\/recurring-templates\/.+\/edit/);
 });
+
+// #973: Retainer Summary shows one client's retainer period: hours used against the hours in the
+// retainer, and the period's time grouped (FreshBooks' Client, Period and Group By filters).
+test("Retainer Summary: a client's period, its hours used and its time by project", async ({
+  page,
+}) => {
+  const client = await createClient(page);
+  const retainer = await create(page, "retainers", {
+    clientSourceId: client.sourceId,
+    title: uniq("Support"),
+    startDate: today(),
+    frequency: "Monthly",
+    monthlyHours: 5,
+    excessRate: 120,
+    amount: 1000,
+  });
+  // A project's time draws the retainer down when the project is set to.
+  const project = await create(page, "projects", {
+    title: uniq("Website"),
+    clientSourceId: client.sourceId,
+    retainerId: retainer.sourceId,
+  });
+  const note = uniq("Homepage fixes");
+  await create(page, "timeEntries", {
+    clientSourceId: client.sourceId,
+    projectSourceId: project.sourceId,
+    duration: 2 * 3600,
+    isLogged: true,
+    startedAt: `${today()}T12:00:00`,
+    note,
+  });
+
+  await page.goto("/reports/retainer-summary");
+  await page.getByRole("button", { name: "Report Settings" }).click();
+  const drawer = page.getByRole("dialog", { name: "Report Settings" });
+  await drawer.getByLabel("Client", { exact: true }).selectOption({ label: client.organization });
+  await drawer.getByLabel("Group By").selectOption({ label: "Project" });
+  await drawer.getByRole("button", { name: "Apply" }).click();
+  // The router writes a numeric id JSON-quoted (client=%221%22).
+  await expect(page).toHaveURL(new RegExp(`client=(%22)?${client.sourceId}(%22)?(&|$)`));
+  await expect(page).toHaveURL(/groupBy=project/);
+
+  const main = page.getByRole("main");
+  await expect(main.getByRole("row").filter({ hasText: "Hours in Retainer" })).toContainText(
+    "5.00h",
+  );
+  await expect(main.getByRole("row").filter({ hasText: "Hours Remaining" })).toContainText("3.00h");
+  await expect(main.getByRole("row").filter({ hasText: note })).toContainText("2.00h");
+  await expect(main.getByRole("row").filter({ hasText: `Total ${project.title}` })).toContainText(
+    "2.00h",
+  );
+
+  // The period picker lists the client's periods; the current one is chosen.
+  await page.getByRole("button", { name: "Report Settings" }).click();
+  await expect(drawer.getByLabel("Period")).toContainText("(current)");
+});

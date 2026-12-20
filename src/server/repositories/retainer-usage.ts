@@ -350,6 +350,28 @@ export function retainerPeriodsWithUsage(
   return out;
 }
 
+/**
+ * The time a retainer period draws down (logged, billable, not running, applied to the retainer,
+ * from `periodStart` up to the day before `periodEnd`): what its usage adds up, entry by entry.
+ */
+export function retainerPeriodEntries(
+  db: DatabaseClient,
+  retainerSourceId: string,
+  periodStart: string,
+  periodEnd: string,
+): TimeEntry[] {
+  return db
+    .select()
+    .from(timeEntries)
+    .where(eq(timeEntries.retainerId, retainerSourceId))
+    .all()
+    .filter((te) => {
+      if (!countsAgainstRetainer(te)) return false;
+      const d = entryDate(te);
+      return d >= periodStart && d < periodEnd;
+    });
+}
+
 /** The period today falls in, else the latest one. */
 export function currentRetainerPeriod(
   periods: RetainerPeriodView[] | undefined,

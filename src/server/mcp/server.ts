@@ -334,6 +334,16 @@ const TOOLS: ToolDef[] = [
           description:
             'Reports with a Group By option: the grouping (ignored by the others). Accounts Aging and Accounts Payable Aging: "overdue" (default, days past due) or "outstanding" (days since issue)',
         },
+        client: {
+          type: "string",
+          description:
+            "Retainer Summary: the retainer client's sourceId, for one retainer period's hours and time (groupBy: team-member, client, project or service)",
+        },
+        period: {
+          type: "string",
+          description:
+            'Retainer Summary: one retainer period, as "<retainerSourceId>:<periodStart>" (the report\'s retainerPeriods list them; default: the current period)',
+        },
         cursor: {
           type: "string",
           description: "Audit Log: the nextCursor of the previous page, for older events",

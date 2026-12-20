@@ -148,6 +148,12 @@ import {
   parseFrequency,
   scheduleAnchorDay,
 } from "../recurring/recurring";
+import {
+  currentRetainerPeriod,
+  entryDate,
+  retainerPeriodEntries,
+  retainerPeriodsWithUsage,
+} from "./retainer-usage";
 
 export type ReportColumn = {
   key: string;
@@ -200,6 +206,14 @@ export type Report = {
   teamMembers?: Array<{ value: string; label: string; status: string }>;
   teamMember?: string;
   generatedAt: string;
+  /**
+   * Retainer Summary (#973): the clients with a retainer and every period of their retainers (the
+   * Client and Period filters' choices), and the client and period shown.
+   */
+  retainerClients?: Array<{ value: string; label: string }>;
+  retainerPeriods?: Array<{ value: string; label: string; client: string }>;
+  retainerClient?: string;
+  retainerPeriod?: string;
   /** Recurring Revenue: MRR at each month end of the period (#635). */
   mrrByMonth?: Array<{ month: string; end: string; label: string; mrr: number }>;
 };
@@ -229,6 +243,10 @@ export type Params = {
   clients?: string;
   /** Reports with a Group By select (#962): the grouping chosen. */
   groupBy?: string;
+  /** Retainer Summary (#973): the retainer client shown. */
+  client?: string;
+  /** Retainer Summary (#973): one retainer period, as "<retainerSourceId>:<periodStart>". */
+  period?: string;
 };
 
 /**
@@ -1462,6 +1480,36 @@ export const BUSINESS_WIDE_REPORTS: ReadonlySet<string> = new Set([
   "team-utilization",
   "trial-balance",
 ]);
+
+/**
+ * Each time entry's team member by name, former and deleted members too (their records stay on the
+ * books), the way Time Entry Details names them (#588).
+ */
+function teamMemberNamer(db: DatabaseClient): (identity: string | null) => string {
+  let members: ReturnType<typeof listTeamMembers> = [];
+  try {
+    members = listTeamMembers(db);
+  } catch {
+    // No team tables yet.
+  }
+  const memberOf = new Map<string, (typeof members)[number]>();
+  for (const m of members) if (m.userSourceId) memberOf.set(m.userSourceId, m);
+  for (const m of members) if (m.sourceId && !memberOf.has(m.sourceId)) memberOf.set(m.sourceId, m);
+  for (const u of db
+    .select({ sourceId: users.sourceId, identityUuid: users.identityUuid })
+    .from(users)
+    .all()) {
+    const m = memberOf.get(u.sourceId);
+    if (m && u.identityUuid && !memberOf.has(u.identityUuid)) memberOf.set(u.identityUuid, m);
+  }
+  return (identity) => {
+    const m = identity ? memberOf.get(identity) : undefined;
+    if (!m) return identity ? "Former team member" : "—";
+    return `${m.fullName || m.email || "Team member"}${
+      m.status === "Deleted" ? " (deleted)" : m.status === "Archived" ? " (archived)" : ""
+    }`;
+  };
+}
 
 export type ReportOptions = {
   /** Client Access: only rows of clients this allows are counted (rows with no client pass). */
@@ -5591,65 +5639,346 @@ function buildReport(
     }
 
     case "retainer-summary": {
-      // Retainers that have started by the end of the range (#378), the way Recurring Revenue
-      // counts a profile created by then.
-      const list = visible(db.select().from(retainers).all()).filter(
-        (r) =>
-          r.visibilityState !== 1 &&
-          (r.currencyCode || baseCurrency).toUpperCase() === currency &&
-          (!r.startDate || r.startDate.slice(0, 10) <= period.end),
-      );
-      const rows: ReportRow[] = [];
-      let annualMinor = 0;
+      // FreshBooks' Retainer Summary is a work drawdown report (#973): choose a retainer client
+      // and one of its periods, then see the hours used against the hours in the retainer and
+      // the period's time grouped by Team Member, Client, Project or Service
+      // (https://support.freshbooks.com/hc/en-us/articles/360028561611). With no client chosen it
+      // lists the retainers, as before (MCP callers read those columns).
+      const today = businessToday(business);
       // A deleted client's retainers are stopped (#342), as Recurring Revenue counts them.
       const deletedClients = deletedClientIds(db);
-      for (const r of list) {
-        const perYear = occurrencesPerYear(r.frequency);
-        const amt = n(r.amount);
-        const active =
-          isRecurringActive(r) &&
-          !/archiv/i.test(r.status ?? "") &&
-          !deletedClients.has(r.clientSourceId ?? "");
-        if (active) annualMinor += Math.round(toMinor(amt) * perYear);
+      const liveRetainers = visible(db.select().from(retainers).all()).filter(
+        (r) => r.visibilityState !== 1,
+      );
+      const periodsOf = retainerPeriodsWithUsage(
+        db,
+        today,
+        liveRetainers.map((r) => r.sourceId),
+      );
+      const retainerClientIds = Array.from(
+        new Set(liveRetainers.map((r) => r.clientSourceId).filter((id): id is string => !!id)),
+      );
+      const retainerClients = retainerClientIds
+        .map((id) => ({ value: id, label: clientName(id) }))
+        .sort((a, b) => a.label.localeCompare(b.label));
+      const periodValue = (retainerSourceId: string, periodStart: string) =>
+        `${retainerSourceId}:${periodStart}`;
+      const retainerPeriodOptions = liveRetainers.flatMap((r) => {
+        const several =
+          liveRetainers.filter((x) => x.clientSourceId === r.clientSourceId).length > 1;
+        return (periodsOf.get(r.sourceId) ?? []).map((p) => ({
+          value: periodValue(r.sourceId, p.periodStart),
+          label: `${formatRangeHuman(p.periodStart, p.lastDay, locale)}${
+            several ? ` · ${r.title || "Retainer"}` : ""
+          }${p.current ? " (current)" : ""}`,
+          client: r.clientSourceId ?? "",
+          start: p.periodStart,
+        }));
+      });
+      retainerPeriodOptions.sort((a, b) => b.start.localeCompare(a.start));
+      const filterData = {
+        retainerClients,
+        retainerPeriods: retainerPeriodOptions.map(({ start: _s, ...o }) => o),
+      };
+      const chosenClient = (params.client ?? "").trim();
+      const client = retainerClientIds.includes(chosenClient) ? chosenClient : null;
+
+      if (!client) {
+        // Retainers that have started by the end of the range (#378), the way Recurring Revenue
+        // counts a profile created by then.
+        const list = liveRetainers.filter(
+          (r) =>
+            (r.currencyCode || baseCurrency).toUpperCase() === currency &&
+            (!r.startDate || r.startDate.slice(0, 10) <= period.end),
+        );
+        const rows: ReportRow[] = [];
+        let annualMinor = 0;
+        for (const r of list) {
+          const perYear = occurrencesPerYear(r.frequency);
+          const amt = n(r.amount);
+          const active =
+            isRecurringActive(r) &&
+            !/archiv/i.test(r.status ?? "") &&
+            !deletedClients.has(r.clientSourceId ?? "");
+          if (active) annualMinor += Math.round(toMinor(amt) * perYear);
+          const current = currentRetainerPeriod(periodsOf.get(r.sourceId));
+          rows.push({
+            label: r.title || clientName(r.clientSourceId),
+            cells: [
+              clientName(r.clientSourceId),
+              frequencyLabel(r.frequency),
+              r.status || "—",
+              // Not the start date: a retainer with no next invoice has none (#973).
+              r.nextIssueDate?.slice(0, 10) || "—",
+              amt,
+              active ? roundAmount(amt * perYear) : 0,
+              current ? current.usage.usedHours : "—",
+              current?.usage.includedHours ?? "—",
+            ],
+            kind: "line",
+            // The retainer's hours, period by period (Retainers → View Usage).
+            clickable: true,
+            href: `/retainers?usage=${encodeURIComponent(r.sourceId)}`,
+          });
+        }
+        if (rows.length === 0)
+          rows.push({
+            label: "No retainers in this currency",
+            cells: ["", "", "", "", "", "", "", ""],
+            kind: "line",
+            pinned: true,
+          });
         rows.push({
-          label: r.title || clientName(r.clientSourceId),
-          cells: [
-            clientName(r.clientSourceId),
-            frequencyLabel(r.frequency),
-            r.status || "—",
-            r.nextIssueDate || r.startDate || "—",
-            amt,
-            active ? roundAmount(amt * perYear) : 0,
+          label: `Total Annualized (${currency})`,
+          cells: ["", "", "", "", "", fromMinor(annualMinor), "", ""],
+          kind: "total",
+          currencySuffix: true,
+          pinned: true,
+        });
+        return {
+          ...base,
+          ...filterData,
+          title: "Retainer Summary",
+          subtitle: `Retainers (${currency})`,
+          columns: [
+            { key: "title", label: "Retainer" },
+            { key: "client", label: "Client" },
+            { key: "freq", label: "Frequency" },
+            { key: "status", label: "Status" },
+            { key: "next", label: "Next Issue" },
+            { key: "amount", label: "Amount", num: true },
+            { key: "annual", label: "Annualized", num: true },
+            { key: "used", label: "Hours Used (Current Period)", hours: true },
+            { key: "included", label: "Hours in Retainer", hours: true },
           ],
-          kind: "line",
+          rows,
+          footnotes: [
+            "Choose a client in Report Settings to see one retainer period's hours, with its time grouped by team member, client, project or service.",
+          ],
+        };
+      }
+
+      // One client's retainer period: the one asked for, else the current one, else the latest.
+      const clientPeriods = retainerPeriodOptions.filter((p) => p.client === client);
+      const columns: ReportColumn[] = [
+        { key: "date", label: "Date" },
+        { key: "member", label: "Team Member" },
+        { key: "client", label: "Client" },
+        { key: "project", label: "Project" },
+        { key: "service", label: "Service" },
+        { key: "notes", label: "Notes" },
+        { key: "hours", label: "Hours", hours: true },
+      ];
+      const title = "Retainer Summary";
+      const subtitle = `Retainer Work Summary · ${clientName(client)}`;
+      const asked = clientPeriods.find((p) => p.value === (params.period ?? "").trim());
+      const chosen =
+        asked ??
+        clientPeriods.find((p) => p.label.endsWith(" (current)")) ??
+        clientPeriods[0] ??
+        null;
+      if (!chosen) {
+        return {
+          ...base,
+          ...filterData,
+          retainerClient: client,
+          title,
+          subtitle,
+          columns,
+          rows: [
+            {
+              label:
+                "No retainer periods yet: a period starts when the retainer's invoice for it is issued.",
+              cells: ["", "", "", "", "", ""],
+              kind: "line",
+              pinned: true,
+            },
+          ],
+        };
+      }
+      const sep = chosen.value.lastIndexOf(":");
+      const retainerId = chosen.value.slice(0, sep);
+      const view = (periodsOf.get(retainerId) ?? []).find(
+        (p) => p.periodStart === chosen.value.slice(sep + 1),
+      )!;
+      const usage = view.usage;
+      const periodCurrency = (view.currencyCode || baseCurrency).toUpperCase();
+
+      // The period's time, as the drawdown counts it. Members who see only their own time see
+      // only that listed (#588); the overview is the retainer's, all of its time.
+      const ownTime = options.ownTime ?? null;
+      const ownEntry = (t: { identitySourceId: string | null; projectSourceId: string | null }) =>
+        !ownTime ||
+        (t.identitySourceId !== null && ownTime.ownerIds.has(t.identitySourceId)) ||
+        (t.projectSourceId !== null && ownTime.managedProjectIds.has(t.projectSourceId));
+      const periodEntries = retainerPeriodEntries(db, retainerId, view.periodStart, view.periodEnd);
+      const listed = periodEntries.filter(ownEntry);
+      const hiddenCount = periodEntries.length - listed.length;
+
+      const memberName = teamMemberNamer(db);
+      const projectTitle = new Map(
+        db
+          .select({ sourceId: projects.sourceId, title: projects.title })
+          .from(projects)
+          .all()
+          .map((p) => [p.sourceId, p.title]),
+      );
+      const projectClient = new Map(
+        db
+          .select({ sourceId: projects.sourceId, clientSourceId: projects.clientSourceId })
+          .from(projects)
+          .all()
+          .map((p) => [p.sourceId, p.clientSourceId]),
+      );
+      const serviceName = new Map(
+        db
+          .select({ sourceId: services.sourceId, name: services.name })
+          .from(services)
+          .all()
+          .map((s) => [s.sourceId, s.name]),
+      );
+      const taskName = new Map(
+        db
+          .select({ sourceId: tasks.sourceId, name: tasks.name })
+          .from(tasks)
+          .all()
+          .map((t) => [t.sourceId, t.name]),
+      );
+      const describe = (t: (typeof listed)[number]) => ({
+        member: memberName(t.identitySourceId),
+        client: clientName(
+          t.clientSourceId ?? (t.projectSourceId ? projectClient.get(t.projectSourceId) : null),
+        ),
+        project: (t.projectSourceId && projectTitle.get(t.projectSourceId)) || "No Project",
+        service:
+          (t.serviceSourceId && serviceName.get(t.serviceSourceId)) ||
+          (t.taskSourceId && taskName.get(t.taskSourceId)) ||
+          "No Service",
+      });
+      const groupBy = (["team-member", "client", "project", "service"] as const).find(
+        (g) => g === params.groupBy,
+      );
+      const groupKey: "member" | "client" | "project" | "service" =
+        groupBy === "client"
+          ? "client"
+          : groupBy === "project"
+            ? "project"
+            : groupBy === "service"
+              ? "service"
+              : "member";
+      const groups = new Map<
+        string,
+        Array<{ t: (typeof listed)[number]; d: ReturnType<typeof describe> }>
+      >();
+      for (const t of listed) {
+        const d = describe(t);
+        const list = groups.get(d[groupKey]) ?? [];
+        list.push({ t, d });
+        groups.set(d[groupKey], list);
+      }
+
+      const hoursOf = (secs: number) => round4(secs / 3600);
+      const overviewRow = (label: string, hours: number | string): ReportRow => ({
+        label,
+        cells: ["", "", "", "", "", hours],
+        kind: "line",
+        indent: true,
+        pinned: true,
+      });
+      const rows: ReportRow[] = [
+        { label: "Usage Overview", cells: ["", "", "", "", "", ""], kind: "section", pinned: true },
+        overviewRow("Hours in Retainer", usage.includedHours ?? "Not set"),
+        overviewRow("Hours Used", usage.usedHours),
+        overviewRow("Hours Remaining", usage.remainingHours),
+        overviewRow("Excess Hours", usage.excessHours),
+      ];
+      let listedSecs = 0;
+      for (const [name, items] of Array.from(groups.entries()).sort(([a], [b]) =>
+        a.localeCompare(b),
+      )) {
+        rows.push({ label: name, cells: ["", "", "", "", "", ""], kind: "section" });
+        let secs = 0;
+        for (const { t, d } of items.sort((a, b) => entryDate(a.t).localeCompare(entryDate(b.t)))) {
+          secs += t.duration ?? 0;
+          rows.push({
+            label: entryDate(t),
+            cells: [
+              d.member,
+              d.client,
+              d.project,
+              d.service,
+              t.note || "—",
+              hoursOf(t.duration ?? 0),
+            ],
+            kind: "line",
+            indent: true,
+          });
+        }
+        listedSecs += secs;
+        rows.push({
+          label: `Total ${name}`,
+          cells: ["", "", "", "", "", hoursOf(secs)],
+          kind: "subtotal",
         });
       }
-      if (rows.length === 0)
+      if (listed.length === 0)
         rows.push({
-          label: "No retainers in this currency",
+          label: "No time logged against this retainer period",
           cells: ["", "", "", "", "", ""],
           kind: "line",
+          pinned: true,
         });
       rows.push({
-        label: `Total Annualized (${currency})`,
-        cells: ["", "", "", "", "", fromMinor(annualMinor)],
+        label: "Total Hours Used",
+        cells: ["", "", "", "", "", hiddenCount ? hoursOf(listedSecs) : usage.usedHours],
         kind: "total",
-        currencySuffix: true,
+        pinned: true,
       });
+      const footnotes = [
+        `Period: ${formatRangeHuman(view.periodStart, view.lastDay, locale)}. Time counts against the retainer when it is billable and applied to it; unused hours don't roll over.`,
+      ];
+      if (view.excessRate && usage.excessHours > 0)
+        footnotes.push(
+          `Excess hours are billed at ${periodCurrency} ${formatMinor(
+            amountToMinor(view.excessRate, moneyDecimals(periodCurrency)),
+            moneyDecimals(periodCurrency),
+          )} an hour${
+            view.excessInvoiceNumber
+              ? ` (invoice #${view.excessInvoiceNumber})`
+              : " once the period ends"
+          }.`,
+        );
+      if (hiddenCount)
+        footnotes.push(
+          `${hiddenCount} ${hiddenCount === 1 ? "entry" : "entries"} logged by other team members ${
+            hiddenCount === 1 ? "isn't" : "aren't"
+          } listed; the overview counts all of the retainer's time.`,
+        );
       return {
         ...base,
-        title: "Retainer Summary",
-        subtitle: `Retainers (${currency})`,
-        columns: [
-          { key: "title", label: "Retainer" },
-          { key: "client", label: "Client" },
-          { key: "freq", label: "Frequency" },
-          { key: "status", label: "Status" },
-          { key: "next", label: "Next Issue" },
-          { key: "amount", label: "Amount", num: true },
-          { key: "annual", label: "Annualized", num: true },
-        ],
+        ...filterData,
+        retainerClient: client,
+        retainerPeriod: chosen.value,
+        title,
+        subtitle,
+        columns,
         rows,
+        summaryCards: [
+          { label: "Hours in Retainer", value: usage.includedHours ?? "Not set" },
+          { label: "Hours Used", value: usage.usedHours },
+          { label: "Hours Remaining", value: usage.remainingHours },
+          { label: "Excess Hours", value: usage.excessHours },
+          ...(view.excessRate
+            ? [
+                {
+                  label: `Excess Amount (${periodCurrency})`,
+                  value: usage.excessAmount,
+                  isMoney: true,
+                },
+              ]
+            : []),
+        ],
+        footnotes,
       };
     }
 
