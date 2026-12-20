@@ -14,6 +14,7 @@ import {
   invoices,
   payments,
   projects,
+  recurringProfiles,
   retainers,
   timeEntries,
 } from "../../db/schema";
@@ -29,6 +30,7 @@ import { isoDateField, isRecord, sessionOf, stringOrNull } from "./domain-shared
 import {
   assertClientRefsVisible,
   assertVisible,
+  canSeeClient,
   canSeeSentEmail,
   clientFilterOf,
   filterVisible,
@@ -224,11 +226,19 @@ export const sendEmailOp = defineOp({
       periodStart: payload.periodStart ?? null,
       periodEnd: payload.periodEnd ?? null,
     });
+    const statement =
+      payload.entityType === "statement" || payload.entityType === "client_statement";
     ctx.services.recordEvent("emails.send", "domain-api", {
       userSourceId: auth.userSourceId,
       entityType: sent.entityType,
       sourceId: sent.entitySourceId,
       subject: sent.subject,
+      // Who it was about, so the bell keeps it from members whose Client Access hides the client.
+      clientSourceId:
+        sent.clientSourceId ||
+        payload.clientSourceId ||
+        (statement ? payload.entitySourceId : null) ||
+        null,
     });
     return { ok: true as const, data: sent };
   },
@@ -1179,9 +1189,38 @@ export const listNotifications = defineOp({
 
 function notificationVisible(
   ctx: OpContext,
-  item: { entityType: string | null; entitySourceId: string | null },
+  item: {
+    type?: string;
+    entityType: string | null;
+    entitySourceId: string | null;
+    clientSourceId?: string | null;
+  },
 ): boolean {
+  // The client an event names (a statement email, a recurring error, a payment) decides it first.
+  if (item.clientSourceId && !canSeeClient(ctx, item.clientSourceId)) return false;
+  const limited = Boolean(clientFilterOf(ctx));
   let id = item.entitySourceId;
+  if (item.entityType === "recurring_template") {
+    // A recurring template's notice names its client: who the template bills decides it.
+    const client = id
+      ? ctx.db
+          .select({ c: recurringProfiles.clientSourceId })
+          .from(recurringProfiles)
+          .where(eq(recurringProfiles.sourceId, id))
+          .get()?.c
+      : null;
+    if (!client) return !limited;
+    return canSeeClient(ctx, client);
+  }
+  if (item.type === "emails.send" && limited) {
+    // An email's subject usually names its client: a member whose Client Access hides clients
+    // sees it only when its client is known and theirs (or its document's, checked below).
+    const documentId =
+      item.entityType === "invoice" ||
+      item.entityType === "estimate" ||
+      item.entityType === "proposal";
+    if (!item.clientSourceId && !(documentId && id)) return false;
+  }
   if (!id) return true;
   if (item.entityType === "agreement") {
     // Who the agreement is with decides it, as for its client's documents.

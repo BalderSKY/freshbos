@@ -917,6 +917,8 @@ export async function runRecurringStep(
     } catch (err) {
       deps.recordEvent("recurring.error", "recurring", {
         profileSourceId: profile.sourceId,
+        // Its client, so the bell keeps it from members whose Client Access hides the client.
+        clientSourceId: profile.clientSourceId ?? null,
         label: profileLabel(deps, profile),
         message: errorText(err),
       });

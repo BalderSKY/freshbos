@@ -194,7 +194,7 @@ import {
   retainerPeriodsWithUsage,
   syncTimeEntryRetainer,
 } from "./retainer-usage";
-import { monthlyProfitLoss, summarizeUnbilledTime } from "./reports";
+import { emptyUnbilledTime, monthlyProfitLoss, summarizeUnbilledTime } from "./reports";
 import { expenseCost, loadRecoverableExpenseTaxMinor } from "./income";
 import { bankTransactionListRow } from "../services/reconciliation-service";
 import {
@@ -3453,7 +3453,23 @@ export type DashboardOptions = {
   year?: number;
   /** Client Access: only records of clients this allows are counted (records with no client pass). */
   allowClient?: ((clientSourceId: string | null) => boolean) | null;
+  /**
+   * Which figures the member may see (the routes their permissions open); a figure left out is
+   * empty. Default: all of them.
+   */
+  sees?: Partial<Record<DashboardSource, boolean>>;
 };
+
+export type DashboardSource =
+  | "clients"
+  | "invoices"
+  | "estimates"
+  | "payments"
+  | "expenses"
+  | "profitAndLoss"
+  | "unbilledTime"
+  | "bankConnections"
+  | "resources";
 
 /**
  * Every dashboard widget in one call, in one currency: counts and totals, outstanding/overdue with
@@ -3468,6 +3484,9 @@ export function summarizeDashboard(
   const baseCurrency = biz.baseCurrency;
   const currency = (requestedCurrency?.trim() || baseCurrency).toUpperCase();
   const today = businessToday(biz);
+  const sees = (source: DashboardSource) => options.sees?.[source] !== false;
+  /** The rows of a source the member may see, or none. */
+  const ifSees = <T>(source: DashboardSource, rows: () => T[]): T[] => (sees(source) ? rows() : []);
   const selectedYear = options.year && Number.isInteger(options.year) ? options.year : undefined;
   // Years are fiscal years (identified by the year they start in), so the widgets follow Settings → fiscal year end.
   // The same fiscal year as the reports, its start day included (shared/fiscal-year.ts).
@@ -3482,36 +3501,40 @@ export function summarizeDashboard(
 
   // Only the columns the widgets use: whole rows (their raw and settings JSON) cost seconds in
   // large books.
-  const activeClients = db
-    .select({ sourceId: clients.sourceId })
-    .from(clients)
-    .where(sql`coalesce(${clients.visibilityState}, 0) not in (1, 2)`)
-    .all()
-    .filter((c) => !options.allowClient || options.allowClient(c.sourceId));
+  const activeClients = ifSees("clients", () =>
+    db
+      .select({ sourceId: clients.sourceId })
+      .from(clients)
+      .where(sql`coalesce(${clients.visibilityState}, 0) not in (1, 2)`)
+      .all()
+      .filter((c) => !options.allowClient || options.allowClient(c.sourceId)),
+  );
 
   // Every invoice that isn't deleted, read once: the active ones (not archived) for the counts, and
   // for what clients owe, and what was invoiced and paid, archived ones too
   // (src/shared/receivables.ts): archiving only tidies the list.
-  const undeletedInvoices = db
-    .select({
-      sourceId: invoices.sourceId,
-      clientSourceId: invoices.clientSourceId,
-      visibilityState: invoices.visibilityState,
-      status: invoices.status,
-      v3Status: invoices.v3Status,
-      displayStatus: invoices.displayStatus,
-      paymentStatus: invoices.paymentStatus,
-      outstanding: invoices.outstanding,
-      amount: invoices.amount,
-      paidAmount: invoices.paidAmount,
-      currencyCode: invoices.currencyCode,
-      dueDate: invoices.dueDate,
-      createDate: invoices.createDate,
-    })
-    .from(invoices)
-    .where(sql`coalesce(${invoices.visibilityState}, 0) <> 1`)
-    .all()
-    .filter((r) => !options.allowClient || options.allowClient(r.clientSourceId ?? null));
+  const undeletedInvoices = ifSees("invoices", () =>
+    db
+      .select({
+        sourceId: invoices.sourceId,
+        clientSourceId: invoices.clientSourceId,
+        visibilityState: invoices.visibilityState,
+        status: invoices.status,
+        v3Status: invoices.v3Status,
+        displayStatus: invoices.displayStatus,
+        paymentStatus: invoices.paymentStatus,
+        outstanding: invoices.outstanding,
+        amount: invoices.amount,
+        paidAmount: invoices.paidAmount,
+        currencyCode: invoices.currencyCode,
+        dueDate: invoices.dueDate,
+        createDate: invoices.createDate,
+      })
+      .from(invoices)
+      .where(sql`coalesce(${invoices.visibilityState}, 0) <> 1`)
+      .all()
+      .filter((r) => !options.allowClient || options.allowClient(r.clientSourceId ?? null)),
+  );
   const activeInvoices = undeletedInvoices.filter((r) => (r.visibilityState ?? 0) !== 2);
   const issuedInvoices = undeletedInvoices.filter((r) => isReceivableInvoice(r));
   const owedInvoices = issuedInvoices.filter((r) => receivableBalance(r) > 0);
@@ -3522,27 +3545,31 @@ export function summarizeDashboard(
       defaultCurrency: baseCurrency,
     });
 
-  const activeEstimates = db
-    .select({
-      clientSourceId: estimates.clientSourceId,
-      currencyCode: estimates.currencyCode,
-      amount: estimates.amount,
-    })
-    .from(estimates)
-    .where(sql`coalesce(${estimates.visibilityState}, 0) not in (1, 2)`)
-    .all()
-    .filter((r) => !options.allowClient || options.allowClient(r.clientSourceId ?? null));
+  const activeEstimates = ifSees("estimates", () =>
+    db
+      .select({
+        clientSourceId: estimates.clientSourceId,
+        currencyCode: estimates.currencyCode,
+        amount: estimates.amount,
+      })
+      .from(estimates)
+      .where(sql`coalesce(${estimates.visibilityState}, 0) not in (1, 2)`)
+      .all()
+      .filter((r) => !options.allowClient || options.allowClient(r.clientSourceId ?? null)),
+  );
 
-  const activePayments = db
-    .select({
-      clientSourceId: payments.clientSourceId,
-      currencyCode: payments.currencyCode,
-      amount: payments.amount,
-    })
-    .from(payments)
-    .where(sql`coalesce(${payments.visibilityState}, 0) not in (1, 2)`)
-    .all()
-    .filter((r) => !options.allowClient || options.allowClient(r.clientSourceId ?? null));
+  const activePayments = ifSees("payments", () =>
+    db
+      .select({
+        clientSourceId: payments.clientSourceId,
+        currencyCode: payments.currencyCode,
+        amount: payments.amount,
+      })
+      .from(payments)
+      .where(sql`coalesce(${payments.visibilityState}, 0) not in (1, 2)`)
+      .all()
+      .filter((r) => !options.allowClient || options.allowClient(r.clientSourceId ?? null)),
+  );
 
   // Expenses: one rule for every expense figure here (expenses.total, byCurrency.expensesTotal and
   // Spending, #660), the Spending widget's: archived ones still count, as in the Expense Report and
@@ -3551,19 +3578,21 @@ export function summarizeDashboard(
   // Loss widget's Total Expenses.
   const curOf = (c: string | null | undefined) => (c || baseCurrency).toUpperCase();
   const recoverableTaxMinor = loadRecoverableExpenseTaxMinor(db, biz.expenseTaxRecoverable);
-  const undeletedExpenses = db
-    .select({
-      sourceId: expenses.sourceId,
-      clientSourceId: expenses.clientSourceId,
-      currencyCode: expenses.currencyCode,
-      amount: expenses.amount,
-      date: expenses.date,
-      categorySourceId: expenses.categorySourceId,
-    })
-    .from(expenses)
-    .where(sql`coalesce(${expenses.visibilityState}, 0) <> 1`)
-    .all()
-    .filter((r) => !options.allowClient || options.allowClient(r.clientSourceId ?? null));
+  const undeletedExpenses = ifSees("expenses", () =>
+    db
+      .select({
+        sourceId: expenses.sourceId,
+        clientSourceId: expenses.clientSourceId,
+        currencyCode: expenses.currencyCode,
+        amount: expenses.amount,
+        date: expenses.date,
+        categorySourceId: expenses.categorySourceId,
+      })
+      .from(expenses)
+      .where(sql`coalesce(${expenses.visibilityState}, 0) <> 1`)
+      .all()
+      .filter((r) => !options.allowClient || options.allowClient(r.clientSourceId ?? null)),
+  );
   const periodExpensesAll = undeletedExpenses
     .filter((e) => inSelectedYear(e.date))
     .map((e) => ({
@@ -3673,8 +3702,10 @@ export function summarizeDashboard(
   // the cash side includes refunds of sales credit notes at their net (#213) and leaves out
   // overpayments. It sums the whole business's books, so it's empty for a member whose Client
   // Access hides clients (as the Profit and Loss report is refused for them).
-  const pnlThisYear = options.allowClient ? [] : monthlyProfitLoss(db, thisYear, currency);
-  const pnlLastYear = options.allowClient ? [] : monthlyProfitLoss(db, thisYear - 1, currency);
+  // Empty too for a member who can't run the Profit and Loss report.
+  const showPnl = !options.allowClient && sees("profitAndLoss");
+  const pnlThisYear = showPnl ? monthlyProfitLoss(db, thisYear, currency) : [];
+  const pnlLastYear = showPnl ? monthlyProfitLoss(db, thisYear - 1, currency) : [];
 
   // Top Spending Categories in selected currency
   const categories = db.select().from(expenseCategories).all();
@@ -3713,14 +3744,18 @@ export function summarizeDashboard(
     }));
 
   // Unbilled Time: the same figure (and rate rule) as the dashboard card and the reports.
-  const unbilledTime = summarizeUnbilledTime(
-    db,
-    options.allowClient
-      ? { year: selectedYear, currency, allowClient: options.allowClient }
-      : { year: selectedYear, currency },
-  );
+  const unbilledTime = sees("unbilledTime")
+    ? summarizeUnbilledTime(
+        db,
+        options.allowClient
+          ? { year: selectedYear, currency, allowClient: options.allowClient }
+          : { year: selectedYear, currency },
+      )
+    : emptyUnbilledTime(db, currency);
 
-  const bankConnectionsRows = db.select().from(bankConnections).all().map(withSafeRaw);
+  const bankConnectionsRows = ifSees("bankConnections", () =>
+    db.select().from(bankConnections).all().map(withSafeRaw),
+  );
 
   return {
     currency,
@@ -3755,14 +3790,16 @@ export function summarizeDashboard(
     spendingByCategory,
     unbilledTime,
     bankConnections: bankConnectionsRows,
-    resources: db
-      .select({
-        endpointId: sourceRecords.endpointId,
-        count: sql<number>`count(*)`,
-      })
-      .from(sourceRecords)
-      .groupBy(sourceRecords.endpointId)
-      .all(),
+    resources: ifSees("resources", () =>
+      db
+        .select({
+          endpointId: sourceRecords.endpointId,
+          count: sql<number>`count(*)`,
+        })
+        .from(sourceRecords)
+        .groupBy(sourceRecords.endpointId)
+        .all(),
+    ),
   };
 }
 

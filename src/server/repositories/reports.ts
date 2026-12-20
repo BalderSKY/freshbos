@@ -1123,6 +1123,21 @@ export function timeEntryCurrencyResolver(
   };
 }
 
+/** No unbilled time: what a member who can't open time entries gets. */
+export function emptyUnbilledTime(db: DatabaseClient, currency?: string): UnbilledTimeSummary {
+  const base = loadReportBusinessInfo(db).baseCurrency.toUpperCase();
+  return {
+    currency: (currency?.trim() || base).toUpperCase(),
+    totalSeconds: 0,
+    totalHours: 0,
+    billableAmount: 0,
+    unratedSeconds: 0,
+    entriesCount: 0,
+    byCurrency: [],
+    byClient: [],
+  };
+}
+
 /**
  * Unbilled, billable time (optionally in one fiscal year), valued with the shared rate rule
  * (src/shared/time-rates.ts), exactly as generate_invoice would bill it: hourly entries at

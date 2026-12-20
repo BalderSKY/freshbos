@@ -286,8 +286,16 @@ export function DashboardPage() {
         }),
   });
   const bankConnections = useResourceList<BankConnectionRow>("bankConnections");
-  // Members without the Banking module (managers) can't open Bank Connections: no card for them.
-  const canSeeBanking = useCanRead()("/api/resources/bankConnections");
+  // Each card only for members who can open its records (Team Members → their modules and View
+  // All Financial Reports): managers don't have Bank Connections or the Profit and Loss report.
+  const canRead = useCanRead();
+  const canSeeBanking = canRead("/api/resources/bankConnections");
+  const canSeeInvoices = canRead("/api/resources/invoices");
+  const canSeeExpenses = canRead("/api/expenses");
+  const canSeeProfitLoss = canRead("/api/reports/profit-loss");
+  const canSeeRevenue = canRead("/api/reports/revenue-by-client");
+  const canSeeRecurring = canRead("/api/reports/recurring-revenue");
+  const canSeeTime = canRead("/api/resources/timeEntries");
 
   // Fresh install: no clients, invoices or expenses yet → show the getting-started card.
   const isEmptyBusiness = widgets.data?.empty === true;
@@ -323,7 +331,7 @@ export function DashboardPage() {
 
   // Each widget's card, shown in the member's order (#567).
   const widgetCards: Record<string, ReactNode> = {
-    outstanding: (
+    outstanding: canSeeInvoices ? (
       <OutstandingInvoicesCard
         summary={
           widgets.data?.outstanding.currency === outstandingCurrency
@@ -339,14 +347,14 @@ export function DashboardPage() {
           setOutstandingCurrency(c);
         }}
       />
-    ),
+    ) : null,
     bank: canSeeBanking ? (
       <BankConnectionsCard
         connections={bankConnections.data ?? []}
         loading={bankConnections.isLoading}
       />
     ) : null,
-    pl: (
+    pl: canSeeProfitLoss ? (
       <ProfitAndLossCard
         currency={plCurrency}
         currencyOptions={currencyOptions}
@@ -359,15 +367,15 @@ export function DashboardPage() {
         method={plAccountingMethod}
         onMethodChange={setPlAccountingMethod}
       />
-    ),
-    "revenue-expenses": (
+    ) : null,
+    "revenue-expenses": canSeeInvoices ? (
       <RevenueExpensesCard
         currency={revExpCurrencySel || baseCurrency}
         currencyOptions={currencyOptions}
         onCurrencyChange={setRevExpCurrency}
       />
-    ),
-    revenue: (
+    ) : null,
+    revenue: canSeeRevenue ? (
       <RevenueStreamsCard
         currency={revenueCurrency}
         currencyOptions={currencyOptions}
@@ -377,15 +385,15 @@ export function DashboardPage() {
         onPeriodChange={setRevenuePeriod}
         method={plAccountingMethod}
       />
-    ),
-    mrr: (
+    ) : null,
+    mrr: canSeeRecurring ? (
       <RecurringRevenueCard
         currency={mrrCurrencySel || baseCurrency}
         currencyOptions={currencyOptions}
         onCurrencyChange={setMrrCurrency}
       />
-    ),
-    spending: (
+    ) : null,
+    spending: canSeeExpenses ? (
       <SpendingCard
         spending={
           widgets.data?.spending.currency === spendingCurrency &&
@@ -403,15 +411,15 @@ export function DashboardPage() {
         yearOptions={yearOptions}
         onPeriodChange={setSpendingPeriod}
       />
-    ),
-    unbilled: (
+    ) : null,
+    unbilled: canSeeTime ? (
       <UnbilledTimeCard
         currency={baseCurrency}
         period={unbilledPeriod}
         yearOptions={yearOptions}
         onPeriodChange={setUnbilledPeriod}
       />
-    ),
+    ) : null,
   };
 
   return (
