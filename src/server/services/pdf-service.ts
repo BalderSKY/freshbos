@@ -3852,8 +3852,11 @@ function renderReportPdfBuffer(db: DatabaseClient, report: ReportPdfInput): Buff
     cell: string | number | undefined,
     num: boolean,
     currency: string = report.currency,
+    hours = false,
   ): string => {
     if (cell === "" || cell === null || cell === undefined) return "";
+    // Hours read "8.02h", as on screen, whatever the currency's decimals (#974).
+    if (hours && typeof cell === "number") return `${cell.toFixed(2)}h`;
     if (num && typeof cell === "number") return numberFormatFor(currency).format(cell);
     const s = String(cell);
     return /^\d{4}-\d{2}-\d{2}$/.test(s) ? fmtDate(s) : s;
@@ -3904,7 +3907,7 @@ function renderReportPdfBuffer(db: DatabaseClient, report: ReportPdfInput): Buff
       const text =
         i === 0
           ? cellText(row.label, false)
-          : cellText(row.cells[i - 1], num, row.currency ?? report.currency);
+          : cellText(row.cells[i - 1], num, row.currency ?? report.currency, Boolean(col.hours));
       const indent = i === 0 ? (row.indentLevel ?? (row.indent ? 1 : 0)) * 1.4 : 0;
       w = Math.max(w, pdfTextWidth(text, 1, strong) + indent);
     }
@@ -3927,7 +3930,8 @@ function renderReportPdfBuffer(db: DatabaseClient, report: ReportPdfInput): Buff
     p.tag("TR", () => {
       report.columns.forEach((col, i) => {
         const num = i > 0 && Boolean(col.num);
-        const w = widths[i] - PAD;
+        // A hair of slack: the column was sized to this label, and rounding mustn't cut it (#974).
+        const w = widths[i] - PAD + 0.01;
         p.drawText(fitPdfText(col.label, w, size, true), num ? xs[i] + widths[i] - 4 : xs[i], p.y, {
           fontSize: size,
           bold: true,
@@ -3968,7 +3972,12 @@ function renderReportPdfBuffer(db: DatabaseClient, report: ReportPdfInput): Buff
       );
       for (let i = 1; i < n; i++) {
         const num = Boolean(report.columns[i]?.num);
-        const raw = cellText(row.cells[i - 1], num, row.currency ?? report.currency);
+        const raw = cellText(
+          row.cells[i - 1],
+          num,
+          row.currency ?? report.currency,
+          Boolean(report.columns[i]?.hours),
+        );
         // Numbers are never cut: their column is as wide as the widest one.
         const text = num ? raw : fitPdfText(raw, widths[i] - PAD, size, strong);
         pdf.drawText(text, num ? xs[i] + widths[i] - 4 : xs[i], pdf.y, {

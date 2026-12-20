@@ -5472,7 +5472,7 @@ function buildReport(
         title: "Time Entry Details",
         subtitle: `Logged Time Entries${
           teamMember
-            ? ` — ${teamMemberOptions.find((o) => o.value === teamMember)?.label ?? "Former team member"}`
+            ? ` — ${teamMemberOptions.find((o) => o.value === teamMember)?.label ?? memberName(teamMember)}`
             : ""
         } (${currency})${onlyProject ? ` · Project: ${projById.get(onlyProject)?.title ?? onlyProject}` : ""}`,
         teamMembers: teamMemberOptions,
@@ -5856,13 +5856,17 @@ function buildReport(
       const teamMemberOptions = team.options(ownTime);
       const teamMember = (params.teamMember ?? "").trim();
       // Capacity (#560): each member's weekly Capacity times the weeks in the period, as
-      // FreshBooks measures utilization against it.
-      const periodDays =
-        Math.round(
-          (Date.parse(`${period.end}T00:00:00Z`) - Date.parse(`${period.start}T00:00:00Z`)) /
-            86400000,
-        ) + 1;
-      const weeks = Number.isFinite(periodDays) && periodDays > 0 ? periodDays / 7 : 0;
+      // FreshBooks measures utilization against it. An open-ended range (All Time, from the API)
+      // counts from the first time logged to today, and a deleted member only until they left.
+      const daysBetween = (start: string, end: string) =>
+        Math.round((Date.parse(`${end}T00:00:00Z`) - Date.parse(`${start}T00:00:00Z`)) / 86400000) +
+        1;
+      const today = businessToday(business);
+      const deletedOn = new Map<string, string>();
+      for (const u of db.select({ id: users.sourceId, raw: users.rawJson }).from(users).all()) {
+        const at = isRecord(u.raw) && typeof u.raw.deletedAt === "string" ? u.raw.deletedAt : "";
+        if (at) deletedOn.set(u.id, at.slice(0, 10));
+      }
       const entries = db
         .select()
         .from(timeEntries)
@@ -5873,6 +5877,18 @@ function buildReport(
         .filter((t) => !isRunningTimer(t))
         .filter((t) => !teamMember || team.memberIdOf(t.identitySourceId) === teamMember)
         .filter((t) => inRange(t.localStartedAt || t.startedAt, period.start, period.end));
+      const firstLogged = entries
+        .map((t) => (t.localStartedAt || t.startedAt || "").slice(0, 10))
+        .filter(Boolean)
+        .sort()[0];
+      const capStart = period.start <= "1900-01-01" ? (firstLogged ?? today) : period.start;
+      const capEnd = period.end >= "9999-12-31" ? today : period.end;
+      const weeksFor = (userSourceId: string, active: boolean) => {
+        const left = !active ? deletedOn.get(userSourceId) : undefined;
+        const end = left && left < capEnd ? left : capEnd;
+        const days = daysBetween(capStart, end);
+        return Number.isFinite(days) && days > 0 ? days / 7 : 0;
+      };
       type Hours = { total: number; billable: number; billed: number; capacity: number };
       const blank = (): Hours => ({ total: 0, billable: 0, billed: 0, capacity: 0 });
       const add = (cur: Hours, t: (typeof entries)[number]) => {
@@ -5891,12 +5907,14 @@ function buildReport(
       for (const m of team.members) {
         if (!(m.capacityHours > 0)) continue;
         if (teamMember && m.userSourceId !== teamMember) continue;
+        // A member who sees only their own time (and their managed projects' time) sees only
+        // their own capacity: a teammate's hours there are a slice of their week, not a rate.
+        if (ownTime && !ownTime.ownerIds.has(m.userSourceId)) continue;
         const logged = byMember.get(m.userSourceId);
         // Active members are expected to work; a member who has left shows only for their time.
-        // A member who sees only their own time sees only their own capacity.
-        if (!logged && (!m.active || (ownTime && !ownTime.ownerIds.has(m.userSourceId)))) continue;
+        if (!logged && !m.active) continue;
         const cur = logged ?? blank();
-        cur.capacity = Math.round(m.capacityHours * weeks * 3600);
+        cur.capacity = Math.round(m.capacityHours * weeksFor(m.userSourceId, m.active) * 3600);
         byMember.set(m.userSourceId, cur);
       }
       // Hours are numbers (shown "1.50h", exported to four decimals, #975).
@@ -5982,7 +6000,8 @@ function buildReport(
           )) {
             const proj = pid ? projById.get(pid) : undefined;
             rows.push({
-              label: proj?.title ?? (pid ? "Deleted project" : "No project"),
+              // With its client, so an exported row still says whose project it is.
+              label: `${clientLabel(cid)} / ${proj?.title ?? (pid ? "Deleted project" : "No project")}`,
               cells: [...cellsOf(p).slice(0, 5), "", "", ""],
               kind: "line",
               indentLevel: 2,
@@ -5997,7 +6016,7 @@ function buildReport(
         title: "Team Utilization",
         subtitle: `Logged time by team member${
           teamMember
-            ? ` — ${teamMemberOptions.find((o) => o.value === teamMember)?.label ?? "Former team member"}`
+            ? ` — ${teamMemberOptions.find((o) => o.value === teamMember)?.label ?? team.memberName(teamMember)}`
             : ""
         }`,
         teamMembers: teamMemberOptions,
@@ -7245,9 +7264,11 @@ function buildReport(
   }
 }
 
-/** A timer still running: not logged time yet (its duration grows until it's stopped). */
-const isRunningTimer = (t: { activeTimer: boolean | null; isLogged: boolean | null }): boolean =>
-  Boolean(t.activeTimer) && !t.isLogged;
+/**
+ * A timer still running: not logged time yet (its duration grows until it's stopped). As the
+ * rest of the app counts it (retainer usage, copy last week): `activeTimer` alone, logged or not.
+ */
+const isRunningTimer = (t: { activeTimer: boolean | null }): boolean => Boolean(t.activeTimer);
 
 /**
  * The team as the time reports name it (#588, #974): each member by any id their time carries

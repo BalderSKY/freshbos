@@ -209,8 +209,9 @@ export const REPORT_FILTERS: Record<string, ReportFilterDecl> = {
     ],
   },
   // FreshBooks: Limit To → Team Member (#974).
+  // No All Time: capacity needs a real period to measure against.
   "team-utilization": {
-    presets: TIME_RANGE_PRESETS,
+    presets: TIME_RANGE_PRESETS.filter((p) => p !== "allTime"),
     currency: false,
     fields: [
       {

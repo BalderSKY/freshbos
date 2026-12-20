@@ -4,7 +4,13 @@
  */
 import { toCsv } from "./csv";
 
-export type ReportTableColumn = { key: string; label: string; num?: boolean };
+export type ReportTableColumn = {
+  key: string;
+  label: string;
+  num?: boolean;
+  /** A number of hours: "8.02h" on screen and on paper, the plain number in a CSV. */
+  hours?: boolean;
+};
 export type ReportTableRow = {
   label: string;
   cells: Array<string | number>;
@@ -101,8 +107,9 @@ function compareCells(
   b: string | number | undefined,
   dir: SortDirection,
 ): number {
-  const emptyA = a === "" || a === null || a === undefined;
-  const emptyB = b === "" || b === null || b === undefined;
+  // "—" (nothing to show, as a rate with no capacity) sorts with the empty cells, last (#974).
+  const emptyA = a === "" || a === null || a === undefined || a === "—";
+  const emptyB = b === "" || b === null || b === undefined || b === "—";
   if (emptyA || emptyB) return emptyA === emptyB ? 0 : emptyA ? 1 : -1;
   const na = numeric(a);
   const nb = numeric(b);
