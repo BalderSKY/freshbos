@@ -6,6 +6,7 @@ import type { DatabaseClient } from "../../db/client";
 import { clients, estimates, invoices, sentEmails } from "../../db/schema";
 import { storedEmailBody } from "../../shared/account-emails";
 import { APP_NAME } from "../../shared/app-info";
+import { savedChargePending } from "../payments/saved-cards";
 import {
   defaultDocumentEmail,
   documentTranslator,
@@ -835,6 +836,8 @@ export async function sendEmail(db: DatabaseClient, input: SendEmailInput) {
               ? "proposal"
               : "estimate",
         number,
+        // The amount due, as the invoice email written on the invoice page has it (#842).
+        amount: entityType === "invoice" ? vars.amount_due || undefined : undefined,
         businessName,
         recipientName: client?.firstName || clientName,
       });
@@ -852,8 +855,12 @@ export async function sendEmail(db: DatabaseClient, input: SendEmailInput) {
       if (link) {
         // In the client's language, like the rest of the built-in text.
         const linkT = documentTranslator(docLocale.language, docLocale);
-        const linkLine =
-          entityType === "invoice"
+        // Being charged by AutoPay (a recurring invoice is charged just before it is emailed): no
+        // "Pay now", and the client is told it's being paid (#842).
+        const autoPay = entityType === "invoice" ? savedChargePending(doc) : null;
+        const linkLine = autoPay
+          ? `${linkT(autoPay.method === "bank" ? "emailAutoBillDebiting" : "emailAutoBillCharging", { card: autoPay.card })}\n\n${linkT("emailViewInvoiceLink", { number })}`
+          : entityType === "invoice"
             ? onlinePaymentReady(db, currency) &&
               (doc.rawJson as Record<string, unknown> | null)?.onlinePaymentsEnabled !== false
               ? linkT("emailPayNowLink", { number })

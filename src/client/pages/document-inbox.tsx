@@ -8,10 +8,10 @@ import { useToast } from "../components/toast";
 import { apiGet, useCreateResource, useResourceList } from "../lib/api";
 import type { GenericRow } from "../lib/api";
 import { useCanRequest } from "../lib/can";
-import { useToday } from "../lib/business";
+import { useBusinessProfile, useToday } from "../lib/business";
 import { defaultCurrency, formatDate, money } from "../lib/format";
 import { tabUrl } from "../lib/tab-business";
-import { toMinor } from "../../shared/business";
+import { todayISO, toMinor } from "../../shared/business";
 import { storedMoney } from "../../shared/money";
 import { billsToPay } from "./expense-bill-payment";
 import { PAYMENT_METHODS } from "./forms";
@@ -87,6 +87,16 @@ export function DocumentInbox({
   onDelete: (file: FileRow) => void;
 }) {
   const can = useCanRequest();
+  // Upload dates are the business's calendar days, not the browser's (#842).
+  const { timezone } = useBusinessProfile();
+  const uploadDay = (at: string) => {
+    const d = new Date(at);
+    return Number.isNaN(d.getTime()) ? formatDate(at) : formatDate(todayISO(timezone, d));
+  };
+  // The same file more than once in the inbox (FreshBooks warns about duplicates, #842).
+  const shaCount = new Map<string, number>();
+  for (const { file } of items)
+    if (file.sha256) shaCount.set(file.sha256, (shaCount.get(file.sha256) ?? 0) + 1);
   const [selected, setSelected] = useState("");
   const [query, setQuery] = useState("");
   const filtered = items.filter((item) =>
@@ -145,13 +155,15 @@ export function DocumentInbox({
                 <strong>{title}</strong>
                 <small>
                   {source}
-                  {f.downloaded_at && " · " + formatDate(f.downloaded_at)}
+                  {f.downloaded_at && " · " + uploadDay(f.downloaded_at)}
                   {amount &&
                     " · " + money(amount, field(item, "currencyCode") || defaultCurrency())}
                 </small>
                 {title !== displayName(item) && <small>{displayName(item)}</small>}
                 {item.draft?.duplicates?.length ? (
                   <small className="inbox-duplicate">Possible duplicate</small>
+                ) : f.sha256 && (shaCount.get(f.sha256) ?? 0) > 1 ? (
+                  <small className="inbox-duplicate">Same file uploaded twice</small>
                 ) : null}
               </span>
             </button>

@@ -11,7 +11,7 @@ import {
   isKnownCurrency,
   unknownCurrencyMessage,
 } from "../../shared/currencies";
-import { and, asc, desc, eq, getTableName, isNull, ne, sql } from "drizzle-orm";
+import { and, asc, desc, eq, getTableName, inArray, isNull, ne, sql } from "drizzle-orm";
 import type { SQL, SQLWrapper } from "drizzle-orm";
 import { transactionsMatchedTo, unmatchFromOthers } from "./bank-match-records";
 import { assertRecordDeletable, assertRecordUpdatable } from "./reconciliation-lock";
@@ -69,6 +69,7 @@ import {
   recurringExpenses,
   recurringProfiles,
   recurringRuns,
+  autobillRetries,
   retainers,
   sentEmails,
   serviceRates,
@@ -2826,6 +2827,18 @@ function listResourcesUnpaged(
           .all()
           .map((r) => [r.profile, r.last] as const),
       );
+      // Invoices it issued with an AutoPay retry still to run: pausing doesn't stop those (#842).
+      const pendingRetries = new Map<string, number>();
+      for (const r of db
+        .select({ profile: recurringRuns.profileSourceId })
+        .from(recurringRuns)
+        .innerJoin(
+          autobillRetries,
+          eq(autobillRetries.invoiceSourceId, recurringRuns.invoiceSourceId),
+        )
+        .where(inArray(autobillRetries.status, ["scheduled", "running"]))
+        .all())
+        pendingRetries.set(r.profile, (pendingRetries.get(r.profile) ?? 0) + 1);
       return applyCommonFilters(
         rows.map((r) => ({
           ...r,
@@ -2834,6 +2847,7 @@ function listResourcesUnpaged(
           issueDate: r.createDate,
           dueDate: r.nextDate,
           lastIssueDate: lastIssued.get(r.sourceId) ?? null,
+          pendingAutoPayRetries: pendingRetries.get(r.sourceId) ?? 0,
         })),
         query,
         opts,

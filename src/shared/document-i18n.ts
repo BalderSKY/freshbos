@@ -264,6 +264,10 @@ const EN = {
     "See all your invoices, estimates and payments from {business} in your client account:",
   emailPayNowLink: "Pay now: view and pay invoice {number} online at",
   emailViewInvoiceLink: "View invoice {number} online at",
+  emailAutoBillCharging:
+    "Your saved card ({card}) is being charged automatically, so there's nothing to pay.",
+  emailAutoBillDebiting:
+    "Your saved bank account ({card}) is being debited automatically, so there's nothing to pay.",
   emailViewEstimateLink: "View and accept estimate {number} online at",
   portalInviteSubject: "Your client account with {business}",
   portalInviteIntro:
@@ -728,6 +732,10 @@ const FR: Dictionary = {
     "Retrouvez toutes vos factures, devis et paiements de {business} dans votre espace client :",
   emailPayNowLink: "Payer maintenant : consultez et réglez la facture {number} en ligne sur",
   emailViewInvoiceLink: "Consultez la facture {number} en ligne sur",
+  emailAutoBillCharging:
+    "Votre carte enregistrée ({card}) est débitée automatiquement : vous n'avez rien à payer.",
+  emailAutoBillDebiting:
+    "Votre compte bancaire enregistré ({card}) est prélevé automatiquement : vous n'avez rien à payer.",
   emailViewEstimateLink: "Consultez et acceptez le devis {number} en ligne sur",
   portalInviteSubject: "Votre espace client chez {business}",
   portalInviteIntro:
@@ -1193,6 +1201,10 @@ const ES: Dictionary = {
     "Vea todas sus facturas, presupuestos y pagos de {business} en su cuenta de cliente:",
   emailPayNowLink: "Pagar ahora: vea y pague la factura {number} en línea en",
   emailViewInvoiceLink: "Vea la factura {number} en línea en",
+  emailAutoBillCharging:
+    "Su tarjeta guardada ({card}) se está cargando automáticamente, así que no tiene nada que pagar.",
+  emailAutoBillDebiting:
+    "Su cuenta bancaria guardada ({card}) se está debitando automáticamente, así que no tiene nada que pagar.",
   emailViewEstimateLink: "Vea y acepte el presupuesto {number} en línea en",
   portalInviteSubject: "Su cuenta de cliente con {business}",
   portalInviteIntro:
@@ -1662,6 +1674,10 @@ const DE: Dictionary = {
     "Alle Ihre Rechnungen, Angebote und Zahlungen von {business} finden Sie in Ihrem Kundenkonto:",
   emailPayNowLink: "Jetzt bezahlen: Rechnung {number} online ansehen und bezahlen unter",
   emailViewInvoiceLink: "Rechnung {number} online ansehen unter",
+  emailAutoBillCharging:
+    "Ihre gespeicherte Karte ({card}) wird automatisch belastet, Sie müssen nichts bezahlen.",
+  emailAutoBillDebiting:
+    "Ihr gespeichertes Bankkonto ({card}) wird automatisch belastet, Sie müssen nichts bezahlen.",
   emailViewEstimateLink: "Angebot {number} online ansehen und annehmen unter",
   portalInviteSubject: "Ihr Kundenkonto bei {business}",
   portalInviteIntro:
@@ -2134,6 +2150,10 @@ const IT: Dictionary = {
     "Vedi tutte le tue fatture, i preventivi e i pagamenti di {business} nel tuo account cliente:",
   emailPayNowLink: "Paga ora: visualizza e paga la fattura {number} online su",
   emailViewInvoiceLink: "Visualizza la fattura {number} online su",
+  emailAutoBillCharging:
+    "La tua carta salvata ({card}) viene addebitata automaticamente: non devi pagare nulla.",
+  emailAutoBillDebiting:
+    "Il tuo conto bancario salvato ({card}) viene addebitato automaticamente: non devi pagare nulla.",
   emailViewEstimateLink: "Visualizza e accetta il preventivo {number} online su",
   portalInviteSubject: "Il tuo account cliente presso {business}",
   portalInviteIntro:
@@ -2601,6 +2621,10 @@ const NL: Dictionary = {
     "Bekijk al uw facturen, offertes en betalingen van {business} in uw klantaccount:",
   emailPayNowLink: "Nu betalen: bekijk en betaal factuur {number} online op",
   emailViewInvoiceLink: "Bekijk factuur {number} online op",
+  emailAutoBillCharging:
+    "Uw opgeslagen kaart ({card}) wordt automatisch belast, u hoeft niets te betalen.",
+  emailAutoBillDebiting:
+    "Uw opgeslagen bankrekening ({card}) wordt automatisch afgeschreven, u hoeft niets te betalen.",
   emailViewEstimateLink: "Bekijk en accepteer offerte {number} online op",
   portalInviteSubject: "Uw klantaccount bij {business}",
   portalInviteIntro:
@@ -3059,6 +3083,10 @@ const PT: Dictionary = {
     "Veja todas as suas faturas, orçamentos e pagamentos de {business} na sua conta de cliente:",
   emailPayNowLink: "Pagar agora: veja e pague a fatura {number} online em",
   emailViewInvoiceLink: "Veja a fatura {number} online em",
+  emailAutoBillCharging:
+    "O seu cartão guardado ({card}) está a ser cobrado automaticamente, não há nada a pagar.",
+  emailAutoBillDebiting:
+    "A sua conta bancária guardada ({card}) está a ser debitada automaticamente, não há nada a pagar.",
   emailViewEstimateLink: "Veja e aceite o orçamento {number} online em",
   portalInviteSubject: "A sua conta de cliente em {business}",
   portalInviteIntro:
@@ -3516,6 +3544,10 @@ const SV: Dictionary = {
     "Se alla dina fakturor, offerter och betalningar från {business} i ditt kundkonto:",
   emailPayNowLink: "Betala nu: visa och betala faktura {number} online på",
   emailViewInvoiceLink: "Visa faktura {number} online på",
+  emailAutoBillCharging:
+    "Ditt sparade kort ({card}) debiteras automatiskt, så du behöver inte betala något.",
+  emailAutoBillDebiting:
+    "Ditt sparade bankkonto ({card}) debiteras automatiskt, så du behöver inte betala något.",
   emailViewEstimateLink: "Visa och godkänn offert {number} online på",
   portalInviteSubject: "Ditt kundkonto hos {business}",
   portalInviteIntro:
@@ -3973,6 +4005,10 @@ const DA: Dictionary = {
     "Se alle dine fakturaer, tilbud og betalinger fra {business} på din kundekonto:",
   emailPayNowLink: "Betal nu: se og betal faktura {number} online på",
   emailViewInvoiceLink: "Se faktura {number} online på",
+  emailAutoBillCharging:
+    "Dit gemte kort ({card}) bliver trukket automatisk, så du skal ikke betale noget.",
+  emailAutoBillDebiting:
+    "Din gemte bankkonto ({card}) bliver trukket automatisk, så du skal ikke betale noget.",
   emailViewEstimateLink: "Se og godkend tilbud {number} online på",
   portalInviteSubject: "Din kundekonto hos {business}",
   portalInviteIntro:
@@ -4429,6 +4465,10 @@ const NB: Dictionary = {
   portalEmailFooter: "Se alle fakturaer, tilbud og betalinger fra {business} på kundekontoen din:",
   emailPayNowLink: "Betal nå: se og betal faktura {number} på nett på",
   emailViewInvoiceLink: "Se faktura {number} på nett på",
+  emailAutoBillCharging:
+    "Det lagrede kortet ditt ({card}) belastes automatisk, så du trenger ikke å betale noe.",
+  emailAutoBillDebiting:
+    "Den lagrede bankkontoen din ({card}) belastes automatisk, så du trenger ikke å betale noe.",
   emailViewEstimateLink: "Se og godta tilbud {number} på nett på",
   portalInviteSubject: "Kundekontoen din hos {business}",
   portalInviteIntro:
@@ -4887,6 +4927,10 @@ const HR: Dictionary = {
     "Sve svoje račune, ponude i uplate od {business} pogledajte u svom klijentskom računu:",
   emailPayNowLink: "Platite sada: pogledajte i platite račun {number} online na",
   emailViewInvoiceLink: "Pogledajte račun {number} online na",
+  emailAutoBillCharging:
+    "Vaša spremljena kartica ({card}) tereti se automatski, pa ne morate ništa platiti.",
+  emailAutoBillDebiting:
+    "Vaš spremljeni bankovni račun ({card}) tereti se automatski, pa ne morate ništa platiti.",
   emailViewEstimateLink: "Pogledajte i prihvatite ponudu {number} online na",
   portalInviteSubject: "Vaš klijentski račun kod {business}",
   portalInviteIntro:
@@ -5345,6 +5389,10 @@ const ET: Dictionary = {
     "Kõiki oma arveid, pakkumisi ja makseid ettevõttelt {business} näed oma kliendikontol:",
   emailPayNowLink: "Maksa kohe: vaata ja maksa arve {number} veebis aadressil",
   emailViewInvoiceLink: "Vaata arvet {number} veebis aadressil",
+  emailAutoBillCharging:
+    "Teie salvestatud kaarti ({card}) debiteeritakse automaatselt, teil pole vaja midagi maksta.",
+  emailAutoBillDebiting:
+    "Teie salvestatud pangakontot ({card}) debiteeritakse automaatselt, teil pole vaja midagi maksta.",
   emailViewEstimateLink: "Vaata ja kinnita pakkumine {number} veebis aadressil",
   portalInviteSubject: "Sinu kliendikonto ettevõttes {business}",
   portalInviteIntro:
@@ -5799,6 +5847,10 @@ const EL: Dictionary = {
     "Δείτε όλα τα τιμολόγια, τις προσφορές και τις πληρωμές σας από {business} στον λογαριασμό πελάτη σας:",
   emailPayNowLink: "Πληρωμή τώρα: δείτε και πληρώστε το τιμολόγιο {number} online στο",
   emailViewInvoiceLink: "Δείτε το τιμολόγιο {number} online στο",
+  emailAutoBillCharging:
+    "Η αποθηκευμένη κάρτα σας ({card}) χρεώνεται αυτόματα, οπότε δεν χρειάζεται να πληρώσετε τίποτα.",
+  emailAutoBillDebiting:
+    "Ο αποθηκευμένος τραπεζικός λογαριασμός σας ({card}) χρεώνεται αυτόματα, οπότε δεν χρειάζεται να πληρώσετε τίποτα.",
   emailViewEstimateLink: "Δείτε και αποδεχτείτε την προσφορά {number} online στο",
   portalInviteSubject: "Ο λογαριασμός πελάτη σας – {business}",
   portalInviteIntro:
@@ -6269,6 +6321,10 @@ const RO: Dictionary = {
     "Vedeți toate facturile, ofertele și plățile de la {business} în contul dumneavoastră de client:",
   emailPayNowLink: "Plătiți acum: vedeți și plătiți factura {number} online la",
   emailViewInvoiceLink: "Vedeți factura {number} online la",
+  emailAutoBillCharging:
+    "Cardul dvs. salvat ({card}) este debitat automat, deci nu trebuie să plătiți nimic.",
+  emailAutoBillDebiting:
+    "Contul bancar salvat ({card}) este debitat automat, deci nu trebuie să plătiți nimic.",
   emailViewEstimateLink: "Vedeți și acceptați oferta {number} online la",
   portalInviteSubject: "Contul dumneavoastră de client la {business}",
   portalInviteIntro:
@@ -6736,6 +6792,10 @@ const RU: Dictionary = {
     "Все ваши счета, сметы и платежи от {business} доступны в вашем личном кабинете клиента:",
   emailPayNowLink: "Оплатить сейчас: посмотрите и оплатите счёт {number} онлайн по ссылке",
   emailViewInvoiceLink: "Посмотреть счёт {number} онлайн по ссылке",
+  emailAutoBillCharging:
+    "С вашей сохранённой карты ({card}) оплата списывается автоматически, платить ничего не нужно.",
+  emailAutoBillDebiting:
+    "С вашего сохранённого банковского счёта ({card}) оплата списывается автоматически, платить ничего не нужно.",
   emailViewEstimateLink: "Посмотрите и примите смету {number} онлайн по ссылке",
   portalInviteSubject: "Ваш кабинет клиента в {business}",
   portalInviteIntro:
