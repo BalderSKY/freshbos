@@ -7,6 +7,8 @@ import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
 import { INVOICE_ACTIONS, MCP_MAX_BATCH, MCP_PROTOCOL_VERSION } from "./server";
 import { MCP_RATE_LIMIT } from "../ops/mcp";
 import { MCP_UNAUTHENTICATED_LIMIT } from "../ops/execute";
+import { ReportInput } from "../ops/domain-reporting";
+import { KNOWN_REPORT_TYPES } from "../repositories/reports";
 import { APP_VERSION } from "../../shared/version";
 
 let t: ReturnType<typeof createTestApp> | undefined;
@@ -409,6 +411,30 @@ describe("MCP server (/api/mcp)", () => {
       token,
     );
     expect(blocked.json.result.isError).toBe(true);
+  });
+
+  // Was a bug: run_report left out Tax Payments, Profitability Details and Recurring Revenue
+  // Details, and the parameters GET /api/reports/:type takes besides dates, currency and method.
+  it("run_report lists every report and parameter the REST route takes", async () => {
+    const app = await setupOwner();
+    const { token } = (await app.request("POST", "/api/auth/tokens", { name: "Full Access" })).json;
+    const listRes = await mcpPost(app, { jsonrpc: "2.0", id: 1, method: "tools/list" }, token);
+    const tool: { inputSchema: { properties: { type: { enum: string[] } } } } =
+      listRes.json.result.tools.find((x: { name: string }) => x.name === "run_report");
+    // The other names runReport accepts are the ones the Reports page keeps for old links
+    // (REPORT_ALIASES in src/client/pages/reports.tsx).
+    const aliases = new Set([
+      "manual-journal-entry",
+      "time-entry",
+      "profitability-summary",
+      "bank-reconciliation-summary",
+    ]);
+    expect([...tool.inputSchema.properties.type.enum].sort()).toEqual(
+      [...KNOWN_REPORT_TYPES].filter((t) => !aliases.has(t)).sort(),
+    );
+    expect(Object.keys(tool.inputSchema.properties).sort()).toEqual(
+      Object.keys(ReportInput.shape).sort(),
+    );
   });
 
   it("lists only invoice actions that exist (#360)", async () => {

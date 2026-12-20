@@ -28,6 +28,7 @@ export const REPORT_TYPES = [
   "balance-sheet",
   "cash-flow",
   "tax-summary",
+  "tax-payments",
   "trial-balance",
   "account-balances",
   "general-ledger",
@@ -44,9 +45,11 @@ export const REPORT_TYPES = [
   "online-payments",
   "time-entry-details",
   "project-profitability",
+  "profitability-details",
   "team-utilization",
   "retainer-summary",
   "recurring-revenue",
+  "recurring-revenue-details",
   "bank-reconciliation",
   "audit-log",
 ] as const;
@@ -292,6 +295,37 @@ const TOOLS: ToolDef[] = [
           type: "string",
           enum: ["accrual", "cash"],
           description: "Accounting method (default: accrual)",
+        },
+        compare: {
+          type: "string",
+          enum: ["previous-period", "previous-year"],
+          description: "Profit and Loss: compare with the previous period or year",
+        },
+        account: {
+          type: "string",
+          description:
+            'General Ledger: only this account (its sourceId), or a sub-account as "sub:<id>"',
+        },
+        record: {
+          type: "string",
+          description: 'Audit Log: one record\'s changes, as "<resource>:<sourceId>"',
+        },
+        paymentFor: {
+          type: "string",
+          enum: ["invoice", "other-income"],
+          description: "Payments Collected: invoice payments or other income only",
+        },
+        teamMember: {
+          type: "string",
+          description: "Time Entry Details: one team member's time (their user id)",
+        },
+        project: {
+          type: "string",
+          description: "Time Entry Details and the profitability reports: one project's sourceId",
+        },
+        cursor: {
+          type: "string",
+          description: "Audit Log: the nextCursor of the previous page, for older events",
         },
       },
       required: ["type"],
