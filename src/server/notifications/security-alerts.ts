@@ -27,7 +27,8 @@ const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
 /** When to check GitHub next (app_meta, epoch ms). */
 const NEXT_CHECK_KEY = "security_alerts_next_at";
-const VERSION = /\b\d+\.\d+\.\d+\b/;
+const RELEASE_VERSION = /^v?(\d+\.\d+\.\d+)$/i;
+const ISO_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})$/i;
 const PATCHED_VERSION = /(?:^|[^a-z0-9.])v?(\d+\.\d+\.\d+)(?![\d.])/gi;
 const SEVERITIES = new Set(["low", "medium", "high", "critical"]);
 
@@ -72,10 +73,12 @@ function comingReleases(json: unknown, now: number) {
   const list = (json as { announcements?: unknown } | null)?.announcements;
   if (!Array.isArray(list)) return [];
   return list.flatMap((n) => {
-    const version = String(n?.version ?? "");
-    const at = Date.parse(String(n?.releaseAt ?? ""));
-    if (!VERSION.test(version) || !(at > now) || compareVersions(version, APP_VERSION) <= 0)
-      return [];
+    const version = String(n?.version ?? "")
+      .trim()
+      .match(RELEASE_VERSION)?.[1];
+    const rawAt = String(n?.releaseAt ?? "").trim();
+    const at = ISO_TIMESTAMP.test(rawAt) ? Date.parse(rawAt) : Number.NaN;
+    if (!version || !(at > now) || compareVersions(version, APP_VERSION) <= 0) return [];
     return [{ version, releaseAt: new Date(at).toISOString(), severity: severityOf(n.severity) }];
   });
 }

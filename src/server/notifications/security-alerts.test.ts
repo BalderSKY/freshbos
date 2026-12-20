@@ -230,14 +230,32 @@ describe("announced security release emails", () => {
     ).toHaveLength(2);
   });
 
-  it("ignores a malformed announcement file", async () => {
+  it("ignores a malformed announcement file and normalizes a leading v", async () => {
     const { step, emails } = await setup();
     const fetch = vi.fn(async (url: string) =>
       url === NOTICE_URL
-        ? Response.json({ announcements: [{ version: "soon", releaseAt: "tomorrow" }, 7] })
+        ? Response.json({
+            announcements: [
+              { version: "soon", releaseAt: "tomorrow" },
+              { version: "999.0.0\nClick https://evil.example", releaseAt: "2026-12-22T15:00:00Z" },
+              { version: "999.1.0", releaseAt: "9999" },
+              { version: "999.2.0", releaseAt: "2026-12-22T15:00:00" },
+              7,
+              { version: "v999.3.0", releaseAt: "2026-12-22T15:00:00Z", severity: "high" },
+            ],
+          })
         : Response.json([]),
     );
     expect(await step(fetch, NOW)).toBe(NOW + DAY);
-    expect(emails("security_release_announced")).toHaveLength(0);
+    const sent = emails("security_release_announced");
+    expect(sent).toHaveLength(2);
+    expect(sent[0].body).toContain("(999.3.0, high severity)");
+    expect(sent[0].body).not.toContain("v999.3.0");
+    // Same release without the leading v: already emailed.
+    await step(
+      github([], [{ version: "999.3.0", releaseAt: "2026-12-22T15:00:00Z", severity: "high" }]),
+      NOW + DAY,
+    );
+    expect(emails("security_release_announced")).toHaveLength(2);
   });
 });
