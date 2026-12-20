@@ -1708,6 +1708,8 @@ export type ListPageScope = {
 /** Rows read per statement while a filtered page is filled (doubling up to PAGE_CHUNK_MAX). */
 const PAGE_CHUNK = 250;
 const PAGE_CHUNK_MAX = 4000;
+/** Sent emails carry their bodies: read fewer at a time. */
+const SENT_EMAIL_CHUNK = 200;
 
 /**
  * Where the last filtered page stopped: `matched` rows of the list were found in its first `read`
@@ -1747,7 +1749,7 @@ export function listPageFromSql(
   scope?: ListPageScope,
 ): Array<Record<string, unknown>> | undefined {
   if (opts?.limit === undefined || opts.limit === null) return undefined;
-  if (opts.entitySourceId) return undefined;
+  if (opts.entitySourceId && resource !== "sentEmails") return undefined;
   const q = query?.trim() || undefined;
   const status = opts.status && opts.status !== "all" ? opts.status : undefined;
   const limit = Math.max(0, Math.floor(Number(opts.limit)) || 0);
@@ -1760,11 +1762,14 @@ export function listPageFromSql(
   };
   const baseCurrency = () => loadReportBusinessInfo(db).baseCurrency;
   // Read `limit` rows from `offset` in the list's order, and format them as the list does.
+  // `filter`: the list's own filters, run on every row read (instead of only the search and status).
   const page = <R>(
     read: (limit: number, offset: number) => R[],
     format: (rows: R[]) => Array<Record<string, unknown>>,
+    filter?: (rows: Array<Record<string, unknown>>) => Array<Record<string, unknown>>,
+    maxChunk = PAGE_CHUNK_MAX,
   ): Array<Record<string, unknown>> => {
-    if (!q && !status && !scope) return format(read(limit, offset));
+    if (!q && !status && !scope && !filter) return format(read(limit, offset));
     const want = offset + limit;
     // A whole list is read a page per call (src/server/rpc.ts callDbList): the next page goes on
     // from where the last one stopped, not from the start.
@@ -1790,12 +1795,13 @@ export function listPageFromSql(
     let matched = resume?.matched ?? 0;
     let at = resume?.read ?? 0;
     const out: Array<Record<string, unknown>> = [];
-    let chunk = PAGE_CHUNK;
+    let chunk = Math.min(PAGE_CHUNK, maxChunk);
     while (matched < want) {
       const rows = read(chunk, at);
       const formatted = format(rows);
       let kept = formatted;
-      if (q || status) kept = applyCommonFilters(kept, q, { visibilityState: "all", status });
+      if (filter) kept = filter(kept);
+      else if (q || status) kept = applyCommonFilters(kept, q, { visibilityState: "all", status });
       if (scope) kept = scope.keep(kept);
       const keep = new Set(kept);
       let used = 0;
@@ -1808,7 +1814,7 @@ export function listPageFromSql(
       }
       at += used;
       if (rows.length < chunk) break;
-      chunk = Math.min(chunk * 2, PAGE_CHUNK_MAX);
+      chunk = Math.min(chunk * 2, maxChunk);
     }
     scan.last = { key, changes, at: now, matched, read: at };
     return out;
@@ -1910,6 +1916,28 @@ export function listPageFromSql(
             .offset(skip)
             .all(),
         (rows) => rows.map((r) => formatTimeEntryRow(r, names)),
+      );
+    }
+    case "sentEmails": {
+      // A long mail history (bodies included) is read a chunk at a time, never whole (#899). The
+      // client, document and project narrow in SQL; the list's own filters decide (listResources).
+      const filter = ownerSql(opts, {
+        client: sentEmails.clientSourceId,
+        entity: sentEmails.entitySourceId,
+      });
+      return page(
+        (n, skip) =>
+          db
+            .select()
+            .from(sentEmails)
+            .where(filter)
+            .orderBy(desc(sentEmails.sentAt), desc(sentEmails.id))
+            .limit(n)
+            .offset(skip)
+            .all(),
+        (rows) => rows as Array<Record<string, unknown>>,
+        (rows) => applyCommonFilters(rows, q, { ...opts, visibilityState: "all" }),
+        SENT_EMAIL_CHUNK,
       );
     }
     default:

@@ -215,13 +215,14 @@ export const list = defineOp({
     const { limit, offset, ...filters } = opts;
     // A page of the big lists is read in SQL (fast in large books). For a member who doesn't see
     // every record, it's filled with only the rows they may see (filterVisible), narrowed in SQL.
-    if (limit !== undefined && name !== "sentEmails") {
+    if (limit !== undefined) {
       const page = listPageFromSql(
         ctx.db,
         name,
         q,
         { ...filters, limit, offset },
-        seesEveryRecord(ctx, name) ? undefined : listPageScope(ctx, name),
+        // Sent emails are always checked (canSeeSentEmail: account emails are the owner's).
+        seesEveryRecord(ctx, name) && name !== "sentEmails" ? undefined : listPageScope(ctx, name),
       );
       if (page) return { data: shownRows(ctx, name, page) };
     }
