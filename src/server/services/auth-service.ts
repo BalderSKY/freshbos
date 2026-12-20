@@ -10,6 +10,7 @@ import {
 import type { CapabilityKey, ModuleKey, RoleName } from "../../shared/roles";
 import {
   defaultClientAccess,
+  intersectClientAccess,
   normalizeClientAccess,
   restrictsClients,
 } from "../../shared/client-access";
@@ -477,6 +478,11 @@ export function createTeamMemberRecord(
     ceiling?: ResolvedPermissions | null;
     /** The person's id when they already have a login (another business, #290): one login, one id. */
     userSourceId?: string;
+    /**
+     * The inviter's own Client Access when it's limited: an invite that leaves Client Access to the
+     * team default gets the default within this, when it's accepted (no one grants more than they see).
+     */
+    clientAccessCap?: ClientAccess | null;
   } = {},
 ): TeamMemberRecord {
   const email = cleanString(body.email, 254).toLowerCase();
@@ -512,6 +518,7 @@ export function createTeamMemberRecord(
   // An invite that doesn't set Client Access gets the team default when it's accepted
   // (Settings → Team → Default Client Access, read then, as in FreshBooks).
   const clientAccessPending = status === "Invited" && body.clientAccess === undefined;
+  const clientAccessCap = clientAccessPending ? (options.clientAccessCap ?? null) : null;
   const phone = cleanString(body.phone, 40);
   const address = cleanString(body.address, 500);
 
@@ -549,6 +556,7 @@ export function createTeamMemberRecord(
         assignedProjectIds,
         clientAccess,
         clientAccessPending,
+        clientAccessCap,
         hasPassword: false,
       },
     })
@@ -585,6 +593,7 @@ export function createTeamMemberRecord(
         assignedProjectIds,
         clientAccess,
         clientAccessPending,
+        clientAccessCap,
         customPermissions,
       },
     })
@@ -647,6 +656,8 @@ export function authorizeTeamMemberChange(
 
   if (action === "delete") {
     if (isSelf) return "You cannot delete your own account";
+    if (!editorIsOwner && target.level > editor.level)
+      return "You cannot delete a member with a higher role than yours";
     if (isLastActiveOwner(db, target)) return "Cannot delete the last owner";
     return null;
   }
@@ -793,6 +804,18 @@ export function updateTeamMemberRecord(
   // Deleting removed the member's password, so an undeleted member who hasn't set a new one is
   // Invited (they sign in again through a fresh invite link), not Active.
   if (member.status === "Deleted" && status === "Active" && !member.hasPassword) status = "Invited";
+  // An invite archived or suspended before it was accepted comes back as Invited, so accepting it
+  // still applies what acceptance does (the team's Default Client Access). Older records without
+  // the note count as never accepted when they have no password and never signed in.
+  const pausedStatuses = ["Archived", "Suspended"];
+  const neverAccepted =
+    member.status === "Invited" ||
+    (pausedStatuses.includes(member.status) &&
+      (uRaw.restoreAsInvited === true ||
+        (uRaw.restoreAsInvited === undefined && !member.hasPassword && !member.lastLoginAt)));
+  if (pausedStatuses.includes(member.status) && status === "Active" && neverAccepted)
+    status = "Invited";
+  const restoreAsInvited = pausedStatuses.includes(status) ? neverAccepted : false;
 
   const assignedProjectIds = Array.isArray(body.assignedProjectIds)
     ? body.assignedProjectIds.map(String).slice(0, 500)
@@ -822,6 +845,7 @@ export function updateTeamMemberRecord(
     clientAccess,
     ...(body.clientAccess !== undefined ? { clientAccessPending: false } : {}),
     customPermissions,
+    restoreAsInvited,
   };
   delete (nextUserRaw as Record<string, unknown>).level;
 
@@ -961,22 +985,42 @@ export function touchLastLogin(db: AppDatabase, userSourceId: string): void {
 export function activateInvitedMember(db: AppDatabase, userSourceId: string): void {
   const member = getTeamMemberByUserId(db, userSourceId);
   if (member && member.status === "Invited") {
-    const pending = member.role !== "owner" && clientAccessPendingOf(db, userSourceId);
+    const pending = member.role !== "owner" && pendingClientAccessOf(db, userSourceId);
     updateTeamMemberRecord(db, userSourceId, {
       status: "Active",
-      ...(pending ? { clientAccess: defaultClientAccess(readSettings(db)) } : {}),
+      ...(pending ? { clientAccess: pending } : {}),
     });
   }
 }
 
-/** Whether the member's invite left Client Access to the team default (not yet applied). */
-function clientAccessPendingOf(db: AppDatabase, userSourceId: string): boolean {
+/**
+ * The Client Access a member invited without one of their own gets when they accept: the team
+ * default now, within the inviter's own access when that was limited. Null when the invite set
+ * Client Access itself (or it's been set since).
+ */
+export function pendingClientAccessOf(db: AppDatabase, userSourceId: string): ClientAccess | null {
   const user = db.select().from(users).where(eq(users.sourceId, userSourceId)).get();
   const membership = db
     .select()
     .from(memberships)
     .where(eq(memberships.userSourceId, userSourceId))
     .get();
-  const flag = (raw: unknown) => (isRecord(raw) ? raw.clientAccessPending : undefined);
-  return (flag(membership?.rawJson) ?? flag(user?.rawJson)) === true;
+  const read = (key: string) => {
+    const fromMembership = isRecord(membership?.rawJson) ? membership.rawJson[key] : undefined;
+    return fromMembership ?? (isRecord(user?.rawJson) ? user.rawJson[key] : undefined);
+  };
+  if (read("clientAccessPending") !== true) return null;
+  const fallback = defaultClientAccess(readSettings(db));
+  const cap = read("clientAccessCap");
+  return isRecord(cap) ? intersectClientAccess(fallback, normalizeClientAccess(cap)) : fallback;
+}
+
+/** The Client Access a member has, or will get when they accept their invite. */
+export function effectiveClientAccess(db: AppDatabase, member: TeamMemberRecord): ClientAccess {
+  if (member.role === "owner") return normalizeClientAccess(null);
+  return (
+    (member.status === "Invited" || !member.hasPassword
+      ? pendingClientAccessOf(db, member.userSourceId)
+      : null) ?? member.clientAccess
+  );
 }

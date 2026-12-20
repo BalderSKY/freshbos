@@ -18,6 +18,7 @@ import {
   authorizeTeamMemberChange,
   createTeamMemberRecord,
   deleteTeamMemberRecord,
+  effectiveClientAccess,
   findTeamMemberByIdentifier,
   listTeamMembers,
   normalizeRoleName,
@@ -26,6 +27,12 @@ import {
 } from "../services/auth-service";
 import type { ResolvedPermissions, TeamMemberRecord } from "../services/auth-service";
 import { TeamMemberError } from "../services/auth-service";
+import {
+  clientAccessWithin,
+  normalizeClientAccess,
+  restrictsClients,
+} from "../../shared/client-access";
+import type { ClientAccess } from "../../shared/client-access";
 import { EmailNotConfiguredError, isEmailConfigured, sendEmail } from "../services/email-service";
 import { pauseRecurringExpensesOf, stopRecurringExpensesOf } from "../recurring/recurring-expenses";
 import { getBusinessProfile } from "../settings-store";
@@ -186,6 +193,36 @@ const ceilingFor = (auth: AuthInfo) =>
   auth.member.role === "owner" ? null : auth.member.permissions;
 
 /**
+ * The inviter's Client Access when it leaves some clients out (owners see every client): nobody
+ * they invite may see more (FreshBooks: no one grants more access than they have).
+ */
+const clientAccessLimitOf = (auth: AuthInfo): ClientAccess | null =>
+  auth.member.role !== "owner" && restrictsClients(auth.member.clientAccess)
+    ? auth.member.clientAccess
+    : null;
+
+const WIDER_CLIENT_ACCESS = "You can't give someone access to clients you can't see yourself";
+
+/**
+ * Whether the inviter already has everything the member will have: role level, permissions and
+ * clients. The invite link signs whoever opens it in as the member, so it's shown to the inviter
+ * (the copy-link fallback) only then.
+ */
+function inviterCovers(ctx: OpContext, inviter: TeamMemberRecord, member: TeamMemberRecord) {
+  if (inviter.role === "owner") return true;
+  if (member.role === "owner" || member.level > inviter.level) return false;
+  if (ALL_MODULE_KEYS.some((k) => member.permissions.modules[k] && !inviter.permissions.modules[k]))
+    return false;
+  if (
+    ALL_CAPABILITY_KEYS.some(
+      (k) => member.permissions.capabilities[k] && !inviter.permissions.capabilities[k],
+    )
+  )
+    return false;
+  return clientAccessWithin(effectiveClientAccess(ctx.db, member), inviter.clientAccess);
+}
+
+/**
  * The service's own validation errors (bad email, duplicate, last owner) are the caller's problem
  * and keep their message. Anything else (a database error) is rethrown as is, so errorToResult
  * logs it and answers "Internal server error" in production rather than showing its text.
@@ -199,7 +236,10 @@ function asBadRequest<T>(fn: () => T): T {
   }
 }
 
-/** Creates a one-time invite link and emails it when email is configured. The link is also returned to the inviter. */
+/**
+ * Creates a one-time invite link and emails it when email is configured. The link is also returned
+ * to the inviter when it couldn't be emailed, if the inviter already has everything the member will.
+ */
 async function sendInvite(
   ctx: OpContext,
   inviter: TeamMemberRecord,
@@ -239,8 +279,9 @@ async function sendInvite(
     emailError = new EmailNotConfiguredError(ctx.db).message;
   }
   // In production the link is shown to the inviter only when it couldn't be emailed (a development
-  // server, which only logs email, shows it always).
-  return { ...(emailSent && ctx.env.production ? {} : { inviteUrl }), emailSent, emailError };
+  // server, which only logs email, shows it always), and never to someone it would give more access.
+  const showLink = !(emailSent && ctx.env.production) && inviterCovers(ctx, inviter, member);
+  return { ...(showLink ? { inviteUrl } : {}), emailSent, emailError };
 }
 
 /**
@@ -362,6 +403,20 @@ export const create = defineOp({
     if (ownName) Object.assign(fields, ownName);
     if (deleted && deleted.role === "owner" && auth.member.role !== "owner")
       throw new OpError(403, "Only an owner can modify another owner");
+    // A member limited by Client Access invites only within it. Left to the team default, a new
+    // member's access is capped at the inviter's when they accept; a deleted member brought back
+    // keeps theirs, so it must fit too.
+    const clientLimit = clientAccessLimitOf(auth);
+    if (clientLimit) {
+      const granted =
+        body.clientAccess !== undefined
+          ? normalizeClientAccess(body.clientAccess)
+          : deleted
+            ? effectiveClientAccess(ctx.db, deleted)
+            : null;
+      if (granted && !clientAccessWithin(granted, clientLimit))
+        throw new OpError(403, WIDER_CLIENT_ACCESS);
+    }
     const created = deleted
       ? asBadRequest(() =>
           updateTeamMemberRecord(
@@ -388,6 +443,7 @@ export const create = defineOp({
             ceiling: ceilingFor(auth),
             // Someone who already signs in (to another business) keeps their one login (#290).
             userSourceId: existingLogin?.userId,
+            clientAccessCap: clientLimit,
           }),
         );
     syncProjectRates(ctx, deleted ?? null, created, fields);
@@ -433,6 +489,9 @@ export const invite = defineOp({
       );
     if (member.status === "Deleted")
       throw new OpError(400, "This member was deleted. Undelete them first.");
+    const clientLimit = clientAccessLimitOf(auth);
+    if (clientLimit && !clientAccessWithin(effectiveClientAccess(ctx.db, member), clientLimit))
+      throw new OpError(403, WIDER_CLIENT_ACCESS);
     return {
       ok: true as const,
       ...(await sendInvite(ctx, auth.member, member, inviteMessage({ message }))),
@@ -551,6 +610,10 @@ export const update = defineOp({
     );
     syncProjectRates(ctx, member, updated, body);
     await syncMembershipRole(ctx, updated);
+    // A corrected email on someone who hasn't signed up yet: the links already sent to the old
+    // address stop working (only a login of their own changes its email, which was refused above).
+    const inviteCancelled = updated.email.toLowerCase() !== member.email.toLowerCase();
+    if (inviteCancelled) await ctx.services.identity.revokeUserTokens(updated.userSourceId);
     // A suspended, archived or deleted member loses every way into this business: its personal
     // access tokens and connected apps, and their requests here are refused. Their sign-in stays
     // for their other businesses (#814). (Tokens are not restored on reactivation.)
@@ -581,7 +644,12 @@ export const update = defineOp({
       ),
     });
     const shown = visibleMember(ctx, updated);
-    return { ok: true as const, data: shown, member: shown };
+    return {
+      ok: true as const,
+      data: shown,
+      member: shown,
+      ...(inviteCancelled && !updated.hasPassword ? { inviteCancelled: true } : {}),
+    };
   },
 });
 
