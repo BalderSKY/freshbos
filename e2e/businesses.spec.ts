@@ -157,6 +157,28 @@ test("each tab keeps its own business: a save in one never lands in the other", 
   await owner.context.close();
 });
 
+test("the timer stays with the business it was filled in", async ({ page, browser }) => {
+  const owner = await newLogin(page, browser, { role: "owner", businessId: "primary" });
+  const betaName = uniq("Beta Studio");
+  await createBusiness(owner.page, betaName, owner.home.id);
+  const tab = owner.page;
+  const note = () => tab.getByLabel("Note", { exact: true });
+  await tab.goto("/timer");
+  const work = uniq("Alpha work");
+  await note().fill(work);
+
+  await tab.goto("/");
+  await switchTo(tab, betaName);
+  await tab.goto("/timer");
+  await expect(note()).toHaveValue("");
+
+  await tab.goto("/");
+  await switchTo(tab, owner.home.name);
+  await tab.goto("/timer");
+  await expect(note()).toHaveValue(work);
+  await owner.context.close();
+});
+
 test("an existing login is invited to a second business: accept, roles per business, leave", async ({
   page,
   browser,
