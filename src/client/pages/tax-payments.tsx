@@ -25,6 +25,8 @@ type TaxPayment = {
   currencyCode: string;
   periodStart: string | null;
   periodEnd: string | null;
+  /** The filing due date, for information (#970). */
+  dueDate?: string | null;
   reference: string | null;
   notes: string | null;
   matched: boolean;
@@ -202,6 +204,7 @@ function TaxPaymentModal({
   const [currency, setCurrency] = useState(payment?.currencyCode ?? profile.currency);
   const [periodStart, setPeriodStart] = useState(payment?.periodStart ?? "");
   const [periodEnd, setPeriodEnd] = useState(payment?.periodEnd ?? "");
+  const [dueDate, setDueDate] = useState(payment?.dueDate ?? "");
   const [reference, setReference] = useState(payment?.reference ?? "");
   const [notes, setNotes] = useState(payment?.notes ?? "");
   const [busy, setBusy] = useState(false);
@@ -234,6 +237,7 @@ function TaxPaymentModal({
         currencyCode: currency,
         periodStart: periodStart || null,
         periodEnd: periodEnd || null,
+        dueDate: dueDate || null,
         reference: reference || null,
         notes: notes || null,
       };
@@ -312,6 +316,9 @@ function TaxPaymentModal({
           hint="The filing period this pays for, kept for your records. Reports count the payment on its date, so a closed period stays as it was."
         >
           <DatePicker value={periodEnd} onChange={(v) => setPeriodEnd(v)} />
+        </Field>
+        <Field label="Due date" hint="When the return and payment were due, kept for your records.">
+          <DatePicker value={dueDate} onChange={(v) => setDueDate(v)} />
         </Field>
         <Field label="Reference">
           <input

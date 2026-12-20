@@ -127,7 +127,7 @@ function reports(app: ReturnType<typeof createTestApp>, method: string): Totals 
   };
   const pl = runReport(app.db, "profit-loss", opts);
   const tx = runReport(app.db, "tax-summary", opts);
-  const tax = (name: string) => Number(tx.rows.find((r) => r.label === name)?.cells[4] ?? 0);
+  const tax = (name: string) => Number(tx.rows.find((r) => r.label === name)?.cells[5] ?? 0);
   return {
     profit: Number(pl.summaryCards?.find((c) => c.label.startsWith("Net Profit"))?.value),
     gst: tax("GST"),

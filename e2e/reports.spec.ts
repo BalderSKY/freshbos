@@ -229,6 +229,33 @@ test("Recurring Revenue Details: This Year (From Today) for one client", async (
   await expect(page).toHaveURL(/\/recurring-templates\/.+\/edit/);
 });
 
+// #970: Tax Payments' Tax filter and Due Date column.
+test("Tax Payments filters to one tax and shows each payment's due date", async ({ page }) => {
+  const [first, second] = [uniq("Sales Tax A"), uniq("Sales Tax B")];
+  for (const name of [first, second]) await create(page, "taxes", { name, amount: "5" });
+  await api(page, "POST", "/api/tax-payments", {
+    taxName: first,
+    date: today(),
+    amount: "12.34",
+    dueDate: today(10),
+  });
+  await api(page, "POST", "/api/tax-payments", { taxName: second, date: today(), amount: "5" });
+
+  await page.goto("/reports/tax-payments?preset=thisYear");
+  const main = page.getByRole("main");
+  await expect(main).toContainText(first);
+  await expect(main).toContainText(second);
+  await expect(main.getByRole("columnheader", { name: "Due Date" })).toBeVisible();
+
+  await page.getByRole("button", { name: "Report Settings" }).click();
+  const drawer = page.getByRole("dialog", { name: "Report Settings" });
+  await drawer.getByLabel("Tax", { exact: true }).selectOption({ label: first });
+  await drawer.getByRole("button", { name: "Apply" }).click();
+  await expect(page).toHaveURL(/tax=/);
+  await expect(main.getByRole("row").filter({ hasText: "12.34" }).first()).toBeVisible();
+  await expect(main).not.toContainText(second);
+});
+
 // #973: Retainer Summary shows one client's retainer period: hours used against the hours in the
 // retainer, and the period's time grouped (FreshBooks' Client, Period and Group By filters).
 test("Retainer Summary: a client's period, its hours used and its time by project", async ({

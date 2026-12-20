@@ -1693,6 +1693,8 @@ export const taxPayments = sqliteTable(
     currencyCode: text("currency_code").notNull(),
     periodStart: text("period_start"),
     periodEnd: text("period_end"),
+    /** The filing due date (#970), for information. */
+    dueDate: text("due_date"),
     reference: text("reference"),
     notes: text("notes"),
     createdAt: text("created_at").notNull(),
