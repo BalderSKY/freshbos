@@ -228,3 +228,49 @@ it("schedules every issue date in a month, before sales tax", async () => {
   const issues = [1, 8, 15, 22, 29].filter((day) => day <= Number(end.slice(8, 10))).length;
   expect(cell(d, line, `due-${next.slice(0, 7)}`)).toBe(50 * issues);
 });
+
+// Review follow-ups on #995.
+
+it("projects nothing past the next date when a template has no invoices left", async () => {
+  const tpl = await template({
+    lines: [{ name: "Hosting", qty: 1, unitCost: 100 }],
+    nextDate: monthStart(1),
+    totalOccurrences: 3,
+  });
+  // Three made of three, yet still active with a next date (the total lowered on an edit).
+  t.sqlite
+    .prepare("UPDATE recurring_profiles SET occurrences = 4 WHERE source_id = ?")
+    .run(tpl.sourceId);
+  const { start, end } = next12();
+  const annual = report("recurring-revenue", start, end);
+  expect(annual.mrrByMonth?.map((m) => m.mrr)).toEqual([100, ...Array(11).fill(0)]);
+  const details = report("recurring-revenue-details", start, end);
+  const line = details.rows.find((x) => x.kind === "line")!;
+  expect(String(cell(details, line, "status"))).not.toMatch(/left/);
+  const due = details.columns.filter((c) => c.key.startsWith("due-"));
+  expect(due.map((c) => cell(details, line, c.key))).toEqual(Array(12).fill(0));
+});
+
+it("stops projecting a retainer once its Number of invoices runs out", async () => {
+  const res = await t.request("POST", "/api/resources/retainers", {
+    clientSourceId: client,
+    title: "Two-month Retainer",
+    amount: "500",
+    frequency: "monthly",
+    currencyCode: "USD",
+    startDate: monthStart(1),
+    nextIssueDate: monthStart(1),
+    numberOfInvoices: 2,
+    status: "active",
+  });
+  expect(res.status, JSON.stringify(res.json)).toBe(201);
+  const { start, end } = next12();
+  const annual = report("recurring-revenue", start, end);
+  // It starts next month, and its second (last) invoice covers the month after.
+  expect(annual.mrrByMonth?.map((m) => m.mrr)).toEqual([0, 500, 500, ...Array(9).fill(0)]);
+  const details = report("recurring-revenue-details", start, end);
+  const line = details.rows.find((x) => x.cells[0] === "Two-month Retainer")!;
+  const due = details.columns.filter((c) => c.key.startsWith("due-"));
+  expect(due.map((c) => cell(details, line, c.key))).toEqual([0, 500, 500, ...Array(9).fill(0)]);
+  expect(String(cell(details, line, "status"))).toMatch(/\(2 left\)$/);
+});
