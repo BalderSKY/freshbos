@@ -26,9 +26,11 @@ import {
   Upload,
   X,
 } from "lucide-react";
+import { CLIENT_REQUEST_ID_KEY } from "../../shared/record-version";
 import {
   apiGet,
   clientNameMap,
+  newRequestId,
   useCreateResource,
   useDeleteResource,
   useResourceList,
@@ -388,6 +390,8 @@ export function PaymentsPage() {
   const [payNotes, setPayNotes] = useState("");
   // "Send client a payment notification email" (new payments only), as in FreshBooks.
   const [payNotifyClient, setPayNotifyClient] = useState(false);
+  // A new id each time the bar opens for a new payment: Save clicked twice records it once.
+  const [payRequestId, setPayRequestId] = useState("");
   const [payAmount, setPayAmount] = useState("");
   const [payCurrency, setPayCurrency] = useState(() => defaultCurrency());
 
@@ -482,6 +486,7 @@ export function PaymentsPage() {
     setPayNotifyClient(false);
     setPayAmount("");
     setPayCurrency(baseCurrency);
+    setPayRequestId(newRequestId());
     setInlinePaymentOpen(true);
   };
 
@@ -650,6 +655,7 @@ export function PaymentsPage() {
           amount,
           currencyCode: invCurrency,
           sendClientNotification: payNotifyClient,
+          [CLIENT_REQUEST_ID_KEY]: payRequestId,
         });
         toast("Invoice payment recorded", "success");
       }
