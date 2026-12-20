@@ -60,6 +60,7 @@ import {
   statementRowLabel,
 } from "../../shared/client-statement";
 import type { ClientStatement } from "../../shared/client-statement";
+import type { ReportTable } from "../../shared/report-export";
 import type { InstallmentStatus } from "../../shared/payment-schedule";
 import { invoiceSchedule } from "../repositories/payment-schedule";
 import { splitInvoicePayments } from "../../shared/overpayment";
@@ -1973,6 +1974,9 @@ class PdfDocumentBuilder {
         R.unicode ? documentFallbackFonts() : [],
       ),
   );
+  /** Page size in points: US Letter portrait unless a report asks for landscape (#962). */
+  pageWidth = 612;
+  pageHeight = 792;
   private currentY = 740;
   /** Root of the structure tree; `current` is the element new content goes into. */
   private readonly root: StructElem = { type: "Document", kids: [], parent: null };
@@ -2064,7 +2068,7 @@ class PdfDocumentBuilder {
   newPage() {
     this.pages.push([]);
     this.mcids.push([]);
-    this.currentY = 748;
+    this.currentY = this.pageHeight - 44;
     // The running title and the repeated table header are pagination artifacts.
     this.artifact(() => {
       if (this.runningTitle) {
@@ -2261,7 +2265,7 @@ class PdfDocumentBuilder {
       pageObjIds.push(pageObjId);
 
       objects.push(
-        `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R >>${xobjects} >> /Contents ${streamObjId} 0 R /StructParents ${pageIndex} /Tabs /S >>`,
+        `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${this.pageWidth} ${this.pageHeight}] /Resources << /Font << /F1 3 0 R /F2 4 0 R >>${xobjects} >> /Contents ${streamObjId} 0 R /StructParents ${pageIndex} /Tabs /S >>`,
       );
       objects.push(`<< /Length ${streamByteLen} >>\nstream\n${streamContent}\nendstream`);
     }
@@ -3784,6 +3788,198 @@ function renderClientStatementPdfBuffer(
 }
 
 /** The invoice (or credit note) as a binary PDF, or null when there is no such invoice. */
+/** A report as the Send… email attaches it (#962): the report page's table, on paper. */
+export type ReportPdfInput = ReportTable & {
+  currency: string;
+  subtitle?: string;
+  dateRangeLabel?: string;
+  footnotes?: string[];
+  summaryCards?: Array<{ label: string; value: string | number; isMoney?: boolean }>;
+};
+
+/** `text` cut to fit `width` at `fontSize`, with an ellipsis when it was cut. */
+function fitPdfText(text: string, width: number, fontSize: number, bold = false): string {
+  if (pdfTextWidth(text, fontSize, bold) <= width) return text;
+  let lo = 0;
+  let hi = text.length;
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    if (pdfTextWidth(`${text.slice(0, mid)}…`, fontSize, bold) <= width) lo = mid;
+    else hi = mid - 1;
+  }
+  return `${text.slice(0, lo)}…`;
+}
+
+function renderReportPdfBuffer(db: DatabaseClient, report: ReportPdfInput): Buffer | null {
+  const sender = getSenderInfo(db);
+  const pdf = startPdf(sender);
+  // More than five columns (12 months and a total, a comparison) print landscape, like the
+  // report page's own print (#962).
+  const n = Math.max(1, report.columns.length);
+  const landscape = n > 5;
+  if (landscape) {
+    pdf.pageWidth = 792;
+    pdf.pageHeight = 612;
+  }
+  const left = 48;
+  const usable = pdf.pageWidth - 96;
+  const right = left + usable;
+  R.accent = hexToRgb(sender.primaryColor);
+  const company = report.companyName || sender.companyName;
+  pdf.title = company ? `${report.title} — ${company}` : report.title;
+  pdf.runningTitle = report.title;
+  const decimals = Math.max(2, moneyFractionDigits(report.currency).maximumFractionDigits);
+  const numberFormat = new Intl.NumberFormat(R.locale || "en-US", {
+    minimumFractionDigits: decimals,
+    maximumFractionDigits: decimals,
+  });
+  const countFormat = new Intl.NumberFormat(R.locale || "en-US", { maximumFractionDigits: 2 });
+  const cellText = (cell: string | number | undefined, num: boolean): string => {
+    if (cell === "" || cell === null || cell === undefined) return "";
+    if (num && typeof cell === "number") return numberFormat.format(cell);
+    const s = String(cell);
+    return /^\d{4}-\d{2}-\d{2}$/.test(s) ? fmtDate(s) : s;
+  };
+
+  pdf.y = pdf.pageHeight - 48;
+  pdf.drawText(report.title, left, pdf.y, { fontSize: 18, bold: true, color: R.accent, tag: "H1" });
+  pdf.y -= 18;
+  for (const line of [company, report.subtitle, report.dateRangeLabel]) {
+    if (!line) continue;
+    pdf.drawText(fitPdfText(line, usable, 9.5), left, pdf.y, { fontSize: 9.5, color: MUTED_RGB });
+    pdf.y -= 13;
+  }
+  pdf.y -= 6;
+
+  // The Summary figures, two to a line. Counts stay whole numbers ("Active Clients: 3").
+  const cards = report.summaryCards ?? [];
+  const half = usable / 2;
+  for (let i = 0; i < cards.length; i += 2) {
+    pdf.ensureSpace(16);
+    for (const [j, card] of cards.slice(i, i + 2).entries()) {
+      const value =
+        card.isMoney && card.value !== "" && Number.isFinite(Number(card.value))
+          ? pdfMoney(card.value, report.currency)
+          : typeof card.value === "number"
+            ? countFormat.format(card.value)
+            : cellText(card.value, false);
+      pdf.drawText(fitPdfText(`${card.label}: ${value}`, half - 16, 9), left + j * half, pdf.y, {
+        fontSize: 9,
+        color: INK_RGB,
+      });
+    }
+    pdf.y -= 14;
+  }
+  if (cards.length) pdf.y -= 6;
+  pdf.drawRect(left, pdf.y, usable, 2, R.accent);
+  pdf.y -= 16;
+
+  // Column widths: each column as wide as its widest value (per point of font size), the label
+  // and text columns capped so a long name is cut rather than squeezing the numbers. The font
+  // shrinks until every number fits whole.
+  const PAD = 8;
+  const natural = report.columns.map((col, i) => {
+    const num = i > 0 && Boolean(col.num);
+    let w = pdfTextWidth(col.label, 1, true);
+    for (const row of report.rows) {
+      const strong = row.kind !== "line" && row.kind !== undefined;
+      const text = i === 0 ? cellText(row.label, false) : cellText(row.cells[i - 1], num);
+      const indent = i === 0 ? (row.indentLevel ?? (row.indent ? 1 : 0)) * 1.4 : 0;
+      w = Math.max(w, pdfTextWidth(text, 1, strong) + indent);
+    }
+    return num ? w : Math.min(w, i === 0 ? 22 : 20);
+  });
+  const baseSize = landscape ? 8 : 8.5;
+  let size = baseSize;
+  const needed = (sz: number) => natural.reduce((sum, w) => sum + w * sz + PAD, 0);
+  while (size > 6 && needed(size) > usable) size = Math.round((size - 0.25) * 100) / 100;
+  // Room left over goes to the label column, so names are cut as little as possible.
+  const widths = natural.map((w) => w * size + PAD);
+  const spare = usable - widths.reduce((a, b) => a + b, 0);
+  if (spare > 0) widths[0] += spare;
+  const xs: number[] = [];
+  widths.reduce((x, w, i) => ((xs[i] = x), x + w), left);
+  const lineH = Math.max(10, size * 1.75);
+  const indentStep = size * 1.2;
+
+  const drawHeader = (p: PdfDocumentBuilder) => {
+    p.tag("TR", () => {
+      report.columns.forEach((col, i) => {
+        const num = i > 0 && Boolean(col.num);
+        const w = widths[i] - PAD;
+        p.drawText(fitPdfText(col.label, w, size, true), num ? xs[i] + widths[i] - 4 : xs[i], p.y, {
+          fontSize: size,
+          bold: true,
+          color: R.accent,
+          align: num ? "right" : "left",
+          tag: "TH",
+          attrs: thScope("Column"),
+        });
+      });
+    });
+    p.y -= 6;
+    p.drawLine(left, p.y, right, p.y, 1.2, R.accent);
+    p.y -= lineH - 2;
+  };
+  pdf.begin("Table");
+  drawHeader(pdf);
+  pdf.tableHeader = drawHeader;
+  for (const row of report.rows) {
+    const strong = row.kind === "section" || row.kind === "subtotal" || row.kind === "total";
+    if (row.kind === "section") pdf.y -= 4;
+    pdf.ensureSpace(lineH + 4);
+    if (row.kind === "subtotal" || row.kind === "total") {
+      pdf.drawLine(left, pdf.y + lineH - 4, right, pdf.y + lineH - 4, 0.6, MUTED_RGB);
+    }
+    const indent = (row.indentLevel ?? (row.indent ? 1 : 0)) * indentStep;
+    pdf.tag("TR", () => {
+      pdf.drawText(
+        fitPdfText(cellText(row.label, false), widths[0] - PAD - indent, size, strong),
+        left + indent,
+        pdf.y,
+        {
+          fontSize: size,
+          bold: strong,
+          color: INK_RGB,
+          tag: row.kind === "subtotal" || row.kind === "total" ? "TH" : "TD",
+          ...(row.kind === "subtotal" || row.kind === "total" ? { attrs: ROW_HEADER } : {}),
+        },
+      );
+      for (let i = 1; i < n; i++) {
+        const num = Boolean(report.columns[i]?.num);
+        const raw = cellText(row.cells[i - 1], num);
+        // Numbers are never cut: their column is as wide as the widest one.
+        const text = num ? raw : fitPdfText(raw, widths[i] - PAD, size, strong);
+        pdf.drawText(text, num ? xs[i] + widths[i] - 4 : xs[i], pdf.y, {
+          fontSize: size,
+          bold: strong,
+          color: INK_RGB,
+          align: num ? "right" : "left",
+          maxWidth: widths[i] - PAD + 0.5,
+          tag: "TD",
+        });
+      }
+    });
+    pdf.y -= lineH;
+  }
+  pdf.tableHeader = null;
+  pdf.end();
+
+  const notes = report.footnotes ?? [];
+  if (notes.length) {
+    pdf.y -= 10;
+    for (const note of notes)
+      pdf.drawParagraph(wrapPdfText(note, usable, 8), left, {
+        fontSize: 8,
+        color: MUTED_RGB,
+        lineHeight: 11,
+      });
+  }
+  return pdf.toBuffer();
+}
+
+export const generateReportPdfBuffer = withPdfFonts(renderReportPdfBuffer);
+
 export const generateInvoicePdfBuffer = withPdfFonts(renderInvoicePdfBuffer);
 /** The estimate (or proposal) as a binary PDF, or null when there is no such estimate. */
 export const generateEstimatePdfBuffer = withPdfFonts(renderEstimatePdfBuffer);

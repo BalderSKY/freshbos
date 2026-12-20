@@ -409,6 +409,7 @@ const EVENT_TITLES: Record<string, string> = {
   "apps.expense_categorizer.run": "Expense categorizer ran",
   "files.upload": "File uploaded",
   "files.link": "File attached",
+  "reports.send": "Report emailed",
   "banking.simplefin.connect": "Bank connected",
   "banking.plaid.exchange": "Bank connected",
   "banking.plaid.sandbox_connect": "Bank connected",

@@ -3,13 +3,19 @@ import { formatBusinessDate } from "../../shared/field-date-format";
 import { lineTimeEntryIds } from "../../shared/line-time-entries";
 import type { DatabaseClient } from "../../db/client";
 import { allocateBillCash, billsOutstandingAsOf } from "./bill-tax";
-import { transactionMatch } from "../services/reconciliation-service";
+import {
+  isCreditAccount,
+  reconciliationMath,
+  transactionMatch,
+} from "../services/reconciliation-service";
 import { validBankMatch } from "./lock-date";
 import { MULTIPLE_MATCH } from "./bank-match-records";
 import { isUncategorizedName, UNCATEGORIZED_LABEL } from "../../shared/uncategorized";
 import {
   appEvents,
   bankConnections,
+  bankReconciliationItems,
+  bankReconciliations,
   bankTransactionMatches,
   bankTransactions,
   billPayments,
@@ -158,6 +164,8 @@ export type ReportRow = {
   icon?: "cogs" | "none";
   currencySuffix?: boolean;
   href?: string;
+  /** Stays where it is when the page sorts by a column: a summary or notice row (#962). */
+  pinned?: boolean;
 };
 
 export type Report = {
@@ -207,6 +215,10 @@ export type Params = {
   teamMember?: string;
   /** Time Entry Details and Project Profitability: one project only (a project's Reports tab). */
   project?: string;
+  /** Reports with a Clients filter (#962): the chosen clients' ids, comma-separated. */
+  clients?: string;
+  /** Reports with a Group By select (#962): the grouping chosen. */
+  groupBy?: string;
 };
 
 /**
@@ -263,6 +275,14 @@ function storedCurrencies(db: DatabaseClient): string[] {
   add(db.selectDistinct({ currencyCode: expenses.currencyCode }).from(expenses).all());
   add(db.selectDistinct({ currencyCode: payments.currencyCode }).from(payments).all());
   add(db.selectDistinct({ currencyCode: bills.currencyCode }).from(bills).all());
+  // A currency used only on a retainer or a recurring template is offered too (#962).
+  add(db.selectDistinct({ currencyCode: retainers.currencyCode }).from(retainers).all());
+  add(
+    db
+      .selectDistinct({ currencyCode: recurringProfiles.currencyCode })
+      .from(recurringProfiles)
+      .all(),
+  );
   add(
     db
       .selectDistinct({ currencyCode: journalEntryDetails.currencyCode })
@@ -2963,6 +2983,7 @@ function buildReport(
       const rows: ReportRow[] = [];
       let totalDebit = 0;
       let totalCredit = 0;
+      let activeAccounts = 0;
 
       for (const g of sorted) {
         const net = addMoney(g.debit, -g.credit);
@@ -2971,6 +2992,7 @@ function buildReport(
         const netCredit = net < 0 ? Math.abs(net) : 0;
         totalDebit = addMoney(totalDebit, netDebit);
         totalCredit = addMoney(totalCredit, netCredit);
+        activeAccounts += 1;
         // The account number belongs to the account, not to the category or tax under it.
         const acctLabel = g.accountNumber ? `${g.accountName} (${g.accountNumber})` : g.accountName;
         const label =
@@ -3015,7 +3037,8 @@ function buildReport(
         summaryCards: [
           { label: "Total Debits", value: totalDebit, isMoney: true },
           { label: "Total Credits", value: totalCredit, isMoney: true },
-          { label: "Active Accounts", value: Math.max(0, rows.length - 1) },
+          // Accounts with a balance: not the "No ledger activity" note (#963).
+          { label: "Active Accounts", value: activeAccounts },
         ],
       };
     }
@@ -4368,6 +4391,7 @@ function buildReport(
           label: `Showing the top ${ITEM_SALES_ROW_LIMIT} of ${sorted.length} items`,
           cells: ["", "", "", ""],
           kind: "line",
+          pinned: true,
         });
       }
       rows.push({
@@ -5855,8 +5879,73 @@ function buildReport(
       // The accounts with transactions in this currency in the range, in the order they were
       // added: an account with no activity (a disconnected or unused one) is left out (QA round 3).
       const connById = new Map(conns.map((c) => [c.sourceId, c]));
+      // Finished statement reconciliations (#963), of this currency's accounts, whose statement
+      // ends in the period: each with its ending balance, cleared balance and difference. The
+      // transactions they cleared are marked "Cleared".
+      const finished = db
+        .select()
+        .from(bankReconciliations)
+        .all()
+        .filter(
+          (r) =>
+            r.status === "completed" &&
+            r.currencyCode.toUpperCase() === currency &&
+            inRange(r.statementEndDate, period.start, period.end),
+        )
+        .sort((a, b) => a.statementEndDate.localeCompare(b.statementEndDate));
+      const clearedBy = new Map<string, number[]>();
+      const clearedTx = new Set<string>();
+      // Only a finished reconciliation clears a transaction: one still in progress hasn't yet.
+      const completedIds = new Set(
+        db
+          .select({ sourceId: bankReconciliations.sourceId, status: bankReconciliations.status })
+          .from(bankReconciliations)
+          .all()
+          .filter((r) => r.status === "completed")
+          .map((r) => r.sourceId),
+      );
+      for (const item of db.select().from(bankReconciliationItems).all()) {
+        if (!completedIds.has(item.reconciliationSourceId)) continue;
+        clearedTx.add(item.bankTransactionSourceId);
+        const list = clearedBy.get(item.reconciliationSourceId);
+        if (list) list.push(item.amountMinor);
+        else clearedBy.set(item.reconciliationSourceId, [item.amountMinor]);
+      }
+      const recDecimals = moneyDecimals(currency);
+      const recMoney = (minor: number) => `${formatMinor(minor, recDecimals)} ${currency}`;
+      const reconciliationRows = (connId: string): ReportRow[] =>
+        finished
+          .filter((r) => r.bankConnectionSourceId === connId)
+          .map((r) => {
+            const conn = connById.get(connId);
+            const cleared = clearedBy.get(r.sourceId) ?? [];
+            const m = reconciliationMath({
+              openingMinor: r.openingBalanceMinor,
+              endingMinor: r.endingBalanceMinor,
+              clearedAmountsMinor: cleared,
+              creditAccount: conn ? isCreditAccount(conn.accountType, conn.rawJson) : false,
+            });
+            return {
+              label: `Reconciled: statement ending ${humanDate(r.statementEndDate, locale)}`,
+              cells: [
+                `Statement ending balance ${recMoney(r.endingBalanceMinor)} · cleared balance ${recMoney(m.clearedBalanceMinor)} · ${txCount(cleared.length)} cleared`,
+                m.differenceMinor === 0
+                  ? "Reconciled"
+                  : `Reconciled (difference ${recMoney(m.differenceMinor)})`,
+                "",
+                "",
+              ],
+              kind: "line" as const,
+              indent: true,
+              indentLevel: 1 as const,
+              pinned: true,
+            };
+          });
       const groups = new Map<string, { label: string; txs: typeof activeTxs }>();
-      const active = new Set(activeTxs.map((t) => t.bankConnectionSourceId ?? ""));
+      const active = new Set([
+        ...activeTxs.map((t) => t.bankConnectionSourceId ?? ""),
+        ...finished.map((r) => r.bankConnectionSourceId),
+      ]);
       for (const c of conns)
         if (active.has(c.sourceId)) groups.set(c.sourceId, { label: connName(c), txs: [] });
       for (const t of activeTxs) {
@@ -5872,7 +5961,7 @@ function buildReport(
 
       const rows: ReportRow[] = [];
       const totals = { matched: 0, unmatched: 0, moneyIn: 0, moneyOut: 0, count: 0 };
-      for (const g of groups.values()) {
+      for (const [groupId, g] of groups) {
         const matched = g.txs.filter(isMatched);
         const unmatched = g.txs.filter((t) => !isMatched(t));
         const matchedSum = sumMoney(matched.map(shown));
@@ -5893,6 +5982,7 @@ function buildReport(
             kind: "line",
             indent: true,
             indentLevel: 1,
+            pinned: true,
           },
           {
             label: "Unmatched / Needs Review",
@@ -5900,7 +5990,9 @@ function buildReport(
             kind: "line",
             indent: true,
             indentLevel: 1,
+            pinned: true,
           },
+          ...reconciliationRows(groupId),
           ...[...g.txs]
             .sort((a, b) => (b.date ?? "").localeCompare(a.date ?? ""))
             .slice(0, BANK_REC_ROW_LIMIT)
@@ -5908,7 +6000,7 @@ function buildReport(
               label: t.date ?? "",
               cells: [
                 t.merchant || t.description || "Bank Transaction",
-                matchLabel(t),
+                clearedTx.has(t.sourceId) ? `${matchLabel(t)} · Cleared` : matchLabel(t),
                 isMatched(t) ? shown(t) : 0,
                 isMatched(t) ? 0 : shown(t),
               ],
@@ -5925,6 +6017,7 @@ function buildReport(
                   kind: "line" as const,
                   indent: true,
                   indentLevel: 2 as const,
+                  pinned: true,
                 },
               ]
             : []),
@@ -5968,9 +6061,14 @@ function buildReport(
           { label: "Money Out", value: totals.moneyOut, isMoney: true },
           { label: "Matched in Books", value: totals.matched, isMoney: true },
           { label: "Unmatched Balance", value: totals.unmatched, isMoney: true },
+          { label: "Reconciliations Finished", value: finished.length },
+          ...(finished.length
+            ? [{ label: "Reconciled Through", value: finished.at(-1)!.statementEndDate }]
+            : []),
         ],
         footnotes: [
           "Deposits are positive and withdrawals negative. Each bank account is listed on its own; accounts with no transactions in these dates are left out.",
+          "Reconciled rows are the statement reconciliations finished for statements ending in these dates (Bank Connections → Reconcile). Cleared marks a transaction a finished reconciliation ticked off.",
         ],
       };
     }

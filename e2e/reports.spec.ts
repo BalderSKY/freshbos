@@ -1,4 +1,5 @@
-import { create, createClient, createInvoice, expect, test, today, uniq } from "./helpers";
+import { asOfPreset, rangePreset } from "../src/shared/report-presets";
+import { api, create, createClient, createInvoice, expect, test, today, uniq } from "./helpers";
 
 test("Profitability Details shows one project from ?project=, and its rows open their records", async ({
   page,
@@ -46,4 +47,111 @@ test("a report cell looks like a link only when it opens something", async ({ pa
   const total = row.getByRole("cell").last();
   await expect(total).toContainText("100");
   await expect(total).toHaveCSS("cursor", "default");
+});
+
+// #962: FreshBooks' date presets, kept by name in the URL, on range and As Of reports.
+test("report date presets: Last Month and End of Last Month", async ({ page }) => {
+  const lastMonth = rangePreset("lastMonth", today())!;
+  await page.goto("/reports/invoice-details");
+  await page.getByRole("button", { name: "Report Settings" }).click();
+  const drawer = page.getByRole("dialog", { name: "Report Settings" });
+  await expect(drawer.getByLabel("Currency")).toBeVisible();
+  await drawer.getByLabel("Date Range").selectOption({ label: "Last Month" });
+  const ran = page.waitForRequest((r) =>
+    r.url().includes(`/api/reports/invoice-details?start=${lastMonth.start}&end=${lastMonth.end}`),
+  );
+  await drawer.getByRole("button", { name: "Apply" }).click();
+  await ran;
+  await expect(page).toHaveURL(/preset=lastMonth/);
+  // A reload keeps it (a saved link stays "last month").
+  const again = page.waitForRequest((r) => r.url().includes(`start=${lastMonth.start}`));
+  await page.reload();
+  await again;
+
+  const endOfLastMonth = asOfPreset("endOfLastMonth", today())!;
+  await page.goto("/reports/accounts-aging");
+  await page.getByRole("button", { name: "Report Settings" }).click();
+  await drawer.getByLabel("As of").selectOption({ label: "End of Last Month" });
+  const aged = page.waitForRequest((r) =>
+    r.url().includes(`/api/reports/accounts-aging?asOf=${endOfLastMonth}`),
+  );
+  await drawer.getByRole("button", { name: "Apply" }).click();
+  await aged;
+  await expect(page).toHaveURL(/preset=endOfLastMonth/);
+
+  // The Audit Log ignores the currency, so it doesn't offer one.
+  await page.goto("/reports/audit-log");
+  await page.getByRole("button", { name: "Report Settings" }).click();
+  await expect(drawer.getByLabel("Date Range")).toBeVisible();
+  await expect(drawer.getByLabel("Currency")).toHaveCount(0);
+});
+
+// #962: headers sort the rows (totals stay last); #963: the Summary figures show above the table.
+test("report headers sort the rows, and the summary shows", async ({ page }) => {
+  const names = ["Small", "Large", "Medium"].map((n) => uniq(`Sort ${n}`));
+  const amounts = [7, 300, 50];
+  for (const [i, name] of names.entries()) {
+    const client = await createClient(page, name);
+    await createInvoice(page, client.sourceId, amounts[i], {
+      createDate: today(),
+      dueDate: today(),
+    });
+  }
+  await page.goto("/reports/accounts-aging");
+  await expect(page.getByRole("region", { name: "Summary" })).toBeVisible();
+
+  await page.goto("/reports/revenue-by-client");
+  const main = page.getByRole("main");
+  for (const name of names) await expect(main).toContainText(name);
+  const order = async () => {
+    const text = (await main.getByRole("row").allInnerTexts()).join("\n");
+    return names.map((n) => text.indexOf(n));
+  };
+  const header = main.getByRole("columnheader", { name: "Total" });
+  await header.getByRole("button").click();
+  await expect(page).toHaveURL(/sort=amount&order=asc/);
+  await expect(header).toHaveAttribute("aria-sort", "ascending");
+  // Smallest first: Small, Medium, Large.
+  await expect
+    .poll(async () => {
+      const [small, large, medium] = await order();
+      return small < medium && medium < large;
+    })
+    .toBe(true);
+  await header.getByRole("button").click();
+  await expect(header).toHaveAttribute("aria-sort", "descending");
+  await expect
+    .poll(async () => {
+      const [small, large, medium] = await order();
+      return large < medium && medium < small;
+    })
+    .toBe(true);
+  // The total row stays at the bottom.
+  await expect(main.getByRole("row").last()).toContainText("Total");
+});
+
+// #962: More Actions → Send… emails the report as a PDF or CSV.
+test("send a report by email as a CSV", async ({ page }) => {
+  const to = `report-${Math.random().toString(36).slice(2, 10)}@example.com`;
+  await page.goto("/reports/invoice-details?preset=thisMonth");
+  await page.getByRole("button", { name: "More Actions" }).click();
+  await page.getByRole("button", { name: "Send…" }).click();
+  const dialog = page.getByRole("dialog", { name: "Send Invoice Details" });
+  await dialog.getByLabel("To", { exact: true }).fill(to);
+  await dialog.getByLabel("CSV (Excel)").check();
+  await dialog.getByRole("button", { name: "Send Report" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByText(`Invoice Details sent to ${to}`)).toBeVisible();
+
+  const { data: emails } = await api(
+    page,
+    "GET",
+    "/api/emails?entityType=report&entitySourceId=invoice-details",
+  );
+  const sent = emails.find((e: { toEmail: string }) => e.toEmail === to);
+  expect(sent).toMatchObject({ status: "sent" });
+  const thisMonth = rangePreset("thisMonth", today())!;
+  expect(sent.rawJson.file_attachments[0].filename).toMatch(
+    new RegExp(`Invoice Details for ${thisMonth.start} to ${thisMonth.end}\\.csv$`),
+  );
 });

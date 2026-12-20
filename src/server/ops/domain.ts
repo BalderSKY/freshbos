@@ -66,6 +66,7 @@ export const domainOps = {
   "dashboard.resetLayout": dashboardLayout.resetDashboardLayout,
   "dashboard.revenueExpenses": dashboardRevenueExpenses.dashboardRevenueExpenses,
   "reports.run": reporting.report,
+  "reports.send": reporting.sendReport,
   "documents.invoice": reporting.invoiceDocument,
   "documents.invoicesPrint": reporting.invoicesPrintDocument,
   "documents.estimate": reporting.estimateDocument,

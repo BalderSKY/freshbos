@@ -324,6 +324,15 @@ const TOOLS: ToolDef[] = [
           type: "string",
           description: "Time Entry Details and the profitability reports: one project's sourceId",
         },
+        clients: {
+          type: "string",
+          description:
+            "Reports with a Clients filter: the clients' sourceIds, comma-separated (ignored by the others)",
+        },
+        groupBy: {
+          type: "string",
+          description: "Reports with a Group By option: the grouping (ignored by the others)",
+        },
         cursor: {
           type: "string",
           description: "Audit Log: the nextCursor of the previous page, for older events",

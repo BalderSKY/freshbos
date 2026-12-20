@@ -286,6 +286,7 @@ import { Route as ApiPublicAgreementsTokenRouteImport } from "./routes/api/publi
 import { Route as ApiPublicCheckoutLinksSlugRouteImport } from "./routes/api/public/checkout-links/$slug"
 import { Route as ApiPublicEstimatesTokenRouteImport } from "./routes/api/public/estimates/$token"
 import { Route as ApiPublicInvoicesTokenRouteImport } from "./routes/api/public/invoices/$token"
+import { Route as ApiReportsTypeSendRouteImport } from "./routes/api/reports/$type/send"
 import { Route as ApiResourcesResourceSourceIdRouteImport } from "./routes/api/resources/$resource/$sourceId"
 import { Route as ApiSettingsPaymentOptionsFeeExpensesPreviewRouteImport } from "./routes/api/settings/payment-options/fee-expenses-preview"
 import { Route as ApiSettingsStripeSavedCardsApplyRouteImport } from "./routes/api/settings/stripe-saved-cards/apply"
@@ -1829,6 +1830,11 @@ const ApiPublicInvoicesTokenRoute = ApiPublicInvoicesTokenRouteImport.update({
   path: "/api/public/invoices/$token",
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiReportsTypeSendRoute = ApiReportsTypeSendRouteImport.update({
+  id: "/send",
+  path: "/send",
+  getParentRoute: () => ApiReportsTypeRoute,
+} as any)
 const ApiResourcesResourceSourceIdRoute =
   ApiResourcesResourceSourceIdRouteImport.update({
     id: "/$sourceId",
@@ -2421,7 +2427,7 @@ export interface FileRoutesByFullPath {
   "/api/portal/team": typeof ApiPortalTeamRouteWithChildren
   "/api/portal/verify": typeof ApiPortalVerifyRoute
   "/api/public/logo": typeof ApiPublicLogoRoute
-  "/api/reports/$type": typeof ApiReportsTypeRoute
+  "/api/reports/$type": typeof ApiReportsTypeRouteWithChildren
   "/api/resources/$resource": typeof ApiResourcesResourceRouteWithChildren
   "/api/settings/$section": typeof ApiSettingsSectionRoute
   "/api/setup/status": typeof ApiSetupStatusRoute
@@ -2528,6 +2534,7 @@ export interface FileRoutesByFullPath {
   "/api/public/checkout-links/$slug": typeof ApiPublicCheckoutLinksSlugRouteWithChildren
   "/api/public/estimates/$token": typeof ApiPublicEstimatesTokenRouteWithChildren
   "/api/public/invoices/$token": typeof ApiPublicInvoicesTokenRouteWithChildren
+  "/api/reports/$type/send": typeof ApiReportsTypeSendRoute
   "/api/resources/$resource/$sourceId": typeof ApiResourcesResourceSourceIdRouteWithChildren
   "/api/settings/payment-options/fee-expenses-preview": typeof ApiSettingsPaymentOptionsFeeExpensesPreviewRoute
   "/api/settings/stripe-saved-cards/apply": typeof ApiSettingsStripeSavedCardsApplyRoute
@@ -2770,7 +2777,7 @@ export interface FileRoutesByTo {
   "/api/portal/team": typeof ApiPortalTeamRouteWithChildren
   "/api/portal/verify": typeof ApiPortalVerifyRoute
   "/api/public/logo": typeof ApiPublicLogoRoute
-  "/api/reports/$type": typeof ApiReportsTypeRoute
+  "/api/reports/$type": typeof ApiReportsTypeRouteWithChildren
   "/api/resources/$resource": typeof ApiResourcesResourceRouteWithChildren
   "/api/settings/$section": typeof ApiSettingsSectionRoute
   "/api/setup/status": typeof ApiSetupStatusRoute
@@ -2877,6 +2884,7 @@ export interface FileRoutesByTo {
   "/api/public/checkout-links/$slug": typeof ApiPublicCheckoutLinksSlugRouteWithChildren
   "/api/public/estimates/$token": typeof ApiPublicEstimatesTokenRouteWithChildren
   "/api/public/invoices/$token": typeof ApiPublicInvoicesTokenRouteWithChildren
+  "/api/reports/$type/send": typeof ApiReportsTypeSendRoute
   "/api/resources/$resource/$sourceId": typeof ApiResourcesResourceSourceIdRouteWithChildren
   "/api/settings/payment-options/fee-expenses-preview": typeof ApiSettingsPaymentOptionsFeeExpensesPreviewRoute
   "/api/settings/stripe-saved-cards/apply": typeof ApiSettingsStripeSavedCardsApplyRoute
@@ -3120,7 +3128,7 @@ export interface FileRoutesById {
   "/api/portal/team": typeof ApiPortalTeamRouteWithChildren
   "/api/portal/verify": typeof ApiPortalVerifyRoute
   "/api/public/logo": typeof ApiPublicLogoRoute
-  "/api/reports/$type": typeof ApiReportsTypeRoute
+  "/api/reports/$type": typeof ApiReportsTypeRouteWithChildren
   "/api/resources/$resource": typeof ApiResourcesResourceRouteWithChildren
   "/api/settings/$section": typeof ApiSettingsSectionRoute
   "/api/setup/status": typeof ApiSetupStatusRoute
@@ -3227,6 +3235,7 @@ export interface FileRoutesById {
   "/api/public/checkout-links/$slug": typeof ApiPublicCheckoutLinksSlugRouteWithChildren
   "/api/public/estimates/$token": typeof ApiPublicEstimatesTokenRouteWithChildren
   "/api/public/invoices/$token": typeof ApiPublicInvoicesTokenRouteWithChildren
+  "/api/reports/$type/send": typeof ApiReportsTypeSendRoute
   "/api/resources/$resource/$sourceId": typeof ApiResourcesResourceSourceIdRouteWithChildren
   "/api/settings/payment-options/fee-expenses-preview": typeof ApiSettingsPaymentOptionsFeeExpensesPreviewRoute
   "/api/settings/stripe-saved-cards/apply": typeof ApiSettingsStripeSavedCardsApplyRoute
@@ -3578,6 +3587,7 @@ export interface FileRouteTypes {
     | "/api/public/checkout-links/$slug"
     | "/api/public/estimates/$token"
     | "/api/public/invoices/$token"
+    | "/api/reports/$type/send"
     | "/api/resources/$resource/$sourceId"
     | "/api/settings/payment-options/fee-expenses-preview"
     | "/api/settings/stripe-saved-cards/apply"
@@ -3927,6 +3937,7 @@ export interface FileRouteTypes {
     | "/api/public/checkout-links/$slug"
     | "/api/public/estimates/$token"
     | "/api/public/invoices/$token"
+    | "/api/reports/$type/send"
     | "/api/resources/$resource/$sourceId"
     | "/api/settings/payment-options/fee-expenses-preview"
     | "/api/settings/stripe-saved-cards/apply"
@@ -4276,6 +4287,7 @@ export interface FileRouteTypes {
     | "/api/public/checkout-links/$slug"
     | "/api/public/estimates/$token"
     | "/api/public/invoices/$token"
+    | "/api/reports/$type/send"
     | "/api/resources/$resource/$sourceId"
     | "/api/settings/payment-options/fee-expenses-preview"
     | "/api/settings/stripe-saved-cards/apply"
@@ -4489,7 +4501,7 @@ export interface RootRouteChildren {
   ApiPortalTeamRoute: typeof ApiPortalTeamRouteWithChildren
   ApiPortalVerifyRoute: typeof ApiPortalVerifyRoute
   ApiPublicLogoRoute: typeof ApiPublicLogoRoute
-  ApiReportsTypeRoute: typeof ApiReportsTypeRoute
+  ApiReportsTypeRoute: typeof ApiReportsTypeRouteWithChildren
   ApiResourcesResourceRoute: typeof ApiResourcesResourceRouteWithChildren
   ApiSystemErrorTrackingTestRoute: typeof ApiSystemErrorTrackingTestRoute
   ApiSystemRunAlarmRoute: typeof ApiSystemRunAlarmRoute
@@ -6501,6 +6513,13 @@ declare module "@tanstack/react-router" {
       preLoaderRoute: typeof ApiPublicInvoicesTokenRouteImport
       parentRoute: typeof rootRouteImport
     }
+    "/api/reports/$type/send": {
+      id: "/api/reports/$type/send"
+      path: "/send"
+      fullPath: "/api/reports/$type/send"
+      preLoaderRoute: typeof ApiReportsTypeSendRouteImport
+      parentRoute: typeof ApiReportsTypeRoute
+    }
     "/api/resources/$resource/$sourceId": {
       id: "/api/resources/$resource/$sourceId"
       path: "/$sourceId"
@@ -7573,6 +7592,18 @@ const ApiPortalTeamRouteWithChildren = ApiPortalTeamRoute._addFileChildren(
   ApiPortalTeamRouteChildren,
 )
 
+interface ApiReportsTypeRouteChildren {
+  ApiReportsTypeSendRoute: typeof ApiReportsTypeSendRoute
+}
+
+const ApiReportsTypeRouteChildren: ApiReportsTypeRouteChildren = {
+  ApiReportsTypeSendRoute: ApiReportsTypeSendRoute,
+}
+
+const ApiReportsTypeRouteWithChildren = ApiReportsTypeRoute._addFileChildren(
+  ApiReportsTypeRouteChildren,
+)
+
 interface ApiResourcesResourceSourceIdRouteChildren {
   ApiResourcesResourceSourceIdHistoryRoute: typeof ApiResourcesResourceSourceIdHistoryRoute
   ApiResourcesResourceSourceIdActionsActionRoute: typeof ApiResourcesResourceSourceIdActionsActionRoute
@@ -8011,7 +8042,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiPortalTeamRoute: ApiPortalTeamRouteWithChildren,
   ApiPortalVerifyRoute: ApiPortalVerifyRoute,
   ApiPublicLogoRoute: ApiPublicLogoRoute,
-  ApiReportsTypeRoute: ApiReportsTypeRoute,
+  ApiReportsTypeRoute: ApiReportsTypeRouteWithChildren,
   ApiResourcesResourceRoute: ApiResourcesResourceRouteWithChildren,
   ApiSystemErrorTrackingTestRoute: ApiSystemErrorTrackingTestRoute,
   ApiSystemRunAlarmRoute: ApiSystemRunAlarmRoute,
