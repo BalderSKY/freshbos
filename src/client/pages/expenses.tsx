@@ -5866,9 +5866,20 @@ export function UploadsPage() {
     setUploading(true);
     let ok = 0;
     const failures: string[] = [];
+    // The same file uploaded before (FreshBooks warns): uploaded anyway, and said (#842).
+    const known = new Map(
+      allFiles.flatMap((f) =>
+        f.sha256 ? [[f.sha256, f.original_filename || "a file"] as const] : [],
+      ),
+    );
+    const repeats: string[] = [];
     for (const f of Array.from(fileList)) {
       try {
+        const sha = await sha256Hex(f);
+        const before = sha ? known.get(sha) : undefined;
+        if (before) repeats.push(before === f.name ? f.name : `${f.name} (same as ${before})`);
         await uploadFile(f);
+        if (sha) known.set(sha, f.name);
         ok++;
       } catch (err) {
         failures.push(`${f.name}: ${(err as Error).message}`);
@@ -5881,6 +5892,8 @@ export function UploadsPage() {
     } else {
       toast(`Uploaded ${ok} document(s)`, "success");
     }
+    if (repeats.length > 0)
+      toast(`Already uploaded before: ${repeats.join(", ")}. Check it isn't recorded twice.`);
     if (fileInputRef.current) fileInputRef.current.value = "";
   }
 
@@ -6346,4 +6359,14 @@ function clearReceiptParam() {
   if (!url.searchParams.has("receipt")) return;
   url.searchParams.delete("receipt");
   window.history.replaceState(window.history.state, "", url.pathname + url.search + url.hash);
+}
+
+/** A file's SHA-256 as hex, as the server stores it (files.sha256); null where it can't be read. */
+async function sha256Hex(file: Blob): Promise<string | null> {
+  try {
+    const digest = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
+    return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+  } catch {
+    return null;
+  }
 }

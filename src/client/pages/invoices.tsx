@@ -3364,6 +3364,8 @@ interface RecurringProfileRow {
   includePdf?: boolean | null;
   /** Charge the client's saved card when each invoice is issued. */
   autoBill?: boolean | null;
+  /** Invoices it issued with an AutoPay retry still to run (#842). */
+  pendingAutoPayRetries?: number | null;
   /** Invoices issued so far, and how many in total (0 = until stopped). */
   occurrences?: number | null;
   totalOccurrences?: number | null;
@@ -3516,19 +3518,29 @@ export function RecurringTemplatesPage() {
       }
     }, "Couldn't generate the invoice");
 
-  const setTemplateStatus = (tpl: RecurringProfileRow, status: "Active" | "Paused") =>
-    run(async () => {
+  const setTemplateStatus = (tpl: RecurringProfileRow, status: "Active" | "Paused") => {
+    // A failed AutoPay charge on an invoice it already issued is still retried: that invoice is
+    // owed (#766). Asked first, so pausing isn't taken to stop it (#842).
+    const retries = tpl.pendingAutoPayRetries ?? 0;
+    if (
+      status === "Paused" &&
+      retries > 0 &&
+      !window.confirm(
+        `${retries === 1 ? "An invoice" : `${retries} invoices`} from this template ${retries === 1 ? "has" : "have"} an automatic payment retry scheduled. Pausing stops new invoices, but the retry still runs, as the invoice is owed. Pause the template?`,
+      )
+    )
+      return;
+    return run(async () => {
       const res = await updateTemplate.mutateAsync({ sourceId: tpl.sourceId, body: { status } });
       qc.invalidateQueries({ queryKey: ["resources", "recurringProfiles"] });
       toast(
         status === "Paused"
-          ? // A failed AutoPay charge on an invoice it already issued is still retried: that invoice
-            // is owed (#766). Said here, so pausing isn't taken to stop it.
-            "Recurring template paused. No new invoices are made; an automatic payment retry already scheduled for an invoice it issued still runs, as that invoice is owed."
+          ? "Recurring template paused. No new invoices are made."
           : `Recurring template resumed.${nextInvoiceNote(res.data)}`,
         "success",
       );
     }, "Couldn't change the template's status");
+  };
 
   const columns: ListColumn<RecurringProfileRow>[] = [
     {
