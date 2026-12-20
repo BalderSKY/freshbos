@@ -149,6 +149,21 @@ describe("scripts/update-freshbos.sh", () => {
     return fork;
   }
 
+  it("creates a merge commit titled with the short SHA on a fast-forward update", () => {
+    const { upstream, base, target } = makeFixtures({
+      upstreamFile: ["new-upstream.txt", "from upstream\n"],
+    });
+    const fork = forkAt(upstream, base);
+    const short = git(upstream, "rev-parse", "--short", target);
+
+    const res = runUpdater(fork, upstream);
+
+    expect(res.status).toBe(0);
+    expect(git(fork, "log", "-1", "--format=%s")).toBe(`Update Freshbos to ${short}`);
+    expect(git(fork, "rev-list", "--parents", "-n", "1", "HEAD").split(" ")).toHaveLength(3);
+    expect(git(fork, "rev-parse", "HEAD^2")).toBe(target);
+  });
+
   it("exits 1 when the merge fails with no unmerged files", () => {
     const { upstream, base } = makeFixtures({
       upstreamFile: ["new-upstream.txt", "from upstream\n"],

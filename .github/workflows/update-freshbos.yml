@@ -50,17 +50,19 @@ jobs:
 
       - name: Open or update the pull request
         if: steps.update.outputs.changed == 'true'
+        env:
+          VERSION: ${{ steps.update.outputs.version }}
         run: |
           if ! git push --force origin "$BRANCH"; then
             # The Actions token may not change files under .github/workflows. When an update does,
             # it has to be pulled in by hand once.
-            text="A Freshbos update (${{ steps.update.outputs.version }}) is available, but it changes GitHub workflow files, which this workflow is not allowed to push. Update by hand once: clone this repository, run \`pnpm run update:freshbos\`, then push."
+            text="A Freshbos update ($VERSION) is available, but it changes GitHub workflow files, which this workflow is not allowed to push. Update by hand once: clone this repository, run \`pnpm run update:freshbos\`, then push."
             issue=$(gh issue list --state open --search "in:title \"Freshbos update needs attention\"" --json number --jq '.[0].number')
             if [ -n "$issue" ]; then gh issue comment "$issue" --body "$text"; else gh issue create --title "Freshbos update needs attention" --body "$text"; fi
             exit 0
           fi
           base="${{ github.event.repository.default_branch }}"
-          title="Update Freshbos to ${{ steps.update.outputs.version }}"
+          title="Update Freshbos to $VERSION"
           body="Brings in the latest changes from https://github.com/wesbos/freshbos. Merging this deploys the update (Workers Builds). Database migrations run automatically.
 
           Release notes: https://github.com/wesbos/freshbos/commits/main"
@@ -74,7 +76,7 @@ jobs:
             # with a one-click link instead.
             compare="${{ github.server_url }}/${{ github.repository }}/compare/$base...$BRANCH?expand=1"
             issue=$(gh issue list --state open --search "in:title \"Freshbos update available\"" --json number --jq '.[0].number')
-            text="A Freshbos update (${{ steps.update.outputs.version }}) is ready on the \`$BRANCH\` branch. [Open the pull request]($compare) and merge it to deploy.
+            text="A Freshbos update ($VERSION) is ready on the \`$BRANCH\` branch. [Open the pull request]($compare) and merge it to deploy.
 
           To let this workflow open the pull request itself, turn on Settings → Actions → General → **Allow GitHub Actions to create and approve pull requests**."
             if [ -n "$issue" ]; then gh issue comment "$issue" --body "$text"; else gh issue create --title "Freshbos update available" --body "$text"; fi
