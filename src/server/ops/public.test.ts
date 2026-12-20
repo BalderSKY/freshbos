@@ -3,7 +3,7 @@ import { createTestDirectory } from "../directory/test-directory";
 import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { createDatabase, migrateDatabase, WORKER_SCHEMA_DDL } from "../../db/client";
-import { checkoutLinks, estimates, files, invoices, payments } from "../../db/schema";
+import { checkoutLinks, estimates, files, invoices, otherIncomes, payments } from "../../db/schema";
 import { createServices } from "../app-context";
 import type { RuntimeEnv } from "../app-context";
 import { createTypedResource, executeResourceAction } from "../repositories/resources";
@@ -1293,6 +1293,38 @@ describe("Stripe Checkout for an invoice", () => {
     expect(data(await pay()).url).toBe("https://checkout.stripe.com/c/cs_2");
     expect(stripe.sessions.get("cs_1")!.status).toBe("expired");
     expect(stripe.sessions.get("cs_2")!.currency).toBe("cad");
+  });
+
+  it("doesn't reuse an open Checkout whose tip split differs, even when the total matches", async () => {
+    const t = await setup({ stripeSecretKey: "sk_test_x" });
+    const token = payable(t, "p-tip", "100.00");
+    writeSettingsSection(t.db, "payment-options", { allowPartial: true, allowTips: true });
+    t.signOut();
+    const stripe = fakeStripe();
+    const pay = (body: Record<string, string> = {}) =>
+      t.run(
+        "public.invoiceCheckout",
+        { token, ...body },
+        "POST",
+        `/api/public/invoices/${token}/pay`,
+      );
+
+    // 90.00 on the invoice plus a 10.00 tip, then back to pay the full 100.00 with no tip.
+    expect(data(await pay({ amount: "90.00", tipAmount: "10.00" })).url).toBe(
+      "https://checkout.stripe.com/c/cs_1",
+    );
+    expect(data(await pay()).url).toBe("https://checkout.stripe.com/c/cs_2");
+    expect(stripe.sessions.get("cs_1")!.status).toBe("expired");
+    expect(stripe.sessions.get("cs_2")!.metadata.tip_amount).toBeUndefined();
+    // The same split again sends the client back to the same Checkout.
+    expect(data(await pay()).url).toBe("https://checkout.stripe.com/c/cs_2");
+    expect(stripe.created).toEqual([10000, 10000]);
+
+    await webhookPaid(t, "cs_2", "p-tip", 10000);
+    expect(
+      t.db.select().from(invoices).where(eq(invoices.sourceId, "p-tip")).get()?.outstanding,
+    ).toBe("0.00");
+    expect(t.db.select().from(otherIncomes).all()).toHaveLength(0);
   });
 
   /** Records a Checkout payment of `amountMinor` on `invoiceSourceId` through the signed webhook. */

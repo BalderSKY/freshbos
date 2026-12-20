@@ -842,7 +842,12 @@ async function startInvoiceCheckout(
   if (!isInvoicePayable(inv))
     throw new OpError(409, "This invoice cannot be paid online.", { code: "not_payable" });
   assertStripeCurrency(ctx, stripe, inv.currencyCode || getBusinessProfile(db).currency);
-  const { tipMinor, chargeMinor } = resolveInvoicePayAmount(ctx, inv, input, "stripe");
+  const { amountMinor, tipMinor, chargeMinor } = resolveInvoicePayAmount(
+    ctx,
+    inv,
+    input,
+    "stripe",
+  );
   const base = publicBase(ctx);
   const profile = getBusinessProfile(db);
   const currency = (inv.currencyCode || profile.currency).toUpperCase();
@@ -853,6 +858,12 @@ async function startInvoiceCheckout(
   const prior = isRecord(raw.stripe_checkout) ? stringOrNull(raw.stripe_checkout.id) : null;
   // A Checkout made before auto-bill was turned on (or off) doesn't match: make a new one.
   const priorSavesCard = isRecord(raw.stripe_checkout) && raw.stripe_checkout.save_card === true;
+  // The same total can split differently between the invoice and a tip: only the same split is reused.
+  const priorSplitMatches =
+    isRecord(raw.stripe_checkout) &&
+    raw.stripe_checkout.portal !== true &&
+    raw.stripe_checkout.amount_minor === amountMinor &&
+    raw.stripe_checkout.tip_minor === tipMinor;
   try {
     // A Charge Card PaymentIntent staff left open for a typed card is canceled first, so it can't be
     // paid as well as this Checkout (#558). Staff's card that went through first is recorded now.
@@ -898,6 +909,7 @@ async function startInvoiceCheckout(
         const open = settled.session;
         if (
           priorSavesCard === saveCard &&
+          priorSplitMatches &&
           open.url &&
           open.currency === currency.toLowerCase() &&
           open.amountTotal === toStripeAmount(currencyNumber(chargeMinor, currency), currency)
@@ -944,6 +956,8 @@ async function startInvoiceCheckout(
           ...(isRecord(latest) ? latest : {}),
           stripe_checkout: rememberedCheckout({
             id: session.id,
+            amount_minor: amountMinor,
+            tip_minor: tipMinor,
             ...(saveCard ? { save_card: true } : {}),
           }),
         },
