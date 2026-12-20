@@ -72,7 +72,7 @@ describe("set-password links in API responses (production)", () => {
     });
     const res = await invite(globex, TEST_OWNER.email);
     expect(res.status).toBe(201);
-    expect(res.json.existingAccount).toBe(true);
+    expect(res.json.existingAccount).toBeUndefined();
     expect(JSON.stringify(res.json)).not.toMatch(SET_PASSWORD_LINK);
   });
 

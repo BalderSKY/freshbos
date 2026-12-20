@@ -49,15 +49,20 @@ isn't a member of that business gets 403. Another business's R2 objects live
 under `b/<business id>/` (`businessBucketKey` in `src/server/file-storage.ts`).
 
 Someone who already has a login is invited without a second one: the invitation
-waits in their business menu. Accepting it needs a confirmed sign-in email. If
-theirs isn't confirmed yet, Accept emails them a link, sent with the inviting
-business's email settings, and they accept again after opening it. A business
-with no email set up can't send that link, so the check stays and both sides are
-told: the owner sees "needs email set up" with a link to Settings → Email when
-inviting, and the person's Accept says the install can't send email yet and to
-ask the owner to set it up (`email_not_configured`). Someone whose email is
-already confirmed (from a password reset email, or confirmed before) can accept
-without email.
+waits in their business menu. The invite's answer is the same as for a new login
+(no `existingAccount`), and the member keeps the typed name until they accept.
+Accepting needs a sign-in email confirmed by that business or the install
+(`email_confirmations` in the directory records whose mail carried each
+confirming link). If theirs isn't, Accept emails them a link and they accept
+again after opening it; without email set up there, Accept says so
+(`email_not_configured`).
+
+Links that act on a login (password reset, invite, sign-in email change) go only
+through mail allowed to carry them: `src/server/services/account-mail.ts`. A
+business's own email carries them for people who belong to it alone; otherwise
+the install's email, else a business the person owns (`relayTo`, followed by
+`src/server/auth/forgot-password.ts`), else nothing. Only Owners change a
+business's mail transport (`src/server/ops/settings.ts`).
 
 On its first start, a business copies the sign-in data that older versions kept
 in its own database to the directory, keeping every id, so nobody is signed out

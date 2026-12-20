@@ -65,6 +65,12 @@ export type SendEmailInput = {
    * open the client's documents (a share or sign-in link) is left out of the stored copy.
    */
   storedBody?: string | null;
+  /**
+   * "install": send with the install's own email (installEmailConfig) instead of the business's
+   * Settings → Email. For account emails a business's own mail may not carry
+   * (src/server/services/account-mail.ts).
+   */
+  via?: "install";
 };
 
 export type ListSentEmailsFilter = {
@@ -388,6 +394,66 @@ export function emailSetupProblem(db: DatabaseClient): string | null {
 
 export function isEmailConfigured(db: DatabaseClient): boolean {
   return emailSetupProblem(db) === null;
+}
+
+/**
+ * The install's own email: the provider and its server or key set by the Worker's variables
+ * (EMAIL_PROVIDER, SMTP_HOST/SMTP_USER/SMTP_PASS, EMAIL_API_KEY / RESEND_API_KEY /
+ * POSTMARK_SERVER_TOKEN), or Cloudflare Email Service (the Worker's EMAIL binding). Whoever deploys
+ * the Worker controls it, not a business's Owner or Admin. Null when the variables don't make a
+ * working setup by themselves. The From address may come from the business's settings (it only
+ * names the sender).
+ */
+export function installEmailConfig(db: DatabaseClient): EmailTransportConfig | null {
+  const business = resolveEmailTransportConfig(db);
+  const provider =
+    normalizeProvider(str(readEnv("EMAIL_PROVIDER"))) ??
+    (readEnv("SMTP_HOST")
+      ? "smtp"
+      : readEnv("RESEND_API_KEY")
+        ? "resend"
+        : readEnv("POSTMARK_SERVER_TOKEN")
+          ? "postmark"
+          : null);
+  if (!provider) return null;
+  const host = str(readEnv("SMTP_HOST"));
+  let apiKey = str(readEnv("EMAIL_API_KEY"));
+  if (!apiKey && provider === "resend") apiKey = str(readEnv("RESEND_API_KEY"));
+  if (!apiKey && provider === "postmark") apiKey = str(readEnv("POSTMARK_SERVER_TOKEN"));
+  const cfg: EmailTransportConfig = {
+    ...business,
+    provider,
+    host,
+    user: str(readEnv("SMTP_USER")),
+    pass: str(readEnv("SMTP_PASS")),
+    apiKey,
+    replyTo: null,
+    allowInsecure:
+      envFlag(readEnv("SMTP_ALLOW_INSECURE")) ||
+      (host !== null && /^(localhost|127\.0\.0\.1|::1)$/i.test(host)),
+  };
+  if (provider === "smtp" && !host) return null;
+  if (provider === "cloudflare" && !emailBinding) return null;
+  if ((provider === "resend" || provider === "postmark") && !apiKey) return null;
+  return cfg.from ? cfg : null;
+}
+
+/**
+ * Whether the business's email, as set up now, goes through the install's own transport (see
+ * installEmailConfig): Cloudflare Email Service, or a server or key from the Worker's variables.
+ * Mail sent that way can't be read by the business's Owner or Admin.
+ */
+export function businessEmailIsInstallOwned(db: DatabaseClient): boolean {
+  if (!isEmailConfigured(db)) return false;
+  const cfg = resolveEmailTransportConfig(db);
+  if (cfg.provider === "cloudflare") return true;
+  if (cfg.provider === "smtp") return str(readEnv("SMTP_HOST")) !== null;
+  const envKey =
+    str(readEnv("EMAIL_API_KEY")) ??
+    (cfg.provider === "resend"
+      ? str(readEnv("RESEND_API_KEY"))
+      : str(readEnv("POSTMARK_SERVER_TOKEN")));
+  return envKey !== null && cfg.apiKey === envKey;
 }
 
 /** Builds the transport for a config. Returns null when the config is incomplete. */
@@ -982,9 +1048,10 @@ export async function sendEmail(db: DatabaseClient, input: SendEmailInput) {
   ).slice(0, 300);
   const body = resolvedBody ?? "";
 
-  const transportConfig = resolveEmailTransportConfig(db);
-  const transport = createEmailTransport(transportConfig);
-  if (!transport || !transportConfig.from) throw new EmailNotConfiguredError(db);
+  const transportConfig =
+    input.via === "install" ? installEmailConfig(db) : resolveEmailTransportConfig(db);
+  const transport = transportConfig ? createEmailTransport(transportConfig) : null;
+  if (!transport || !transportConfig?.from) throw new EmailNotConfiguredError(db);
   const templateId = templateIdFor(entityType, str(input.kind));
   const replyTo =
     parseAddress(str(input.replyTo) ?? "") ??

@@ -58,7 +58,7 @@ describe("one login across businesses", { timeout: 60_000 }, () => {
       role: "contractor",
     });
     expect(invited.status, JSON.stringify(invited.json)).toBe(201);
-    expect(invited.json.existingAccount).toBe(true);
+    expect(invited.json.existingAccount).toBeUndefined();
     // One login: the same id in both businesses, one person in the directory.
     const janeId = (
       acme.sqlite.prepare("SELECT source_id FROM users WHERE email = ?").get(TEST_OWNER.email) as {
@@ -522,7 +522,7 @@ describe("one login across businesses", { timeout: 60_000 }, () => {
     expect(await pending()).toBeUndefined();
     const again = await invite();
     expect(again.status, JSON.stringify(again.json)).toBe(201);
-    expect(again.json.existingAccount).toBe(true);
+    expect(again.json.existingAccount).toBeUndefined();
     expect(await pending()).toBe("invited");
     // Accepted, left, invited once more.
     expect((await acme.request("POST", `/api/businesses/${globexId}/accept`, {})).status).toBe(200);
@@ -701,7 +701,7 @@ describe("one profile across businesses (#729)", { timeout: 60_000 }, () => {
     acme.setCookie(jane);
   });
 
-  it("brings a My Account change to a business that has only invited them (#753)", async () => {
+  it("brings a My Account change to a business once they accept its invitation (#753)", async () => {
     const { acme, globex, globexId } = await install();
     await globex.request("POST", "/api/team-members", {
       firstName: "Jane",
@@ -722,8 +722,17 @@ describe("one profile across businesses (#729)", { timeout: 60_000 }, () => {
         source_id: string;
       }
     ).source_id;
+    // Until she accepts, Globex keeps what it typed: it learns nothing about her login.
     const invited = getTeamMemberByUserId(globex.db, janeId)!;
-    expect(invited).toMatchObject({ status: "Invited", firstName: "Janet", phone: "555-0199" });
+    expect(invited).toMatchObject({ status: "Invited", firstName: "Jane" });
+    expect((await acme.request("POST", `/api/businesses/${globexId}/accept`, {})).status).toBe(200);
+    // Opening Globex brings her profile there.
+    await acme.request("GET", "/api/auth/session", undefined, { "x-freshbos-business": globexId });
+    expect(getTeamMemberByUserId(globex.db, janeId)!).toMatchObject({
+      status: "Active",
+      firstName: "Janet",
+      phone: "555-0199",
+    });
     // The switcher names their role in every business, however they joined.
     const list = (await acme.request("GET", "/api/businesses")).json.data;
     expect(list.find((b: any) => b.businessId === globexId)?.roleLabel).toBeTruthy();

@@ -2,7 +2,6 @@ import { useMemo, useRef, useState } from "react";
 import { useEstimateWording } from "../lib/estimate-wording";
 import type { ChangeEvent } from "react";
 import { useNavigate } from "@tanstack/react-router";
-import { EmailSetupNeededNotice } from "../components/email-setup-notice";
 import { useOpenNewParam } from "../lib/new-document-search";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -1690,10 +1689,6 @@ type InviteResult = {
   inviteUrl?: string;
   emailSent?: boolean;
   emailError?: string | null;
-  /** The person already has a login: the link is the sign-in page, not a set-password link. */
-  existingAccount?: boolean;
-  /** They can't accept until email is set up here (see EmailSetupNeededNotice). */
-  emailSetupNeeded?: boolean;
 };
 
 /** Shows an invite link the admin can copy when the invite email couldn't be sent. */
@@ -1734,11 +1729,8 @@ function InviteLinkModal({
         {invite.emailError
           ? `The invite email wasn't sent: ${invite.emailError}`
           : "The invite email wasn't sent."}{" "}
-        {invite.existingAccount
-          ? `Share this link with ${name} yourself: they sign in and accept from the business menu.`
-          : `Share this link with ${name} yourself. It works once and expires in 7 days.`}
+        {`Share this link with ${name} yourself: it opens their invitation, and expires in 7 days.`}
       </p>
-      {invite.emailSetupNeeded ? <EmailSetupNeededNotice name={name} /> : null}
       <input
         className="input"
         readOnly

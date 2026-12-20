@@ -195,7 +195,8 @@ test("an existing login is invited to a second business: accept, roles per busin
     email: pat.email,
     role: "contractor",
   });
-  expect(invited.existingAccount).toBe(true);
+  // The answer is a new invite's: it doesn't say the address already has a login.
+  expect(invited.existingAccount).toBeUndefined();
 
   // The invitation waits in Pat's business menu.
   await pat.page.goto("/");

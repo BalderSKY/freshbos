@@ -221,7 +221,7 @@ export function createTestApp(
   function verifySignInEmail(email: string): void {
     const user = directory.service.findUserByEmail(email);
     if (!user) throw new Error(`No login for ${email}`);
-    const started = directory.service.startEmailVerification(user.userId);
+    const started = directory.service.startEmailVerification(user.userId, "install");
     if (!started || !directory.service.confirmEmailVerification(started.token))
       throw new Error(`Couldn't confirm ${email}`);
   }

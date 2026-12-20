@@ -33,7 +33,13 @@ import {
   restrictsClients,
 } from "../../shared/client-access";
 import type { ClientAccess } from "../../shared/client-access";
-import { EmailNotConfiguredError, isEmailConfigured, sendEmail } from "../services/email-service";
+import {
+  businessEmailIsInstallOwned,
+  EmailNotConfiguredError,
+  isEmailConfigured,
+  sendEmail,
+} from "../services/email-service";
+import { accountMailRoute, canSendAccountEmail, sendAccountEmail } from "../services/account-mail";
 import { pauseRecurringExpensesOf, stopRecurringExpensesOf } from "../recurring/recurring-expenses";
 import { getBusinessProfile } from "../settings-store";
 import { businessLinkParam } from "../business-context";
@@ -281,8 +287,13 @@ async function sendInvite(
         attachPdf: false,
       });
       emailSent = true;
-      // Using a link that reached their inbox also confirms the address (#831).
-      await ctx.services.identity.noteInviteEmailed(token, member.email);
+      // Using a link that reached their inbox also confirms the address (#831), for this business
+      // (whose mail carried it) or, through the install's own mail, for all.
+      await ctx.services.identity.noteInviteEmailed(
+        token,
+        member.email,
+        businessEmailIsInstallOwned(ctx.db) ? "install" : await ctx.services.identity.businessId(),
+      );
     } catch (err) {
       emailError = err instanceof Error ? err.message : String(err);
     }
@@ -329,18 +340,11 @@ async function sendJoinNotice(
   } else {
     emailError = new EmailNotConfiguredError(ctx.db).message;
   }
-  // Accepting needs a confirmed sign-in email, and the confirmation link is sent by this
-  // business: without email set up here, someone who hasn't confirmed theirs can't join.
-  const emailSetupNeeded =
-    !isEmailConfigured(ctx.db) &&
-    !(await ctx.services.identity.isEmailVerified(member.userSourceId));
-  return {
-    ...(emailSent ? {} : { inviteUrl: signInUrl }),
-    emailSent,
-    emailError,
-    existingAccount: true,
-    emailSetupNeeded,
-  };
+  // The same answer as for a new login (sendInvite): an invite never tells the inviter whether
+  // the address already has an account. Accepting may need the person to confirm their email
+  // through this business's mail first; the invitation page says so.
+  const showLink = !(emailSent && ctx.env.production) && inviterCovers(ctx, inviter, member);
+  return { ...(showLink ? { inviteUrl: signInUrl } : {}), emailSent, emailError };
 }
 
 /** The inviter's own note for the invite email (FreshBooks: "Add a personal message"). */
@@ -409,9 +413,8 @@ export const create = defineOp({
         )
       : undefined;
     const existingLogin = email ? await ctx.services.identity.findUserByEmail(email) : null;
-    // Someone with a login goes by their own name everywhere (My Account), not the one typed here.
-    const ownName = existingLogin ? await ctx.services.identity.nameOf(existingLogin.userId) : null;
-    if (ownName) Object.assign(fields, ownName);
+    // Someone with a login keeps the name typed here until they accept (then their own, from My
+    // Account): the invite doesn't tell the inviter that the address has an account.
     if (deleted && deleted.role === "owner" && auth.member.role !== "owner")
       throw new OpError(403, "Only an owner can modify another owner");
     // A member limited by Client Access invites only within it. Left to the team default, a new
@@ -526,24 +529,26 @@ export const sendPasswordReset = defineOp({
     if (auth.member.role !== "owner" && member.level > auth.member.level) {
       throw new OpError(403, "You cannot modify a member with a higher role than yours");
     }
-    // A login shared with other businesses is the person's own (#831): they reset it themselves,
-    // from the sign-in page, and no business sends them a link.
-    const here = await ctx.services.identity.businessId();
-    const shared = (await ctx.services.identity.listBusinessesOf(member.userSourceId)).some(
-      (b) => b.status === "active" && b.businessId !== here,
-    );
-    if (shared)
+    if (!canSendAccountEmail(ctx)) throw new EmailNotConfiguredError(ctx.db);
+    // A login shared with other businesses is the person's own (#831): the link goes only through
+    // mail no business reads (src/server/services/account-mail.ts), never through mail the sender
+    // here might. Otherwise they reset it themselves, from the sign-in page.
+    const route = await accountMailRoute(ctx, member.userSourceId, { ownerFallback: false });
+    if (route.via !== "business" && route.via !== "install")
       throw new OpError(
         400,
         `${member.fullName || "This person"} signs in to other businesses too, so they reset their own password: "Forgot password?" on the sign-in page.`,
       );
-    if (!isEmailConfigured(ctx.db)) throw new EmailNotConfiguredError(ctx.db);
     const base = emailLinkBase(ctx.env, ctx.request, true)!;
     const loginEmail = await ctx.services.identity.loginEmailOf(member.userSourceId);
     if (loginEmail?.endsWith("@users.invalid"))
       throw new OpError(400, "This person has no sign-in email of their own to send a reset to.");
-    const { token } = await ctx.services.identity.createUserToken(member.userSourceId, "reset");
-    await sendEmail(ctx.db, {
+    const { token } = await ctx.services.identity.createUserToken(
+      member.userSourceId,
+      "reset",
+      route.sentBy,
+    );
+    await sendAccountEmail(ctx, route, {
       entityType: "auth_password_reset",
       entitySourceId: member.userSourceId,
       // Always to the address the person signs in with, never one a business set for them.
