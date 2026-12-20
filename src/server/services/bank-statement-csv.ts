@@ -11,6 +11,8 @@
  * Pure: no database access, so it can be tested against fixture files.
  */
 
+import { moneyDecimals } from "../../shared/money";
+
 /** How to read a signed Amount column. */
 export type AmountSign = (typeof AMOUNT_SIGNS)[number];
 
@@ -63,46 +65,47 @@ export function splitCsvLine(line: string, delimiter = ","): string[] {
   return cols;
 }
 
+// A single comma in "12,345" can be grouping or a decimal. "0,345", "012,345"
+// and "1 234,567" aren't grouped that way and settle the convention for other rows.
+function decimalCommaFor(digits: string): boolean | undefined {
+  if (digits.includes(".")) return digits.lastIndexOf(",") > digits.lastIndexOf(".");
+  if (!digits.includes(",") || /^[1-9]\d{0,2},\d{3}$/.test(digits)) return undefined;
+  return digits.indexOf(",") === digits.lastIndexOf(",");
+}
+
+export function detectDecimalComma(cells: Array<string | undefined>): boolean | undefined {
+  let convention: boolean | undefined;
+  for (const cell of cells) {
+    const hint = decimalCommaFor((cell ?? "").replaceAll(/[^0-9.,]/g, ""));
+    if (hint === undefined) continue;
+    if (convention !== undefined && convention !== hint) return undefined;
+    convention = hint;
+  }
+  return convention;
+}
+
 /**
  * Parses a money cell into a signed number. Handles "-45.00", "(45.00)", "45.00-", "45.00 DR",
  * "$1,234.56", "1.234,56" / "1 234,56" (decimal comma) and "+660". Returns null for an empty or
  * non-numeric cell.
  */
-export function parseMoneyCell(raw: string | undefined, decimalComma = false): number | null {
-  let s = (raw ?? "").trim();
-  if (!s) return null;
-  let negative = false;
-  if (/^\(.*\)$/.test(s)) {
-    negative = true;
-    s = s.slice(1, -1);
-  }
-  const suffix = s.match(/\s*(DR|CR)\.?$/i);
-  if (suffix) {
-    if (suffix[1].toUpperCase() === "DR") negative = !negative;
-    s = s.slice(0, suffix.index);
-  }
-  if (/-\s*$/.test(s)) {
-    negative = !negative;
-    s = s.replace(/-\s*$/, "");
-  }
-  if (/^\s*[^0-9]*-/.test(s)) {
-    negative = !negative;
-    s = s.replace("-", "");
-  }
-  s = s.replaceAll(/[^0-9.,]/g, "");
+export function parseMoneyCell(
+  raw: string | undefined,
+  decimalComma?: boolean,
+  currency?: string,
+): number | null {
+  const cell = (raw ?? "").trim();
+  const negative = /-|^\(|(?:^|[^a-z])DR\.?$/i.test(cell);
+  let s = cell.replace(/(?:DR|CR)\.?$/i, "").replaceAll(/[^0-9.,]/g, "");
   if (!/\d/.test(s)) return null;
-  const lastComma = s.lastIndexOf(",");
-  const lastDot = s.lastIndexOf(".");
-  if (lastComma >= 0 && lastDot >= 0) {
-    // Whichever separator comes last is the decimal point.
-    s = lastComma > lastDot ? s.replaceAll(".", "").replace(",", ".") : s.replaceAll(",", "");
-  } else if (lastComma >= 0) {
-    // "1,234" is a thousands separator; "12,50" is a decimal comma.
-    const decimals = s.length - lastComma - 1;
-    s =
-      decimalComma || (decimals > 0 && decimals !== 3 && s.indexOf(",") === lastComma)
-        ? s.replace(",", ".")
-        : s.replaceAll(",", "");
+  if (s.includes(",")) {
+    const comma = decimalCommaFor(s) ?? decimalComma;
+    if (comma === undefined && moneyDecimals(currency) === 3) {
+      throw new Error(
+        `Ambiguous ${currency} amount (${cell}). Use a decimal point or remove grouping commas.`,
+      );
+    }
+    s = comma ? s.replaceAll(".", "").replace(",", ".") : s.replaceAll(",", "");
   }
   const n = Number(s);
   if (!Number.isFinite(n)) return null;
@@ -295,6 +298,7 @@ function detectDelimiter(sample: string): string {
 export function parseCsvStatement(
   content: string,
   amountSign: AmountSign = "auto",
+  defaultCurrency?: string,
 ): CsvStatementParse {
   const rawLines = content
     .replace(/^﻿/, "")
@@ -304,7 +308,6 @@ export function parseCsvStatement(
   if (rawLines.length === 0) return { rows: [], amountSign: null };
 
   const delimiter = detectDelimiter(rawLines.slice(0, 5).join("\n"));
-  const decimalComma = delimiter !== ",";
   const lines = rawLines.map((l) => splitCsvLine(l, delimiter));
 
   let headerAt = findHeader(lines);
@@ -315,6 +318,11 @@ export function parseCsvStatement(
   }
   const columns = headerAt >= 0 ? mapHeader(lines[headerAt]) : guessHeaderless(lines[0]);
   const start = headerAt >= 0 ? headerAt + 1 : 0;
+
+  const moneyColumns = [...columns.amounts, columns.debit, columns.credit].filter((i) => i >= 0);
+  const decimalComma =
+    detectDecimalComma(lines.slice(start).flatMap((cols) => moneyColumns.map((i) => cols[i]))) ??
+    (delimiter === ";" ? true : undefined);
 
   type Pending = Omit<CsvStatementRow, "amount" | "direction"> & {
     signed: number | null;
@@ -328,7 +336,10 @@ export function parseCsvStatement(
     if (cols.length < 2) continue;
     const rawDate = cols[columns.date] ?? "";
     // Footer and summary lines ("Total", "Ending balance") have no date.
-    if (!looksLikeDate(rawDate) && Number.isNaN(Date.parse(rawDate))) continue;
+    if (/^(?:totals?|(?:opening|closing|beginning|ending) balance)\b/i.test(rawDate)) continue;
+    const currency = cols[columns.currency] || null;
+    const money = (idx: number) =>
+      parseMoneyCell(cols[idx], decimalComma, currency ?? defaultCurrency);
     const desc = columns.descriptions
       .map((idx) => cols[idx] ?? "")
       .filter(Boolean)
@@ -337,7 +348,7 @@ export function parseCsvStatement(
     const merch = columns.merchant >= 0 ? (cols[columns.merchant] ?? "") : "";
     let signed: number | null = null;
     for (const idx of columns.amounts) {
-      signed = parseMoneyCell(cols[idx], decimalComma);
+      signed = money(idx);
       if (signed !== null) break;
     }
     pending.push({
@@ -345,10 +356,10 @@ export function parseCsvStatement(
       rawDate,
       description: desc || merch,
       merchant: merch || desc,
-      currency: columns.currency >= 0 ? cols[columns.currency] || null : null,
+      currency,
       signed,
-      debit: columns.debit >= 0 ? parseMoneyCell(cols[columns.debit], decimalComma) : null,
-      credit: columns.credit >= 0 ? parseMoneyCell(cols[columns.credit], decimalComma) : null,
+      debit: columns.debit >= 0 ? money(columns.debit) : null,
+      credit: columns.credit >= 0 ? money(columns.credit) : null,
       typeDirection: columns.type >= 0 ? directionFromType(cols[columns.type]) : null,
     });
   }

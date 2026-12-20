@@ -38,6 +38,22 @@ describe("parseMoneyCell", () => {
 describe("bank statement CSV layouts", () => {
   // Was a bug: with one signed Amount column every row was a charge, so a +660 deposit imported
   // as "Money out $660" and the statement could never reconcile.
+  it("uses the file's decimal separator for three trailing digits", () => {
+    const header = "Date\tDescription\tCurrency\tAmount\n";
+    const rows = (other: string) =>
+      parseCsvStatement(
+        header + "2026-12-01\tDeposit\tKWD\t1,234\n2026-12-02\tShop\tKWD\t" + other,
+      ).rows.map((r) => [r.direction, r.amount]);
+    expect(rows("-45.00 DR")).toEqual([
+      ["in", 1234],
+      ["out", 45],
+    ]);
+    expect(rows("-45,00")).toEqual([
+      ["in", 1.234],
+      ["out", 45],
+    ]);
+  });
+
   it("reads a signed Amount column as positive = money in", () => {
     expect(summary("signed-amount.csv")).toEqual([
       ["in", 660, "Deposit Acme Inc"],

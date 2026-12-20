@@ -49,7 +49,8 @@ import { createTypedResource } from "../repositories/resources";
 import { multipleMatchIds } from "../repositories/bank-match-records";
 import { lookalikeManualExpense } from "../repositories/expense-duplicates";
 import { businessDate, readSettings } from "../settings-store";
-import { parseCsvStatement } from "./bank-statement-csv";
+import { isRealIsoDate } from "../../shared/iso-date";
+import { detectDecimalComma, parseCsvStatement, parseMoneyCell } from "./bank-statement-csv";
 import type { AmountSign, CsvStatementParse } from "./bank-statement-csv";
 
 export type MerchantRule = {
@@ -1154,47 +1155,41 @@ function slugify(value: string | null | undefined): string {
 // B. OFX / QFX / QBO & CSV Statement Parser
 // ============================================================================
 
-function normalizeDateString(raw: string, timeZone: string): string {
-  const s = (raw || "").trim();
-  if (!s) return todayISO(timeZone);
+const MONTHS =
+  "january february march april may june july august september october november december".split(
+    " ",
+  );
 
-  // OFX YYYYMMDD[HHMMSS...]
-  const ofxMatch = s.match(/^(\d{4})(\d{2})(\d{2})/);
-  if (ofxMatch) {
-    return `${ofxMatch[1]}-${ofxMatch[2]}-${ofxMatch[3]}`;
+function statementDate(raw: string, line: number): string {
+  const s = raw.trim();
+  function checked(year: string, month: string, day: string) {
+    const iso = `${year.length === 2 ? "20" + year : year}-${month.padStart(2, "0")}-${day.padStart(2, "0")}`;
+    if (isRealIsoDate(iso)) return iso;
+    return invalid();
   }
-
-  // ISO YYYY-MM-DD
-  const isoMatch = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
-  if (isoMatch) {
-    return `${isoMatch[1]}-${isoMatch[2].padStart(2, "0")}-${isoMatch[3].padStart(2, "0")}`;
+  function invalid(): never {
+    throw new Error(
+      `Row ${line} has an invalid date (${s || "missing"}). Fix it before importing.`,
+    );
   }
-
-  // DD.MM.YYYY (dotted dates are day-first)
-  const dotMatch = s.match(/^(\d{1,2})\.(\d{1,2})\.(\d{2,4})/);
-  if (dotMatch) {
-    const year = dotMatch[3].length === 2 ? `20${dotMatch[3]}` : dotMatch[3];
-    return `${year}-${dotMatch[2].padStart(2, "0")}-${dotMatch[1].padStart(2, "0")}`;
+  const compact = s.match(/^(\d{4})(\d{2})(\d{2})(?:\d{6}(?:\.\d+)?(?:\[[^\]]+\])?)?$/);
+  if (compact) return checked(compact[1], compact[2], compact[3]);
+  const iso = s.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:[T ]\d{2}:\d{2}.*)?$/);
+  if (iso) return checked(iso[1], iso[2], iso[3]);
+  const numeric = s.match(/^(\d{1,2})([./-])(\d{1,2})\2(\d{2}|\d{4})$/);
+  if (numeric) {
+    const [, first, sep, second, year] = numeric;
+    return sep === "." || Number(first) > 12
+      ? checked(year, second, first)
+      : checked(year, first, second);
   }
-
-  // MM/DD/YYYY or DD/MM/YYYY
-  const slashMatch = s.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{2,4})/);
-  if (slashMatch) {
-    let year = slashMatch[3];
-    if (year.length === 2) year = `20${year}`;
-    const p1 = Number(slashMatch[1]);
-    const p2 = Number(slashMatch[2]);
-    // If p1 > 12, it's DD/MM/YYYY
-    const month = p1 > 12 ? p2 : p1;
-    const day = p1 > 12 ? p1 : p2;
-    return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+  const named = s.toLowerCase().match(/^([a-z]+|\d{1,2})[ -]+([a-z]+|\d{1,2}),?[ -]+(\d{4})$/);
+  if (named) {
+    const [name, day] = /^\d/.test(s) ? [named[2], named[1]] : [named[1], named[2]];
+    const month = MONTHS.findIndex((m) => m === name || m.slice(0, 3) === name);
+    return checked(named[3], String(month + 1), day);
   }
-
-  const parsed = new Date(s);
-  if (!Number.isNaN(parsed.getTime())) {
-    return todayISO(timeZone, parsed);
-  }
-  return todayISO(timeZone);
+  return invalid();
 }
 
 /** OFX transaction types that are money in, used only when a file's amounts carry no sign. */
@@ -1255,7 +1250,6 @@ export function parseStatementRaw(
   transactions: ParsedStatementTransaction[];
 } {
   const content = (payload.content || "").trim();
-  const statementTz = businessTimezone(db);
   const ext = (payload.filename || "").toLowerCase();
   const isOfx =
     payload.format === "ofx" ||
@@ -1314,19 +1308,22 @@ export function parseStatementRaw(
       getBankingDefaults(db).baseCurrency
     ).toUpperCase();
     const balStr = extractOfxTag(content, "BALAMT");
-    const ledgerBalance = balStr !== null && !Number.isNaN(Number(balStr)) ? Number(balStr) : null;
-
-    const parts = content.split(/<STMTTRN>/i).slice(1);
+    const parts = content
+      .split(/<STMTTRN>/i)
+      .slice(1)
+      .map((part) => part.split(/<\/STMTTRN>|<\/BANKTRANLIST>/i)[0]);
+    const amounts = parts.map((block) => extractOfxTag(block, "TRNAMT") ?? "");
+    const decimalComma = detectDecimalComma([...amounts, balStr ?? ""]);
+    const ledgerBalance = parseMoneyCell(balStr ?? "", decimalComma, currencyCode);
     const transactions: ParsedStatementTransaction[] = [];
     const ofxSigned = parts.some((part) => /<TRNAMT>\s*-/i.test(part));
 
     for (let idx = 0; idx < parts.length; idx++) {
-      const rawBlock = parts[idx].split(/<\/STMTTRN>|<\/BANKTRANLIST>/i)[0];
+      const rawBlock = parts[idx];
       const trnType = (extractOfxTag(rawBlock, "TRNTYPE") || "DEBIT").toUpperCase();
-      const dtPosted = normalizeDateString(extractOfxTag(rawBlock, "DTPOSTED") || "", statementTz);
-      const trnAmtRaw = Number(
-        (extractOfxTag(rawBlock, "TRNAMT") || "0").replaceAll(/[^0-9.-]/g, ""),
-      );
+      const dtPosted = statementDate(extractOfxTag(rawBlock, "DTPOSTED") ?? "", idx + 1);
+      const trnAmtRaw = parseMoneyCell(amounts[idx], decimalComma, currencyCode);
+      if (trnAmtRaw === null) throw new Error(`Row ${idx + 1} has an invalid amount.`);
       // A made-up id when the bank gives none: the amount in the currency's decimals, so two lines
       // that differ by a fils differ (#601). The id older imports made, at 2 decimals, still
       // matches the line they stored.
@@ -1393,10 +1390,10 @@ export function parseStatementRaw(
     payload.defaultCurrency || getBankingDefaults(db).baseCurrency
   ).toUpperCase();
   const transactions: ParsedStatementTransaction[] = [];
-  const csv = parseCsvStatement(content, payload.amountSign ?? "auto");
+  const csv = parseCsvStatement(content, payload.amountSign ?? "auto", currencyCode);
 
   for (const row of csv.rows) {
-    const date = normalizeDateString(row.rawDate, statementTz);
+    const date = statementDate(row.rawDate, row.line);
     const description = row.description || row.merchant || "Bank Transaction";
     const merchant = cleanMerchantDisplayName(row.merchant || description);
     const rowCurrency = (row.currency || currencyCode).toUpperCase();
