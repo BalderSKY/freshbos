@@ -264,9 +264,19 @@ export function RefundPaymentModal({
       }
     >
       {loadError ? (
-        <p className="muted" style={{ marginTop: 0 }}>
-          {loadError}
-        </p>
+        <div role="alert">
+          <p style={{ marginTop: 0 }}>{loadError}</p>
+          <button
+            type="button"
+            className="btn sm"
+            onClick={() => {
+              setLoadError(null);
+              setReload((n) => n + 1);
+            }}
+          >
+            Retry
+          </button>
+        </div>
       ) : !info ? (
         <p className="muted" style={{ marginTop: 0 }}>
           Loading…
@@ -298,11 +308,15 @@ export function RefundPaymentModal({
           ) : null}
           {refundable > 0 ? (
             <>
-              <Field label="Refund">
+              <fieldset style={{ border: 0, padding: 0, margin: "0 0 14px" }}>
+                <legend style={{ fontSize: 13, fontWeight: 600, marginBottom: 6, padding: 0 }}>
+                  Refund
+                </legend>
                 <div style={{ display: "flex", gap: 16 }}>
                   <label style={{ display: "flex", gap: 6, alignItems: "center" }}>
                     <input
                       type="radio"
+                      name="refund-mode"
                       checked={mode === "full"}
                       onChange={() => setMode("full")}
                     />
@@ -311,22 +325,16 @@ export function RefundPaymentModal({
                   <label style={{ display: "flex", gap: 6, alignItems: "center" }}>
                     <input
                       type="radio"
+                      name="refund-mode"
                       checked={mode === "other"}
                       onChange={() => setMode("other")}
                     />
                     Other Amount
                   </label>
                 </div>
-              </Field>
+              </fieldset>
               {mode === "other" ? (
-                <Field
-                  label={`Amount (${currency})`}
-                  hint={
-                    amount.trim() && amountError ? (
-                      <span style={{ color: "var(--red)" }}>{amountError}</span>
-                    ) : undefined
-                  }
-                >
+                <Field label={`Amount (${currency})`} error={amountError}>
                   <MoneyInput
                     value={amount}
                     onChange={setAmount}

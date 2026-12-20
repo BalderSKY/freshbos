@@ -1,7 +1,7 @@
 // The comment thread a client sees on an invoice or estimate: on its share page (by token) and in
 // the client portal (signed in), and a project's discussion in the client portal. Comments are plain text: React renders them as text, never HTML.
 import { LinkifiedText } from "../../lib/linkify";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Paperclip } from "lucide-react";
 import type { Translate } from "../../../shared/document-i18n";
 import { MAX_POST_FILES, PROJECT_FILE_ACCEPT } from "../../../shared/project-files";
@@ -66,6 +66,7 @@ export function ClientComments({
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState<ClientPostFile[]>([]);
   const [uploading, setUploading] = useState(false);
+  const attachInputRef = useRef<HTMLInputElement>(null);
   // Project discussions (`attach` set): the post being replied to, and the reply.
   const [replyTo, setReplyTo] = useState<string | null>(null);
   const [replyText, setReplyText] = useState("");
@@ -325,24 +326,26 @@ export function ClientComments({
         </button>
         {attach ? (
           <>
-            <label
+            <input
+              ref={attachInputRef}
+              type="file"
+              multiple
+              hidden
+              disabled={uploading || pending.length >= MAX_POST_FILES}
+              accept={PROJECT_FILE_ACCEPT}
+              onChange={(e) => {
+                void addFiles(e.target.files);
+                e.target.value = "";
+              }}
+            />
+            <button
+              type="button"
               className="btn"
-              style={{ cursor: uploading ? "default" : "pointer" }}
-              aria-disabled={uploading || pending.length >= MAX_POST_FILES}
+              disabled={uploading || pending.length >= MAX_POST_FILES}
+              onClick={() => attachInputRef.current?.click()}
             >
               {uploading ? t("projectUploading") : t("projectAttachFiles")}
-              <input
-                type="file"
-                multiple
-                hidden
-                disabled={uploading || pending.length >= MAX_POST_FILES}
-                accept={PROJECT_FILE_ACCEPT}
-                onChange={(e) => {
-                  void addFiles(e.target.files);
-                  e.target.value = "";
-                }}
-              />
-            </label>
+            </button>
             <span className="muted" style={{ fontSize: 12.5 }}>
               {t("projectFileHint")}
             </span>

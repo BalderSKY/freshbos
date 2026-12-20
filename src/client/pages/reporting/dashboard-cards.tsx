@@ -262,13 +262,15 @@ export function RevenueExpensesCard({
                 textAlign: "center",
               }}
             >
-              {months.map((m) => (
+              {months.map((m, i) => (
                 // Each label its own block: the month's invoices.
                 <div key={m.month}>
                   <Link
                     to="/invoices"
                     search={{ from: m.start, to: m.end, currency }}
                     style={{ color: "var(--accent)" }}
+                    onFocus={() => setHovered(i)}
+                    onBlur={() => setHovered((cur) => (cur === i ? null : cur))}
                   >
                     {m.label}
                   </Link>
@@ -276,7 +278,10 @@ export function RevenueExpensesCard({
               ))}
             </div>
             {hovered !== null && months[hovered] ? (
-              <div style={{ fontSize: 12.5, color: "var(--text-muted)", marginTop: 8 }}>
+              <div
+                role="status"
+                style={{ fontSize: 12.5, color: "var(--text-muted)", marginTop: 8 }}
+              >
                 <strong style={{ color: "var(--ui-navy)" }}>{months[hovered].label}</strong>:{" "}
                 received {money(months[hovered].received, currency)}, outstanding{" "}
                 {money(months[hovered].outstanding, currency)}
