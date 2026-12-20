@@ -66,6 +66,38 @@ test("submitting a checkout link twice starts one request and allows a retry", a
   await context.close();
 });
 
+test("a checkout link's tip explains its one error and holds Continue until corrected", async ({
+  browser,
+}) => {
+  const { page, context } = await clientBrowser(browser);
+  await page.route("**/api/public/checkout-links/tips", (route) =>
+    route.fulfill({
+      json: { data: { name: "Design", amount: "100.00", currencyCode: "USD", allowTips: true } },
+    }),
+  );
+  await page.goto("/checkout/tips");
+  const tip = page.getByLabel("Add a tip (optional)");
+  const pay = page.getByRole("button", { name: /Continue to payment/ });
+  const alerts = page.getByRole("alert");
+  await tip.fill("2.555");
+  await expect(alerts).toHaveText("Up to 2 decimals.");
+  await expect(pay).toBeDisabled();
+  await expect(pay).toHaveText("Continue to payment");
+  await tip.fill("1000001");
+  await expect(alerts).toHaveText("Enter a tip up to $1,000,000.00.");
+  await expect(tip).toHaveAccessibleDescription("Enter a tip up to $1,000,000.00.");
+  await expect(tip).toHaveAttribute("aria-invalid", "true");
+  await expect(pay).toBeDisabled();
+  await tip.fill("-5");
+  await expect(alerts).toHaveText("This amount can't be negative.");
+  await expect(pay).toBeDisabled();
+  await tip.fill("2");
+  await expect(alerts).toHaveCount(0);
+  await expect(pay).toHaveText("Continue to payment · $102.00");
+  await expect(pay).toBeEnabled();
+  await context.close();
+});
+
 test("amount and tip explain their own errors until both are corrected", async ({
   page,
   browser,
