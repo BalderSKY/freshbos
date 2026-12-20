@@ -315,6 +315,36 @@ describe("REST", () => {
     ).toBe(404);
   });
 
+  it("checks a client id with spaces around it as the client it names", async () => {
+    await as("owner").request("POST", "/api/resources/timeEntries", {
+      clientSourceId: globex,
+      duration: 3600,
+    });
+    // The manager sees every client but Globex: a padded id isn't on that list either.
+    const clientSourceId = ` ${globex} `;
+    expect(
+      (
+        await as("manager").request(
+          "POST",
+          "/api/resources/timeEntries/all/actions/generate_invoice",
+          { clientSourceId, rate: 100, preview: true },
+        )
+      ).status,
+    ).toBe(404);
+    for (const [resource, body] of [
+      ["invoices", { lines: [{ name: "Work", qty: 1, unitCost: 1 }] }],
+      ["expenses", { vendor: "Vendor", amount: 1 }],
+      ["projects", { title: "Project" }],
+      ["estimates", { lines: [{ name: "Work", qty: 1, unitCost: 1 }] }],
+    ] as const) {
+      const res = await as("manager").request("POST", `/api/resources/${resource}`, {
+        ...body,
+        clientSourceId,
+      });
+      expect(res.status, resource).toBe(404);
+    }
+  });
+
   it("no credits, refunds or client emails for a hidden client", async () => {
     const outbox = () =>
       (t.sqlite.prepare("SELECT COUNT(*) AS n FROM notification_emails").get() as { n: number }).n;
