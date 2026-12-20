@@ -363,3 +363,43 @@ test("Payments Collected filters by client and payment method", async ({ page })
   await row.getByRole("link", { name: acme.organization }).click();
   await expect(page).toHaveURL(new RegExp(`/clients/${acme.sourceId}`));
 });
+
+// #974: Team Utilization's Team Member filter, Utilization Rate and client/project breakdown.
+test("Team Utilization: one team member, their Utilization Rate and time by client", async ({
+  page,
+}) => {
+  const session = await api(page, "GET", "/api/auth/session");
+  const client = await createClient(page);
+  const project = await create(page, "projects", {
+    title: uniq("Website"),
+    clientSourceId: client.sourceId,
+  });
+  await create(page, "timeEntries", {
+    isLogged: true,
+    duration: 2 * 3600,
+    billable: true,
+    startedAt: `${today()}T12:00:00`,
+    identitySourceId: session.user.sourceId,
+    projectSourceId: project.sourceId,
+    clientSourceId: client.sourceId,
+  });
+
+  await page.goto("/reports/team-utilization?preset=thisMonth");
+  const main = page.getByRole("main");
+  await expect(main.getByRole("columnheader", { name: "Utilization Rate" })).toBeVisible();
+  await page.getByRole("button", { name: "Report Settings" }).click();
+  const drawer = page.getByRole("dialog", { name: "Report Settings" });
+  await expect(drawer.getByLabel("Currency")).toHaveCount(0);
+  const member = drawer.getByLabel("Team Member");
+  await member.selectOption(session.user.sourceId);
+  const me = String(session.user.fullName || session.user.email);
+  const ran = page.waitForRequest(
+    (r) => r.url().includes(`/api/reports/team-utilization?`) && r.url().includes("teamMember="),
+  );
+  await drawer.getByRole("button", { name: "Apply" }).click();
+  await ran;
+  await expect(page).toHaveURL(/teamMember=/);
+  await expect(main).toContainText(`${me}: by Client and Project`);
+  await main.getByRole("row").filter({ hasText: project.title }).getByRole("cell").nth(1).click();
+  await expect(page).toHaveURL(new RegExp(`/projects/${project.sourceId}`));
+});

@@ -215,7 +215,7 @@ export type Report = {
   paymentMethods?: Array<{ value: string; label: string }>;
   /** Audit Log: the next (older) page's cursor, when the period has more events than shown. */
   nextCursor?: string;
-  /** Time Entry Details: the team members it can be filtered to, and the one applied (#588). */
+  /** Time Entry Details and Team Utilization: the team members they can be filtered to, and the one applied (#588, #974). */
   teamMembers?: Array<{ value: string; label: string; status: string }>;
   teamMember?: string;
   /** Tax Payments: the taxes it can be filtered to (#970). */
@@ -257,7 +257,7 @@ export type Params = {
   allCurrencies?: string;
   /** Audit Log: a page's `nextCursor`, for the events older than that page. */
   cursor?: string;
-  /** Time Entry Details: one team member's time (their user id), deleted members included (#588). */
+  /** Time Entry Details and Team Utilization: one team member's time (their user id), deleted members included (#588, #974). */
   teamMember?: string;
   /** Time Entry Details and Project Profitability: one project only (a project's Reports tab). */
   project?: string;
@@ -5361,37 +5361,8 @@ function buildReport(
         !ownTime ||
         (t.identitySourceId !== null && ownTime.ownerIds.has(t.identitySourceId)) ||
         (t.projectSourceId !== null && ownTime.managedProjectIds.has(t.projectSourceId));
-      let members: ReturnType<typeof listTeamMembers> = [];
-      try {
-        members = listTeamMembers(db);
-      } catch {
-        // No team tables yet.
-      }
-      const memberOf = new Map<string, (typeof members)[number]>();
-      for (const m of members) if (m.userSourceId) memberOf.set(m.userSourceId, m);
-      for (const m of members)
-        if (m.sourceId && !memberOf.has(m.sourceId)) memberOf.set(m.sourceId, m);
-      for (const u of db
-        .select({ sourceId: users.sourceId, identityUuid: users.identityUuid })
-        .from(users)
-        .all()) {
-        const m = memberOf.get(u.sourceId);
-        if (m && u.identityUuid && !memberOf.has(u.identityUuid)) memberOf.set(u.identityUuid, m);
-      }
-      const memberIdOf = (identity: string | null) =>
-        identity ? (memberOf.get(identity)?.userSourceId ?? identity) : "";
-      const memberLabel = (m: (typeof members)[number]) =>
-        `${m.fullName || m.email || "Team member"}${
-          m.status === "Deleted" ? " (deleted)" : m.status === "Archived" ? " (archived)" : ""
-        }`;
-      const memberName = (identity: string | null) => {
-        const m = identity ? memberOf.get(identity) : undefined;
-        return m ? memberLabel(m) : identity ? "Former team member" : "—";
-      };
-      const teamMemberOptions = members
-        .filter((m) => !ownTime || ownTime.ownerIds.has(m.userSourceId))
-        .map((m) => ({ value: m.userSourceId, label: memberLabel(m), status: m.status }))
-        .sort((a, b) => a.label.localeCompare(b.label));
+      const { memberIdOf, memberName, options: memberOptions } = teamMemberIndex(db);
+      const teamMemberOptions = memberOptions(ownTime);
       const teamMember = (params.teamMember ?? "").trim();
       const onlyProject = params.project?.trim() || null;
       const allEntries = db
@@ -5400,6 +5371,7 @@ function buildReport(
         .all()
         .filter(entryVisible)
         .filter(ownEntry)
+        .filter((t) => !isRunningTimer(t))
         .filter((t) => !teamMember || memberIdOf(t.identitySourceId) === teamMember)
         .filter((t) => !onlyProject || t.projectSourceId === onlyProject);
       const allProjects = getProjects();
@@ -5872,27 +5844,19 @@ function buildReport(
     }
 
     case "team-utilization": {
-      const allUsers = db.select().from(users).all();
-      const nameFor = (id: string | null): string => {
-        if (!id) return "Unassigned";
-        const u = allUsers.find((x) => x.sourceId === id || x.identityUuid === id);
-        return (
-          (u && ([u.firstName, u.lastName].filter(Boolean).join(" ") || u.email)) ||
-          `Team member ${id}`
-        );
-      };
+      // FreshBooks' Team Utilization (#974): each member's billable and non-billable hours against
+      // their capacity, the Utilization Rate (billable hours / capacity), then where each member's
+      // time went, by client and project.
+      const ownTime = options.ownTime ?? null;
+      const ownEntry = (t: { identitySourceId: string | null; projectSourceId: string | null }) =>
+        !ownTime ||
+        (t.identitySourceId !== null && ownTime.ownerIds.has(t.identitySourceId)) ||
+        (t.projectSourceId !== null && ownTime.managedProjectIds.has(t.projectSourceId));
+      const team = teamMemberIndex(db);
+      const teamMemberOptions = team.options(ownTime);
+      const teamMember = (params.teamMember ?? "").trim();
       // Capacity (#560): each member's weekly Capacity times the weeks in the period, as
       // FreshBooks measures utilization against it.
-      let members: ReturnType<typeof listTeamMembers> = [];
-      try {
-        members = listTeamMembers(db);
-      } catch {
-        // No team tables yet.
-      }
-      const memberOf = new Map<string, (typeof members)[number]>();
-      for (const m of members) if (m.userSourceId) memberOf.set(m.userSourceId, m);
-      for (const m of members)
-        if (m.sourceId && !memberOf.has(m.sourceId)) memberOf.set(m.sourceId, m);
       const periodDays =
         Math.round(
           (Date.parse(`${period.end}T00:00:00Z`) - Date.parse(`${period.start}T00:00:00Z`)) /
@@ -5903,59 +5867,69 @@ function buildReport(
         .select()
         .from(timeEntries)
         .all()
+        .filter(entryVisible)
+        .filter(ownEntry)
+        // A running timer isn't logged time yet.
+        .filter((t) => !isRunningTimer(t))
+        .filter((t) => !teamMember || team.memberIdOf(t.identitySourceId) === teamMember)
         .filter((t) => inRange(t.localStartedAt || t.startedAt, period.start, period.end));
-      const byMember = new Map<
-        string,
-        { total: number; billable: number; billed: number; capacity: number }
-      >();
-      const blank = () => ({ total: 0, billable: 0, billed: 0, capacity: 0 });
-      for (const t of entries) {
-        const id = t.identitySourceId ?? "";
-        const key = memberOf.get(id)?.userSourceId ?? id;
-        const cur = byMember.get(key) ?? blank();
+      type Hours = { total: number; billable: number; billed: number; capacity: number };
+      const blank = (): Hours => ({ total: 0, billable: 0, billed: 0, capacity: 0 });
+      const add = (cur: Hours, t: (typeof entries)[number]) => {
         const secs = t.duration ?? 0;
         cur.total += secs;
         if (t.billable) cur.billable += secs;
         if (t.billed) cur.billed += secs;
+      };
+      const byMember = new Map<string, Hours>();
+      for (const t of entries) {
+        const key = team.memberIdOf(t.identitySourceId);
+        const cur = byMember.get(key) ?? blank();
+        add(cur, t);
         byMember.set(key, cur);
       }
-      for (const m of members) {
+      for (const m of team.members) {
         if (!(m.capacityHours > 0)) continue;
+        if (teamMember && m.userSourceId !== teamMember) continue;
         const logged = byMember.get(m.userSourceId);
         // Active members are expected to work; a member who has left shows only for their time.
-        if (!logged && !m.active) continue;
+        // A member who sees only their own time sees only their own capacity.
+        if (!logged && (!m.active || (ownTime && !ownTime.ownerIds.has(m.userSourceId)))) continue;
         const cur = logged ?? blank();
         cur.capacity = Math.round(m.capacityHours * weeks * 3600);
         byMember.set(m.userSourceId, cur);
       }
-      const h = (secs: number) => `${round2(secs / 3600).toFixed(2)}h`;
+      // Hours are numbers (shown "1.50h", exported to four decimals, #975).
+      const h = (secs: number) => round4(secs / 3600);
       const pct = (a: number, b: number) => (b > 0 ? `${Math.round((a / b) * 100)}%` : "—");
-      const cellsOf = (m: {
-        total: number;
-        billable: number;
-        billed: number;
-        capacity: number;
-      }) => [
+      // Utilization Rate = billable hours / capacity × 100, to two decimals, as FreshBooks shows it.
+      const rate = (m: Hours) =>
+        m.capacity > 0 ? `${((m.billable / m.capacity) * 100).toFixed(2)}%` : "—";
+      const cellsOf = (m: Hours): Array<string | number> => [
         h(m.total),
         h(m.billable),
         h(m.total - m.billable),
         h(m.billed),
         pct(m.billable, m.total),
-        m.capacity > 0 ? h(m.capacity) : "—",
+        m.capacity > 0 ? h(m.capacity) : "",
+        rate(m),
         pct(m.total, m.capacity),
       ];
-      const rows: ReportRow[] = Array.from(byMember.entries())
-        .sort((a, b) => b[1].total - a[1].total || b[1].capacity - a[1].capacity)
-        .map(([id, m]) => ({
-          label: memberOf.get(id)?.fullName || nameFor(id || null),
-          cells: cellsOf(m),
-          kind: "line" as const,
-        }));
+      const labelOf = (id: string) => (id ? team.memberName(id) : "Unassigned");
+      const order = Array.from(byMember.entries()).sort(
+        (a, b) => b[1].total - a[1].total || b[1].capacity - a[1].capacity,
+      );
+      const rows: ReportRow[] = order.map(([id, m]) => ({
+        label: labelOf(id),
+        cells: cellsOf(m),
+        kind: "line" as const,
+      }));
       if (rows.length === 0) {
         rows.push({
           label: "No time logged in this period",
-          cells: ["", "", "", "", "", "", ""],
+          cells: ["", "", "", "", "", "", "", ""],
           kind: "line",
+          pinned: true,
         });
       }
       const tot = Array.from(byMember.values()).reduce(
@@ -5968,24 +5942,87 @@ function buildReport(
         blank(),
       );
       rows.push({ label: "Total", cells: cellsOf(tot), kind: "total" });
+
+      // Each member's time by client, and by project within the client.
+      const projById = new Map(getProjects().map((p) => [p.sourceId, p]));
+      const blankCells = ["", "", "", "", "", "", "", ""];
+      for (const [id, m] of order) {
+        if (m.total <= 0) continue;
+        const mine = entries.filter((t) => team.memberIdOf(t.identitySourceId) === id);
+        const byClient = new Map<string, { hours: Hours; projects: Map<string, Hours> }>();
+        for (const t of mine) {
+          const proj = t.projectSourceId ? projById.get(t.projectSourceId) : undefined;
+          const clientId = t.clientSourceId ?? proj?.clientSourceId ?? "";
+          const c = byClient.get(clientId) ?? { hours: blank(), projects: new Map() };
+          add(c.hours, t);
+          const pid = t.projectSourceId ?? "";
+          const p = c.projects.get(pid) ?? blank();
+          add(p, t);
+          c.projects.set(pid, p);
+          byClient.set(clientId, c);
+        }
+        rows.push({
+          label: `${labelOf(id)}: by Client and Project`,
+          cells: blankCells,
+          kind: "section",
+        });
+        const clientLabel = (cid: string) => (cid ? clientName(cid) : "Internal");
+        for (const [cid, c] of Array.from(byClient.entries()).sort((a, b) =>
+          clientLabel(a[0]).localeCompare(clientLabel(b[0])),
+        )) {
+          rows.push({
+            label: clientLabel(cid),
+            cells: [...cellsOf(c.hours).slice(0, 5), "", "", ""],
+            kind: "line",
+            indentLevel: 1,
+            ...(cid && clientName(cid) !== "—" ? { clickable: true, href: `/clients/${cid}` } : {}),
+          });
+          for (const [pid, p] of Array.from(c.projects.entries()).sort((a, b) =>
+            (projById.get(a[0])?.title ?? "").localeCompare(projById.get(b[0])?.title ?? ""),
+          )) {
+            const proj = pid ? projById.get(pid) : undefined;
+            rows.push({
+              label: proj?.title ?? (pid ? "Deleted project" : "No project"),
+              cells: [...cellsOf(p).slice(0, 5), "", "", ""],
+              kind: "line",
+              indentLevel: 2,
+              ...(proj ? { clickable: true, href: `/projects/${pid}` } : {}),
+            });
+          }
+        }
+      }
+
       return {
         ...base,
         title: "Team Utilization",
-        subtitle: "Logged time by team member",
+        subtitle: `Logged time by team member${
+          teamMember
+            ? ` — ${teamMemberOptions.find((o) => o.value === teamMember)?.label ?? "Former team member"}`
+            : ""
+        }`,
+        teamMembers: teamMemberOptions,
+        ...(teamMember ? { teamMember } : {}),
         columns: [
           { key: "member", label: "Team Member" },
-          { key: "total", label: "Total Hours" },
-          { key: "billable", label: "Billable Hours" },
-          { key: "nonbillable", label: "Non-Billable Hours" },
-          { key: "billed", label: "Billed Hours" },
+          { key: "total", label: "Total Hours", num: true, hours: true },
+          { key: "billable", label: "Billable Hours", num: true, hours: true },
+          { key: "nonbillable", label: "Non-Billable Hours", num: true, hours: true },
+          { key: "billed", label: "Billed Hours", num: true, hours: true },
           { key: "util", label: "Billable %" },
-          { key: "capacity", label: "Capacity" },
+          { key: "capacity", label: "Capacity", num: true, hours: true },
+          { key: "utilizationRate", label: "Utilization Rate" },
           { key: "capacityUse", label: "Logged / Capacity" },
         ],
         rows,
+        summaryCards: [
+          { label: "Total Hours", value: `${round2(tot.total / 3600).toFixed(2)}h` },
+          { label: "Billable Hours", value: `${round2(tot.billable / 3600).toFixed(2)}h` },
+          { label: "Utilization Rate", value: rate(tot) },
+        ],
         footnotes: [
-          "Billable % is billable hours as a share of all hours logged in the period.",
-          "Capacity is each team member's weekly Capacity (Team Members → edit) times the weeks in the period; Logged / Capacity is the hours they logged as a share of it.",
+          "Utilization Rate is billable hours as a share of capacity, as FreshBooks measures it. Capacity is each team member's weekly Capacity (Team Members → edit) times the weeks in the period.",
+          "Billable % is billable hours as a share of all hours logged; Logged / Capacity is all hours logged as a share of capacity.",
+          "Below the summary, each team member's time by client and project. Time with no client is Internal. Running timers count once they're stopped.",
         ],
       };
     }
@@ -7206,6 +7243,53 @@ function buildReport(
         rows: [],
       };
   }
+}
+
+/** A timer still running: not logged time yet (its duration grows until it's stopped). */
+const isRunningTimer = (t: { activeTimer: boolean | null; isLogged: boolean | null }): boolean =>
+  Boolean(t.activeTimer) && !t.isLogged;
+
+/**
+ * The team as the time reports name it (#588, #974): each member by any id their time carries
+ * (user id, membership id, identity uuid), former and deleted members too (their time stays on
+ * the books), labelled "(deleted)" or "(archived)" as Team Members lists them.
+ */
+function teamMemberIndex(db: DatabaseClient) {
+  let members: ReturnType<typeof listTeamMembers> = [];
+  try {
+    members = listTeamMembers(db);
+  } catch {
+    // No team tables yet.
+  }
+  type Member = (typeof members)[number];
+  const memberOf = new Map<string, Member>();
+  for (const m of members) if (m.userSourceId) memberOf.set(m.userSourceId, m);
+  for (const m of members) if (m.sourceId && !memberOf.has(m.sourceId)) memberOf.set(m.sourceId, m);
+  for (const u of db
+    .select({ sourceId: users.sourceId, identityUuid: users.identityUuid })
+    .from(users)
+    .all()) {
+    const m = memberOf.get(u.sourceId);
+    if (m && u.identityUuid && !memberOf.has(u.identityUuid)) memberOf.set(u.identityUuid, m);
+  }
+  /** The member's user id for any id their time carries (the id itself when unknown). */
+  const memberIdOf = (identity: string | null) =>
+    identity ? (memberOf.get(identity)?.userSourceId ?? identity) : "";
+  const memberLabel = (m: Member) =>
+    `${m.fullName || m.email || "Team member"}${
+      m.status === "Deleted" ? " (deleted)" : m.status === "Archived" ? " (archived)" : ""
+    }`;
+  const memberName = (identity: string | null) => {
+    const m = identity ? memberOf.get(identity) : undefined;
+    return m ? memberLabel(m) : identity ? "Former team member" : "—";
+  };
+  /** The Team Member filter's choices: only the caller when they see only their own time. */
+  const options = (ownTime: ReportOptions["ownTime"]) =>
+    members
+      .filter((m) => !ownTime || ownTime.ownerIds.has(m.userSourceId))
+      .map((m) => ({ value: m.userSourceId, label: memberLabel(m), status: m.status }))
+      .sort((a, b) => a.label.localeCompare(b.label));
+  return { members, memberOf, memberIdOf, memberLabel, memberName, options };
 }
 
 /** Most rows the audit log shows at once; the subtitle says when a period holds more. */

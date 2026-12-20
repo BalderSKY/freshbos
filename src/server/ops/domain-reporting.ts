@@ -152,7 +152,7 @@ export const ReportInput = z.object({
   paymentMethod: z.string().max(60).optional(),
   /** Payments Collected: "1" for every currency (#969). */
   allCurrencies: reportParam,
-  /** Time Entry Details: one team member's time (their user id, #588). */
+  /** Time Entry Details and Team Utilization: one team member's time (their user id, #588, #974). */
   teamMember: z.string().max(200).optional(),
   /** Time Entry Details and Project Profitability: one project's source id. */
   project: z.string().max(100).optional(),

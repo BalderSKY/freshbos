@@ -328,7 +328,8 @@ const TOOLS: ToolDef[] = [
         },
         teamMember: {
           type: "string",
-          description: "Time Entry Details: one team member's time (their user id)",
+          description:
+            "Time Entry Details and Team Utilization: one team member's time (their user id)",
         },
         project: {
           type: "string",

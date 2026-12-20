@@ -39,7 +39,7 @@ export type ReportSearch = {
   paymentMethod?: string;
   /** Reports offering All Currencies (Payments Collected, #969): every currency, each totaled. */
   allCurrencies?: 1;
-  /** Time Entry Details: one team member's time (their user id), deleted members included. */
+  /** Time Entry Details and Team Utilization: one team member's time (their user id), deleted members included. */
   teamMember?: string;
   /** Time Entry Details and Project Profitability: one project (a project's Reports tab). */
   project?: string;
