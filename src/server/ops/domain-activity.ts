@@ -167,6 +167,55 @@ export const emailTemplates = defineOp({
   },
 });
 
+/**
+ * The checks every email a member sends gets, whichever route sends it (POST /api/emails/send, or
+ * the send_by_email action on an invoice, estimate or credit note): the hourly limit, the
+ * document's module and Create Invoices, and Client Access on the client and the document.
+ */
+export function assertMaySendEmail(
+  ctx: OpContext,
+  payload: {
+    entityType: string | null;
+    entitySourceId: string | null;
+    clientSourceId: string | null;
+    periodStart?: string | null;
+    periodEnd?: string | null;
+  },
+) {
+  const auth = sessionOf(ctx);
+  if (!rateLimit(ctx.sqlite, `email-send:${auth.userSourceId}`, 60, 60 * 60 * 1000)) {
+    throw new OpError(429, "Too many emails sent. Try again later.");
+  }
+  // Invite, reset and sign-in emails are sent by the app only (and shown to owners only).
+  if (isAccountEmailType(payload.entityType))
+    throw new OpError(400, "This email type is sent by the app and can't be sent here");
+  // Members with Estimates may send emails so they can send estimates: each email needs its own
+  // document's module, and anything but an estimate needs Create Invoices, as the endpoint does.
+  const { role, modules, capabilities } = auth.member.permissions;
+  const type = (payload.entityType ?? "custom").toLowerCase();
+  const estimateEmail = type === "estimate" || type === "proposal" || type === "agreement";
+  if (!sentEmailModuleAllows(type, modules) || (!estimateEmail && !capabilities.canCreateInvoices))
+    throw new OpError(403, `Role '${role}' can't send this email`);
+  // Client Access: no emails to (or about the documents of) clients the member can't see.
+  assertClientRefsVisible(ctx, {
+    clientSourceId: payload.clientSourceId ?? null,
+    ...(payload.entityType === "invoice" ? { invoiceSourceId: payload.entitySourceId } : {}),
+    ...(payload.entityType === "estimate" || payload.entityType === "proposal"
+      ? { estimateSourceId: payload.entitySourceId }
+      : {}),
+    ...(payload.entityType === "credit_note" ? { creditNoteSourceId: payload.entitySourceId } : {}),
+    // A blank clientSourceId falls back to the statement's client, as sendEmail does.
+    ...(payload.entityType === "statement" || payload.entityType === "client_statement"
+      ? { clientSourceId: payload.clientSourceId || payload.entitySourceId }
+      : {}),
+  });
+  if (payload.entityType === "statement" || payload.entityType === "client_statement") {
+    const periodProblem = statementPeriodProblem(payload.periodStart, payload.periodEnd);
+    if (periodProblem) throw new OpError(400, periodProblem);
+  }
+  return auth;
+}
+
 export const sendEmailOp = defineOp({
   access: "session",
   input: SendEmailBody,
@@ -179,39 +228,7 @@ export const sendEmailOp = defineOp({
       entitySourceId: trimmed(body.entitySourceId),
       clientSourceId: trimmed(body.clientSourceId),
     };
-    const auth = sessionOf(ctx);
-    if (!rateLimit(ctx.sqlite, `email-send:${auth.userSourceId}`, 60, 60 * 60 * 1000)) {
-      throw new OpError(429, "Too many emails sent. Try again later.");
-    }
-    // Invite, reset and sign-in emails are sent by the app only (and shown to owners only).
-    if (isAccountEmailType(payload.entityType))
-      throw new OpError(400, "This email type is sent by the app and can't be sent here");
-    // Members with Estimates may send emails so they can send estimates: each email needs its own
-    // document's module, and anything but an estimate needs Create Invoices, as the endpoint does.
-    const { role, modules, capabilities } = auth.member.permissions;
-    const type = (payload.entityType ?? "custom").toLowerCase();
-    const estimateEmail = type === "estimate" || type === "proposal" || type === "agreement";
-    if (
-      !sentEmailModuleAllows(type, modules) ||
-      (!estimateEmail && !capabilities.canCreateInvoices)
-    )
-      throw new OpError(403, `Role '${role}' can't send this email`);
-    // Client Access: no emails to (or about the documents of) clients the member can't see.
-    assertClientRefsVisible(ctx, {
-      clientSourceId: payload.clientSourceId ?? null,
-      ...(payload.entityType === "invoice" ? { invoiceSourceId: payload.entitySourceId } : {}),
-      ...(payload.entityType === "estimate" || payload.entityType === "proposal"
-        ? { estimateSourceId: payload.entitySourceId }
-        : {}),
-      // A blank clientSourceId falls back to the statement's client, as sendEmail does.
-      ...(payload.entityType === "statement" || payload.entityType === "client_statement"
-        ? { clientSourceId: payload.clientSourceId || payload.entitySourceId }
-        : {}),
-    });
-    if (payload.entityType === "statement" || payload.entityType === "client_statement") {
-      const periodProblem = statementPeriodProblem(payload.periodStart, payload.periodEnd);
-      if (periodProblem) throw new OpError(400, periodProblem);
-    }
+    const auth = assertMaySendEmail(ctx, payload);
     // sendEmail throws EmailNotConfiguredError (503), EmailValidationError (400) or
     // EmailDeliveryError (502); executeOp keeps those statuses.
     const sent = await sendEmail(ctx.db, {

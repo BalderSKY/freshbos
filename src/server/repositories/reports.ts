@@ -1377,6 +1377,11 @@ export type ReportOptions = {
    * team's time they see as project manager. Time Entry Details lists only that time (#588).
    */
   ownTime?: { ownerIds: ReadonlySet<string>; managedProjectIds: ReadonlySet<string> } | null;
+  /**
+   * Members who see only their own expenses (record-scope.ts): their ids. The Expense Report and
+   * the Mileage report count only the expenses and trips they logged.
+   */
+  ownExpenses?: { ownerIds: ReadonlySet<string> } | null;
 };
 
 export function runReport(
@@ -1458,6 +1463,12 @@ function buildReport(
       { status: 403 },
     );
   }
+  const ownExpenses = options.ownExpenses ?? null;
+  /** Expenses and trips the member may see: their own, for members who see only those. */
+  const ownedBy = <T extends { staffSourceId?: string | null }>(rows: T[]): T[] =>
+    ownExpenses
+      ? rows.filter((r) => r.staffSourceId != null && ownExpenses.ownerIds.has(r.staffSourceId))
+      : rows;
   /** Rows of clients the member may see (all rows without Client Access). */
   const visible = <T extends { clientSourceId?: string | null }>(rows: T[]): T[] =>
     allowClient ? rows.filter((r) => allowClient(r.clientSourceId ?? null)) : rows;
@@ -3502,7 +3513,7 @@ function buildReport(
       const monthBuckets = getMonthBuckets(period.start, period.end);
       const colCount = monthBuckets ? monthBuckets.length : 0;
 
-      const exps = visible(db.select().from(expenses).all()).filter(
+      const exps = ownedBy(visible(db.select().from(expenses).all())).filter(
         (e) =>
           e.visibilityState !== 1 &&
           (e.currencyCode || baseCurrency).toUpperCase() === currency &&
@@ -4659,10 +4670,8 @@ function buildReport(
     case "mileage": {
       // FreshBooks' Mileage Tracking Report: every business trip in the period with its distance and
       // the amount it's worth at its rate (deductible or reimbursable), in the report currency.
-      const trips = db
-        .select()
-        .from(mileageTrips)
-        .all()
+      // Client Access and, for members who see only their own expenses, only their own trips.
+      const trips = ownedBy(visible(db.select().from(mileageTrips).all()))
         .filter(
           (t) =>
             inRange(t.date, period.start, period.end) &&
