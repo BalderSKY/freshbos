@@ -148,7 +148,15 @@ export function useSession() {
   const queryClient = useQueryClient();
   const query = useQuery({
     queryKey: SESSION_QUERY_KEY,
-    queryFn: fetchSession,
+    queryFn: async () => {
+      const next = await fetchSession();
+      // Signed out without logout (expired, or revoked elsewhere): drop the last person's records
+      // first, as logout does, so whoever signs in next on this tab never sees them.
+      const before = queryClient.getQueryData<SessionState>(SESSION_QUERY_KEY);
+      if (before?.authenticated && !next.authenticated)
+        queryClient.removeQueries({ predicate: (q) => q.queryKey[0] !== SESSION_QUERY_KEY[0] });
+      return next;
+    },
     staleTime: 60_000,
     retry: 1,
     // AuthGate renders its own "Can't reach the server" screen; don't also toast.
