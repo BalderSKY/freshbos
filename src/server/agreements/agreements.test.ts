@@ -492,6 +492,106 @@ describe("agreements", () => {
   });
 });
 
+describe("a signed PDF that fails (#897)", () => {
+  const deps = (): AgreementDeps => ({
+    db: t.db,
+    sqlite: t.sqlite,
+    storage: t.storage,
+    recordEvent: t.services.recordEvent,
+    linkBase: "https://books.example.com",
+  });
+  const agreementRow = (sourceId: string) =>
+    t.db.select().from(schema.agreements).where(eq(schema.agreements.sourceId, sourceId)).get()!;
+
+  it("keeps the signature, then the alarm makes the PDF, emails it and runs the action, once", async () => {
+    const invoice = any(
+      createTypedResource(t.db, "invoices", {
+        clientSourceId: clientId,
+        lines: [{ name: "First month", qty: 1, unitCost: 1500 }],
+      }),
+    );
+    const a = await draft({
+      signers: [{ name: "Sam Client", email: "sam@example.com" }],
+      invoiceSourceId: invoice.sourceId,
+      onSignedSendInvoice: true,
+    });
+    await as(owner).request("POST", `/api/agreements/${a.sourceId}/send`, {});
+    const token = tokenFor("sam@example.com");
+
+    // R2 fails while the last signature completes the agreement.
+    const put = t.storage.put.bind(t.storage);
+    const failing = vi.spyOn(t.storage, "put").mockImplementation(async (key, ...rest) => {
+      if (String(key).endsWith("signed.pdf")) throw new Error("R2 is down");
+      return put(key, ...rest);
+    });
+    const before = sends.length;
+    t.setCookie("");
+    const res = await sign(token, { type: "typed", text: "Sam Client" });
+    expect(res.status, JSON.stringify(res.json)).toBe(200);
+    let row = agreementRow(a.sourceId);
+    expect(row.status).toBe("completed");
+    expect(row.signedPdfKey).toBeNull();
+    expect(row.onSignedResult).toBeNull();
+    expect(sends.length).toBe(before);
+    // Signing again is still refused: the signature is kept, not asked for twice.
+    expect((await sign(token, { type: "typed", text: "Sam Client" })).status).toBe(409);
+    // The alarm is due now, and while storage is still down it waits before trying again.
+    const now = Date.now();
+    expect(agreementsPendingAt(t.db, now)).toBe(now);
+    const retryAt = await runAgreementsStep(deps());
+    expect(retryAt! - Date.now()).toBeGreaterThan(AGREEMENTS_RETRY_MS - 5000);
+    expect(agreementRow(a.sourceId).signedPdfKey).toBeNull();
+    // The download says it's on its way rather than "not signed yet".
+    const pending = await t.app.request(
+      `https://books.example.com/api/agreements/${a.sourceId}/pdf`,
+      { headers: { Cookie: owner } },
+    );
+    expect(pending.status).toBe(503);
+
+    // Storage is back: the alarm finishes the agreement.
+    failing.mockRestore();
+    await runAgreementsStep(deps());
+    row = agreementRow(a.sourceId);
+    expect(row.signedPdfKey).toMatch(/signed\.pdf$/);
+    expect(row.signedPdfHash).toMatch(/^[0-9a-f]{64}$/);
+    expect(row.onSignedResult).toMatchObject({ invoice: { ok: true } });
+    const mail = sends.slice(before);
+    expect(mail.filter((m) => m.attachments.some((f) => f.endsWith("-signed.pdf")))).toHaveLength(
+      1,
+    );
+    expect(mail.filter((m) => /invoice/i.test(m.subject))).toHaveLength(1);
+    expect(agreementsPendingAt(t.db)).toBeNull();
+
+    // Nothing runs twice.
+    const after = sends.length;
+    await runAgreementsStep(deps());
+    expect(sends.length).toBe(after);
+  });
+
+  it("a download finishes an agreement whose PDF wasn't stored", async () => {
+    const a = await draft({ signers: [{ name: "Sam Client", email: "sam@example.com" }] });
+    await as(owner).request("POST", `/api/agreements/${a.sourceId}/send`, {});
+    const token = tokenFor("sam@example.com");
+    const put = t.storage.put.bind(t.storage);
+    const failing = vi.spyOn(t.storage, "put").mockImplementation(async (key, ...rest) => {
+      if (String(key).endsWith("signed.pdf")) throw new Error("R2 is down");
+      return put(key, ...rest);
+    });
+    t.setCookie("");
+    expect((await sign(token, { type: "typed", text: "Sam Client" })).status).toBe(200);
+    failing.mockRestore();
+    const before = sends.length;
+    const pdf = await t.app.request(`https://books.example.com/api/agreements/${a.sourceId}/pdf`, {
+      headers: { Cookie: owner },
+    });
+    expect(pdf.status).toBe(200);
+    const row = agreementRow(a.sourceId);
+    expect(row.signedPdfHash).toMatch(/^[0-9a-f]{64}$/);
+    expect(row.onSignedResult).not.toBeNull();
+    expect(sends.slice(before).filter((m) => m.attachments.length > 0)).toHaveLength(1);
+  });
+});
+
 describe("agreement QA fixes (R5)", () => {
   const deps = (): AgreementDeps => ({
     db: t.db,
