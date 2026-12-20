@@ -866,7 +866,7 @@ function projectBudgetSeconds(body: Body): number | null {
 /**
  * The sales taxes on an other-income entry, from a request body: a list of `{ name, percent,
  * amount }` (FreshBooks' shape). The amount is the tax included in the entry's amount. Entries
- * with no tax amount are dropped; anything else that isn't a list is refused.
+ * with no tax amount are dropped unless named (a 0% tax); anything else that isn't a list is refused.
  */
 function otherIncomeTaxesFromBody(
   value: unknown,
@@ -883,7 +883,8 @@ function otherIncomeTaxesFromBody(
     if (!Number.isFinite(amount) || amount < 0)
       throw httpError(400, "A tax amount must be zero or more");
     assertCentsAmount(rawAmount, currency);
-    if (minorOf(amount, currency) === 0) continue;
+    // A named tax at 0% is kept (zero-rated sales count in the Sales Tax Summary, #970).
+    if (minorOf(amount, currency) === 0 && str(t.name ?? t.taxName) === null) continue;
     const rate = str(t.percent ?? t.rate ?? t.taxPercent);
     if (rate !== null && !(Number.isFinite(Number(rate)) && Number(rate) >= 0))
       throw httpError(400, "A tax rate must be a number of percent, zero or more");
@@ -913,6 +914,21 @@ function otherIncomeClientFromBody(db: DatabaseClient, body: Body): string | nul
     .get();
   if (!client || client.vis === 1) throw httpError(400, "That client doesn't exist");
   return id;
+}
+
+/**
+ * Refuses a tax name another tax already has, without regard to case or spaces (#970): reports,
+ * tax payments and account mapping find a tax by its name, so two with one name would be mixed up.
+ */
+function assertUniqueTaxName(db: DatabaseClient, name: string | null, exceptSourceId?: string) {
+  const key = (name ?? "").trim().toLowerCase();
+  if (!key) return;
+  const clash = db
+    .select({ sourceId: taxes.sourceId, name: taxes.name })
+    .from(taxes)
+    .all()
+    .find((t) => t.sourceId !== exceptSourceId && (t.name ?? "").trim().toLowerCase() === key);
+  if (clash) throw httpError(400, `A tax named "${clash.name?.trim()}" already exists`);
 }
 
 /** Refuses sales tax larger than the amount it is part of (which would book negative income). */
@@ -8179,6 +8195,7 @@ function createTypedResourceImpl(
       const sourceId = nextNumericSourceId(db, taxes);
       const numId = Number(sourceId) || 0;
       const name = str(body.name ?? body.title) ?? "Tax";
+      assertUniqueTaxName(db, name);
       const amount = str(body.amount ?? body.rate ?? "0") ?? "0";
       const number = str(body.number ?? body.taxNumber);
       const compound = Boolean(body.compound ?? false);
@@ -10570,6 +10587,15 @@ function updateTypedResourceImpl(
         (body.name ?? body.title) !== undefined
           ? str(body.name ?? body.title)
           : (existing.name as string | null);
+      // Only a new name is checked: an install that already has two taxes of one name can still
+      // edit their rates (and rename one of them to tell them apart).
+      if (
+        (name ?? "").trim().toLowerCase() !==
+        String(existing.name ?? "")
+          .trim()
+          .toLowerCase()
+      )
+        assertUniqueTaxName(db, name, sourceId);
       const amount =
         (body.amount ?? body.rate) !== undefined
           ? str(body.amount ?? body.rate)
@@ -11513,7 +11539,7 @@ function updateTypedResourceImpl(
       if (
         amountSent &&
         !taxesSent &&
-        previousTaxes.length > 0 &&
+        previousTaxes.some((t) => t.amountMinor !== 0) &&
         minorOf(amount, incomeCurrency) !== minorOf(existing.amount, incomeCurrency)
       )
         throw httpError(

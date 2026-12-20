@@ -170,7 +170,7 @@ async function paid(prices: number[], receipt: number, pst: "first" | "last" | "
       cents(tx.rows.find((r) => r.label.startsWith(label))?.cells[col]);
     return {
       invoice: cents(inv.amount),
-      received: amount("Total Invoiced", 1),
+      received: amount("Total Collected", 1),
       income: cents(pl.summaryCards?.find((r) => r.label === "Total Income")?.value),
       taxable: amount("Net Tax Owing", 1),
       gst: amount("GST", 2),

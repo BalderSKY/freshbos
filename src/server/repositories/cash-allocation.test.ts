@@ -219,7 +219,7 @@ function cashTotals(side: "sale" | "purchase", [start, end]: readonly [string, s
   return side === "sale"
     ? {
         net: card("profit-loss", "Total Income"),
-        tax: card("tax-summary", "Taxes Billed (Sales)"),
+        tax: card("tax-summary", "Taxes Collected (Sales)"),
       }
     : {
         net: card("profit-loss", "Total Expenses"),
