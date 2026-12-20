@@ -488,7 +488,12 @@ describe("input validation and housekeeping", () => {
     ];
     for (const type of kept) insert.run(type, yearsAgo(6.9));
     insert.run("settings.invoices.update", yearsAgo(7.1)); // past 7 years: pruned
-    insert.run("banking.sync", yearsAgo(2)); // a routine sync: pruned after 365 days
+    // The daily automatic sync is routine: pruned after 365 days.
+    t.sqlite
+      .prepare(
+        "INSERT INTO app_events (type, source, payload_json, received_at) VALUES ('banking.sync', 'bank-refresh', '{\"automatic\":true}', ?)",
+      )
+      .run(yearsAgo(2));
     insert.run("auth.login", yearsAgo(2)); // routine
     const types = () =>
       (
@@ -503,6 +508,52 @@ describe("input validation and housekeeping", () => {
     insert.run("auth.login", now.toISOString());
     expect(pruneAppEvents(t.sqlite, { now, maxRows: 1 })).toBe(1);
     expect(types()).toEqual([...kept, "auth.login"]);
+  });
+
+  it("keeps manual and reconnect syncs, profile and manual bank changes 7 years; automatic syncs follow 365 days", async () => {
+    t = createTestApp();
+    t.sqlite.prepare("DELETE FROM app_events").run();
+    const insert = t.sqlite.prepare(
+      "INSERT INTO app_events (type, source, payload_json, received_at) VALUES (?, 'test', ?, ?)",
+    );
+    const now = new Date("2030-06-01T00:00:00.000Z");
+    const twoYearsAgo = new Date(now.getTime() - 2 * 365.25 * 24 * 60 * 60 * 1000).toISOString();
+    const kept: Array<[string, string]> = [
+      ["banking.sync", JSON.stringify({ sourceId: "plaid-acc1", syncedTransactions: 3 })],
+      [
+        "banking.sync",
+        JSON.stringify({ sourceId: "plaid-acc1", reconnected: true, importFrom: "2026-01-15" }),
+      ],
+      ["business_profile.update", "{}"],
+      ["bankConnections.create", "{}"],
+      ["bankTransactions.update", "{}"],
+    ];
+    for (const [type, payload] of kept) insert.run(type, payload, twoYearsAgo);
+    insert.run(
+      "banking.sync",
+      JSON.stringify({ sourceId: "plaid-acc1", automatic: true }),
+      twoYearsAgo,
+    );
+    insert.run("banking.sync", "not json", twoYearsAgo); // malformed: still kept, never an error
+    const rows = () =>
+      t!.sqlite
+        .prepare("SELECT type, payload_json AS p FROM app_events ORDER BY id")
+        .all() as Array<{
+        type: string;
+        p: string;
+      }>;
+    expect(pruneAppEvents(t.sqlite, { now })).toBe(1);
+    expect(rows().map((r) => r.type)).toEqual([...kept.map(([type]) => type), "banking.sync"]);
+    // The row cap evicts a fresh automatic sync, never a fresh manual one.
+    insert.run("banking.sync", JSON.stringify({ automatic: true, n: 1 }), now.toISOString());
+    insert.run("banking.sync", JSON.stringify({ reconnected: true }), now.toISOString());
+    insert.run("banking.sync", JSON.stringify({ automatic: true, n: 2 }), now.toISOString());
+    expect(pruneAppEvents(t.sqlite, { now, maxRows: 1 })).toBe(1);
+    expect(
+      rows()
+        .slice(-2)
+        .map((r) => JSON.parse(r.p)),
+    ).toEqual([{ reconnected: true }, { automatic: true, n: 2 }]);
   });
 
   it("prunes old activity events and their read markers", async () => {

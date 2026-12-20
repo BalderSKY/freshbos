@@ -23,7 +23,11 @@ import {
   relinkPlaidConnection,
   runExpenseCategorizer,
 } from "../services/banking-service";
-import { syncAndTrackHealth } from "../banking/bank-refresh";
+import {
+  brokenConnections,
+  recordRestoredConnections,
+  syncAndTrackHealth,
+} from "../banking/bank-refresh";
 import { createBankLedgerAccount } from "../banking/ledger-account";
 import {
   disconnectBankConnection,
@@ -69,6 +73,15 @@ const importFromField = (importFrom: string | null | undefined) =>
         importFrom: importFrom === null || importFrom === "" ? "All available history" : importFrom,
       };
 
+/** A new Plaid Link or SimpleFIN connect that fixed broken connections: in the Audit Log (#976). */
+function recordRestored(ctx: OpContext, brokenBefore: ReturnType<typeof brokenConnections>) {
+  recordRestoredConnections(
+    { db: ctx.db, recordEvent: ctx.services.recordEvent },
+    brokenBefore,
+    "banking-service",
+  );
+}
+
 export const SyncBody = z.object({
   /** After Plaid Link update mode: put a Disconnected account back on its login first. */
   reconnect: z.boolean().optional(),
@@ -82,6 +95,8 @@ export const sync = defineOp({
   input: SyncInput,
   run: async (ctx, { sourceId, reconnect, importFrom }) => {
     requireLiveBankingAccess(ctx);
+    // Taken before Reconnect, which can clear a connection's error itself.
+    const brokenBefore = brokenConnections(ctx.db);
     if (reconnect)
       await asClientError(() => relinkPlaidConnection(ctx.db, sourceId, { importFrom }));
     // A connection that needs reconnecting is marked Disconnected and the owner is told once.
@@ -90,6 +105,7 @@ export const sync = defineOp({
         { db: ctx.db, recordEvent: ctx.services.recordEvent },
         sourceId,
         "banking-service",
+        brokenBefore,
       ),
     );
     ctx.services.recordEvent("banking.sync", "banking-service", {
@@ -245,12 +261,14 @@ export const simplefinConnect = defineOp({
   input: SimpleFinConnectInput,
   run: async (ctx, body) => {
     requireLiveBankingAccess(ctx);
+    const brokenBefore = brokenConnections(ctx.db);
     const result = await asClientError(() => connectSimpleFin(ctx.db, body));
     ctx.services.recordEvent("banking.simplefin.connect", "banking-service", {
       connectionsCount: result.connectionsCount,
       newTransactions: result.newTransactions,
       ...importFromField(body.importFrom),
     });
+    recordRestored(ctx, brokenBefore);
     return result;
   },
 });
@@ -351,6 +369,7 @@ export const plaidExchange = defineOp({
     requireLiveBankingAccess(ctx);
     const publicToken = stringOrNull(body.publicToken ?? body.public_token);
     if (!publicToken) throw new OpError(400, "publicToken is required");
+    const brokenBefore = brokenConnections(ctx.db);
     const result = await asClientError(() =>
       exchangePlaidPublicToken(ctx.db, {
         publicToken,
@@ -363,6 +382,7 @@ export const plaidExchange = defineOp({
       itemId: result.itemId,
       ...importFromField(body.importFrom),
     });
+    recordRestored(ctx, brokenBefore);
     return result;
   },
 });

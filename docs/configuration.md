@@ -47,8 +47,9 @@ logs (`pnpm exec cf observability tail --worker freshbos`).
 Every change to an invoice, estimate, payment, credit, expense, bill, bill payment, journal entry,
 other income, tax payment or time entry is kept in the activity log with the values before and
 after, who made it (a team member, or "System" / the integration for automatic changes) and when.
-Changes to settings (lock dates included), bank accounts and feeds, and team members and their
-permissions are kept the same way. These entries are kept for **at least 7 years** (2,562 days),
+Changes to settings (lock dates included), the business profile, bank accounts, feeds and
+transactions (manual and reconnect syncs too), and team members and their permissions are kept the
+same way. These entries are kept for **at least 7 years** (2,562 days),
 the longest of the CRA's six years and the IRS's seven years for business records. A larger
 `APP_EVENTS_RETENTION_DAYS` keeps them longer, and `0` keeps them forever. Routine activity
 (sign-ins, emails sent, automatic bank syncs) still follows `APP_EVENTS_RETENTION_DAYS` and the
