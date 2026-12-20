@@ -1545,14 +1545,23 @@ function offsiteBackupFailedMessages(ctx: Context, p: Record<string, unknown>): 
   );
 }
 
-/** How to update, in a security email: this copy's update pull request and workflow, and the docs. */
+/**
+ * How to update, in a security email: the two steps of the banner's Update panel (run the workflow,
+ * since its pull request may be missing or older, then merge), and the docs.
+ */
 function updateLines(p: Record<string, unknown>): string[] {
   const links = isRecord(p.updateLinks) ? p.updateLinks : {};
   return [
-    ...(text(links.pullRequest)
-      ? [`Your Update ${APP_NAME} pull request: ${text(links.pullRequest)}`]
+    ...(text(links.runWorkflow)
+      ? [
+          `1. Get the update ready: ${text(links.runWorkflow)} (click Run workflow, then Run workflow again)`,
+        ]
       : []),
-    ...(text(links.runWorkflow) ? [`No pull request yet? Run it: ${text(links.runWorkflow)}`] : []),
+    ...(text(links.pullRequest)
+      ? [
+          `2. Install it: ${text(links.pullRequest)} (open the ${APP_NAME} update and click Merge pull request)`,
+        ]
+      : []),
     `How to update: ${REPO_URL}/blob/main/docs/updating.md`,
   ];
 }
