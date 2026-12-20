@@ -183,3 +183,48 @@ test("send a report by email as a CSV", async ({ page }) => {
     new RegExp(`Invoice Details for ${thisMonth.start} to ${thisMonth.end}\\.csv$`),
   );
 });
+
+// #972: Recurring Revenue Details looks ahead from today, for the clients chosen.
+test("Recurring Revenue Details: This Year (From Today) for one client", async ({ page }) => {
+  const mine = await createClient(page, uniq("Recurring Client"));
+  const other = await createClient(page, uniq("Other Recurring Client"));
+  for (const c of [mine, other])
+    await create(page, "recurringProfiles", {
+      clientSourceId: c.sourceId,
+      frequency: "m",
+      currencyCode: "USD",
+      nextDate: today(1),
+      lines: [{ name: "Hosting", qty: 1, unitCost: 100 }],
+    });
+  const range = rangePreset("thisYearFromToday", today())!;
+
+  await page.goto("/reports/recurring-revenue-details");
+  await page.getByRole("button", { name: "Report Settings" }).click();
+  const drawer = page.getByRole("dialog", { name: "Report Settings" });
+  await drawer.getByLabel("Date Range").selectOption({ label: "This Year (From Today)" });
+  await drawer.getByRole("combobox", { name: "Choose clients" }).click();
+  await drawer.getByRole("combobox", { name: /search/i }).fill(mine.organization);
+  await drawer.getByRole("option", { name: new RegExp(mine.organization) }).click();
+  await expect(drawer.getByRole("list", { name: "Chosen clients" })).toContainText(
+    mine.organization,
+  );
+  const ran = page.waitForRequest(
+    (r) =>
+      r.url().includes(`/api/reports/recurring-revenue-details?start=${range.start}`) &&
+      r.url().includes(`clients=${mine.sourceId}`),
+  );
+  await drawer.getByRole("button", { name: "Apply" }).click();
+  await ran;
+  await expect(page).toHaveURL(/preset=thisYearFromToday/);
+  const main = page.getByRole("main");
+  await expect(main).toContainText(mine.organization);
+  await expect(main).not.toContainText(other.organization);
+  // The template's row opens the template.
+  await main
+    .getByRole("row")
+    .filter({ hasText: mine.organization })
+    .getByText("100.00")
+    .first()
+    .click();
+  await expect(page).toHaveURL(/\/recurring-templates\/.+\/edit/);
+});

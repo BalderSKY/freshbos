@@ -327,7 +327,7 @@ const TOOLS: ToolDef[] = [
         clients: {
           type: "string",
           description:
-            "Reports with a Clients filter: the clients' sourceIds, comma-separated (ignored by the others)",
+            "Reports with a Clients filter (recurring-revenue, recurring-revenue-details, …): the clients' sourceIds, comma-separated (ignored by the others)",
         },
         groupBy: {
           type: "string",

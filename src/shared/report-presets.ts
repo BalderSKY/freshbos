@@ -3,6 +3,7 @@
  *
  * - Range reports: This/Last Week, This/Last Month, This/Last Quarter, This/Last Year, All Time,
  *   and a bare fiscal year ("2023").
+ * - Recurring Revenue (#972): Last/Next 12 Months, and This Month/Quarter/Year (From Today).
  * - As Of reports: Today, End of Last Month, End of Last Quarter, End of Last Year.
  *
  * Everything is worked out from `today`, the business's own date (todayISO(business timezone)), so a
@@ -27,6 +28,12 @@ export const RANGE_PRESET_KEYS = [
   "thisYear",
   "lastYear",
   "allTime",
+  // Recurring Revenue (#972): rolling twelve months, and the rest of a period from today.
+  "last12Months",
+  "next12Months",
+  "thisMonthFromToday",
+  "thisQuarterFromToday",
+  "thisYearFromToday",
 ] as const;
 export type RangePresetKey = (typeof RANGE_PRESET_KEYS)[number];
 
@@ -172,6 +179,18 @@ export function rangePreset(
       return yearRange(today, cal, -1);
     case "allTime":
       return { ...ALL_TIME };
+    // The twelve months up to today: from the first of the month eleven months back.
+    case "last12Months":
+      return { start: monthRange(today, -11).start, end: today };
+    // Today through the end of the month eleven months ahead (twelve month ends).
+    case "next12Months":
+      return { start: today, end: monthRange(today, 11).end };
+    case "thisMonthFromToday":
+      return { start: today, end: monthRange(today).end };
+    case "thisQuarterFromToday":
+      return { start: today, end: quarterRange(today, cal).end };
+    case "thisYearFromToday":
+      return { start: today, end: yearRange(today, cal).end };
     default:
       return null;
   }
@@ -206,6 +225,11 @@ const RANGE_LABELS: Record<RangePresetKey, string> = {
   thisYear: "This Year",
   lastYear: "Last Year",
   allTime: "All Time",
+  last12Months: "Last 12 Months",
+  next12Months: "Next 12 Months",
+  thisMonthFromToday: "This Month (From Today)",
+  thisQuarterFromToday: "This Quarter (From Today)",
+  thisYearFromToday: "This Year (From Today)",
 };
 
 const AS_OF_LABELS: Record<AsOfPresetKey, string> = {
