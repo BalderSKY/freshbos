@@ -66,6 +66,47 @@ test("submitting a checkout link twice starts one request and allows a retry", a
   await context.close();
 });
 
+test("amount and tip explain their own errors until both are corrected", async ({
+  page,
+  browser,
+}) => {
+  await enableStripe(page);
+  const client = await createClient(page);
+  const invoice = await createInvoice(page, client.sourceId, 200, { allowPartialPayments: true });
+  const { url } = await api(page, "GET", `/api/invoices/${invoice.sourceId}/share-link`);
+  const buyer = await clientBrowser(browser);
+  await buyer.page.route(/\/api\/public\/invoices\/[^/]+$/, async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    body.data.paymentOptions.allowTips = true;
+    await route.fulfill({ response, json: body });
+  });
+  await buyer.page.goto(url);
+  const amount = buyer.page.getByLabel("Amount to pay");
+  const tip = buyer.page.getByLabel("Add a tip");
+  const pay = buyer.page.locator(".btn.primary").first();
+  const alerts = buyer.page.getByRole("alert");
+  await amount.fill("0.01");
+  await expect(amount).toHaveAccessibleDescription("Enter an amount between $0.50 and $200.00.");
+  await expect(tip).toHaveAccessibleDescription("");
+  await expect(pay).toBeDisabled();
+  await tip.fill("1000001");
+  await expect(tip).toHaveAccessibleDescription("Enter a tip up to $1,000,000.00.");
+  await expect(alerts).toHaveCount(2);
+  await amount.fill("25");
+  await expect(amount).toHaveAccessibleDescription("");
+  await expect(alerts).toHaveText("Enter a tip up to $1,000,000.00.");
+  await expect(pay).toBeDisabled();
+  await tip.fill("2.555");
+  await expect(alerts).toHaveText("Up to 2 decimals.");
+  await expect(pay).toBeDisabled();
+  await tip.fill("2");
+  await expect(alerts).toHaveCount(0);
+  await expect(pay).toHaveText("Pay $27.00");
+  await expect(pay).toBeEnabled();
+  await buyer.context.close();
+});
+
 test("a pasted amount with too many decimals stays and turns Pay off; Back from Checkout leaves Pay usable", async ({
   page,
   browser,
