@@ -146,6 +146,8 @@ export function parseScaled(value: MoneyInput, decimals = 2): bigint | null {
   const [, sign, intPart = "", fracPart = "", expPart] = match;
   if (!intPart && !fracPart) return null;
   const exponent = expPart ? Number(expPart) : 0;
+  // Every finite number's own exponent (5e-324 to 1.8e308) fits; "1e99999999" would take seconds.
+  if (Math.abs(exponent) > 324) return null;
   const digits = BigInt(`${intPart}${fracPart}` || "0");
   // digits × 10^(exponent - fracPart.length) × 10^decimals
   const scale = exponent - fracPart.length + decimals;

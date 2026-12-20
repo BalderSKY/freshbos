@@ -40,6 +40,9 @@ describe("parseMinor / formatMinor", () => {
     expect(parseMinor("abc")).toBe(0);
     expect(parseMinor("1,000.00")).toBe(0);
     expect(parseMinor(Number.NaN)).toBe(0);
+    // An exponent no number has: refused rather than worked out digit by digit.
+    expect(parseMinor("1e9999999")).toBe(0);
+    expect(parseMinor("1e-9999999")).toBe(0);
   });
 
   it("supports zero- and three-decimal currencies", () => {
