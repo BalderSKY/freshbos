@@ -17,7 +17,24 @@ export type StripeConfig = {
    * server at a fake Stripe (scripts/mock-stripe.mjs, the end-to-end tests). See stripeApiBase().
    */
   apiBase?: string | null;
+  /**
+   * The business that makes Stripe objects with this config (its Durable Object name). Put in the
+   * metadata of every object Freshbos creates, so a business sharing the Stripe account with another
+   * never records the other's payments (#826).
+   */
+  business?: string | null;
 };
+
+/** Metadata key naming the business a Stripe object belongs to (#826). */
+export const BUSINESS_METADATA_KEY = "freshbos_business";
+
+/** `metadata` with the config's business added, when it has one. */
+function tagMetadata(
+  config: StripeConfig,
+  metadata: Record<string, string>,
+): Record<string, string> {
+  return config.business ? { ...metadata, [BUSINESS_METADATA_KEY]: config.business } : metadata;
+}
 
 /** The real Stripe API. The only base a production Worker ever talks to. */
 export const STRIPE_API_BASE = "https://api.stripe.com";
@@ -171,7 +188,7 @@ export async function createStripeCheckoutSession(
     );
     params.set(`line_items[${i}][quantity]`, "1");
   });
-  for (const [k, v] of Object.entries(input.metadata)) {
+  for (const [k, v] of Object.entries(tagMetadata(config, input.metadata))) {
     params.set(`metadata[${k}]`, v);
     params.set(`payment_intent_data[metadata][${k}]`, v);
   }
@@ -398,7 +415,8 @@ export async function chargeSavedCard(
   params.set("off_session", "true");
   params.set("confirm", "true");
   params.set("description", input.description.slice(0, 1000));
-  for (const [k, v] of Object.entries(input.metadata)) params.set(`metadata[${k}]`, v);
+  for (const [k, v] of Object.entries(tagMetadata(config, input.metadata)))
+    params.set(`metadata[${k}]`, v);
   let res: Awaited<ReturnType<typeof stripeCall>>;
   try {
     res = await stripeCall(config, "POST", "/v1/payment_intents", params, input.idempotencyKey);
@@ -538,7 +556,7 @@ export async function createStripeSetupCheckoutSession(
       input.payerType ?? "business",
     );
   }
-  for (const [k, v] of Object.entries(input.metadata)) {
+  for (const [k, v] of Object.entries(tagMetadata(config, input.metadata))) {
     params.set(`metadata[${k}]`, v);
     params.set(`setup_intent_data[metadata][${k}]`, v);
   }
@@ -752,7 +770,8 @@ export async function createStripeCustomer(
   const params = new URLSearchParams();
   if (input.name) params.set("name", input.name.slice(0, 250));
   if (input.email) params.set("email", input.email.slice(0, 250));
-  for (const [k, v] of Object.entries(input.metadata)) params.set(`metadata[${k}]`, v);
+  for (const [k, v] of Object.entries(tagMetadata(config, input.metadata)))
+    params.set(`metadata[${k}]`, v);
   const { ok, status, json } = await stripeCall(
     config,
     "POST",
@@ -787,7 +806,8 @@ export async function createCardPaymentIntent(
   if (input.customerId) params.set("customer", input.customerId);
   if (input.saveCard) params.set("setup_future_usage", "off_session");
   params.set("description", input.description.slice(0, 1000));
-  for (const [k, v] of Object.entries(input.metadata)) params.set(`metadata[${k}]`, v);
+  for (const [k, v] of Object.entries(tagMetadata(config, input.metadata)))
+    params.set(`metadata[${k}]`, v);
   const { ok, status, json } = await stripeCall(
     config,
     "POST",
@@ -1111,7 +1131,8 @@ export async function createStripeRefund(
   params.set("payment_intent", input.paymentIntentId);
   params.set("amount", String(toStripeAmount(input.amount, input.currency)));
   if (input.reason) params.set("reason", input.reason);
-  for (const [k, v] of Object.entries(input.metadata)) params.set(`metadata[${k}]`, v);
+  for (const [k, v] of Object.entries(tagMetadata(config, input.metadata)))
+    params.set(`metadata[${k}]`, v);
   const { ok, status, json } = await stripeCall(
     config,
     "POST",

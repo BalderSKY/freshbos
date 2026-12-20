@@ -73,10 +73,15 @@ import {
   listStripeRefunds,
   parseStripeRefund,
   verifyStripeSignature,
+  BUSINESS_METADATA_KEY,
 } from "../stripe";
 import type { SavedCardDetails, StripeConfig, StripeRefund } from "../stripe";
-import { PORTAL_CHECKOUT_KIND, recordPortalInvoicesPayment } from "./client-portal-pay";
-import { currencyNumber, getStripeConfig, sumMinor, taxFor } from "./public-shared";
+import {
+  PORTAL_CHECKOUT_KIND,
+  portalAllocations,
+  recordPortalInvoicesPayment,
+} from "./client-portal-pay";
+import { businessTagOf, currencyNumber, getStripeConfig, sumMinor, taxFor } from "./public-shared";
 import { refreshStripeAccountCurrencies } from "../payments/stripe-currencies";
 import { defineOp, OpError } from "./types";
 import type { OpContext } from "./types";
@@ -144,6 +149,17 @@ async function handleWebhook(
     throw new OpError(400, "Invalid JSON");
   }
   const type = String(event.type ?? "");
+  // Another business on this install that shares the Stripe account made this object: Stripe sends
+  // every event to every endpoint, and it's theirs to record, never this one's (#826).
+  const object = (event.data?.object ?? {}) as Record<string, any>;
+  const owner = isRecord(object.metadata) ? object.metadata[BUSINESS_METADATA_KEY] : undefined;
+  if (typeof owner === "string" && owner && owner !== businessTagOf(ctx)) {
+    services.recordEvent("stripe.event_for_other_business", "stripe-webhook", {
+      eventId: event.id ?? null,
+      type,
+    });
+    return { ok: true as const, ignored: true, otherBusiness: true };
+  }
   if (type === "account.updated") {
     // The account's country (and so the currencies it can charge) may have changed (#461).
     await refreshStripeAccountCurrencies(db, stripe);
@@ -289,6 +305,84 @@ async function setupIntentEvent(
   return { ok: true as const, setup: result };
 }
 
+/**
+ * Whether a Checkout Session with no business named in its metadata is this business's (#826): an
+ * invoice it pays remembers the session, or (a session replaced by a newer one) the invoice exists in
+ * the session's currency, the client is the one who paid, and the amount isn't more than is owed.
+ * A checkout link must exist here, in the session's currency.
+ */
+function checkoutBelongsHere(
+  db: OpContext["db"],
+  session: CheckoutSession,
+  currency: string,
+  amountMinor: number,
+): boolean {
+  const meta = isRecord(session.metadata) ? session.metadata : {};
+  const sessionId = String(session.id ?? "");
+  const email = String(
+    (isRecord(session.customer_details) ? session.customer_details.email : null) ??
+      session.customer_email ??
+      "",
+  )
+    .trim()
+    .toLowerCase();
+  const tipMinor = meta.tip_amount ? currencyMinor(String(meta.tip_amount), currency) : 0;
+  const remembers = (inv: typeof invoices.$inferSelect) => {
+    const raw = isRecord(inv.rawJson) ? inv.rawJson : {};
+    return isRecord(raw.stripe_checkout) && raw.stripe_checkout.id === sessionId;
+  };
+  const sameCurrency = (inv: typeof invoices.$inferSelect) =>
+    (inv.currencyCode || getBusinessProfile(db).currency).toUpperCase() === currency;
+  const clientEmail = (clientSourceId: string | null) => {
+    if (!clientSourceId) return "";
+    const c = db.select().from(clients).where(eq(clients.sourceId, clientSourceId)).get();
+    return String(c?.email ?? "")
+      .trim()
+      .toLowerCase();
+  };
+  const load = (id: unknown) =>
+    db
+      .select()
+      .from(invoices)
+      .where(eq(invoices.sourceId, String(id ?? "")))
+      .get();
+  const kind = meta.freshbos_kind;
+  if (kind === "invoice") {
+    const inv = load(meta.invoice_source_id);
+    if (!inv) return false;
+    if (remembers(inv)) return true;
+    const owed = currencyMinor(inv.outstanding ?? inv.amount ?? 0, currency);
+    return (
+      sameCurrency(inv) &&
+      amountMinor - tipMinor <= owed + 10 &&
+      Boolean(email) &&
+      email === clientEmail(inv.clientSourceId)
+    );
+  }
+  if (kind === PORTAL_CHECKOUT_KIND) {
+    const allocations = portalAllocations(meta, currency);
+    if (!allocations?.length) return false;
+    return allocations.every((a) => {
+      const inv = load(a.invoiceSourceId);
+      return (
+        Boolean(inv) &&
+        inv!.clientSourceId === meta.client_source_id &&
+        sameCurrency(inv!) &&
+        (remembers(inv!) || a.amountMinor <= currencyMinor(inv!.outstanding ?? 0, currency))
+      );
+    });
+  }
+  if (kind === "checkout_link") {
+    const link = db
+      .select()
+      .from(checkoutLinks)
+      .where(eq(checkoutLinks.sourceId, String(meta.checkout_link_source_id ?? "")))
+      .get();
+    return Boolean(link);
+  }
+  return false;
+}
+
 /** What recording a Checkout payment needs: the database and the event log. */
 export type CheckoutRecorder = Pick<OpContext, "db" | "sqlite"> & {
   services: Pick<OpContext["services"], "recordEvent">;
@@ -357,6 +451,20 @@ export async function recordCheckoutSession(
   const kind = meta.freshbos_kind;
   if (kind !== "invoice" && kind !== "checkout_link" && kind !== PORTAL_CHECKOUT_KIND)
     return { ok: true as const, ignored: true };
+  // A session made before sessions named their business (#826), or by another install sharing
+  // the Stripe account: recorded only when it's provably this business's, never on a record of the
+  // same id that doesn't match.
+  if (!meta[BUSINESS_METADATA_KEY] && !checkoutBelongsHere(db, session, currency, amountMinor)) {
+    services.recordEvent("stripe.checkout_not_ours", "stripe-webhook", {
+      checkoutSessionId: sessionId,
+      kind: String(kind),
+      eventId: event.id,
+    });
+    console.warn(
+      `[Freshbos] Ignored Checkout Session ${sessionId}: it doesn't match this business.`,
+    );
+    return { ok: true as const, ignored: true, notOurs: true };
+  }
   // Read before the transaction (it awaits Stripe); a failed lookup never fails the payment.
   const savedCard =
     (kind === "invoice" || kind === PORTAL_CHECKOUT_KIND) && meta.save_card === "1"

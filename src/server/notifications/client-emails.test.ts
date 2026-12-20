@@ -135,7 +135,11 @@ describe("online payment refunds", () => {
           amount_total: 10000,
           currency: "usd",
           payment_intent: "pi_1",
-          metadata: { freshbos_kind: "invoice", invoice_source_id: invoiceSourceId },
+          metadata: {
+            freshbos_kind: "invoice",
+            freshbos_business: "primary",
+            invoice_source_id: invoiceSourceId,
+          },
         },
       },
     };

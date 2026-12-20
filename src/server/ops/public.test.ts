@@ -700,7 +700,11 @@ describe("Stripe webhook", () => {
           amount_total: 8000,
           currency: "usd",
           payment_intent: "pi_1",
-          metadata: { freshbos_kind: "invoice", invoice_source_id: "2001" },
+          metadata: {
+            freshbos_kind: "invoice",
+            freshbos_business: "primary",
+            invoice_source_id: "2001",
+          },
         },
       },
     });
@@ -752,7 +756,11 @@ describe("Stripe webhook", () => {
           amount_total: 8000,
           currency: "usd",
           payment_intent: "pi_2",
-          metadata: { freshbos_kind: "invoice", invoice_source_id: "2002" },
+          metadata: {
+            freshbos_kind: "invoice",
+            freshbos_business: "primary",
+            invoice_source_id: "2002",
+          },
         },
       },
     });
@@ -856,6 +864,7 @@ describe("Stripe webhook for checkout links", () => {
           },
           metadata: {
             freshbos_kind: "checkout_link",
+            freshbos_business: "primary",
             checkout_link_source_id: "cl9",
             base_amount: "40.00",
             tip_amount: "5.00",
@@ -1149,7 +1158,11 @@ describe("Stripe Checkout for an invoice", () => {
           amount_total: 3000,
           currency: "usd",
           payment_intent: "pi_p3",
-          metadata: { freshbos_kind: "invoice", invoice_source_id: "p3" },
+          metadata: {
+            freshbos_kind: "invoice",
+            freshbos_business: "primary",
+            invoice_source_id: "p3",
+          },
         },
       },
     });
@@ -1220,7 +1233,12 @@ describe("Stripe Checkout for an invoice", () => {
           amount_total: 3500,
           currency: "usd",
           payment_intent: "pi_p9",
-          metadata: { freshbos_kind: "invoice", invoice_source_id: "p9", tip_amount: "5.00" },
+          metadata: {
+            freshbos_kind: "invoice",
+            freshbos_business: "primary",
+            invoice_source_id: "p9",
+            tip_amount: "5.00",
+          },
         },
       },
     });
@@ -1294,7 +1312,11 @@ describe("Stripe Checkout for an invoice", () => {
           amount_total: amountMinor,
           currency: "usd",
           payment_intent: `pi_${sessionId}`,
-          metadata: { freshbos_kind: "invoice", invoice_source_id: invoiceSourceId },
+          metadata: {
+            freshbos_kind: "invoice",
+            freshbos_business: "primary",
+            invoice_source_id: invoiceSourceId,
+          },
         },
       },
     });

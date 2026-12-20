@@ -322,7 +322,7 @@ describe("PayPal", () => {
     const order = JSON.parse(create.body);
     expect(order.intent).toBe("CAPTURE");
     expect(order.purchase_units[0]).toMatchObject({
-      custom_id: inv,
+      custom_id: `${inv}|primary`,
       amount: { currency_code: "USD", value: "100.00" },
     });
     expect(order.payment_source.paypal.experience_context.return_url).toContain(
@@ -1146,7 +1146,7 @@ describe("PayPal whole-unit currencies (HUF, TWD)", () => {
       resource: {
         id: "CAPJPY1",
         status: "COMPLETED",
-        custom_id: "jpy1",
+        custom_id: "jpy1|primary",
         amount: { currency_code: "JPY", value: "8766" },
         supplementary_data: { related_ids: { order_id: "ORDERJPY" } },
       },
