@@ -870,7 +870,7 @@ function invoicePaperParts(db: DatabaseClient, sourceId: string): PaperParts | n
   );
   const totalAmount = num(inv.amount ?? subtotal - discountTotal + taxTotal);
   const paidAmount = num(inv.paidAmount ?? totalAmount - num(inv.outstanding));
-  const paidSplit = splitInvoicePayments(paidAmount, totalAmount);
+  const paidSplit = splitInvoicePayments(paidAmount, totalAmount, currency);
   const outstandingAmount = num(inv.outstanding ?? Math.max(0, totalAmount - paidAmount));
 
   const clientOrg = inv.organization || client?.organization || "";
@@ -2925,7 +2925,7 @@ function renderInvoicePdfBuffer(
   );
   const totalAmount = num(inv.amount ?? subtotal - discountTotal + taxTotal);
   const paidAmount = num(inv.paidAmount ?? totalAmount - num(inv.outstanding));
-  const paidSplit = splitInvoicePayments(paidAmount, totalAmount);
+  const paidSplit = splitInvoicePayments(paidAmount, totalAmount, currency);
   const outstandingAmount = num(inv.outstanding ?? Math.max(0, totalAmount - paidAmount));
 
   const clientOrg = inv.organization || client?.organization || "";
