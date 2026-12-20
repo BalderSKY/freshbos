@@ -1473,7 +1473,13 @@ function ProfitAndLossCard({
 
                 {/* Blue Net Profit Line */}
                 {linePoints.length > 1 && (
-                  <polyline fill="none" stroke="#2563eb" strokeWidth="2.5" points={polylineStr} />
+                  <polyline
+                    fill="none"
+                    stroke="#2563eb"
+                    strokeWidth="2.5"
+                    points={polylineStr}
+                    style={{ pointerEvents: "none" }}
+                  />
                 )}
 
                 {/* Circular Data Points on Net Profit Line */}
@@ -1486,51 +1492,64 @@ function ProfitAndLossCard({
                     fill="var(--surface)"
                     stroke="#2563eb"
                     strokeWidth="2.5"
-                    onMouseEnter={() => setHoveredMonth(p.idx)}
-                    onMouseLeave={() => setHoveredMonth(null)}
-                    style={{ cursor: "pointer" }}
+                    style={{ pointerEvents: "none" }}
                   />
                 ))}
               </svg>
 
               {/* Interactive Tooltip on Hover */}
-              {hoveredMonth !== null && plData.months[hoveredMonth] && (
-                <div
-                  style={{
-                    position: "absolute",
-                    top: 10,
-                    right: 16,
-                    background: "var(--toast-bg)",
-                    color: "#fff",
-                    border: "1px solid rgba(255, 255, 255, 0.12)",
-                    padding: "8px 12px",
-                    borderRadius: 6,
-                    fontSize: 12,
-                    boxShadow: "var(--shadow-pop)",
-                    pointerEvents: "none",
-                  }}
-                >
-                  <div style={{ fontWeight: 700, marginBottom: 4 }}>
-                    {rangeText(plData.months[hoveredMonth], " – ")}
-                  </div>
-                  <div style={{ color: "#bbf7d0" }}>
-                    Income: {money(plData.months[hoveredMonth].income, currency)}
-                  </div>
-                  <div style={{ color: "#fecdd3" }}>
-                    Expenses: {money(plData.months[hoveredMonth].expenses, currency)}
-                  </div>
-                  <div
-                    style={{
-                      fontWeight: 700,
-                      marginTop: 2,
-                      borderTop: "1px solid rgba(255,255,255,0.2)",
-                      paddingTop: 2,
-                    }}
-                  >
-                    Net Profit: {money(plData.months[hoveredMonth].net, currency)}
-                  </div>
-                </div>
-              )}
+              {hoveredMonth !== null &&
+                plData.months[hoveredMonth] &&
+                (() => {
+                  const colCenterPct = ((padL + hoveredMonth * colW + colW / 2) / svgW) * 100;
+                  const barHalfPct = ((Math.min(26, colW * 0.62) / 2 + 8) / svgW) * 100;
+                  const onLeftHalf = colCenterPct < 50;
+                  return (
+                    <div
+                      style={{
+                        position: "absolute",
+                        top: 8,
+                        ...(onLeftHalf
+                          ? {
+                              left: `clamp(8px, ${colCenterPct + barHalfPct}%, calc(100% - 185px))`,
+                            }
+                          : {
+                              right: `clamp(8px, ${100 - colCenterPct + barHalfPct}%, calc(100% - 185px))`,
+                            }),
+                        whiteSpace: "nowrap",
+                        zIndex: 20,
+                        background: "var(--toast-bg)",
+                        color: "#fff",
+                        border: "1px solid rgba(255, 255, 255, 0.12)",
+                        padding: "8px 12px",
+                        borderRadius: 6,
+                        fontSize: 12,
+                        boxShadow: "var(--shadow-pop)",
+                        pointerEvents: "none",
+                      }}
+                    >
+                      <div style={{ fontWeight: 700, marginBottom: 4 }}>
+                        {rangeText(plData.months[hoveredMonth], " – ")}
+                      </div>
+                      <div style={{ color: "#bbf7d0" }}>
+                        Income: {money(plData.months[hoveredMonth].income, currency)}
+                      </div>
+                      <div style={{ color: "#fecdd3" }}>
+                        Expenses: {money(plData.months[hoveredMonth].expenses, currency)}
+                      </div>
+                      <div
+                        style={{
+                          fontWeight: 700,
+                          marginTop: 2,
+                          borderTop: "1px solid rgba(255,255,255,0.2)",
+                          paddingTop: 2,
+                        }}
+                      >
+                        Net Profit: {money(plData.months[hoveredMonth].net, currency)}
+                      </div>
+                    </div>
+                  );
+                })()}
             </div>
 
             {/* Right (30%): Headline Total Profit + Income / Less Expenses Breakdown */}
