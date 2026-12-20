@@ -279,6 +279,21 @@ describe("reports", () => {
     expect(taxPayable(db, "2026-03-31")).toBe(84);
   });
 
+  // Was a bug: the method changed only the summary cards, which the report page doesn't show, so
+  // Tax Payments looked the same in Cash and Accrual.
+  it("Tax Payments shows the method's Net Tax Owing and Balance Owing as rows", () => {
+    const db = books();
+    createTaxPayment(db, { taxName: "GST", date: "2026-03-15", amount: "20.00" });
+    const balances = (["accrual", "cash"] as const).map((method) => {
+      const report = runReport(db, "tax-payments", { ...Q1, method });
+      expect(row(report, `Net Tax Owing (${method} basis)`)[4]).toBe(card(report, "Net Tax Owing"));
+      expect(row(report, "Balance Owing (USD)")[4]).toBe(card(report, "Balance Owing"));
+      return row(report, "Balance Owing (USD)")[4];
+    });
+    // Accrual: 104 owing less 20 paid. Cash: the invoice isn't paid, so only the expense's 26.
+    expect(balances).toEqual([84, -46]);
+  });
+
   it("compares the Profit and Loss with the previous year, side by side", () => {
     const db = books();
     const pl = runReport(db, "profit-loss", {

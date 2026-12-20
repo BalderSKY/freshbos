@@ -354,6 +354,26 @@ describe("every report", () => {
     }
   });
 
+  // Was a bug: rows marked clickable without an href looked like links and did nothing, and
+  // Profitability Details' rows had an href without clickable, so they never opened.
+  it.each(ALL_REPORTS)("%s marks a row clickable exactly when it links somewhere", (type) => {
+    const { db, client } = books();
+    // A project with an expense, so the profitability reports have rows that link.
+    const project = any(
+      createTypedResource(db, "projects", { title: "Website", clientSourceId: client.sourceId }),
+    );
+    createTypedResource(db, "expenses", {
+      vendor: "Example Shop",
+      amount: 10,
+      date: "2024-05-01",
+      projectSourceId: project.sourceId,
+    });
+    for (const method of ["accrual", "cash"]) {
+      for (const r of runReport(db, type, { ...YEAR, method }).rows)
+        expect(Boolean(r.clickable), `${type} ${method} ${r.label}`).toBe(Boolean(r.href));
+    }
+  });
+
   it.each(["previous-period", "previous-year"])(
     "profit and loss compared with the %s has a finite number in every money cell",
     (compare) => {
