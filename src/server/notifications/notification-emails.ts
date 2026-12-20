@@ -55,7 +55,8 @@ import type { EmailTemplateId } from "../../shared/email-templates";
 import { portalUrlFor } from "../services/document-assets";
 import { portalPath } from "../business-context";
 import { clientDocumentLocale } from "../document-locale";
-import { APP_NAME } from "../../shared/app-info";
+import { APP_NAME, REPO_URL } from "../../shared/app-info";
+import { APP_VERSION, compareVersions } from "../../shared/version";
 import { localDateTimeISO } from "../../shared/business";
 
 import { listTeamMembers } from "../services/auth-service";
@@ -254,6 +255,8 @@ const NOTIFYING_EVENTS = new Set([
   "payments.refunded",
   "banking.connection_broken",
   "backups.offsite_failed",
+  "security.advisory_published",
+  "security.release_announced",
   "project.client_file_added",
   "project.member_added",
   "invoice.not_viewed",
@@ -791,6 +794,8 @@ function buildMessages(
     return refundMessages(ctx, type, p);
   if (type === "banking.connection_broken") return bankConnectionMessages(ctx, p);
   if (type === "backups.offsite_failed") return offsiteBackupFailedMessages(ctx, p);
+  if (type === "security.advisory_published") return securityAdvisoryMessages(ctx, p);
+  if (type === "security.release_announced") return securityReleaseMessages(ctx, p);
   if (type === "project.client_file_added") return clientFileMessages(ctx, p);
   if (type === "project.member_added") return memberAddedMessages(ctx, p);
   if (type === "invoice.not_viewed" || type === "estimate.not_viewed")
@@ -1533,6 +1538,123 @@ function offsiteBackupFailedMessages(ctx: Context, p: Record<string, unknown>): 
           "",
           "It will be tried again automatically. If the storage keys or bucket changed, update them and use Test connection.",
           ...(link ? ["", `Check it in Settings → Backups: ${link}`] : []),
+        ],
+        "Email notifications",
+      ),
+    }),
+  );
+}
+
+/** How to update, in a security email: this copy's update pull request and workflow, and the docs. */
+function updateLines(p: Record<string, unknown>): string[] {
+  const links = isRecord(p.updateLinks) ? p.updateLinks : {};
+  return [
+    ...(text(links.pullRequest)
+      ? [`Your Update ${APP_NAME} pull request: ${text(links.pullRequest)}`]
+      : []),
+    ...(text(links.runWorkflow) ? [`No pull request yet? Run it: ${text(links.runWorkflow)}`] : []),
+    `How to update: ${REPO_URL}/blob/main/docs/updating.md`,
+  ];
+}
+
+const severityLabel = (s: unknown) =>
+  text(s) ? `${text(s)[0].toUpperCase()}${text(s).slice(1)} severity` : "Severity not given";
+
+/** "Tuesday, December 22, 2026 at 10:00 AM EST", in the business's time zone (else UTC). */
+function dateTimeIn(iso: string, timeZone: string): string {
+  const format = (zone: string) =>
+    new Intl.DateTimeFormat("en-US", {
+      weekday: "long",
+      year: "numeric",
+      month: "long",
+      day: "numeric",
+      hour: "numeric",
+      minute: "2-digit",
+      timeZoneName: "short",
+      timeZone: zone,
+    }).format(new Date(iso));
+  let out: string;
+  try {
+    out = format(timeZone || "UTC");
+  } catch {
+    out = format("UTC");
+  }
+  // Some ICU versions put a narrow no-break space before AM/PM.
+  return out.replaceAll("\u202f", " ");
+}
+
+/**
+ * Security emails (src/server/notifications/security-alerts.ts) go to the owners and admins, who can
+ * update, as the update banner. Not a switch in Settings → Notifications: only the master switch
+ * turns them off (and UPDATE_CHECK=off stops the check). The advisory's own words stay on GitHub.
+ */
+function securityAdvisoryMessages(ctx: Context, p: Record<string, unknown>): QueuedEmail[] {
+  const fixes = (Array.isArray(p.advisories) ? p.advisories : []).filter(isRecord);
+  if (!fixes.length) return [];
+  const ids = fixes.map((f) => text(f.ghsaId));
+  const latest = fixes
+    .map((f) => text(f.fixedVersion))
+    .sort(compareVersions)
+    .at(-1)!;
+  return toRecipients(
+    ctx,
+    ctx.members.filter((m) => m.admin),
+    "enabled",
+    `security_advisory:${ids.join(",")}`,
+    { path: "/", summary: `A security fix is out. Update to ${latest}.` },
+    (owner) => ({
+      kind: "security_advisory",
+      entityType: "notification",
+      entitySourceId: ids[0],
+      clientSourceId: null,
+      subject: `Security update for ${APP_NAME}: update to ${latest}`,
+      body: ownerBody(
+        ctx,
+        owner,
+        [
+          `A security fix for ${APP_NAME} is out. This site runs ${APP_VERSION}: update it to ${latest} or newer.`,
+          "",
+          ...fixes.map(
+            (f) =>
+              `- ${severityLabel(f.severity)}, fixed in ${text(f.fixedVersion)}: ${REPO_URL}/security/advisories/${text(f.ghsaId)}`,
+          ),
+          "",
+          ...updateLines(p),
+        ],
+        "Email notifications",
+      ),
+    }),
+  );
+}
+
+/** A security release announced ahead (SECURITY.md), with its date and time. */
+function securityReleaseMessages(ctx: Context, p: Record<string, unknown>): QueuedEmail[] {
+  const version = text(p.version);
+  const releaseAt = text(p.releaseAt);
+  if (!version || !releaseAt) return [];
+  const when = dateTimeIn(releaseAt, ctx.timeZone);
+  const severity = text(p.severity) ? `, ${text(p.severity)} severity` : "";
+  return toRecipients(
+    ctx,
+    ctx.members.filter((m) => m.admin),
+    "enabled",
+    `security_release:${version}:${releaseAt}`,
+    { path: "/", summary: `A security release is planned for ${when}.` },
+    (owner) => ({
+      kind: "security_release_announced",
+      entityType: "notification",
+      entitySourceId: version,
+      clientSourceId: null,
+      subject: `${APP_NAME} security release planned for ${when}`,
+      body: ownerBody(
+        ctx,
+        owner,
+        [
+          `A security release of ${APP_NAME} (${version}${severity}) is planned for ${when}. This site runs ${APP_VERSION}.`,
+          "",
+          "Plan to update soon after it's released. You'll get another email then.",
+          "",
+          ...updateLines(p),
         ],
         "Email notifications",
       ),

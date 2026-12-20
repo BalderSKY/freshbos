@@ -490,6 +490,30 @@ describe("alarm scheduling", () => {
     await object.alarm();
     expect(alarm).toBe(expected && now + expected);
   });
+
+  it("runs the daily security check, and rearms for the next one", async () => {
+    const security = await import("../notifications/security-alerts");
+    const database = createDatabase(":memory:");
+    database.sqlite.exec(WORKER_SCHEMA_DDL);
+    migrateDatabase(database.sqlite);
+    let alarm: number | null = null;
+    const { object } = await start(
+      database,
+      { UPDATE_CHECK: "on" },
+      {
+        getAlarm: async () => alarm,
+        setAlarm: async (at) => {
+          alarm = at;
+        },
+      },
+    );
+    const next = Date.now() + 90_000;
+    alarm = null;
+    const step = vi.spyOn(security, "runSecurityAlertsStep").mockResolvedValue(next);
+    await object.alarm();
+    expect(step).toHaveBeenCalledWith(expect.objectContaining({ vars: expect.anything() }));
+    expect(alarm).toBe(next);
+  });
 });
 
 describe("which business an object is", () => {

@@ -2,7 +2,9 @@
 
 Freshbos ships as numbered releases (`v0.1.0`, `v0.2.0`, ...) on [GitHub Releases](https://github.com/wesbos/freshbos/releases). Each release lists what changed.
 
-**How you'll know:** owners and admins see a banner in the app when a newer release is out. The Worker checks GitHub at most every 12 hours, sending only the app name. Set the `UPDATE_CHECK` variable to `off` to turn the check off. The running version is shown at the bottom of the sidebar and in `GET /api/health`.
+**How you'll know:** owners and admins see a banner in the app when a newer release is out. The Worker checks GitHub at most every 12 hours, sending only the app name. The running version is shown at the bottom of the sidebar and in `GET /api/health`.
+
+**Security releases are emailed.** Once a day each business also asks GitHub about security releases, and emails its owners and admins once when a security fix is out in a newer version than the one running, and once when a coming security release is announced, with its date and time (see [SECURITY.md](../SECURITY.md#security-releases)). The emails need email set up in **Settings → Email**, and stop when someone turns off all their email notifications. Set the `UPDATE_CHECK` variable to `off` to turn off the banner's check and these emails.
 
 **After v0.1.0, signing in moves to Better Auth** (it adds two-factor authentication and sign-in for MCP apps). Passwords keep working, but everyone is signed out once and signs in again. Personal access tokens and client portal sign-ins are unaffected.
 

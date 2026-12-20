@@ -89,6 +89,11 @@ export function updateLinks(
   };
 }
 
+/** UPDATE_CHECK=off: no update banner, and no security emails (src/server/notifications/security-alerts.ts). */
+export function updateChecksOff(vars: Record<string, unknown> | undefined): boolean {
+  return String(vars?.UPDATE_CHECK ?? "").toLowerCase() === "off";
+}
+
 /**
  * GET /api/system/update: is a newer release out? Owners and admins only (they're the ones who can
  * update). The Worker asks GitHub, not the browser, at most every 12 hours. UPDATE_CHECK=off turns it off.
@@ -98,7 +103,7 @@ export const updateCheck = defineOp({
   run: async (ctx) => {
     const current = { version: APP_VERSION, commit: APP_COMMIT };
     const role = ctx.session?.member.role;
-    const off = String(ctx.env.vars?.UPDATE_CHECK ?? "").toLowerCase() === "off";
+    const off = updateChecksOff(ctx.env.vars);
     if (off || (role !== "owner" && role !== "admin"))
       return { current, latest: null, updateAvailable: false };
     const latest = await latestRelease(ctx.services.fetch ?? fetch);
