@@ -17,6 +17,8 @@ import { APP_NAME } from "../../shared/app-info";
 import { apiGet, apiSend, errorMessage, useResourceList } from "../lib/api";
 import type { GenericRow } from "../lib/api";
 import { Loading } from "../components/ui";
+import { FreeTextCombobox } from "../components/inputs";
+import type { Option } from "../components/inputs";
 import { EXPENSE_CATEGORY_CHANGE_KEYS } from "../lib/expense-query-keys";
 import { useToast } from "../components/toast";
 
@@ -160,6 +162,10 @@ export function AiSettingsPage() {
 
   const providers = statusQuery.data?.providers ?? [];
   const info = providers.find((p) => p.id === provider);
+  const modelOptions: Option[] = useMemo(
+    () => (info?.models ?? []).map((m) => ({ value: m, label: m })),
+    [info?.models],
+  );
   const keySaved =
     Boolean(settingsQuery.data?.apiKeySet) && settingsQuery.data?.provider === provider;
 
@@ -395,21 +401,16 @@ export function AiSettingsPage() {
             </select>
           </label>
           {info ? (
-            <label style={{ display: "grid", gap: 4, fontSize: 13 }}>
-              <span>Model</span>
-              <input
-                className="input"
-                list="ai-models"
+            <div style={{ display: "grid", gap: 4, fontSize: 13 }}>
+              <label htmlFor="ai-model">Model</label>
+              <FreeTextCombobox
+                id="ai-model"
                 placeholder={info.defaultModel}
                 value={model}
-                onChange={(e) => setModel(e.target.value)}
+                options={modelOptions}
+                onChange={(v) => setModel(v)}
               />
-              <datalist id="ai-models">
-                {info.models.map((m) => (
-                  <option key={m} value={m} />
-                ))}
-              </datalist>
-            </label>
+            </div>
           ) : null}
         </div>
 

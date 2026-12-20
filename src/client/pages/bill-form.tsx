@@ -45,6 +45,8 @@ import {
   UNIT_COST_DECIMALS,
 } from "../../shared/money";
 import { DatePicker } from "../components/date-input";
+import { FreeTextCombobox } from "../components/inputs";
+import type { Option } from "../components/inputs";
 
 type Json = Record<string, unknown>;
 
@@ -230,6 +232,22 @@ export function useBillForm({
         ),
       ).sort((a, b) => a.localeCompare(b)),
     [categoriesQuery.data],
+  );
+  const vendorOptions: Option[] = useMemo(() => {
+    const seen = new Set<string>();
+    const out: Option[] = [];
+    for (const v of (vendorsQuery.data ?? []).filter(visible)) {
+      const name = String(v.title ?? v.sourceId).trim();
+      const key = name.toLowerCase();
+      if (!name || seen.has(key)) continue;
+      seen.add(key);
+      out.push({ id: v.sourceId, value: name, label: name });
+    }
+    return out;
+  }, [vendorsQuery.data]);
+  const categoryOptions: Option[] = useMemo(
+    () => categoryNames.map((c) => ({ value: c, label: c })),
+    [categoryNames],
   );
 
   const editing = Boolean(bill);
@@ -538,19 +556,13 @@ export function useBillForm({
           <label htmlFor="bill-vendor" className="req">
             Vendor
           </label>
-          <input
+          <FreeTextCombobox
             id="bill-vendor"
-            className="input"
-            list="bill-vendors-list"
             placeholder="Select or type vendor name..."
             value={vendorName}
-            onChange={(e) => pickVendor(e.target.value)}
+            options={vendorOptions}
+            onChange={(v) => pickVendor(v)}
           />
-          <datalist id="bill-vendors-list">
-            {(vendorsQuery.data ?? []).filter(visible).map((v) => (
-              <option key={v.sourceId} value={String(v.title ?? v.sourceId)} />
-            ))}
-          </datalist>
         </div>
         <div className="field">
           <label htmlFor="bill-number">Bill Number</label>
@@ -600,11 +612,6 @@ export function useBillForm({
           <span className="num">Tax amount</span>
           <span />
         </div>
-        <datalist id="bill-categories-list">
-          {categoryNames.map((c) => (
-            <option key={c} value={c} />
-          ))}
-        </datalist>
         {lines.map((l, i) => {
           const n = lines.length > 1 ? ` (line ${i + 1})` : "";
           // What each tax comes to at its rate (shown as the placeholder when none is typed).
@@ -622,13 +629,12 @@ export function useBillForm({
           const showTax2 = Boolean(l.taxName || l.taxName2 || l.taxAmount2);
           return (
             <div className="bill-line" key={l.key}>
-              <input
-                className="input"
-                list="bill-categories-list"
-                aria-label={`Category${n}`}
+              <FreeTextCombobox
+                ariaLabel={`Category${n}`}
                 placeholder="Category"
                 value={l.category}
-                onChange={(e) => updateLine(l.key, { category: e.target.value })}
+                options={categoryOptions}
+                onChange={(v) => updateLine(l.key, { category: v })}
               />
               <input
                 className="input"

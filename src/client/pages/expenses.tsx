@@ -46,6 +46,8 @@ import {
 import type { ExpenseRow, GenericRow } from "../lib/api";
 import { fetchClientNames, useClientNames } from "../lib/client-picker";
 import { ClientPicker } from "../components/client-picker";
+import { FreeTextCombobox } from "../components/inputs";
+import type { Option } from "../components/inputs";
 import {
   CategoryIcon,
   ListTable as DataTable,
@@ -1027,6 +1029,10 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
   }
 
   const merchantSuggestions = pageData?.merchants ?? [];
+  const merchantOptions: Option[] = useMemo(
+    () => merchantSuggestions.map((m) => ({ value: m, label: m })),
+    [merchantSuggestions],
+  );
   const quickProjectOptions = useMemo(
     () => expenseProjectsForClient(projectsQuery.data ?? [], newClientId, newProjectId),
     [projectsQuery.data, newClientId, newProjectId],
@@ -1517,21 +1523,14 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
           <div className="inline-expense-fields">
             <div className="field">
               <label htmlFor="inline-expense-merchant">Merchant *</label>
-              <input
+              <FreeTextCombobox
                 id="inline-expense-merchant"
-                className="input"
                 placeholder="e.g. Acme Supplies"
                 value={newVendor}
-                list="quick-expense-merchants"
-                autoComplete="off"
-                onChange={(e) => setNewVendor(e.target.value)}
+                options={merchantOptions}
+                onChange={(v) => setNewVendor(v)}
                 autoFocus
               />
-              <datalist id="quick-expense-merchants">
-                {merchantSuggestions.map((m) => (
-                  <option key={m} value={m} />
-                ))}
-              </datalist>
             </div>
 
             <div className="field">

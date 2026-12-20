@@ -10,6 +10,8 @@ import {
 import type { GenericRow } from "../lib/api";
 import { fetchClientsNamed } from "../lib/client-picker";
 import { ClientPicker } from "../components/client-picker";
+import { FreeTextCombobox } from "../components/inputs";
+import type { Option } from "../components/inputs";
 import { DecimalInput } from "../components/decimal-input";
 import { FileButton } from "../components/inputs";
 import { useToast } from "../components/toast";
@@ -80,6 +82,10 @@ export function OtherIncomeForm({
     GenericRow & { name?: string | null; amount?: string | null; compound?: unknown }
   >("taxes");
   const pastSources = useMemo(() => pastOtherIncomeSources(past), [past]);
+  const sourceOptions: Option[] = useMemo(
+    () => pastSources.map((p) => ({ value: p.source, label: p.source })),
+    [pastSources],
+  );
 
   const raw = rawOf(row);
   const rowRecord = (row ?? {}) as Record<string, unknown>;
@@ -272,26 +278,18 @@ export function OtherIncomeForm({
       <div className="other-income-fields">
         <div className="field">
           <label htmlFor="oi-source">Source</label>
-          <input
+          <FreeTextCombobox
             id="oi-source"
-            type="text"
-            className="input"
             placeholder="e.g. Example Shop"
-            list="oi-past-sources"
-            autoComplete="off"
             value={source}
-            onChange={(e) => {
-              setSource(e.target.value);
+            options={sourceOptions}
+            onChange={(v) => {
+              setSource(v);
               // A source used before brings the category it was last recorded under.
-              const previous = categoryForSource(pastSources, e.target.value);
+              const previous = categoryForSource(pastSources, v);
               if (previous && !row) setCategory(previous);
             }}
           />
-          <datalist id="oi-past-sources">
-            {pastSources.map((p) => (
-              <option key={p.source} value={p.source} />
-            ))}
-          </datalist>
         </div>
         <div className="field">
           <label htmlFor="oi-category">Category</label>
