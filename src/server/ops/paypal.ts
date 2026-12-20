@@ -265,10 +265,10 @@ async function cancelTypedCharge(ctx: PayPalRecorder, invoiceSourceId: string): 
  * Expires the invoice's open Stripe Checkout, or refuses when one was completed and its payment is
  * still being recorded (a bank debit clearing).
  */
-async function closeStripeCheckout(ctx: OpContext, inv: InvoiceRow): Promise<void> {
+async function closeStripeCheckout(ctx: PayPalRecorder, inv: InvoiceRow): Promise<void> {
   const raw = isRecord(inv.rawJson) ? inv.rawJson : {};
   const sessionId = isRecord(raw.stripe_checkout) ? stringOrNull(raw.stripe_checkout.id) : null;
-  const stripe = getStripeConfig(ctx);
+  const stripe = getStripeConfig(ctx.services);
   if (!stripe) return;
   // A Charge Card PaymentIntent staff left open for a typed card: canceled, so it can't be paid too
   // (#558). One that went through first is recorded now.
@@ -363,10 +363,11 @@ async function captureForInvoice(
       : isInvoicePayable(inv);
     if (!payable || orderInvoiceMinor(note) > invoiceOutstandingMinor(inv))
       throw new OpError(409, "This invoice has already been paid.", { code: "not_payable" });
-    // A Charge Card PaymentIntent staff opened for a typed card after this order was made: canceled
-    // in Stripe before PayPal takes the money, so staff's confirm fails (#632). One that went through
-    // first is recorded now, and this order isn't captured (an approved order costs nothing).
-    await cancelTypedCharge(ctx, inv.sourceId);
+    // A Stripe Checkout the client opened after this order was made, or a Charge Card PaymentIntent
+    // staff opened for a typed card (#632): closed in Stripe before PayPal takes the money. One that
+    // went through first (a bank debit still clearing included) stops this order from being captured
+    // (an approved order costs nothing).
+    await closeStripeCheckout(ctx, inv);
   }
   // Held from here until PayPal says what the capture did (#659): its answer may be lost.
   updateOrderNote(ctx, invoiceSourceId, orderId, { capturing: true });

@@ -768,6 +768,31 @@ describe("Charge Card with a typed card and PayPal (#632)", () => {
     expect(stripe.taken()).toBe(10000);
     expect(s.paymentsOf("a1")).toHaveLength(1);
   });
+
+  it("expires a Stripe Checkout the client opened after the PayPal order, then captures", async () => {
+    const s = await setup();
+    const stripe = fakeStripe();
+    await turnOnPayPal(s);
+    const order = await startPayPal(s);
+    const sessionId = s.openCheckout(stripe, "a1");
+    stripe.paypalOrders.get(order.json.orderId)!.status = "APPROVED";
+    expect((await capturePayPal(s, order.json.orderId)).status).toBe(200);
+    expect(stripe.payCheckout(sessionId)).toBeNull();
+    expect(stripe.paypalTaken()).toBe(10000);
+  });
+
+  it("doesn't capture the PayPal order while that Checkout's bank debit is clearing", async () => {
+    const s = await setup();
+    const stripe = fakeStripe();
+    await turnOnPayPal(s);
+    const order = await startPayPal(s);
+    stripe.payCheckout(s.openCheckout(stripe, "a1"), { bank: true });
+    stripe.paypalOrders.get(order.json.orderId)!.status = "APPROVED";
+    const captured = await capturePayPal(s, order.json.orderId);
+    expect(captured.status).toBe(409);
+    expect(captured.json.code).toBe("payment_in_progress");
+    expect(stripe.paypalTaken()).toBe(0);
+  });
 });
 
 describe("An AutoPay retry and the client portal (#597)", () => {
