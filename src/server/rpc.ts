@@ -429,9 +429,20 @@ function finalize(
   const origin = request.headers.get("origin");
   if (isOpenOAuthPath(request)) {
     res.headers.set("Access-Control-Allow-Origin", "*");
+    if (request.method === "OPTIONS") {
+      res.headers.set("Access-Control-Allow-Methods", "POST");
+      res.headers.set("Access-Control-Allow-Headers", "Content-Type, Authorization");
+    }
   } else if (policy.corsEnabled && origin && policy.allowed.has(origin)) {
     res.headers.set("Access-Control-Allow-Origin", origin);
     res.headers.set("Access-Control-Allow-Credentials", "true");
+    if (request.method === "OPTIONS") {
+      res.headers.set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE");
+      res.headers.set(
+        "Access-Control-Allow-Headers",
+        "Content-Type, Authorization, X-Freshbos-Business",
+      );
+    }
     res.headers.append("Vary", "Origin");
   }
   return res;
@@ -491,22 +502,9 @@ export function apiHandlers(handlers: Partial<Record<Method, Handler>>) {
     // Unhandled methods get a JSON 405 instead of falling through to the HTML app shell.
     out[method] = wrap(h ?? notAllowed);
   }
-  out.OPTIONS = ({ request }) => {
-    const policy = originPolicy();
-    const origin = request.headers.get("origin");
-    const headers = new Headers({ Allow: [...allowed, "OPTIONS"].join(", ") });
-    if (isOpenOAuthPath(request)) {
-      headers.set("Access-Control-Allow-Origin", "*");
-      headers.set("Access-Control-Allow-Methods", "POST");
-      headers.set("Access-Control-Allow-Headers", "Content-Type, Authorization");
-    } else if (policy.corsEnabled && origin && policy.allowed.has(origin)) {
-      headers.set("Access-Control-Allow-Origin", origin);
-      headers.set("Access-Control-Allow-Credentials", "true");
-      headers.set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE");
-      headers.set("Access-Control-Allow-Headers", "Content-Type, Authorization");
-      headers.set("Vary", "Origin");
-    }
-    return new Response(null, { status: 204, headers });
-  };
+  out.OPTIONS = wrap(
+    () =>
+      new Response(null, { status: 204, headers: { Allow: [...allowed, "OPTIONS"].join(", ") } }),
+  );
   return out;
 }
