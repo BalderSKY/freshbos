@@ -8,7 +8,7 @@ import * as schema from "../../db/schema";
 import { createTestApp } from "../test-utils";
 import { runReport } from "./reports";
 import { createTypedResource } from "./resources";
-import { invoicedValueByEntry } from "./time-rates";
+import { invoicedValueByEntry, projectServiceAmounts } from "./time-rates";
 
 let t: ReturnType<typeof createTestApp> | undefined;
 afterEach(() => {
@@ -84,4 +84,31 @@ it("splits a line's amount over its entries in the currency's minor units", () =
   const yen = ["j1", "j2", "j3"].map((id) => value.get(id)!);
   expect(yen.every((v) => Number.isInteger(v))).toBe(true);
   expect(yen.reduce((a, b) => a + b, 0)).toBe(1000);
+});
+
+it("totals a service's billed time in the currency's minor units, not cents", () => {
+  const db = setup();
+  for (const id of ["k1", "k2"])
+    db.insert(schema.timeEntries)
+      .values({
+        sourceId: id,
+        projectSourceId: "p1",
+        serviceSourceId: "s1",
+        duration: 3600,
+        billed: true,
+        rawJson: {},
+      } as never)
+      .run();
+  db.insert(schema.invoices)
+    .values({ sourceId: "i-kwd", currencyCode: "KWD", rawJson: {} } as never)
+    .run();
+  db.insert(schema.invoiceLines)
+    .values({
+      invoiceSourceId: "i-kwd",
+      amount: "10.005",
+      modernTimeEntriesJson: [{ id: "k1" }, { id: "k2" }],
+      rawJson: {},
+    } as never)
+    .run();
+  expect(projectServiceAmounts(db, "p1").s1.billedAmount).toBe(10.005);
 });

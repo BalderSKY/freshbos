@@ -544,7 +544,8 @@ export function projectServiceAmounts(
     }
   }
   const invoiced = invoicedValueByEntry(db);
-  const billedCents = new Map<string, number>();
+  // In thousandths, so a three-decimal currency (KWD) keeps the fils invoicedValueByEntry gives.
+  const billedMinor = new Map<string, number>();
   for (const te of db
     .select({
       sourceId: timeEntries.sourceId,
@@ -558,8 +559,8 @@ export function projectServiceAmounts(
     const value = invoiced.get(te.sourceId);
     if (value === undefined) continue;
     const key = te.serviceSourceId ?? "";
-    billedCents.set(key, (billedCents.get(key) ?? 0) + Math.round(value * 100));
+    billedMinor.set(key, (billedMinor.get(key) ?? 0) + toThousandths(value));
   }
-  for (const [key, cents] of billedCents) entry(key).billedAmount = cents / 100;
+  for (const [key, minor] of billedMinor) entry(key).billedAmount = minor / 1000;
   return out;
 }
