@@ -136,6 +136,7 @@ import {
   recurringTimeline,
   statesAt,
 } from "../recurring/mrr-history";
+import { deletedClientIds, parseFrequency } from "../recurring/recurring";
 
 export type ReportColumn = {
   key: string;
@@ -571,6 +572,8 @@ function occurrencesPerYear(freq: string | null | undefined): number {
     annual: 1,
   };
   if (named[f]) return named[f];
+  const p = parseFrequency(f);
+  if (p) return { d: 365, w: 52, m: 12, y: 1 }[p.unit] / p.count;
   const m = f.match(/^(\d*)\s*([dwmy])/);
   if (m) {
     const k = Number(m[1] || 1) || 1;
@@ -581,12 +584,10 @@ function occurrencesPerYear(freq: string | null | undefined): number {
 }
 
 function frequencyLabel(freq: string | null | undefined): string {
-  const f = (freq ?? "").trim();
-  const m = f.toLowerCase().match(/^(\d*)\s*([dwmy])$/);
-  if (!m) return f || "—";
-  const unit = { d: "day", w: "week", m: "month", y: "year" }[m[2] as "d" | "w" | "m" | "y"];
-  const k = Number(m[1] || 1) || 1;
-  return k === 1 ? `Every ${unit}` : `Every ${k} ${unit}s`;
+  const p = parseFrequency(freq);
+  if (!p) return (freq ?? "").trim() || "—";
+  const unit = { d: "day", w: "week", m: "month", y: "year" }[p.unit];
+  return p.count === 1 ? `Every ${unit}` : `Every ${p.count} ${unit}s`;
 }
 
 function isDraftInvoice(i: { status: string | null; v3Status: string | null }): boolean {
@@ -5406,10 +5407,15 @@ function buildReport(
       );
       const rows: ReportRow[] = [];
       let annualMinor = 0;
+      // A deleted client's retainers are stopped (#342), as Recurring Revenue counts them.
+      const deletedClients = deletedClientIds(db);
       for (const r of list) {
         const perYear = occurrencesPerYear(r.frequency);
         const amt = n(r.amount);
-        const active = !/cancel|inactive|ended|archiv|paused/i.test(r.status ?? "");
+        const active =
+          isRecurringActive(r) &&
+          !/archiv/i.test(r.status ?? "") &&
+          !deletedClients.has(r.clientSourceId ?? "");
         if (active) annualMinor += Math.round(toMinor(amt) * perYear);
         rows.push({
           label: r.title || clientName(r.clientSourceId),
