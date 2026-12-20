@@ -71,8 +71,10 @@ test("Accounts Aging groups by Outstanding, and its amounts open the client's in
 
   const row = main.getByRole("row").filter({ hasText: client.organization });
   await row.getByRole("cell").nth(1).click();
-  await expect(page).toHaveURL(new RegExp(`/invoices\\?.*client=${client.sourceId}`));
+  // The router writes a number-like id quoted (client=%223%22).
+  await expect(page).toHaveURL(new RegExp(`/invoices\\?.*client=(%22)?${client.sourceId}(%22)?&`));
   await expect(page).toHaveURL(/bucket=outstanding/);
+  await expect(page.getByRole("main")).toContainText(client.organization);
 });
 
 // #962: FreshBooks' date presets, kept by name in the URL, on range and As Of reports.
