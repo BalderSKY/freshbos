@@ -41,6 +41,7 @@ import { APP_NAME, FEEDBACK_URL, REPO_URL } from "../../shared/app-info";
 import { APP_COMMIT, APP_VERSION } from "../../shared/version";
 import { AccessReviewBanner } from "./AccessReviewBanner";
 import { UpdateBanner } from "./UpdateBanner";
+import { OffsiteBackupBanner } from "./OffsiteBackupBanner";
 import { useToast } from "./toast";
 import { FloatingTimer, openFloatingTimer } from "./kit/FloatingTimer";
 import { LogoMark } from "./Logo";
@@ -420,6 +421,7 @@ function AuthenticatedApp({ session, user }: { session: SessionHandle; user: Ses
         <main className="content" id="main-content" tabIndex={-1}>
           <AccessReviewBanner />
           <UpdateBanner role={permissions.role} />
+          <OffsiteBackupBanner role={permissions.role} />
           {routeAllowed ? <Outlet /> : <NoAccessScreen homeTo={firstAllowedPath(permissions)} />}
         </main>
       </div>

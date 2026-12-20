@@ -45,7 +45,7 @@ const FIFTEEN_MIN = 15 * 60 * 1000;
 const GRANT_IDLE_MS = 10 * 60 * 1000;
 
 /** The signed-in owner, with a browser session. Throws 403 otherwise. */
-function requireOwner(ctx: OpContext) {
+export function requireOwner(ctx: OpContext) {
   const session = ctx.session;
   if (!session || session.member.role !== "owner")
     throw new OpError(403, "Only the account owner can use backups");

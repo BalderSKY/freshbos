@@ -7,6 +7,7 @@ import { z } from "zod";
 import { splitSqlStatements } from "../../db/d1-adapter";
 import type { SqliteDatabase } from "../../db/d1-adapter";
 import { RESTORE_POINTS_TABLE } from "../backups/restore-points";
+import { OFFSITE_TABLES } from "../offsite/store";
 import { CLIENT_PORTAL_TABLES } from "../services/client-portal-store";
 import { defineOp, OpError } from "./types";
 
@@ -137,6 +138,9 @@ const EXPORT_EXCLUDED_TABLES = new Set([
   ...OAUTH_TABLES,
   // Restore point bookmarks belong to this Durable Object only.
   RESTORE_POINTS_TABLE,
+  // Off-site backups (#911): where this install copies to, with its sealed secrets. A restore
+  // mustn't point another install at the same bucket.
+  ...OFFSITE_TABLES,
   // Web Push: the VAPID private key and the devices subscribed to it. Devices subscribe again after a restore.
   "web_push_keys",
   "push_subscriptions",
