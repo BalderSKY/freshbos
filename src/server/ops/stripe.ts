@@ -28,7 +28,7 @@ import { todayISO } from "../../shared/business";
 import { currencyMinor, formatCurrencyMinor, fromThousandths } from "../../shared/money";
 import {
   recordGatewayInvoicePayment,
-  recordTip,
+  refundUnappliedPaymentCredit,
   tryRecordCardRounding,
 } from "../payments/unapplied-payment";
 import { stripeChargeStepMinor } from "../../shared/gateway-amounts";
@@ -521,24 +521,16 @@ export async function recordCheckoutSession(
       const audit = trackAutomaticChanges(db);
       audit.watch("invoices", inv.sourceId);
       // A tip (Settings → Payment Options) isn't part of the invoice: it's recorded as Other Income
-      // in the Tips category, and the rest pays the invoice.
-      // Booked as it arrived (a KWD 0.004 tip too, #523); if it can't be, it stays with the payment
-      // (the client's credit) rather than losing the charge.
-      const tipMinor = recordTip(db, services.recordEvent, "stripe-webhook", {
-        inv,
-        tipMinor: Math.min(
-          amountMinor,
-          Math.max(0, currencyMinor(meta.tip_amount as string | undefined, currency)),
-        ),
-        currency,
-        date: today,
-        gateway: "Stripe",
-        transactionId: chargeRef,
-        onCreated: (id) => audit.created("otherIncomes", id),
-      });
+      // in the Tips category, and the rest pays the invoice. Booked as it arrived (a KWD 0.004 tip
+      // too, #523). When the invoice can't take the payment, the tip is the client's credit with it
+      // (#896).
       const recorded = recordGatewayInvoicePayment(db, services.recordEvent, "stripe-webhook", {
         inv,
-        amountMinor: amountMinor - tipMinor,
+        amountMinor,
+        tip: {
+          minor: currencyMinor(meta.tip_amount as string | undefined, currency),
+          onCreated: (id) => audit.created("otherIncomes", id),
+        },
         currency,
         date: today,
         type: "Credit Card",
@@ -1032,7 +1024,7 @@ async function refundEvent(
   const payment = order?.paymentSourceId
     ? db.select().from(payments).where(eq(payments.sourceId, order.paymentSourceId)).get()
     : undefined;
-  if (!order || !payment) return { ok: true as const, ignored: true };
+  if (!order || !payment) return refundKeptCredit(ctx, stripe, paymentIntentId, fromEvent);
   if (isSharedCharge(order))
     return sharedChargeRefundEvent(ctx, stripe, type, paymentIntentId, payment);
 
@@ -1072,6 +1064,42 @@ async function refundEvent(
     });
     return { ok: true as const, ignored: true };
   }
+}
+
+/**
+ * A refund of a charge Freshbos kept as the client's credit (its invoice was deleted or couldn't take
+ * it, #896): it comes off that credit. Other charges on the Stripe account aren't ours: ignored.
+ */
+async function refundKeptCredit(
+  ctx: OpContext,
+  stripe: StripeConfig,
+  paymentIntentId: string,
+  fromEvent: StripeRefund[],
+) {
+  const { db, services } = ctx;
+  const apply = (incoming: StripeRefund[], authoritative: boolean) =>
+    inTransaction(db, () =>
+      refundUnappliedPaymentCredit(db, services.recordEvent, "stripe-webhook", {
+        gateway: "Stripe",
+        transactionId: paymentIntentId,
+        incoming,
+        authoritative,
+        timeZone: getBusinessProfile(db).timezone,
+      }),
+    );
+  // Nothing is asked of Stripe for a charge that isn't a kept credit.
+  if (!apply([], false)) return { ok: true as const, ignored: true };
+  let incoming = fromEvent;
+  let authoritative = false;
+  try {
+    incoming = await listStripeRefunds(stripe, paymentIntentId);
+    authoritative = true;
+  } catch (err) {
+    if (fromEvent.length === 0)
+      throw new OpError(502, err instanceof Error ? err.message : "Couldn't read the refunds");
+  }
+  const result = apply(incoming, authoritative);
+  return { ok: true as const, refunded: result?.refunded ?? 0 };
 }
 
 /**

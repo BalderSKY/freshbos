@@ -637,8 +637,11 @@ function buildNotification(
           : [];
         if (shared.length > 1)
           message += ` It was one charge for invoices ${shared.join(", ")}, and the refund was taken off invoice ${p.invoiceNumber ?? "this one"}. If it was for another, record it there instead.`;
+        // A payment kept as the client's credit (its invoice was deleted meanwhile, #896).
+        if (p.creditNoteSourceId)
+          message += " The payment was the client's credit, so it was taken off the credit.";
       } else {
-        title = `A Stripe refund couldn't be recorded${label}`;
+        title = `A ${p.source === "paypal" ? "PayPal" : "Stripe"} refund couldn't be recorded${label}`;
         message = String(p.message ?? "");
       }
       linkUrl = entitySourceId ? `/invoices/${entitySourceId}` : "/payments";

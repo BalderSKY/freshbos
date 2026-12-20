@@ -4594,7 +4594,7 @@ function linkedOverpaymentCredit(db: DatabaseClient, invoiceSourceId: string) {
 }
 
 /** How much of a credit was applied to invoices (per invoice) and refunded, in minor units. */
-function creditUsage(db: DatabaseClient, cn: typeof creditNotes.$inferSelect) {
+export function creditUsage(db: DatabaseClient, cn: typeof creditNotes.$inferSelect) {
   const pays = db
     .select({ invoiceSourceId: payments.invoiceSourceId, amount: payments.amount })
     .from(payments)

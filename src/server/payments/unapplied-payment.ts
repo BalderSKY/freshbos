@@ -7,23 +7,37 @@
  * in the currency it was paid in, and the owner is told. The caller's once-only event marker, in the
  * same transaction, keeps a retried webhook from recording it twice.
  */
+import { and, eq, sql } from "drizzle-orm";
 import type { DatabaseClient } from "../../db/client";
+import { creditNotes } from "../../db/schema";
 import type { invoices } from "../../db/schema";
+import { fromMinor, todayISO, toMinor } from "../../shared/business";
+import { creditRefunds } from "../../shared/credits";
 import { chargeStepMinor } from "../../shared/gateway-amounts";
-import { currencyMinor, formatCurrencyMinor } from "../../shared/money";
+import { currencyMinor, formatCurrencyMinor, storedMoney } from "../../shared/money";
+import { isRecord } from "../app-helpers";
+import { assertDateUnlocked } from "../repositories/lock-date";
 import {
   createTypedResource,
+  creditUsage,
   paymentLinkProblem,
+  recomputeCreditNoteBalance,
   recordClientCreditOnAccount,
   recordSystemOtherIncome,
 } from "../repositories/resources";
+import type { StripeRefund } from "../stripe";
 
 type RecordEvent = (type: string, source: string, payload: Record<string, unknown>) => void;
 
 export type GatewayInvoicePayment = {
   inv: typeof invoices.$inferSelect;
-  /** At the currency's scale (moneyScale: cents, or thousandths for KWD). */
+  /** At the currency's scale (moneyScale: cents, or thousandths for KWD): the whole charge, tip included. */
   amountMinor: number;
+  /**
+   * The tip in it (Settings → Payment Options), booked as Tips income only when the invoice takes
+   * the payment. When the payment becomes the client's credit, the tip goes with it (#896).
+   */
+  tip?: { minor: number; onCreated?: (sourceId: unknown) => void };
   currency: string;
   date: string;
   type: string;
@@ -38,6 +52,8 @@ export type GatewayPaymentResult =
       payment: Record<string, unknown>;
       /** The Card Rounding income for what a Stripe or PayPal charge was above the balance, if any (#523, #535). */
       rounding?: Record<string, unknown>;
+      /** The tip booked as Tips income (0 when there was none, or it stayed with the payment). */
+      tipMinor: number;
     }
   | { kind: "credit"; credit: Record<string, unknown>; reason: string };
 
@@ -58,10 +74,24 @@ export function recordGatewayInvoicePayment(
     currency: p.currency,
   });
   if (!reason) {
+    // A tip isn't part of the invoice: Tips income, and the rest pays the invoice. If it can't be
+    // booked it stays with the payment (the client's credit) rather than losing the charge.
+    const tipMinor = p.tip
+      ? recordTip(db, recordEvent, source, {
+          inv,
+          tipMinor: Math.min(p.amountMinor, Math.max(0, p.tip.minor)),
+          currency: p.currency,
+          date: p.date,
+          gateway: p.gateway,
+          transactionId: p.transactionId,
+          onCreated: p.tip.onCreated,
+        })
+      : 0;
+    const paid = { ...p, amountMinor: p.amountMinor - tipMinor };
     // The rounding is booked first: if it can't be, the payment is still recorded in full, the few
     // fils above the balance becoming the client's credit as before #523. Money that arrived is
     // never lost because of how its rounding is booked.
-    let roundingMinor = cardRoundingMinor(p);
+    let roundingMinor = cardRoundingMinor(paid);
     const rounding =
       roundingMinor > 0
         ? tryRecordCardRounding(db, recordEvent, source, {
@@ -77,7 +107,7 @@ export function recordGatewayInvoicePayment(
     const payment = createTypedResource(db, "payments", {
       invoiceSourceId: inv.sourceId,
       clientSourceId: inv.clientSourceId,
-      amount: Number(formatCurrencyMinor(p.amountMinor - roundingMinor, p.currency)),
+      amount: Number(formatCurrencyMinor(paid.amountMinor - roundingMinor, p.currency)),
       currencyCode: p.currency,
       date: p.date,
       type: p.type,
@@ -85,7 +115,9 @@ export function recordGatewayInvoicePayment(
       transactionId: p.transactionId,
       note: p.note,
     }) as Record<string, unknown>;
-    return rounding ? { kind: "payment", payment, rounding } : { kind: "payment", payment };
+    return rounding
+      ? { kind: "payment", payment, rounding, tipMinor }
+      : { kind: "payment", payment, tipMinor };
   }
 
   const number = inv.invoiceNumber || inv.sourceId;
@@ -272,3 +304,153 @@ export const TIPS_CATEGORY = "Tips";
 
 /** The Other Income category card rounding is recorded in (#523). */
 export const CARD_ROUNDING_CATEGORY = "Card Rounding";
+
+/** What a gateway refund took off a payment kept as credit: on the credit's `unapplied_payment`. */
+type PlacedRefund = { creditRefundId: string | null; amount: string };
+
+/**
+ * A refund of a charge that became the client's credit (#896): no payment or online order records
+ * it, so the refund comes off the credit instead, as a credit refund paid out through the gateway.
+ * Each gateway refund is placed once (kept by its id on the credit); a refund that fails afterwards
+ * gives the credit back. What's more than is left of the credit (some was applied to an invoice), or
+ * a refund that can't be placed (locked books), is told to the owner. Returns null when the charge
+ * isn't a credit Freshbos kept, so the caller ignores the refund as before.
+ */
+export function refundUnappliedPaymentCredit(
+  db: DatabaseClient,
+  recordEvent: RecordEvent,
+  actor: string,
+  input: {
+    gateway: "Stripe" | "PayPal";
+    transactionId: string;
+    incoming: StripeRefund[];
+    /** `incoming` is the gateway's full, current list: a placed refund may have failed since. */
+    authoritative: boolean;
+    timeZone: string;
+  },
+): { refunded: number } | null {
+  const cn = db
+    .select()
+    .from(creditNotes)
+    .where(
+      and(
+        sql`json_extract(${creditNotes.rawJson}, '$.unapplied_payment.gateway') = ${input.gateway}`,
+        sql`json_extract(${creditNotes.rawJson}, '$.unapplied_payment.transaction_id') = ${input.transactionId}`,
+      ),
+    )
+    .get();
+  if (!cn) return null;
+  const currency = (cn.currencyCode || "USD").toUpperCase();
+  const source = input.gateway === "PayPal" ? "paypal" : "stripe";
+  const kept =
+    isRecord(cn.rawJson) && isRecord(cn.rawJson.unapplied_payment)
+      ? cn.rawJson.unapplied_payment
+      : {};
+  const invoiceNumber = kept.invoice_number ?? null;
+  const invoiceSourceId = kept.invoice_source_id ?? null;
+  const placed: Record<string, PlacedRefund> = isRecord(kept.refunds)
+    ? { ...(kept.refunds as Record<string, PlacedRefund>) }
+    : {};
+  const tell = (message: string) =>
+    recordEvent("payments.refund_not_applied", actor, {
+      creditNoteSourceId: cn.sourceId,
+      invoiceSourceId,
+      invoiceNumber,
+      clientSourceId: cn.clientSourceId,
+      source,
+      message,
+    });
+  const deleted = (cn.visibilityState ?? 0) === 1;
+  let refunds = [...creditRefunds(cn.rawJson)];
+  let refunded = 0;
+  let changed = false;
+  for (const r of input.incoming) {
+    if (r.currency && r.currency.toUpperCase() !== currency) continue;
+    const prev = placed[r.id];
+    if (!prev && r.status === "succeeded") {
+      const requested = toMinor(r.amount, 3);
+      const date = todayISO(input.timeZone, r.created ? new Date(r.created * 1000) : new Date());
+      const day = cn.date && date < cn.date.slice(0, 10) ? cn.date.slice(0, 10) : date;
+      const text = (minor: number) => `${storedMoney(fromMinor(minor, 3), currency)} ${currency}`;
+      let amountMinor = 0;
+      try {
+        if (deleted) throw new Error(`Credit #${cn.creditNumber || cn.sourceId} was deleted.`);
+        assertDateUnlocked(db, day, "refund");
+        // Read again: an earlier refund in this list may have used some of it.
+        const now = db
+          .select()
+          .from(creditNotes)
+          .where(eq(creditNotes.sourceId, cn.sourceId))
+          .get()!;
+        amountMinor = Math.min(
+          requested,
+          creditUsage(db, { ...now, rawJson: { ...(now.rawJson as object), refunds } })
+            .remainingMinor,
+        );
+      } catch (err) {
+        placed[r.id] = { creditRefundId: null, amount: "0" };
+        changed = true;
+        tell(
+          `A refund of ${text(requested)} made in ${input.gateway} (${r.id}) was for a payment kept as credit #${cn.creditNumber || cn.sourceId}, and couldn't be taken off it: ${(err instanceof Error ? err.message : String(err)).slice(0, 300)} Check the client's credit.`,
+        );
+        continue;
+      }
+      let creditRefundId: string | null = null;
+      if (amountMinor > 0) {
+        creditRefundId = String(refunds.reduce((m, x) => Math.max(m, Number(x.id) || 0), 0) + 1);
+        refunds.push({
+          id: creditRefundId,
+          amount: storedMoney(fromMinor(amountMinor, 3), currency),
+          date: day,
+          method: input.gateway === "PayPal" ? "PayPal" : "Credit Card",
+          note: `Refunded in ${input.gateway} (${r.id})`,
+          createdAt: new Date().toISOString(),
+        });
+        refunded++;
+        recordEvent("payments.refunded", actor, {
+          creditNoteSourceId: cn.sourceId,
+          invoiceSourceId,
+          invoiceNumber,
+          clientSourceId: cn.clientSourceId,
+          refundId: r.id,
+          amount: fromMinor(amountMinor, 3),
+          currencyCode: currency,
+          full: false,
+          source,
+        });
+      }
+      placed[r.id] = { creditRefundId, amount: storedMoney(fromMinor(amountMinor, 3), currency) };
+      changed = true;
+      if (requested > amountMinor)
+        tell(
+          `A refund made in ${input.gateway} (${r.id}) is ${text(requested - amountMinor)} more than was left of credit #${cn.creditNumber || cn.sourceId}, the payment it came from. Check the client's credit.`,
+        );
+    } else if (
+      prev?.creditRefundId &&
+      input.authoritative &&
+      (r.status === "failed" || r.status === "canceled")
+    ) {
+      // The refund didn't go through after all: the money is the client's credit again.
+      const target = refunds.find((x) => x.id === prev.creditRefundId);
+      try {
+        if (target) assertDateUnlocked(db, target.date, "refund");
+      } catch (err) {
+        tell(
+          `A refund made in ${input.gateway} (${r.id}) ${r.status === "failed" ? "failed" : "was canceled"}, but it can't be given back to credit #${cn.creditNumber || cn.sourceId}: ${(err instanceof Error ? err.message : String(err)).slice(0, 300)}`,
+        );
+        continue;
+      }
+      refunds = refunds.filter((x) => x.id !== prev.creditRefundId);
+      placed[r.id] = { creditRefundId: null, amount: "0" };
+      changed = true;
+    }
+  }
+  if (changed) {
+    const raw = isRecord(cn.rawJson) ? { ...cn.rawJson } : {};
+    raw.refunds = refunds;
+    raw.unapplied_payment = { ...kept, refunds: placed };
+    db.update(creditNotes).set({ rawJson: raw }).where(eq(creditNotes.sourceId, cn.sourceId)).run();
+    recomputeCreditNoteBalance(db, cn.sourceId);
+  }
+  return { refunded };
+}
