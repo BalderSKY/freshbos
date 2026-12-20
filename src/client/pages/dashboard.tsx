@@ -330,16 +330,19 @@ export function DashboardPage() {
   const reorder = (order: string[]) => dashboardLayout.set({ ...layout, order });
 
   // Each widget's card, shown in the member's order (#567).
+  const outstandingSummary =
+    widgets.data?.outstanding.currency === outstandingCurrency ? widgets.data.outstanding : null;
+  const spendingSummary =
+    widgets.data?.spending.currency === spendingCurrency &&
+    widgets.data.spending.period === spending.key
+      ? widgets.data.spending
+      : null;
   const widgetCards: Record<string, ReactNode> = {
     outstanding: canSeeInvoices ? (
       <OutstandingInvoicesCard
-        summary={
-          widgets.data?.outstanding.currency === outstandingCurrency
-            ? widgets.data.outstanding
-            : null
-        }
-        loading={widgets.isLoading}
-        loadError={widgets.data ? undefined : widgets.error}
+        summary={outstandingSummary}
+        loading={widgets.isLoading || (widgets.isFetching && !outstandingSummary)}
+        loadError={outstandingSummary ? undefined : widgets.error}
         onRetry={() => void widgets.refetch()}
         currency={outstandingCurrency}
         currencyOptions={currencyOptions}
@@ -352,6 +355,8 @@ export function DashboardPage() {
       <BankConnectionsCard
         connections={bankConnections.data ?? []}
         loading={bankConnections.isLoading}
+        loadError={bankConnections.data ? undefined : bankConnections.error}
+        onRetry={() => void bankConnections.refetch()}
       />
     ) : null,
     pl: canSeeProfitLoss ? (
@@ -395,14 +400,9 @@ export function DashboardPage() {
     ) : null,
     spending: canSeeExpenses ? (
       <SpendingCard
-        spending={
-          widgets.data?.spending.currency === spendingCurrency &&
-          widgets.data.spending.period === spending.key
-            ? widgets.data.spending
-            : null
-        }
-        loading={widgets.isLoading}
-        loadError={widgets.data ? undefined : widgets.error}
+        spending={spendingSummary}
+        loading={widgets.isLoading || (widgets.isFetching && !spendingSummary)}
+        loadError={spendingSummary ? undefined : widgets.error}
         onRetry={() => void widgets.refetch()}
         currency={spendingCurrency}
         currencyOptions={currencyOptions}
@@ -769,7 +769,7 @@ function OutstandingInvoicesCard({
       </div>
 
       {/* Card Body */}
-      <div className="card" style={{ padding: "22px 24px" }}>
+      <div className="card" style={{ padding: "22px 24px", position: "relative" }}>
         {loading ? (
           <Loading />
         ) : loadError ? (
@@ -826,7 +826,6 @@ function OutstandingInvoicesCard({
                           height: "100%",
                           transition: "width 0.25s ease",
                         }}
-                        title={`Overdue: ${money(stats.overdue, currency)}`}
                         onMouseEnter={() => setHover("overdue")}
                         onMouseLeave={() => setHover((h) => (h === "overdue" ? null : h))}
                       />
@@ -839,7 +838,6 @@ function OutstandingInvoicesCard({
                           height: "100%",
                           transition: "width 0.25s ease",
                         }}
-                        title={`Outstanding: ${money(stats.notYetOverdue, currency)}`}
                         onMouseEnter={() => setHover("notYetOverdue")}
                         onMouseLeave={() => setHover((h) => (h === "notYetOverdue" ? null : h))}
                       />
@@ -932,19 +930,6 @@ function OutstandingInvoicesCard({
                   </strong>
                 </Link>
               </div>
-              {hovered && hover ? (
-                <OwedInvoicesList
-                  title={
-                    hover === "overdue"
-                      ? "Overdue"
-                      : hover === "notYetOverdue"
-                        ? "Not yet overdue"
-                        : (stats.buckets.find((b) => b.key === hover)?.label ?? "")
-                  }
-                  group={hovered}
-                  currency={currency}
-                />
-              ) : null}
             </div>
 
             {/* Right Column: Vertical List of Clickable Aging Buckets */}
@@ -972,6 +957,19 @@ function OutstandingInvoicesCard({
             </div>
           </div>
         )}
+        {hovered && hover ? (
+          <OwedInvoicesList
+            title={
+              hover === "overdue"
+                ? "Overdue"
+                : hover === "notYetOverdue"
+                  ? "Not yet overdue"
+                  : (stats.buckets.find((b) => b.key === hover)?.label ?? "")
+            }
+            group={hovered}
+            currency={currency}
+          />
+        ) : null}
       </div>
     </section>
   );
@@ -991,10 +989,16 @@ function OwedInvoicesList({
     <div
       role="tooltip"
       style={{
-        marginTop: 12,
+        position: "absolute",
+        top: "calc(100% + 6px)",
+        left: 24,
+        maxWidth: "calc(100% - 48px)",
+        zIndex: 25,
+        pointerEvents: "none",
         padding: "10px 12px",
-        background: "var(--ui-navy)",
+        background: "var(--toast-bg)",
         color: "#fff",
+        border: "1px solid rgba(255, 255, 255, 0.12)",
         borderRadius: 6,
         fontSize: 12.5,
         boxShadow: "var(--shadow-pop)",
@@ -1033,9 +1037,13 @@ const BANK_CONNECTIONS_SHOWN = 5;
 function BankConnectionsCard({
   connections,
   loading,
+  loadError,
+  onRetry,
 }: {
   connections: BankConnectionRow[];
   loading: boolean;
+  loadError?: unknown;
+  onRetry?: () => void;
 }) {
   const [showAll, setShowAll] = useState(false);
   // Connections with issues first (#568).
@@ -1069,6 +1077,8 @@ function BankConnectionsCard({
       <div className="card">
         {loading ? (
           <Loading />
+        ) : loadError ? (
+          <LoadError what="bank connections" onRetry={onRetry} />
         ) : connections.length === 0 ? (
           <NoBankConnections />
         ) : (
@@ -1270,10 +1280,11 @@ function ProfitAndLossCard({
               style={{
                 position: "absolute",
                 top: "calc(100% + 6px)",
-                left: 90,
+                left: 0,
                 zIndex: 40,
                 padding: 14,
-                minWidth: 290,
+                minWidth: "min(290px, calc(100vw - 48px))",
+                maxWidth: "calc(100vw - 32px)",
                 boxShadow: "var(--shadow-pop)",
                 display: "flex",
                 flexDirection: "column",
@@ -1301,8 +1312,9 @@ function ProfitAndLossCard({
                 </select>
               </div>
               <div className="field">
-                <label>Accounting Method</label>
+                <label htmlFor="pl-method">Accounting Method</label>
                 <select
+                  id="pl-method"
                   className="select"
                   value={method}
                   onChange={(e) => onMethodChange(e.target.value as "accrual" | "cash")}
@@ -1312,8 +1324,9 @@ function ProfitAndLossCard({
                 </select>
               </div>
               <div className="field">
-                <label>Currency</label>
+                <label htmlFor="pl-currency">Currency</label>
                 <select
+                  id="pl-currency"
                   className="select"
                   value={currency}
                   onChange={(e) => onCurrencyChange(e.target.value as CurrencyCode)}
@@ -1356,6 +1369,8 @@ function ProfitAndLossCard({
       <div className="card" style={{ padding: "22px 24px" }}>
         {loading ? (
           <Loading />
+        ) : plQuery.error && !plQuery.data ? (
+          <LoadError what="profit and loss" onRetry={() => void plQuery.refetch()} />
         ) : (
           <div className="dash-split dash-split--pl">
             {/* Left (70%): Rich SVG Combo Chart */}
@@ -1469,7 +1484,13 @@ function ProfitAndLossCard({
 
                 {/* Blue Net Profit Line */}
                 {linePoints.length > 1 && (
-                  <polyline fill="none" stroke="#2563eb" strokeWidth="2.5" points={polylineStr} />
+                  <polyline
+                    fill="none"
+                    stroke="#2563eb"
+                    strokeWidth="2.5"
+                    points={polylineStr}
+                    style={{ pointerEvents: "none" }}
+                  />
                 )}
 
                 {/* Circular Data Points on Net Profit Line */}
@@ -1482,62 +1503,68 @@ function ProfitAndLossCard({
                     fill="var(--surface)"
                     stroke="#2563eb"
                     strokeWidth="2.5"
-                    onMouseEnter={() => setHoveredMonth(p.idx)}
-                    onMouseLeave={() => setHoveredMonth(null)}
-                    style={{ cursor: "pointer" }}
+                    style={{ pointerEvents: "none" }}
                   />
                 ))}
               </svg>
 
               {/* Interactive Tooltip on Hover */}
-              {hoveredMonth !== null && plData.months[hoveredMonth] && (
-                <div
-                  style={{
-                    position: "absolute",
-                    top: 10,
-                    right: 16,
-                    background: "var(--ui-navy)",
-                    color: "#fff",
-                    padding: "8px 12px",
-                    borderRadius: 6,
-                    fontSize: 12,
-                    boxShadow: "var(--shadow-pop)",
-                    pointerEvents: "none",
-                  }}
-                >
-                  <div style={{ fontWeight: 700, marginBottom: 4 }}>
-                    {rangeText(plData.months[hoveredMonth], " – ")}
-                  </div>
-                  <div style={{ color: "#bbf7d0" }}>
-                    Income: {money(plData.months[hoveredMonth].income, currency)}
-                  </div>
-                  <div style={{ color: "#fecdd3" }}>
-                    Expenses: {money(plData.months[hoveredMonth].expenses, currency)}
-                  </div>
-                  <div
-                    style={{
-                      fontWeight: 700,
-                      marginTop: 2,
-                      borderTop: "1px solid rgba(255,255,255,0.2)",
-                      paddingTop: 2,
-                    }}
-                  >
-                    Net Profit: {money(plData.months[hoveredMonth].net, currency)}
-                  </div>
-                </div>
-              )}
+              {hoveredMonth !== null &&
+                plData.months[hoveredMonth] &&
+                (() => {
+                  const colCenterPct = ((padL + hoveredMonth * colW + colW / 2) / svgW) * 100;
+                  const barHalfPct = ((Math.min(26, colW * 0.62) / 2 + 8) / svgW) * 100;
+                  const onLeftHalf = colCenterPct < 50;
+                  return (
+                    <div
+                      style={{
+                        position: "absolute",
+                        top: 8,
+                        ...(onLeftHalf
+                          ? {
+                              left: `clamp(8px, ${colCenterPct + barHalfPct}%, calc(100% - 185px))`,
+                            }
+                          : {
+                              right: `clamp(8px, ${100 - colCenterPct + barHalfPct}%, calc(100% - 185px))`,
+                            }),
+                        whiteSpace: "nowrap",
+                        zIndex: 20,
+                        background: "var(--toast-bg)",
+                        color: "#fff",
+                        border: "1px solid rgba(255, 255, 255, 0.12)",
+                        padding: "8px 12px",
+                        borderRadius: 6,
+                        fontSize: 12,
+                        boxShadow: "var(--shadow-pop)",
+                        pointerEvents: "none",
+                      }}
+                    >
+                      <div style={{ fontWeight: 700, marginBottom: 4 }}>
+                        {rangeText(plData.months[hoveredMonth], " – ")}
+                      </div>
+                      <div style={{ color: "#bbf7d0" }}>
+                        Income: {money(plData.months[hoveredMonth].income, currency)}
+                      </div>
+                      <div style={{ color: "#fecdd3" }}>
+                        Expenses: {money(plData.months[hoveredMonth].expenses, currency)}
+                      </div>
+                      <div
+                        style={{
+                          fontWeight: 700,
+                          marginTop: 2,
+                          borderTop: "1px solid rgba(255,255,255,0.2)",
+                          paddingTop: 2,
+                        }}
+                      >
+                        Net Profit: {money(plData.months[hoveredMonth].net, currency)}
+                      </div>
+                    </div>
+                  );
+                })()}
             </div>
 
             {/* Right (30%): Headline Total Profit + Income / Less Expenses Breakdown */}
-            <div
-              style={{
-                borderLeft: "1px solid var(--border)",
-                paddingLeft: 22,
-                display: "flex",
-                flexDirection: "column",
-                gap: 14,
-              }}
-            >
+            <div className="dash-split-side" style={{ gap: 14 }}>
               <div style={{ textAlign: "right" }}>
                 {/* Total Profit opens the report for this range, as in FreshBooks. */}
                 <Link
@@ -1638,10 +1665,10 @@ function ProfitAndLossCard({
                 <Link
                   to="/reports/$reportId"
                   params={{ reportId: "profit-loss" }}
-                  search={reportSearch(range, currency, "cash")}
+                  search={reportSearch(range, currency, method === "cash" ? "accrual" : "cash")}
                   style={{ fontSize: 12.5, color: "var(--accent)", fontWeight: 600 }}
                 >
-                  View Cash-Based Profit and Loss →
+                  View {method === "cash" ? "Accrual" : "Cash"}-Based Profit and Loss →
                 </Link>
               </div>
             </div>
@@ -1728,12 +1755,22 @@ function RevenueStreamsCard({
           gap: 10,
         }}
       >
-        <div style={{ display: "flex", alignItems: "center", gap: 10, position: "relative" }}>
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: "4px 10px",
+            flexWrap: "wrap",
+            minWidth: 0,
+            position: "relative",
+          }}
+        >
           <h2 style={{ margin: 0, fontSize: 18, fontWeight: 700, color: "var(--ui-navy)" }}>
             Revenue Streams
           </h2>
           <PickerButton onClick={() => setPickerOpen((v) => !v)}>
             {periodText(period, today, fiscalStart)} ({currency})
+            {method === "cash" ? " · Cash-Based" : ""}
           </PickerButton>
           {pickerOpen && (
             <PickerPanel onDone={() => setPickerOpen(false)}>
@@ -1973,7 +2010,16 @@ function SpendingCard({
           gap: 10,
         }}
       >
-        <div style={{ display: "flex", alignItems: "center", gap: 12, position: "relative" }}>
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: "4px 12px",
+            flexWrap: "wrap",
+            minWidth: 0,
+            position: "relative",
+          }}
+        >
           <h2 style={{ margin: 0, fontSize: 18, fontWeight: 700, color: "var(--ui-navy)" }}>
             Spending
           </h2>
@@ -2344,12 +2390,7 @@ function UnbilledTimeCard({
                   </div>
                 </div>
 
-                <div
-                  style={{
-                    borderLeft: "1px solid var(--border)",
-                    paddingLeft: 24,
-                  }}
-                >
+                <div className="dash-unbilled-amount">
                   <div style={{ fontSize: 12.5, color: "var(--text-muted)", fontWeight: 600 }}>
                     Unbilled Billable Amount
                   </div>
