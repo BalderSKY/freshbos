@@ -140,6 +140,10 @@ describe("security advisory emails", () => {
 
     const down = vi.fn(async () => new Response("rate limited", { status: 403 }));
     expect(await step(down, NOW + DAY)).toBe(NOW + DAY + HOUR);
+    // Persists across alarms and restarts: another run before the hour is up won't hit GitHub.
+    expect(securityAlertsPendingAt(t, {}, NOW + DAY + 1000)).toBe(NOW + DAY + HOUR);
+    expect(await step(down, NOW + DAY + 1000)).toBe(NOW + DAY + HOUR);
+    expect(down).toHaveBeenCalledTimes(2);
   });
 
   it("is off with UPDATE_CHECK=off", async () => {

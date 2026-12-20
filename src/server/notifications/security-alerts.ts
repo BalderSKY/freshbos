@@ -25,8 +25,8 @@ type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
 
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
-/** When GitHub last answered (app_meta, epoch ms). */
-const LAST_CHECK_KEY = "security_alerts_checked_at";
+/** When to check GitHub next (app_meta, epoch ms). */
+const NEXT_CHECK_KEY = "security_alerts_next_at";
 const VERSION = /\b\d+\.\d+\.\d+\b/;
 const SEVERITIES = new Set(["low", "medium", "high", "critical"]);
 
@@ -110,11 +110,16 @@ export async function runSecurityAlertsStep(deps: {
     for (const r of comingReleases(notice, now))
       if (claimNotificationAlert(deps.sqlite, `security_release:${r.version}:${r.releaseAt}`))
         deps.recordEvent("security.release_announced", "updates", { ...r, ...links });
-    if (advisories === undefined || notice === undefined) return now + HOUR_MS;
-    setMeta(deps.sqlite, LAST_CHECK_KEY, String(now));
-    return now + DAY_MS;
+    const next = now + (advisories === undefined || notice === undefined ? HOUR_MS : DAY_MS);
+    setMeta(deps.sqlite, NEXT_CHECK_KEY, String(next));
+    return next;
   } catch (err) {
     console.error(`[${APP_NAME}] Security alerts step failed`, err);
+    try {
+      setMeta(deps.sqlite, NEXT_CHECK_KEY, String(now + HOUR_MS));
+    } catch {
+      // Best effort: the alarm will still wait an hour unless another alarm fires first.
+    }
     return now + HOUR_MS;
   }
 }
@@ -132,8 +137,8 @@ export function securityAlertsPendingAt(
   try {
     // shortcut: email set up later is checked at the next alarm or start-up, not at once; fine for a daily check.
     if (!isEmailConfigured(deps.db) && !hasPushSubscriptions(deps.sqlite)) return null;
-    const last = Number(getMeta(deps.sqlite, LAST_CHECK_KEY));
-    return last > 0 ? last + DAY_MS : now;
+    const next = Number(getMeta(deps.sqlite, NEXT_CHECK_KEY));
+    return next > 0 ? next : now;
   } catch {
     return null;
   }
