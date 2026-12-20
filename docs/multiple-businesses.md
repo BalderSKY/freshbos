@@ -112,8 +112,9 @@ set up before you added a business keeps working.
   restore to a moment, backup download and restore from a file. Other
   businesses aren't touched.
 - Logins live in a separate directory, so restoring a business's books doesn't
-  change anyone's password or two-factor. Restoring a backup file signs that
-  business's members out.
+  change anyone's password or two-factor. Restoring a backup file signs out
+  the people who sign in to that business only, and gives them the backup's
+  passwords, two-factor and access tokens. Anyone who also belongs to another business keeps their sign-in as it is (password, two-factor, sessions and access tokens).
 - From the command line, `pnpm run backup` and `pnpm run restore` take
   `--business biz_...` (or `FRESHBOS_BUSINESS`). Without it they use business
   #1. See [deploy-cloudflare.md](deploy-cloudflare.md#backups).

@@ -297,9 +297,11 @@ export function BackupsSettingsPage() {
           <Upload size={16} /> Restore from backup
         </h2>
         <p className="muted" style={{ margin: 0, fontSize: 13.5 }}>
-          Replaces <strong>every</strong> record of this business with the backup's, and signs this
-          business's members out. A restore point is saved first, so you can undo it above. The
-          backup must come from this version of {APP_NAME} or an older one.
+          Replaces <strong>every</strong> record of this business with the backup's. People who sign
+          in to this business only are signed out and get their passwords, two-factor and access
+          tokens back from the backup; anyone who also belongs to another business keeps their
+          sign-in as it is. A restore point is saved first, so you can undo it above. The backup
+          must come from this version of {APP_NAME} or an older one.
         </p>
         <R2Note docsUrl={docsUrl} />
         <input
@@ -481,8 +483,10 @@ function ConfirmDialog({
         {pending.kind === "upload" ? (
           <p style={{ margin: 0, color: "var(--danger-text)" }}>
             Every record of this business is replaced with the contents of{" "}
-            <strong>{pending.file.name}</strong>, and this business's members are signed out. A
-            restore point is saved first.
+            <strong>{pending.file.name}</strong>. People who sign in to this business only are
+            signed out and get their passwords, two-factor and access tokens from the backup; anyone
+            who also belongs to another business keeps their sign-in as it is. A restore point is
+            saved first.
           </p>
         ) : null}
         {pending.kind !== "download" ? (
