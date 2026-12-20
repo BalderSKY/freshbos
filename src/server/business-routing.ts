@@ -62,6 +62,27 @@ export async function personsBusiness(
 /** Durable Object names by business id, kept briefly (the same for every request of the install). */
 const doNames = new Map<string, { doName: string | null; at: number }>();
 const DO_NAME_TTL_MS = 60_000;
+const DO_NAME_MAX_ENTRIES = 1_000;
+
+function trimDoNames(now: number): void {
+  if (doNames.size < DO_NAME_MAX_ENTRIES) return;
+  for (const [id, entry] of doNames) {
+    if (now - entry.at >= DO_NAME_TTL_MS) doNames.delete(id);
+  }
+  if (doNames.size < DO_NAME_MAX_ENTRIES) return;
+  // Drop cached misses before active businesses so random unknown ids don't thrash real ones.
+  for (const [id, entry] of doNames) {
+    if (entry.doName === null) {
+      doNames.delete(id);
+      if (doNames.size < DO_NAME_MAX_ENTRIES) return;
+    }
+  }
+  while (doNames.size >= DO_NAME_MAX_ENTRIES) {
+    const oldest = doNames.keys().next().value;
+    if (oldest === undefined) break;
+    doNames.delete(oldest);
+  }
+}
 
 export type BusinessTarget = {
   businessId: string | null;
@@ -87,12 +108,18 @@ export async function businessTarget(request: Request): Promise<BusinessTarget |
 
 /** The Durable Object of a business id, or null when there's no such (active) business. */
 export async function targetOf(businessId: string): Promise<BusinessTarget | null> {
+  const now = Date.now();
   const cached = doNames.get(businessId);
   let doName: string | null;
-  if (cached && Date.now() - cached.at < DO_NAME_TTL_MS) doName = cached.doName;
-  else {
+  if (cached && now - cached.at < DO_NAME_TTL_MS) {
+    doName = cached.doName;
+    doNames.delete(businessId);
+    doNames.set(businessId, cached);
+  } else {
+    if (cached) doNames.delete(businessId);
     doName = (await directory().resolveBusiness(businessId))?.doName ?? null;
-    doNames.set(businessId, { doName, at: Date.now() });
+    trimDoNames(now);
+    doNames.set(businessId, { doName, at: now });
   }
   return doName ? { businessId, doName } : null;
 }

@@ -18,7 +18,7 @@ export async function readLimitedBytes(
   request: Request,
   maxBytes: number,
   tooLarge?: string,
-): Promise<Uint8Array> {
+): Promise<Uint8Array<ArrayBuffer>> {
   if (Number(request.headers.get("content-length") ?? "0") > maxBytes)
     throw new BodyTooLargeError(tooLarge);
   if (!request.body) return new Uint8Array();
