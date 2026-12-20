@@ -128,9 +128,8 @@ export function RevenueExpensesCard({
       { key: "billsOutstanding", label: "Outstanding Bills", value: totals.billsOutstanding },
     );
 
-  const bar = (parts: Array<{ value: number; color: string }>, title: string) => (
+  const bar = (parts: Array<{ value: number; color: string }>) => (
     <div
-      title={title}
       style={{
         width: 18,
         minWidth: 3,
@@ -230,24 +229,68 @@ export function RevenueExpensesCard({
                       background: hovered === i ? "rgba(0, 117, 221, 0.05)" : "transparent",
                     }}
                   >
-                    {bar(
-                      [
-                        { value: m.received, color: COLORS.received },
-                        { value: m.outstanding, color: COLORS.outstanding },
-                      ],
-                      `${m.label}: received ${money(m.received, currency)}, outstanding ${money(m.outstanding, currency)}`,
-                    )}
+                    {bar([
+                      { value: m.received, color: COLORS.received },
+                      { value: m.outstanding, color: COLORS.outstanding },
+                    ])}
                     {showBills
-                      ? bar(
-                          [
-                            { value: m.billsPaid ?? 0, color: COLORS.billsPaid },
-                            { value: m.billsOutstanding ?? 0, color: COLORS.billsOutstanding },
-                          ],
-                          `${m.label}: bills paid ${money(m.billsPaid ?? 0, currency)}, outstanding ${money(m.billsOutstanding ?? 0, currency)}`,
-                        )
+                      ? bar([
+                          { value: m.billsPaid ?? 0, color: COLORS.billsPaid },
+                          { value: m.billsOutstanding ?? 0, color: COLORS.billsOutstanding },
+                        ])
                       : null}
                   </div>
                 ))}
+                {hovered !== null && months[hovered]
+                  ? (() => {
+                      const count = months.length || 6;
+                      const m = months[hovered];
+                      const onLeftHalf = hovered < count / 2;
+                      return (
+                        <div
+                          style={{
+                            position: "absolute",
+                            top: 4,
+                            ...(onLeftHalf
+                              ? {
+                                  left: `clamp(4px, ${((hovered + 1) / count) * 100}%, calc(100% - 190px))`,
+                                }
+                              : {
+                                  right: `clamp(4px, ${((count - hovered) / count) * 100}%, calc(100% - 190px))`,
+                                }),
+                            maxWidth: "min(220px, calc(100% - 8px))",
+                            zIndex: 20,
+                            pointerEvents: "none",
+                            background: "var(--toast-bg)",
+                            color: "#fff",
+                            border: "1px solid rgba(255, 255, 255, 0.12)",
+                            borderRadius: 6,
+                            padding: "8px 12px",
+                            fontSize: 12,
+                            boxShadow: "var(--shadow-pop)",
+                          }}
+                        >
+                          <div style={{ fontWeight: 700, marginBottom: 4 }}>{m.label}</div>
+                          <div style={{ color: "#bbf7d0" }}>
+                            Received: {money(m.received, currency)}
+                          </div>
+                          <div style={{ color: "#fef08a" }}>
+                            Outstanding: {money(m.outstanding, currency)}
+                          </div>
+                          {showBills ? (
+                            <>
+                              <div style={{ color: "#fecdd3" }}>
+                                Paid Bills: {money(m.billsPaid ?? 0, currency)}
+                              </div>
+                              <div style={{ color: "#fda4af" }}>
+                                Outstanding Bills: {money(m.billsOutstanding ?? 0, currency)}
+                              </div>
+                            </>
+                          ) : null}
+                        </div>
+                      );
+                    })()
+                  : null}
               </div>
             </div>
             <div
@@ -277,17 +320,14 @@ export function RevenueExpensesCard({
                 </div>
               ))}
             </div>
-            <div role="status">
-              {hovered !== null && months[hovered] ? (
-                <div style={{ fontSize: 12.5, color: "var(--text-muted)", marginTop: 8 }}>
-                  <strong style={{ color: "var(--ui-navy)" }}>{months[hovered].label}</strong>:{" "}
-                  received {money(months[hovered].received, currency)}, outstanding{" "}
-                  {money(months[hovered].outstanding, currency)}
-                  {showBills
-                    ? `; bills paid ${money(months[hovered].billsPaid ?? 0, currency)}, outstanding ${money(months[hovered].billsOutstanding ?? 0, currency)}`
-                    : ""}
-                </div>
-              ) : null}
+            <div role="status" className="sr-only">
+              {hovered !== null && months[hovered]
+                ? `${months[hovered].label}: received ${money(months[hovered].received, currency)}, outstanding ${money(months[hovered].outstanding, currency)}${
+                    showBills
+                      ? `; bills paid ${money(months[hovered].billsPaid ?? 0, currency)}, outstanding ${money(months[hovered].billsOutstanding ?? 0, currency)}`
+                      : ""
+                  }`
+                : ""}
             </div>
             <div
               style={{
