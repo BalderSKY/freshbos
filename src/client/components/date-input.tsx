@@ -135,7 +135,7 @@ function DateCalendar({
   );
   const dayName = useMemo(() => new Intl.DateTimeFormat(locale, { dateStyle: "full" }), [locale]);
   // Month and year menus jump straight to any date (a lock date years back is two picks).
-  const thisYear = new Date().getFullYear();
+  const thisYear = Number(todayStr.slice(0, 4));
   const years: number[] = [];
   for (let y = Math.min(year, thisYear - 30); y <= Math.max(year, thisYear + 10); y++)
     years.push(y);

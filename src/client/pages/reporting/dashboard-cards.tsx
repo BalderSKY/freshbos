@@ -277,19 +277,18 @@ export function RevenueExpensesCard({
                 </div>
               ))}
             </div>
-            {hovered !== null && months[hovered] ? (
-              <div
-                role="status"
-                style={{ fontSize: 12.5, color: "var(--text-muted)", marginTop: 8 }}
-              >
-                <strong style={{ color: "var(--ui-navy)" }}>{months[hovered].label}</strong>:{" "}
-                received {money(months[hovered].received, currency)}, outstanding{" "}
-                {money(months[hovered].outstanding, currency)}
-                {showBills
-                  ? `; bills paid ${money(months[hovered].billsPaid ?? 0, currency)}, outstanding ${money(months[hovered].billsOutstanding ?? 0, currency)}`
-                  : ""}
-              </div>
-            ) : null}
+            <div role="status">
+              {hovered !== null && months[hovered] ? (
+                <div style={{ fontSize: 12.5, color: "var(--text-muted)", marginTop: 8 }}>
+                  <strong style={{ color: "var(--ui-navy)" }}>{months[hovered].label}</strong>:{" "}
+                  received {money(months[hovered].received, currency)}, outstanding{" "}
+                  {money(months[hovered].outstanding, currency)}
+                  {showBills
+                    ? `; bills paid ${money(months[hovered].billsPaid ?? 0, currency)}, outstanding ${money(months[hovered].billsOutstanding ?? 0, currency)}`
+                    : ""}
+                </div>
+              ) : null}
+            </div>
             <div
               style={{
                 display: "flex",

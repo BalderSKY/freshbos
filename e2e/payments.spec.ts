@@ -131,6 +131,11 @@ test("keyboard refund retries a failed load and explains a blank amount", async 
   const dialog = page.getByRole("dialog", { name: "Refund Payment" });
   await dialog.getByRole("button", { name: "Retry" }).press("Enter");
   const group = dialog.getByRole("group", { name: "Refund" });
+  await expect(group).toBeVisible();
+  await expect(dialog).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await page.getByRole("button", { name: "Refund", exact: true }).first().click();
   await group.getByRole("radio", { name: /Full Refund/ }).press("ArrowRight");
   await expect(group.getByRole("radio", { name: "Other Amount" })).toBeChecked();
   const amount = dialog.getByLabel("Amount (USD)");

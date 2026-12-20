@@ -1224,8 +1224,10 @@ function TopBar({
                   id={`${resultIdBase}-results`}
                 >
                   {searchResults.clients.length > 0 ? (
-                    <div>
-                      <div className="global-search-group-lbl">Clients</div>
+                    <div role="group" aria-label="Clients">
+                      <div className="global-search-group-lbl" aria-hidden="true">
+                        Clients
+                      </div>
                       {searchResults.clients.map((c) => {
                         const id = String(c.sourceId ?? c.id ?? "");
                         const name =
@@ -1254,8 +1256,10 @@ function TopBar({
                   ) : null}
 
                   {searchResults.invoices.length > 0 ? (
-                    <div>
-                      <div className="global-search-group-lbl">Invoices</div>
+                    <div role="group" aria-label="Invoices">
+                      <div className="global-search-group-lbl" aria-hidden="true">
+                        Invoices
+                      </div>
                       {searchResults.invoices.map((inv) => {
                         const id = String(inv.sourceId ?? inv.id ?? "");
                         const { value, currency } = amountOf(inv);
@@ -1282,8 +1286,10 @@ function TopBar({
                   ) : null}
 
                   {searchResults.estimates.length > 0 ? (
-                    <div>
-                      <div className="global-search-group-lbl">Estimates</div>
+                    <div role="group" aria-label="Estimates">
+                      <div className="global-search-group-lbl" aria-hidden="true">
+                        Estimates
+                      </div>
                       {searchResults.estimates.map((est) => {
                         const id = String(est.sourceId ?? est.id ?? "");
                         const { value, currency } = amountOf(est);
@@ -1310,8 +1316,10 @@ function TopBar({
                   ) : null}
 
                   {searchResults.expenses.length > 0 ? (
-                    <div>
-                      <div className="global-search-group-lbl">Expenses</div>
+                    <div role="group" aria-label="Expenses">
+                      <div className="global-search-group-lbl" aria-hidden="true">
+                        Expenses
+                      </div>
                       {searchResults.expenses.map((exp) => {
                         const id = String(exp.sourceId ?? exp.source_id ?? "");
                         return (

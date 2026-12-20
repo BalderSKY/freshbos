@@ -4907,10 +4907,6 @@ main.content:focus {
   min-height: 44px;
   cursor: pointer;
 }
-.camera-capture.disabled {
-  opacity: 0.6;
-  pointer-events: none;
-}
 @media (max-width: 640px) {
   /* New expense on a phone: the receipt (camera) comes first, as in FreshBooks' mobile app. */
   .expense-form-layout > .expense-receipt-pane {

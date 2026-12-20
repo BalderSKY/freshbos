@@ -511,7 +511,7 @@ test("keyboard search only points to visible results and Escape returns focus", 
   await trigger.press("Enter");
   await search.fill(term);
   const list = page.getByRole("listbox", { name: "Search results" });
-  const options = list.getByRole("option");
+  const options = list.getByRole("group", { name: "Clients" }).getByRole("option");
   await expect(options).toHaveCount(2);
   await expect(search).toHaveAttribute("aria-controls", (await list.getAttribute("id"))!);
   await options.first().press("Escape");
@@ -560,7 +560,7 @@ test("keyboard search keeps partial results and distinguishes errors from no mat
 test("keyboard calendar uses the business day and closes before its dialog", async ({ page }) => {
   const client = await createClient(page);
   const invoice = await createInvoice(page, client.sourceId, 50);
-  await page.clock.setFixedTime(new Date("2026-05-12T19:00:00Z"));
+  await page.clock.setFixedTime(new Date("2026-12-31T19:00:00Z"));
   await page.route("**/api/business-profile", async (route) => {
     const response = await route.fetch();
     const profile = await response.json();
@@ -573,7 +573,8 @@ test("keyboard calendar uses the business day and closes before its dialog", asy
   const choose = dialog.getByRole("button", { name: "Choose date" });
   const calendar = dialog.getByRole("dialog", { name: "Choose date" });
   await choose.press("Enter");
-  await expect(calendar.locator('[aria-current="date"]')).toHaveAttribute("data-day", "2026-05-13");
+  await expect(calendar.locator('[aria-current="date"]')).toHaveAttribute("data-day", "2027-01-01");
+  await expect(calendar.getByLabel("Year").locator("option").last()).toHaveText("2037");
   await page.keyboard.press("Escape");
   await expect(choose).toBeFocused();
   await choose.press("Enter");
@@ -591,15 +592,17 @@ test("keyboard month links show the chart totals and open invoices", async ({ pa
   await visit(page, "/");
   const chart = page.getByRole("region", { name: "Revenue and Expenses" });
   const link = chart.locator('a[href*="/invoices?"]').last();
-  const summary = chart.getByText(/: received .*outstanding/);
+  const summary = chart.getByRole("status");
+  await expect(summary).toBeEmpty();
   await chart.locator('[title*=": received "]').last().hover();
+  await expect(summary).toContainText(/: received .*outstanding/);
   const totals = await summary.innerText();
   await page.mouse.move(0, 0);
-  await expect(summary).toBeHidden();
+  await expect(summary).toBeEmpty();
   await link.focus();
   await expect(summary).toHaveText(totals);
   await link.press("Tab");
-  await expect(summary).toBeHidden();
+  await expect(summary).toBeEmpty();
   await link.press("Enter");
   await expect(page).toHaveURL(/\/invoices\?.*from=.*to=/);
 });
