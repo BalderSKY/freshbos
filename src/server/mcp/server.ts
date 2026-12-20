@@ -295,7 +295,9 @@ const TOOLS: ToolDef[] = [
       },
       required: ["type"],
     },
-    staticPermission: { method: "GET", pathname: "/api/reports/profit-loss" },
+    // Listed for anyone who can run a report (a manager runs aging, not Profit and Loss); each
+    // call is checked against its own report.
+    staticPermission: { method: "GET", pathname: "/api/reports/accounts-aging" },
     permission: (args) => ({ method: "GET", pathname: `/api/reports/${String(args.type ?? "")}` }),
     execute: (ctx, args) => runOp(ctx, reporting.report, args),
   },

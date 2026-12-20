@@ -8,6 +8,7 @@ import { useQuery } from "@tanstack/react-query";
 import { ArrowUpCircle, X } from "lucide-react";
 import { APP_NAME } from "../../shared/app-info";
 import { apiGet } from "../lib/api";
+import { useCanRead } from "../lib/can";
 
 type UpdateInfo = {
   current: { version: string; commit: string };
@@ -21,7 +22,9 @@ type UpdateInfo = {
 const DISMISS_KEY = "freshbos:update-dismissed";
 
 export function UpdateBanner({ role }: { role: string | undefined }) {
-  const canUpdate = role === "owner" || role === "admin";
+  // Owners, and admins whose Settings module is on (src/shared/api-permissions.ts).
+  const canRead = useCanRead();
+  const canUpdate = (role === "owner" || role === "admin") && canRead("/api/system/update");
   const [dismissed, setDismissed] = useState(() => {
     try {
       return localStorage.getItem(DISMISS_KEY) ?? "";

@@ -11,6 +11,7 @@ import {
   BUSINESS_WIDE_REPORTS,
   isIsoDate,
   KNOWN_REPORT_TYPES,
+  emptyUnbilledTime,
   runReport,
   summarizeUnbilledTime,
 } from "../repositories/reports";
@@ -27,7 +28,7 @@ import {
   renderInvoicePdfHtml,
   renderInvoicesPrintHtml,
 } from "../services/pdf-service";
-import { PathId, sessionOf } from "./domain-shared";
+import { mayRead, PathId, sessionOf } from "./domain-shared";
 import { assertVisible, canSeeClient, clientFilterOf, scopeOf } from "./record-scope";
 import { statementPeriodProblem } from "../../shared/client-statement";
 import { getBusinessProfile } from "../settings-store";
@@ -60,8 +61,21 @@ export const dashboard = defineOp({
     // One cache for every report the widgets run (src/server/repositories/request-cache.ts).
     // Profit and loss comes from the report engine (in summarizeDashboard), and unbilled time
     // too, so the dashboard matches the Profit and Loss and Time Entry Details reports.
+    // Each figure only when the member could open its source themselves (Team Members → their
+    // modules and View All Financial Reports): the aggregate never shows what those routes refuse.
+    const sees = {
+      clients: mayRead(ctx, "/api/resources/clients"),
+      invoices: mayRead(ctx, "/api/resources/invoices"),
+      estimates: mayRead(ctx, "/api/resources/estimates"),
+      payments: mayRead(ctx, "/api/resources/payments"),
+      expenses: mayRead(ctx, "/api/expenses"),
+      profitAndLoss: mayRead(ctx, "/api/reports/profit-loss"),
+      unbilledTime: mayRead(ctx, "/api/resources/timeEntries"),
+      bankConnections: mayRead(ctx, "/api/resources/bankConnections"),
+      resources: mayRead(ctx, "/api/import/freshbooks"),
+    };
     return withRequestCache(db, () =>
-      summarizeDashboard(db, currency || undefined, { year, allowClient }),
+      summarizeDashboard(db, currency || undefined, { year, allowClient, sees }),
     );
   },
 });
@@ -98,8 +112,12 @@ export const dashboardUnbilledTime = defineOp({
     const { db } = ctx;
     const allowClient = clientFilterOf(ctx);
     const options = { year, start, end, currency: currency || undefined };
+    // Only for members who can open time entries (Team Members → Time Tracking or Projects).
+    const sees = mayRead(ctx, "/api/resources/timeEntries");
     return withRequestCache(db, () => ({
-      unbilledTime: summarizeUnbilledTime(db, allowClient ? { ...options, allowClient } : options),
+      unbilledTime: sees
+        ? summarizeUnbilledTime(db, allowClient ? { ...options, allowClient } : options)
+        : emptyUnbilledTime(db, options.currency),
     }));
   },
 });

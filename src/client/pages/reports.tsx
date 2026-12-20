@@ -14,6 +14,7 @@ import {
   X,
 } from "lucide-react";
 import { apiGet } from "../lib/api";
+import { useCanRead } from "../lib/can";
 import { EmptyState, Loading } from "../components/ui";
 import { exportCsv } from "../lib/csv";
 import { isAsOfReport, usesAccountingMethod } from "./reporting/report-modes";
@@ -539,10 +540,19 @@ export function ReportsPage() {
   const go = (id: string) =>
     navigate({ to: "/reports/$reportId", params: (p) => ({ ...p, reportId: id }) });
 
+  // Only the reports this member may run: the financial ones need View All Financial Reports, and
+  // the others their records' module (src/shared/api-permissions.ts).
+  const canRead = useCanRead();
+  const canRun = (id: string) => canRead(`/api/reports/${id}`);
+  const categories = CATEGORIES.map((c) => ({
+    ...c,
+    reports: c.reports.filter((r) => canRun(r.id)),
+  })).filter((c) => c.reports.length > 0);
+
   // Build 4 clipboard slots for Favorite Reports
   const favReports = favorites
     .map((id) => ALL_REPORTS.find((r) => r.id === id))
-    .filter((r): r is ReportDef => Boolean(r));
+    .filter((r): r is ReportDef => Boolean(r) && canRun(r!.id));
   const clipboardSlots: Array<ReportDef | null> = [
     favReports[0] ?? null,
     favReports[1] ?? null,
@@ -834,7 +844,7 @@ export function ReportsPage() {
       </section>
 
       {/* All 5 Report Categories in a 2-Column Card Grid */}
-      {CATEGORIES.map((cat) => (
+      {categories.map((cat) => (
         <section key={cat.group} style={{ marginBottom: 30 }}>
           <h2
             style={{
