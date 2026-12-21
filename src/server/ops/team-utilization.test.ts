@@ -7,9 +7,10 @@
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 import { runReport } from "../repositories/reports";
 import type { Report } from "../repositories/reports";
-import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
+import { createSecondBusiness, createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
 import { eq } from "drizzle-orm";
 import { users } from "../../db/schema";
+import { createTeamMemberRecord } from "../services/auth-service";
 import { reportCsvRows, sortReportRows } from "../../shared/report-export";
 import { generateReportPdfBuffer, pdfWithFonts } from "../services/pdf-service";
 import { readablePdf } from "../pdf-test-text";
@@ -67,6 +68,13 @@ beforeAll(async () => {
   for (const id of [samId, alexId]) {
     const res = await call("PUT", `/api/team-members/${id}`, { capacityHours: 10 });
     expect(res.status, JSON.stringify(res.json)).toBe(200);
+    // Established members who joined before RANGE (2026-11-02..2026-11-29).
+    const u = t.db.select().from(users).where(eq(users.sourceId, id)).get()!;
+    t.db
+      .update(users)
+      .set({ rawJson: { ...(u.rawJson as object), joinedAt: "2026-10-01T12:00:00.000Z" } })
+      .where(eq(users.sourceId, id))
+      .run();
   }
   // Sam: 8h billable on the Website project, 2h internal non-billable.
   await logTime({
@@ -224,5 +232,266 @@ describe("Team Utilization (#974)", () => {
     expect(text).not.toContain("Utilization R…");
     expect(text).toContain("8.00h");
     expect(text).toContain("40.00h");
+  });
+});
+
+describe("Team Utilization join-date proration (#1013)", () => {
+  const userRaw = (db: ReturnType<typeof createTestApp>["db"], id: string) =>
+    db.select().from(users).where(eq(users.sourceId, id)).get()!.rawJson as Record<string, unknown>;
+
+  const patchUserRaw = (
+    db: ReturnType<typeof createTestApp>["db"],
+    id: string,
+    patch: Record<string, unknown>,
+  ) => {
+    const cur = { ...userRaw(db, id), ...patch };
+    for (const [k, v] of Object.entries(patch)) {
+      if (v === undefined) delete cur[k];
+    }
+    db.update(users).set({ rawJson: cur }).where(eq(users.sourceId, id)).run();
+  };
+
+  async function setupApp() {
+    const app = createTestApp();
+    const setup = await app.request("POST", "/api/setup", {
+      business: TEST_BUSINESS,
+      owner: TEST_OWNER,
+    });
+    expect(setup.status).toBe(200);
+    const cookie = app.getCookie();
+    const ownerId = setup.json.user.sourceId as string;
+    const req = (method: string, path: string, body?: unknown, c = cookie) => {
+      app.setCookie(c);
+      return app.request(method, path, body);
+    };
+    const inviteAndAccept = async (firstName: string, email: string, capacityHours = 10) => {
+      const inv = await req("POST", "/api/team-members", {
+        firstName,
+        lastName: "Example",
+        email,
+        role: "employee",
+        capacityHours,
+      });
+      expect(inv.status, JSON.stringify(inv.json)).toBe(201);
+      const id = inv.json.data.userSourceId as string;
+      // Not joined until the invite is accepted.
+      expect(userRaw(app.db, id).joinedAt).toBeUndefined();
+      const token = new URL(inv.json.inviteUrl as string).searchParams.get("reset");
+      app.setCookie("");
+      const accepted = await app.request("POST", "/api/auth/reset-password", {
+        token,
+        password: "pw-join-example-123",
+      });
+      expect(accepted.status, JSON.stringify(accepted.json)).toBe(200);
+      return { id, memberCookie: app.getCookie() };
+    };
+    const log = async (id: string, startedAt: string, hours: number, billable = true) => {
+      const res = await req("POST", "/api/resources/timeEntries", {
+        identitySourceId: id,
+        isLogged: true,
+        startedAt,
+        duration: hours * 3600,
+        billable,
+      });
+      expect(res.status, JSON.stringify(res.json)).toBe(201);
+    };
+    return { app, ownerId, cookie, req, inviteAndAccept, log };
+  }
+
+  it("records joinedAt on setup, direct active creation, and invite acceptance, and preserves it on edits", async () => {
+    const { app, ownerId, req, inviteAndAccept } = await setupApp();
+    const biz2 = createSecondBusiness(app);
+    const biz3 = createSecondBusiness(app);
+    try {
+      // First-run setup owner gets joinedAt immediately.
+      const ownerJoined = userRaw(app.db, ownerId).joinedAt;
+      expect(typeof ownerJoined).toBe("string");
+
+      // Direct Active creation sets joinedAt immediately.
+      const direct = createTeamMemberRecord(
+        app.db,
+        { firstName: "Morgan", lastName: "Example", email: "morgan@example.com", role: "employee" },
+        { status: "Active" },
+      );
+      expect(typeof userRaw(app.db, direct.userSourceId).joinedAt).toBe("string");
+
+      // Brand-new invite acceptance sets joinedAt and preserves it across team & profile edits.
+      const { id: patId, memberCookie } = await inviteAndAccept("Pat", "pat@example.com");
+      const acceptedAt = userRaw(app.db, patId).joinedAt;
+      expect(typeof acceptedAt).toBe("string");
+      patchUserRaw(app.db, patId, { joinedAt: "2026-11-16T09:00:00.000Z" });
+      expect(
+        (
+          await req("PUT", `/api/team-members/${patId}`, {
+            jobTitle: "Designer",
+            joinedAt: "2020-01-01T00:00:00.000Z",
+          })
+        ).status,
+      ).toBe(200);
+      expect(
+        (await req("PUT", "/api/auth/profile", { jobTitle: "Senior Designer" }, memberCookie))
+          .status,
+      ).toBe(200);
+      expect(userRaw(app.db, patId).joinedAt).toBe("2026-11-16T09:00:00.000Z");
+
+      // Existing-login invite acceptance via business switcher (/api/businesses/:id/accept).
+      expect(
+        (
+          await biz2.request("POST", "/api/setup", {
+            business: { ...TEST_BUSINESS, name: "Globex Ltd." },
+            owner: { ...TEST_OWNER, email: "owner@globex.example.com" },
+          })
+        ).status,
+      ).toBe(200);
+      expect(
+        (
+          await biz2.request("POST", "/api/team-members", {
+            firstName: "Jane",
+            lastName: "Owner",
+            email: TEST_OWNER.email,
+            role: "admin",
+          })
+        ).status,
+      ).toBe(201);
+      expect(userRaw(biz2.db, ownerId).joinedAt).toBeUndefined();
+      app.verifySignInEmail(TEST_OWNER.email);
+      expect((await req("POST", `/api/businesses/${biz2.businessId!}/accept`, {})).status).toBe(
+        200,
+      );
+      expect(typeof userRaw(biz2.db, ownerId).joinedAt).toBe("string");
+
+      // Existing-login invite acceptance via /api/auth/login.
+      expect(
+        (
+          await biz3.request("POST", "/api/setup", {
+            business: { ...TEST_BUSINESS, name: "Initech Inc." },
+            owner: { ...TEST_OWNER, email: "owner@initech.example.com" },
+          })
+        ).status,
+      ).toBe(200);
+      expect(
+        (
+          await biz3.request("POST", "/api/team-members", {
+            firstName: "Jane",
+            lastName: "Owner",
+            email: TEST_OWNER.email,
+            role: "admin",
+          })
+        ).status,
+      ).toBe(201);
+      expect(userRaw(biz3.db, ownerId).joinedAt).toBeUndefined();
+      biz3.setCookie("");
+      expect(
+        (
+          await biz3.request("POST", "/api/auth/login", {
+            identifier: TEST_OWNER.email,
+            password: TEST_OWNER.password,
+          })
+        ).status,
+      ).toBe(200);
+      expect(typeof userRaw(biz3.db, ownerId).joinedAt).toBe("string");
+    } finally {
+      biz3.close();
+      biz2.close();
+      app.close();
+    }
+  });
+
+  it("prorates capacity for a member who joined mid-period", async () => {
+    const { app, inviteAndAccept, log } = await setupApp();
+    try {
+      const { id: patId } = await inviteAndAccept("Pat", "pat@example.com", 10);
+      // Joined Monday 2026-11-16: 14 days (2 weeks) of RANGE (2026-11-02..2026-11-29).
+      patchUserRaw(app.db, patId, { joinedAt: "2026-11-16T12:00:00.000Z" });
+      await log(patId, "2026-11-18T12:00:00", 4, true);
+
+      const r = runReport(app.db, "team-utilization", RANGE);
+      const pat = row(r, "Pat Example");
+      expect(pat.cells[col(r, "capacity")]).toBe(20);
+      expect(pat.cells[col(r, "utilizationRate")]).toBe("20.00%");
+      expect(pat.cells[col(r, "capacityUse")]).toBe("20%");
+    } finally {
+      app.close();
+    }
+  });
+
+  it("gives 0 capacity to a member who joined after the period end", async () => {
+    const { app, inviteAndAccept } = await setupApp();
+    try {
+      const { id: rileyId } = await inviteAndAccept("Riley", "riley@example.com", 10);
+      patchUserRaw(app.db, rileyId, { joinedAt: "2026-12-05T12:00:00.000Z" });
+
+      const r = runReport(app.db, "team-utilization", RANGE);
+      expect(r.rows.find((x) => x.label === "Riley Example")).toBeUndefined();
+      expect(row(r, "Total").cells[col(r, "capacity")]).toBe("");
+
+      const filtered = runReport(app.db, "team-utilization", { ...RANGE, teamMember: rileyId });
+      expect(filtered.rows[0].label).toBe("No time logged in this period");
+      expect(row(filtered, "Total").cells[col(filtered, "capacity")]).toBe("");
+      expect(row(filtered, "Total").cells[col(filtered, "utilizationRate")]).toBe("—");
+    } finally {
+      app.close();
+    }
+  });
+
+  it("prorates capacity to [joinedAt, deletedAt] when a member joined mid-period and left before period end", async () => {
+    const { app, req, inviteAndAccept, log } = await setupApp();
+    try {
+      const { id: jordanId } = await inviteAndAccept("Jordan", "jordan@example.com", 10);
+      await log(jordanId, "2026-11-12T12:00:00", 5, true);
+      expect((await req("DELETE", `/api/team-members/${jordanId}`)).status).toBe(200);
+      // Joined 2026-11-09, deleted 2026-11-22: 14 days = 2 weeks of capacity (20h).
+      patchUserRaw(app.db, jordanId, {
+        joinedAt: "2026-11-09T12:00:00.000Z",
+        deletedAt: "2026-11-22T12:00:00.000Z",
+      });
+
+      const r = runReport(app.db, "team-utilization", RANGE);
+      const jordan = row(r, "Jordan Example (deleted)");
+      expect(jordan.cells[col(r, "capacity")]).toBe(20);
+      expect(jordan.cells[col(r, "utilizationRate")]).toBe("25.00%");
+    } finally {
+      app.close();
+    }
+  });
+
+  it("falls back cleanly to earliest time entry / createdAt for existing members without joinedAt", async () => {
+    const { app, inviteAndAccept, log } = await setupApp();
+    try {
+      // Legacy member: no joinedAt and no createdAt, first logged time before RANGE.
+      const { id: legacyId } = await inviteAndAccept("Casey", "casey@example.com", 10);
+      patchUserRaw(app.db, legacyId, { joinedAt: undefined, createdAt: undefined });
+      await log(legacyId, "2026-10-05T12:00:00", 2, true);
+      await log(legacyId, "2026-11-12T12:00:00", 4, true);
+
+      // Imported/back-dated member: no joinedAt, createdAt after RANGE, earliest time before RANGE.
+      const { id: importedId } = await inviteAndAccept("Taylor", "taylor@example.com", 10);
+      patchUserRaw(app.db, importedId, {
+        joinedAt: undefined,
+        createdAt: "2026-12-21T12:00:00.000Z",
+      });
+      await log(importedId, "2026-10-05T12:00:00", 2, true);
+      await log(importedId, "2026-11-12T12:00:00", 4, true);
+
+      // Member without joinedAt and no time logged yet: falls back to createdAt mid-period.
+      const { id: newId } = await inviteAndAccept("Quinn", "quinn@example.com", 10);
+      patchUserRaw(app.db, newId, {
+        joinedAt: undefined,
+        createdAt: "2026-11-16T12:00:00.000Z",
+      });
+
+      const nov = runReport(app.db, "team-utilization", RANGE);
+      expect(row(nov, "Casey Example").cells[col(nov, "capacity")]).toBe(40);
+      expect(row(nov, "Taylor Example").cells[col(nov, "capacity")]).toBe(40);
+      expect(row(nov, "Quinn Example").cells[col(nov, "capacity")]).toBe(20);
+
+      // Before Casey's and Taylor's earliest time entries, neither gets historical capacity.
+      const sep = runReport(app.db, "team-utilization", { start: "2026-09-01", end: "2026-09-30" });
+      expect(sep.rows.find((x) => x.label === "Casey Example")).toBeUndefined();
+      expect(sep.rows.find((x) => x.label === "Taylor Example")).toBeUndefined();
+      expect(sep.rows.find((x) => x.label === "Quinn Example")).toBeUndefined();
+    } finally {
+      app.close();
+    }
   });
 });
