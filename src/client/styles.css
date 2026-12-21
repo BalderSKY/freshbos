@@ -532,6 +532,7 @@ select:not([multiple], [size]) {
       font-size: 13.5px;
       font-weight: 400;
       white-space: normal;
+      overflow-wrap: anywhere;
       cursor: pointer;
     }
     select:not([multiple], [size]) option:is(:hover, :focus-visible) {
