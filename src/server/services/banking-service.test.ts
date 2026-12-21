@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import type { DatabaseClient } from "../../db/client";
 import { migrateDatabase } from "../../db/migrations";
 import * as schema from "../../db/schema";
+import { importedOtherWayAround } from "../../shared/bank-import-from";
 import {
   categorizeTransaction,
   configureBankingEnv,
@@ -345,6 +346,36 @@ describe("statement import", () => {
     // Either file again adds nothing.
     for (const content of [first, later])
       expect(parseAndImportBankStatement(db, { content }).importedTransactionsCount).toBe(0);
+  });
+
+  it("sees a CSV imported with the other plus/minus choice", () => {
+    const content =
+      "Date,Description,Amount\n2026-12-01,Old Shop,-3.00\n2026-12-10,Coffee Shop,-4.50\n2026-12-11,Client Deposit,500.00";
+    const importFrom = "2026-12-05";
+    const preview = (amountSign: "positive-in" | "positive-out") =>
+      parseStatementRaw(db, { content, amountSign }).transactions;
+    expect(importedOtherWayAround(preview("positive-in"), importFrom)).toBe(false);
+    parseAndImportBankStatement(db, { content, amountSign: "positive-in", importFrom });
+    expect(importedOtherWayAround(preview("positive-in"), importFrom)).toBe(false);
+    expect(importedOtherWayAround(preview("positive-out"), importFrom)).toBe(true);
+  });
+
+  it("doesn't take a refund, alone or beside other rows, for the other plus/minus choice", () => {
+    const rows = (...amounts: string[]) =>
+      ["Date,Description,Amount", ...amounts.map((a) => `2026-12-10,${a}`)].join("\n");
+    parseAndImportBankStatement(db, { content: rows("Acme Cloud,-49.99") });
+    for (const content of [
+      rows("Acme Cloud,49.99"),
+      rows("Acme Cloud,49.99", "Acme Cloud,-49.99"),
+      rows("Acme Cloud,49.99", "Coffee Shop,-4.50"),
+    ]) {
+      const { transactions } = parseStatementRaw(db, {
+        content,
+        amountSign: "positive-in",
+      });
+      expect(transactions[0]).toMatchObject({ isDuplicate: false, isOppositeImported: true });
+      expect(importedOtherWayAround(transactions, null)).toBe(false);
+    }
   });
 
   it("matches an expense entered by hand to the charge, not to its refund", () => {

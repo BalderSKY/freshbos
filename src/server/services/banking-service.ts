@@ -98,6 +98,8 @@ export type ParsedStatementTransaction = {
   confidence: number;
   matchedRule: string;
   isDuplicate?: boolean;
+  /** The account has this row with money in and money out the other way around. */
+  isOppositeImported?: boolean;
   matchedExpenseSourceId?: string | null;
 };
 
@@ -1344,6 +1346,8 @@ function parseStatement(
     const sig = statementSignature(tx.date, tx.amount, tx.merchant || tx.description);
     existingBySig.set(sig, entry);
   }
+  const oppositeImported = (date: string, amount: number, name: string) =>
+    Boolean(existingBySig.get(statementSignature(date, -amount, name))?.txId);
   // One of several records of another transaction: it is accounted for already.
   const matchedWithOthers = new Set(multipleMatchIds(db, "expense"));
   for (const exp of existingExpenses) {
@@ -1449,6 +1453,7 @@ function parseStatement(
         trnType,
         ...cat,
         isDuplicate: Boolean(dupMatch?.txId),
+        isOppositeImported: oppositeImported(dtPosted, normalizedAmount, merchant || description),
         matchedExpenseSourceId: dupMatch?.expId ?? null,
       });
     }
@@ -1509,6 +1514,7 @@ function parseStatement(
       trnType: isCharge ? "DEBIT" : "CREDIT",
       ...cat,
       isDuplicate: Boolean(dupMatch?.txId),
+      isOppositeImported: oppositeImported(date, amount, merchant || description),
       matchedExpenseSourceId: dupMatch?.expId ?? null,
     });
   }
