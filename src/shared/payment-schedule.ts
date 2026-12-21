@@ -19,6 +19,7 @@
 import { isRealIsoDay } from "./iso-date";
 import {
   formatMinor,
+  minorStep,
   moneyAmountProblem,
   moneyScale,
   parseMinor,
@@ -324,10 +325,10 @@ export function convertedSchedule(
     evenSchedule(n, "").installments.every(
       (inst, i) => Number(inst.value) === Number(schedule.installments[i]?.value),
     );
+  const step = minorStep(currency);
+  const share = Math.floor(baseMinor / n / step) * step;
   const amounts = even
-    ? Array.from({ length: n }, (_, i) =>
-        i === n - 1 ? baseMinor - Math.floor(baseMinor / n) * (n - 1) : Math.floor(baseMinor / n),
-      )
+    ? Array.from({ length: n }, (_, i) => (i === n - 1 ? baseMinor - share * (n - 1) : share))
     : installmentAmountsMinor(schedule, baseMinor, currency);
   const values =
     mode === "amount" ? amounts.map((a) => formatMinor(a, scale)) : percentShares(amounts);
