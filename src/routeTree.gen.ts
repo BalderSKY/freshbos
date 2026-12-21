@@ -26,6 +26,7 @@ import { Route as appItemsRouteImport } from "./routes/app/items"
 import { Route as appJournalEntriesRouteImport } from "./routes/app/journal-entries"
 import { Route as appLoginRouteImport } from "./routes/app/login"
 import { Route as appMileageRouteImport } from "./routes/app/mileage"
+import { Route as appNotificationsRouteImport } from "./routes/app/notifications"
 import { Route as appOnlinePaymentsRouteImport } from "./routes/app/online-payments"
 import { Route as appPaymentsRouteImport } from "./routes/app/payments"
 import { Route as appPortalRouteImport } from "./routes/app/portal"
@@ -159,6 +160,7 @@ import { Route as ApiInvoicesListRouteImport } from "./routes/api/invoices/list"
 import { Route as ApiInvoicesNextNumberRouteImport } from "./routes/api/invoices/next-number"
 import { Route as ApiInvoicesPrintRouteImport } from "./routes/api/invoices/print"
 import { Route as ApiMcpBusinessIdRouteImport } from "./routes/api/mcp/$businessId"
+import { Route as ApiNotificationsIdRouteImport } from "./routes/api/notifications/$id"
 import { Route as ApiNotificationsMarkReadRouteImport } from "./routes/api/notifications/mark-read"
 import { Route as ApiNotificationsPreferencesRouteImport } from "./routes/api/notifications/preferences"
 import { Route as ApiNotificationsSeenRouteImport } from "./routes/api/notifications/seen"
@@ -443,6 +445,11 @@ const appLoginRoute = appLoginRouteImport.update({
 const appMileageRoute = appMileageRouteImport.update({
   id: "/mileage",
   path: "/mileage",
+  getParentRoute: () => rootRouteImport,
+} as any)
+const appNotificationsRoute = appNotificationsRouteImport.update({
+  id: "/notifications",
+  path: "/notifications",
   getParentRoute: () => rootRouteImport,
 } as any)
 const appOnlinePaymentsRoute = appOnlinePaymentsRouteImport.update({
@@ -1121,6 +1128,11 @@ const ApiMcpBusinessIdRoute = ApiMcpBusinessIdRouteImport.update({
   id: "/$businessId",
   path: "/$businessId",
   getParentRoute: () => ApiMcpRoute,
+} as any)
+const ApiNotificationsIdRoute = ApiNotificationsIdRouteImport.update({
+  id: "/$id",
+  path: "/$id",
+  getParentRoute: () => ApiNotificationsRoute,
 } as any)
 const ApiNotificationsMarkReadRoute =
   ApiNotificationsMarkReadRouteImport.update({
@@ -2288,6 +2300,7 @@ export interface FileRoutesByFullPath {
   "/journal-entries": typeof appJournalEntriesRoute
   "/login": typeof appLoginRoute
   "/mileage": typeof appMileageRoute
+  "/notifications": typeof appNotificationsRoute
   "/online-payments": typeof appOnlinePaymentsRoute
   "/payments": typeof appPaymentsRoute
   "/portal": typeof appPortalRoute
@@ -2421,6 +2434,7 @@ export interface FileRoutesByFullPath {
   "/api/invoices/next-number": typeof ApiInvoicesNextNumberRoute
   "/api/invoices/print": typeof ApiInvoicesPrintRoute
   "/api/mcp/$businessId": typeof ApiMcpBusinessIdRoute
+  "/api/notifications/$id": typeof ApiNotificationsIdRoute
   "/api/notifications/mark-read": typeof ApiNotificationsMarkReadRoute
   "/api/notifications/preferences": typeof ApiNotificationsPreferencesRoute
   "/api/notifications/seen": typeof ApiNotificationsSeenRoute
@@ -2640,6 +2654,7 @@ export interface FileRoutesByTo {
   "/journal-entries": typeof appJournalEntriesRoute
   "/login": typeof appLoginRoute
   "/mileage": typeof appMileageRoute
+  "/notifications": typeof appNotificationsRoute
   "/online-payments": typeof appOnlinePaymentsRoute
   "/payments": typeof appPaymentsRoute
   "/portal": typeof appPortalRoute
@@ -2773,6 +2788,7 @@ export interface FileRoutesByTo {
   "/api/invoices/next-number": typeof ApiInvoicesNextNumberRoute
   "/api/invoices/print": typeof ApiInvoicesPrintRoute
   "/api/mcp/$businessId": typeof ApiMcpBusinessIdRoute
+  "/api/notifications/$id": typeof ApiNotificationsIdRoute
   "/api/notifications/mark-read": typeof ApiNotificationsMarkReadRoute
   "/api/notifications/preferences": typeof ApiNotificationsPreferencesRoute
   "/api/notifications/seen": typeof ApiNotificationsSeenRoute
@@ -2993,6 +3009,7 @@ export interface FileRoutesById {
   "/journal-entries": typeof appJournalEntriesRoute
   "/login": typeof appLoginRoute
   "/mileage": typeof appMileageRoute
+  "/notifications": typeof appNotificationsRoute
   "/online-payments": typeof appOnlinePaymentsRoute
   "/payments": typeof appPaymentsRoute
   "/portal": typeof appPortalRoute
@@ -3126,6 +3143,7 @@ export interface FileRoutesById {
   "/api/invoices/next-number": typeof ApiInvoicesNextNumberRoute
   "/api/invoices/print": typeof ApiInvoicesPrintRoute
   "/api/mcp/$businessId": typeof ApiMcpBusinessIdRoute
+  "/api/notifications/$id": typeof ApiNotificationsIdRoute
   "/api/notifications/mark-read": typeof ApiNotificationsMarkReadRoute
   "/api/notifications/preferences": typeof ApiNotificationsPreferencesRoute
   "/api/notifications/seen": typeof ApiNotificationsSeenRoute
@@ -3347,6 +3365,7 @@ export interface FileRouteTypes {
     | "/journal-entries"
     | "/login"
     | "/mileage"
+    | "/notifications"
     | "/online-payments"
     | "/payments"
     | "/portal"
@@ -3480,6 +3499,7 @@ export interface FileRouteTypes {
     | "/api/invoices/next-number"
     | "/api/invoices/print"
     | "/api/mcp/$businessId"
+    | "/api/notifications/$id"
     | "/api/notifications/mark-read"
     | "/api/notifications/preferences"
     | "/api/notifications/seen"
@@ -3699,6 +3719,7 @@ export interface FileRouteTypes {
     | "/journal-entries"
     | "/login"
     | "/mileage"
+    | "/notifications"
     | "/online-payments"
     | "/payments"
     | "/portal"
@@ -3832,6 +3853,7 @@ export interface FileRouteTypes {
     | "/api/invoices/next-number"
     | "/api/invoices/print"
     | "/api/mcp/$businessId"
+    | "/api/notifications/$id"
     | "/api/notifications/mark-read"
     | "/api/notifications/preferences"
     | "/api/notifications/seen"
@@ -4051,6 +4073,7 @@ export interface FileRouteTypes {
     | "/journal-entries"
     | "/login"
     | "/mileage"
+    | "/notifications"
     | "/online-payments"
     | "/payments"
     | "/portal"
@@ -4184,6 +4207,7 @@ export interface FileRouteTypes {
     | "/api/invoices/next-number"
     | "/api/invoices/print"
     | "/api/mcp/$businessId"
+    | "/api/notifications/$id"
     | "/api/notifications/mark-read"
     | "/api/notifications/preferences"
     | "/api/notifications/seen"
@@ -4404,6 +4428,7 @@ export interface RootRouteChildren {
   appJournalEntriesRoute: typeof appJournalEntriesRoute
   appLoginRoute: typeof appLoginRoute
   appMileageRoute: typeof appMileageRoute
+  appNotificationsRoute: typeof appNotificationsRoute
   appOnlinePaymentsRoute: typeof appOnlinePaymentsRoute
   appPaymentsRoute: typeof appPaymentsRoute
   appPortalRoute: typeof appPortalRoute
@@ -4718,6 +4743,13 @@ declare module "@tanstack/react-router" {
       path: "/mileage"
       fullPath: "/mileage"
       preLoaderRoute: typeof appMileageRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    "/notifications": {
+      id: "/notifications"
+      path: "/notifications"
+      fullPath: "/notifications"
+      preLoaderRoute: typeof appNotificationsRouteImport
       parentRoute: typeof rootRouteImport
     }
     "/online-payments": {
@@ -5650,6 +5682,13 @@ declare module "@tanstack/react-router" {
       fullPath: "/api/mcp/$businessId"
       preLoaderRoute: typeof ApiMcpBusinessIdRouteImport
       parentRoute: typeof ApiMcpRoute
+    }
+    "/api/notifications/$id": {
+      id: "/api/notifications/$id"
+      path: "/$id"
+      fullPath: "/api/notifications/$id"
+      preLoaderRoute: typeof ApiNotificationsIdRouteImport
+      parentRoute: typeof ApiNotificationsRoute
     }
     "/api/notifications/mark-read": {
       id: "/api/notifications/mark-read"
@@ -7340,12 +7379,14 @@ const ApiMcpRouteWithChildren =
   ApiMcpRoute._addFileChildren(ApiMcpRouteChildren)
 
 interface ApiNotificationsRouteChildren {
+  ApiNotificationsIdRoute: typeof ApiNotificationsIdRoute
   ApiNotificationsMarkReadRoute: typeof ApiNotificationsMarkReadRoute
   ApiNotificationsPreferencesRoute: typeof ApiNotificationsPreferencesRoute
   ApiNotificationsSeenRoute: typeof ApiNotificationsSeenRoute
 }
 
 const ApiNotificationsRouteChildren: ApiNotificationsRouteChildren = {
+  ApiNotificationsIdRoute: ApiNotificationsIdRoute,
   ApiNotificationsMarkReadRoute: ApiNotificationsMarkReadRoute,
   ApiNotificationsPreferencesRoute: ApiNotificationsPreferencesRoute,
   ApiNotificationsSeenRoute: ApiNotificationsSeenRoute,
@@ -7962,6 +8003,7 @@ const rootRouteChildren: RootRouteChildren = {
   appJournalEntriesRoute: appJournalEntriesRoute,
   appLoginRoute: appLoginRoute,
   appMileageRoute: appMileageRoute,
+  appNotificationsRoute: appNotificationsRoute,
   appOnlinePaymentsRoute: appOnlinePaymentsRoute,
   appPaymentsRoute: appPaymentsRoute,
   appPortalRoute: appPortalRoute,

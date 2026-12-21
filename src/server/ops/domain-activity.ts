@@ -21,7 +21,12 @@ import {
 import { isAccountEmailType, sentEmailModuleAllows } from "../../shared/account-emails";
 import { resolveEmailTemplate } from "../../shared/email-templates";
 import { LOCKED_SKIP_EVENT, lockedSkipsNotification } from "../recurring/locked-skips";
-import { listReadNotificationIds, markNotificationsRead, rateLimit } from "../services/auth-store";
+import {
+  listReadNotificationIds,
+  markNotificationsRead,
+  markNotificationsUnread,
+  rateLimit,
+} from "../services/auth-store";
 import { listSentEmails, sendEmail } from "../services/email-service";
 import { statementCurrencyProblem } from "../services/pdf-service";
 import { getTeamMemberByUserId } from "../services/auth-service";
@@ -284,8 +289,10 @@ export const sendEmailOp = defineOp({
 // Notifications (read state is per user)
 // ---------------------------------------------------------------------------
 
-/** Notifications the bell shows. */
+/** Notifications the bell shows by default. */
 const RECENT_EVENTS = 40;
+/** Most notifications one paginated call of GET /api/notifications answers (`limit`). */
+export const MAX_NOTIFICATIONS_PAGE = 200;
 /** Events read per query while looking for the caller's notifications. */
 const EVENT_PAGE = 200;
 /** Most events read for one bell, so a very busy account can't make it slow. */
@@ -358,22 +365,60 @@ function notificationCutoff(now = new Date()): string {
   return d.toISOString();
 }
 
+/** Parses "event-123" (or "123") into a positive safe integer event id, or null. */
+function parseNotificationEventId(id: string): number | null {
+  const match = /^(?:event-)?(\d+)$/.exec(id.trim());
+  if (!match) return null;
+  const n = Number(match[1]);
+  return Number.isSafeInteger(n) && n > 0 ? n : null;
+}
+
+type ScanNotificationsOptions = {
+  /** Number of items to collect into `items` (0 to only count / collect unread IDs). */
+  limit: number;
+  offset?: number;
+  filter?: "all" | "unread";
+  /** When true, collect every unread visible eventId (for Mark all as read). */
+  collectUnreadIds?: boolean;
+};
+
+type ScanNotificationsResult = {
+  items: Array<NotificationItem & { read: boolean }>;
+  hasMore: boolean;
+  unreadCount: number;
+  unseenCount: number;
+  seenAt: string;
+  unreadEventIds: number[];
+};
+
 /**
- * The caller's latest notifications, newest first: the events of the last five months that concern
- * them and that `build` turns into an item (null: hidden from them, e.g. Client Access), up to
- * `limit`. The events are read a page at a time and filtered before the limit, so a run of other
- * work (41 new clients) can't push the caller's notifications out of the bell.
+ * Walks the caller's notifications of the last five months (newest first), applying module and
+ * Client Access rules before paging (`offset` / `limit` / `filter`), while computing accurate
+ * `unreadCount` and `unseenCount` across the window. Once the requested page (and its `hasMore`
+ * probe) are filled, already-read events are skipped without building their display payload.
  */
-function collectNotifications<T>(
+function scanNotifications(
   ctx: OpContext,
-  build: (ev: AppEventRow) => T | null,
-  limit = RECENT_EVENTS,
-): T[] {
+  opts: ScanNotificationsOptions,
+): ScanNotificationsResult {
+  const auth = sessionOf(ctx);
+  const build = notificationBuilder(ctx);
+  const seenAt = readNotificationsSeenAt(ctx.sqlite, auth.userSourceId);
   const cutoff = notificationCutoff();
-  const out: T[] = [];
+  const limit = opts.limit;
+  const offset = opts.offset ?? 0;
+  const filter = opts.filter ?? "all";
+  const items: Array<NotificationItem & { read: boolean }> = [];
+  const unreadEventIds: number[] = [];
+  let hasMore = false;
+  let pageDone = limit === 0;
+  let matchedIndex = 0;
+  let unreadCount = 0;
+  let unseenCount = 0;
   let before: number | null = null;
   let scanned = 0;
-  while (out.length < limit && scanned < MAX_EVENTS_SCANNED) {
+
+  while (scanned < MAX_EVENTS_SCANNED) {
     const conditions = [
       // The audit trail of automatic changes (src/server/audit/record-changes.ts) is not news.
       notLike(appEvents.type, `${AUTOMATIC_AUDIT_PREFIX}%`),
@@ -387,17 +432,47 @@ function collectNotifications<T>(
       .orderBy(desc(appEvents.id))
       .limit(EVENT_PAGE)
       .all();
-    for (const ev of page) {
-      if (!concernsCaller(ctx, ev)) continue;
+    if (page.length === 0) break;
+
+    const candidates = page.filter((ev) => concernsCaller(ctx, ev));
+    const readIds = listReadNotificationIds(
+      ctx.sqlite,
+      auth.userSourceId,
+      candidates.map((ev) => ev.id),
+    );
+
+    for (const ev of candidates) {
+      const isRead = readIds.has(ev.id);
+      const wantForPage = !pageDone && (filter === "all" || !isRead);
+      if (!wantForPage && isRead) continue;
+
       const item = build(ev);
-      if (item !== null) out.push(item);
-      if (out.length >= limit) break;
+      if (item === null) continue;
+
+      if (!isRead) {
+        unreadCount += 1;
+        if (item.createdAt > seenAt) unseenCount += 1;
+        if (opts.collectUnreadIds) unreadEventIds.push(item.eventId);
+      }
+      if (wantForPage) {
+        if (matchedIndex < offset) {
+          matchedIndex += 1;
+        } else if (items.length < limit) {
+          items.push({ ...item, read: isRead });
+          matchedIndex += 1;
+        } else {
+          hasMore = true;
+          pageDone = true;
+        }
+      }
     }
+
     scanned += page.length;
     if (page.length < EVENT_PAGE) break;
     before = page[page.length - 1].id;
   }
-  return out;
+
+  return { items, hasMore, unreadCount, unseenCount, seenAt, unreadEventIds };
 }
 
 const EVENT_TITLES: Record<string, string> = {
@@ -1227,25 +1302,36 @@ function buildNotification(
   };
 }
 
+export const ListNotificationsInput = z
+  .object({
+    limit: z.number().int().min(1).max(MAX_NOTIFICATIONS_PAGE).optional(),
+    offset: z.number().int().min(0).max(10_000).optional(),
+    filter: z.enum(["all", "unread"]).optional(),
+  })
+  .optional();
+
 export const listNotifications = defineOp({
   access: "session",
-  run: (ctx) => {
-    const auth = sessionOf(ctx);
+  input: ListNotificationsInput,
+  run: (ctx, input) => {
+    const limit = input?.limit ?? RECENT_EVENTS;
+    const offset = input?.offset ?? 0;
+    const filter = input?.filter ?? "all";
     // Client Access and assigned projects: notifications about records the member can't see are left out.
-    const items = collectNotifications(ctx, notificationBuilder(ctx));
-    const readIds = listReadNotificationIds(
-      ctx.sqlite,
-      auth.userSourceId,
-      items.map((i) => i.eventId),
-    );
-    const data = items.map(({ eventId, ...item }) => ({ ...item, read: readIds.has(eventId) }));
+    const { items, hasMore, unreadCount, unseenCount, seenAt } = scanNotifications(ctx, {
+      limit,
+      offset,
+      filter,
+    });
+    const data = items.map(({ eventId: _eventId, ...item }) => item);
     // When the bell was last opened, on any device (#595): the red count is what came in since.
-    const seenAt = readNotificationsSeenAt(ctx.sqlite, auth.userSourceId);
     return {
       ok: true as const,
-      unreadCount: data.filter((i) => !i.read).length,
+      unreadCount,
       seenAt,
-      unseenCount: data.filter((i) => !i.read && i.createdAt > seenAt).length,
+      unseenCount,
+      hasMore,
+      nextOffset: hasMore ? offset + data.length : null,
       data,
     };
   },
@@ -1337,20 +1423,62 @@ export const markRead = defineOp({
   run: (ctx, body) => {
     const { sqlite } = ctx;
     const auth = sessionOf(ctx);
-    const build = notificationBuilder(ctx);
-    // "Mark all as read": the notifications the bell shows.
-    const shown = () => collectNotifications(ctx, build).map((i) => i.eventId);
-    const ids =
-      body.all || !body.ids || body.ids.length === 0
-        ? shown()
-        : body.ids
-            .slice(0, 500)
-            .map((id) => Number(String(id).replace(/^event-/, "")))
-            .filter((n) => Number.isInteger(n));
+    if (body.all || !body.ids || body.ids.length === 0) {
+      // "Mark all as read": every unread notification visible to the caller in the 5-month window.
+      const { unreadEventIds } = scanNotifications(ctx, { limit: 0, collectUnreadIds: true });
+      markNotificationsRead(sqlite, auth.userSourceId, unreadEventIds);
+      return { ok: true as const, unreadCount: 0 };
+    }
+    const ids = body.ids
+      .slice(0, 500)
+      .map((id) => parseNotificationEventId(String(id)))
+      .filter((n): n is number => n !== null);
     markNotificationsRead(sqlite, auth.userSourceId, ids);
-    const recent = body.all || !body.ids || body.ids.length === 0 ? ids : shown();
-    const read = listReadNotificationIds(sqlite, auth.userSourceId, recent);
-    return { ok: true as const, unreadCount: recent.filter((id) => !read.has(id)).length };
+    const { unreadCount } = scanNotifications(ctx, { limit: 0 });
+    return { ok: true as const, unreadCount };
+  },
+});
+
+export const SetNotificationReadInput = z.object({
+  id: z.string().min(1).max(100),
+  read: z.boolean(),
+});
+
+/** PATCH /api/notifications/:id { read: boolean }: mark one visible notification read or unread (#694). */
+export const setNotificationRead = defineOp({
+  access: "session",
+  input: SetNotificationReadInput,
+  run: (ctx, body) => {
+    const auth = sessionOf(ctx);
+    const eventId = parseNotificationEventId(body.id);
+    if (eventId === null) throw new OpError(404, "Notification not found");
+    const ev = ctx.db
+      .select()
+      .from(appEvents)
+      .where(
+        and(
+          eq(appEvents.id, eventId),
+          notLike(appEvents.type, `${AUTOMATIC_AUDIT_PREFIX}%`),
+          gte(appEvents.receivedAt, notificationCutoff()),
+        ),
+      )
+      .get();
+    if (!ev || !concernsCaller(ctx, ev)) throw new OpError(404, "Notification not found");
+    const item = notificationBuilder(ctx)(ev);
+    if (!item) throw new OpError(404, "Notification not found");
+    if (body.read) {
+      markNotificationsRead(ctx.sqlite, auth.userSourceId, [eventId]);
+    } else {
+      markNotificationsUnread(ctx.sqlite, auth.userSourceId, [eventId]);
+    }
+    const { unreadCount, unseenCount } = scanNotifications(ctx, { limit: 0 });
+    return {
+      ok: true as const,
+      id: item.id,
+      read: body.read,
+      unreadCount,
+      unseenCount,
+    };
   },
 });
 
