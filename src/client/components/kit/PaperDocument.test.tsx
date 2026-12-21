@@ -280,8 +280,9 @@ describe("PaperDocumentSheet statement payment links (#968)", () => {
               openingMinor: 0,
               invoicedMinor: 10000,
               paidMinor: 10000,
+              refundedMinor: 2500,
               creditedMinor: 0,
-              closingMinor: 0,
+              closingMinor: 2500,
               creditBalanceMinor: 0,
               rows: [
                 {
@@ -336,6 +337,19 @@ describe("PaperDocumentSheet statement payment links (#968)", () => {
                   infoMinor: 0,
                   balanceMinor: 0,
                 },
+                {
+                  date: "2026-03-20",
+                  kind: "payment_refund",
+                  number: "0001",
+                  invoiceSourceId: "inv-1",
+                  dueDate: null,
+                  method: null,
+                  description: "",
+                  chargeMinor: 2500,
+                  creditMinor: 0,
+                  infoMinor: 0,
+                  balanceMinor: 2500,
+                },
               ],
             },
           }}
@@ -353,6 +367,12 @@ describe("PaperDocumentSheet statement payment links (#968)", () => {
     // Payment without a live invoiceSourceId is not linked.
     expect(html).toContain('<div class="ui-paper-line-title">Payment (Cash)</div>');
     expect(html).toContain('<div class="ui-paper-line-desc">Deleted invoice payment</div>');
+    // A refund links the invoice it was paid on, and has its own total under the payments.
+    expect(html).toContain('<div class="ui-paper-line-title">Refund</div>');
+    expect(html).toContain(
+      '<div class="ui-paper-line-desc"><a href="/invoices/inv-1">Invoice #0001</a></div>',
+    );
+    expect(html).toMatch(/Total Payments Received<.*?>\$100\.00<.*?>Refunds<.*?>\$25\.00</);
     // Zero credit balance is omitted from the summary.
     expect(html).not.toContain("Credit Balance");
   });
@@ -375,6 +395,7 @@ describe("PaperDocumentSheet statement payment links (#968)", () => {
               openingMinor: 0,
               invoicedMinor: 20000,
               paidMinor: 10000,
+              refundedMinor: 0,
               creditedMinor: 4500,
               closingMinor: 5500,
               creditBalanceMinor: 4500,
@@ -385,6 +406,7 @@ describe("PaperDocumentSheet statement payment links (#968)", () => {
       </QueryClientProvider>,
     );
     expect(html).toContain("Credits Issued (Net)");
+    expect(html).not.toContain("Refunds");
     expect(html).toContain("Credit Balance (USD)");
     expect(html).toContain("$45.00");
     expect(html).toContain("Balance Due (USD)");
