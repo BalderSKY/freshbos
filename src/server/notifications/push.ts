@@ -156,6 +156,44 @@ export function deleteSubscription(db: DatabaseClient, userSourceId: string, id:
   return Boolean(res.changes);
 }
 
+/** Removes one push subscription (and its queued pushes) by browser endpoint, e.g. on sign-out. */
+export function deleteSubscriptionByEndpoint(
+  db: DatabaseClient,
+  userSourceId: string,
+  endpoint: string,
+): boolean {
+  const sub = db
+    .select({ id: pushSubscriptions.id })
+    .from(pushSubscriptions)
+    .where(
+      and(
+        eq(pushSubscriptions.userSourceId, userSourceId),
+        eq(pushSubscriptions.endpoint, endpoint),
+      ),
+    )
+    .get();
+  if (!sub) return false;
+  db.delete(pushSubscriptions).where(eq(pushSubscriptions.id, sub.id)).run();
+  db.delete(notificationPushes).where(eq(notificationPushes.subscriptionId, sub.id)).run();
+  return true;
+}
+
+/** Removes every push subscription (and its queued pushes) for a user in this business. */
+export function deleteUserSubscriptions(
+  db: DatabaseClient,
+  userSourceId: string,
+  opts: { exceptEndpoint?: string | null } = {},
+): number {
+  const subs = listUserSubscriptions(db, userSourceId).filter(
+    (s) => !opts.exceptEndpoint || s.endpoint !== opts.exceptEndpoint,
+  );
+  for (const sub of subs) {
+    db.delete(pushSubscriptions).where(eq(pushSubscriptions.id, sub.id)).run();
+    db.delete(notificationPushes).where(eq(notificationPushes.subscriptionId, sub.id)).run();
+  }
+  return subs.length;
+}
+
 /** Cheap check before building messages: does any device subscribe at all? */
 export function hasPushSubscriptions(sqlite: SqliteDatabase): boolean {
   return Boolean(sqlite.prepare("SELECT 1 FROM push_subscriptions LIMIT 1").get());

@@ -32,6 +32,7 @@ import {
   sendAccountEmail,
 } from "../services/account-mail";
 import { getBusinessProfile, isValidTimezone } from "../settings-store";
+import { deleteSubscriptionByEndpoint, deleteUserSubscriptions } from "../notifications/push";
 import { buildSessionPayload, emailLinkBase, INACTIVE_STATUSES, toSessionUser } from "./session";
 import { accessItems, markAccessReview } from "./access-review";
 import { businessLinkParam, nonPrimaryBusinessId } from "../business-context";
@@ -347,10 +348,31 @@ export function requestInfo(ctx: OpContext) {
   };
 }
 
-/** POST /api/auth/logout: revokes the session server-side and clears the cookie. */
+export const LogoutInput = z.object({
+  pushEndpoint: z.string().trim().max(2048).nullable().optional(),
+});
+
+/** POST /api/auth/logout: revokes the session server-side, clears this browser's push subscription, and clears the cookie. */
 export const logout = defineOp({
   access: "public",
-  run: async (ctx) => {
+  input: LogoutInput,
+  run: async (ctx, input) => {
+    const pushEndpoint = input.pushEndpoint?.trim() || null;
+    if (pushEndpoint) {
+      const userId =
+        ctx.session?.userSourceId ??
+        ctx.principalUserId ??
+        (
+          await ctx.services.identity.whoIs({
+            url: ctx.request.url,
+            forwardedProto: ctx.request.forwardedProto,
+            authorization: ctx.request.authorization,
+            cookie: ctx.request.cookie,
+          })
+        )?.userId ??
+        null;
+      if (userId) deleteSubscriptionByEndpoint(ctx.db, userId, pushEndpoint);
+    }
     // Revoke whatever token was sent, even when its member has since been disabled.
     const raw = parseSessionTokenFromHeaders({
       authorization: ctx.request.authorization ?? undefined,
@@ -549,6 +571,7 @@ export const resetPassword = defineOp({
       join: joining,
     });
     markHasPassword(sqlite, member.userSourceId);
+    deleteUserSubscriptions(db, member.userSourceId);
     if (viaInvite) activateInvitedMember(db, member.userSourceId);
     else await afterPasswordChange(ctx, member, "reset");
     // With two-factor authentication on, a reset link alone doesn't sign in: the member signs in
@@ -578,7 +601,7 @@ export const resetPassword = defineOp({
 async function afterPasswordChange(
   ctx: OpContext,
   member: TeamMemberRecord,
-  how: "reset" | "changed",
+  how: "reset" | "changed" | "admin",
 ): Promise<void> {
   const { tokens, apps } = await accessItems(ctx, member.userSourceId);
   if (tokens.length || apps.length) await markAccessReview(ctx, member.userSourceId);
@@ -601,12 +624,20 @@ async function afterPasswordChange(
   const what =
     how === "reset"
       ? "was just reset, and every signed-in browser was signed out"
-      : "was just changed, and every other signed-in browser was signed out";
+      : how === "admin"
+        ? "was just reset by an administrator, and every signed-in browser was signed out"
+        : "was just changed, and every other signed-in browser was signed out";
+  const ifNotYou =
+    how === "reset"
+      ? "If you didn't reset your password"
+      : how === "admin"
+        ? "If you didn't ask for this"
+        : "If you didn't change your password";
   const body = `Hi ${member.firstName || "there"},\n\nThe password for your ${APP_NAME} account ${what}.\n\n${
     access.length
-      ? `These still have access to your account:\n\n${access.join("\n")}\n\nIf you didn't ${how === "reset" ? "reset" : "change"} your password, or you don't recognise one of them, revoke them under AI Assistants${base ? ` (${base}/settings/mcp)` : ""}.`
+      ? `These still have access to your account:\n\n${access.join("\n")}\n\n${ifNotYou}, or you don't recognise one of them, revoke them under AI Assistants${base ? ` (${base}/settings/mcp)` : ""}.`
       : "No API tokens or connected apps have access to your account."
-  }\n\nIf you didn't ${how === "reset" ? "reset" : "change"} your password, reset it again now and tell the account owner.\n\n${APP_NAME}`;
+  }\n\n${ifNotYou}, reset it again now and tell the account owner.\n\n${APP_NAME}`;
   runAfterResponse(ctx.services, "Password changed email", () =>
     sendAccountEmail(ctx, route, {
       entityType: "auth_password_changed",
@@ -741,6 +772,7 @@ export const changePassword = defineOp({
       keepToken: auth.token,
     });
     markHasPassword(sqlite, auth.userSourceId);
+    deleteUserSubscriptions(ctx.db, auth.userSourceId);
     await afterPasswordChange(ctx, auth.member, "changed");
     ctx.services.recordEvent("auth.change_password", "auth-api", {
       userSourceId: auth.userSourceId,
@@ -935,6 +967,7 @@ export const updateProfile = defineOp({
         keepToken: auth.token,
       });
       markHasPassword(sqlite, auth.userSourceId);
+      deleteUserSubscriptions(db, auth.userSourceId);
       await afterPasswordChange(ctx, updated, "changed");
     }
     // One profile across the person's businesses (#729): kept in the directory, and the route
@@ -987,13 +1020,18 @@ export const adminSetPassword = defineOp({
     if (!member) throw new OpError(404, `No user found for "${input.identifier}".`);
     const policy = validatePasswordPolicy(input.password);
     if (!policy.ok) throw new OpError(400, policy.error);
+    const hadPassword = await ctx.services.identity.hasCredential(member.userSourceId);
     // The install's operator (ADMIN_SEED_TOKEN) may also make an invited member a member.
     await ctx.services.identity.setPassword(member.userSourceId, policy.password, {
       revokeSessions: true,
       join: member.status === "Invited",
     });
     markHasPassword(ctx.sqlite, member.userSourceId);
+    deleteUserSubscriptions(ctx.db, member.userSourceId);
     if (member.status === "Invited") activateInvitedMember(ctx.db, member.userSourceId);
+    if (hadPassword || member.status !== "Invited") {
+      await afterPasswordChange(ctx, member, "admin");
+    }
     ctx.services.recordEvent("auth.admin_set_password", "admin-api", {
       userSourceId: member.userSourceId,
     });

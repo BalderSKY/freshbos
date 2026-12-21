@@ -14,6 +14,7 @@ import {
   updateTeamMemberRecord,
 } from "../services/auth-service";
 import { markHasPassword } from "../services/auth-store";
+import { deleteUserSubscriptions } from "../notifications/push";
 import { sendSignInEmailConfirmation } from "./auth";
 import { computeNeedsSetup } from "./session";
 import { establishBusiness, SetupInput } from "./setup";
@@ -339,6 +340,7 @@ export const leaveBusiness = defineOp({
       throw err;
     }
     await ctx.services.identity.removeMember(auth.userSourceId);
+    deleteUserSubscriptions(ctx.db, auth.userSourceId);
     // Still signed in: their other businesses stay open.
     ctx.services.recordEvent("team_members.left", "team-api", { userSourceId: auth.userSourceId });
     return { ok: true as const };

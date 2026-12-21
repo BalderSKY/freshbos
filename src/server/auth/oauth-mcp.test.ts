@@ -860,6 +860,110 @@ describe("OAuth access tokens", () => {
       )
       .run("casey@example.com");
     expect((await mcp(app, contractor.tokens.access_token, toolsList)).status).not.toBe(200);
+    // Refreshing the token is also refused while the member is inactive.
+    const refreshed = await tokenRequest(app, {
+      grant_type: "refresh_token",
+      refresh_token: contractor.tokens.refresh_token,
+      client_id: clientId,
+      resource: RESOURCE,
+    });
+    expect(refreshed.status).toBe(400);
+    expect(refreshed.json.error).toBe("invalid_grant");
+  });
+
+  it("revokes connected apps, tokens and consents when archiving or suspending a member", async () => {
+    for (const status of ["Archived", "Suspended"] as const) {
+      const app = await setupOwner();
+      const ownerCookie = app.getCookie();
+      const clientId = await registerClaude(app);
+      await inviteContractor(app);
+      const contractorCookie = app.getCookie();
+      const contractor = await connect(app, clientId);
+      const contractorId = (
+        app.sqlite
+          .prepare("SELECT source_id FROM users WHERE email = ?")
+          .get("casey@example.com") as { source_id: string }
+      ).source_id;
+      expect((await mcp(app, contractor.tokens.access_token, toolsList)).status).toBe(200);
+
+      // Rotate once so a replay cache entry exists before revocation.
+      const rotated = await tokenRequest(app, {
+        grant_type: "refresh_token",
+        refresh_token: contractor.tokens.refresh_token,
+        client_id: clientId,
+        resource: RESOURCE,
+      });
+      expect(rotated.status).toBe(200);
+      expect((await mcp(app, rotated.json.access_token, toolsList)).status).toBe(200);
+
+      // Owner archives or suspends the member.
+      app.setCookie(ownerCookie);
+      const updated = await app.request("PUT", `/api/team-members/${contractorId}`, {
+        status,
+        ...(status === "Archived" ? { visibilityState: 1 } : {}),
+      });
+      expect(updated.status, JSON.stringify(updated.json)).toBe(200);
+
+      // Consent and tokens are revoked in the directory.
+      const consentCount = (
+        app.directory.sqlite
+          .prepare("SELECT COUNT(*) AS n FROM oauth_consent WHERE user_id = ?")
+          .get(contractorId) as { n: number }
+      ).n;
+      expect(consentCount).toBe(0);
+      const activeRefreshCount = (
+        app.directory.sqlite
+          .prepare(
+            "SELECT COUNT(*) AS n FROM oauth_refresh_token WHERE user_id = ? AND revoked IS NULL",
+          )
+          .get(contractorId) as { n: number }
+      ).n;
+      expect(activeRefreshCount).toBe(0);
+
+      // Access token, current refresh token, and prior rotated refresh token all fail.
+      expect((await mcp(app, rotated.json.access_token, toolsList)).status).toBe(401);
+      for (const rt of [rotated.json.refresh_token, contractor.tokens.refresh_token]) {
+        const res = await tokenRequest(app, {
+          grant_type: "refresh_token",
+          refresh_token: rt,
+          client_id: clientId,
+          resource: RESOURCE,
+        });
+        expect(res.status).toBe(400);
+        expect(res.json.error).toBe("invalid_grant");
+      }
+
+      // Restoring the member to Active does not reactivate the revoked app or tokens.
+      const restored = await app.request("PUT", `/api/team-members/${contractorId}`, {
+        status: "Active",
+        visibilityState: 0,
+      });
+      expect(restored.status, JSON.stringify(restored.json)).toBe(200);
+      expect((await mcp(app, rotated.json.access_token, toolsList)).status).toBe(401);
+      const afterRestoreRefresh = await tokenRequest(app, {
+        grant_type: "refresh_token",
+        refresh_token: rotated.json.refresh_token,
+        client_id: clientId,
+        resource: RESOURCE,
+      });
+      expect(afterRestoreRefresh.status).toBe(400);
+      expect(afterRestoreRefresh.json.error).toBe("invalid_grant");
+      // The old session was also revoked; signing back in shows no connected apps.
+      app.setCookie(contractorCookie);
+      expect((await app.request("GET", "/api/auth/session")).json.authenticated).toBe(false);
+      app.setCookie("");
+      expect(
+        (
+          await app.request("POST", "/api/auth/login", {
+            identifier: "casey@example.com",
+            password: "ContractorPassword123!",
+          })
+        ).status,
+      ).toBe(200);
+      expect((await app.request("GET", "/api/auth/connected-apps")).json.data).toEqual([]);
+      app.close();
+      t = undefined;
+    }
   });
 
   it("personal access tokens can't approve apps or manage connected apps", async () => {

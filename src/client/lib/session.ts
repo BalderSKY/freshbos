@@ -142,6 +142,39 @@ export async function fetchSession(): Promise<SessionState> {
   };
 }
 
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T | null> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(null), ms);
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      () => {
+        clearTimeout(timer);
+        resolve(null);
+      },
+    );
+  });
+}
+
+/** Looks up the active browser push subscription without hanging if no service worker is ready. */
+async function browserPushSubscription(timeoutMs = 500): Promise<PushSubscription | null> {
+  if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) return null;
+  try {
+    const sw = navigator.serviceWorker;
+    const regPromise =
+      typeof sw.getRegistration === "function"
+        ? sw.getRegistration("/").then((r) => r ?? sw.ready)
+        : sw.ready;
+    const reg = await withTimeout(regPromise, timeoutMs);
+    if (!reg?.pushManager) return null;
+    return await withTimeout(reg.pushManager.getSubscription(), timeoutMs);
+  } catch {
+    return null;
+  }
+}
+
 export const SESSION_QUERY_KEY = ["auth-session"] as const;
 
 export function useSession() {
@@ -177,7 +210,16 @@ export function useSession() {
   };
 
   const logout = async () => {
-    await apiSend("/api/auth/logout", "POST");
+    const pushSub = await browserPushSubscription();
+    const pushEndpoint = pushSub?.endpoint || undefined;
+    await apiSend("/api/auth/logout", "POST", pushEndpoint ? { pushEndpoint } : undefined);
+    if (pushSub) {
+      try {
+        await pushSub.unsubscribe();
+      } catch {
+        // Best-effort browser cleanup; the server already removed the subscription.
+      }
+    }
     // Drop every cached record from the previous user, then mark the session as signed out.
     queryClient.removeQueries({ predicate: (q) => q.queryKey[0] !== SESSION_QUERY_KEY[0] });
     queryClient.setQueryData<SessionState>(SESSION_QUERY_KEY, {

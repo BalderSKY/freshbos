@@ -41,6 +41,7 @@ import {
 } from "../services/email-service";
 import { accountMailRoute, canSendAccountEmail, sendAccountEmail } from "../services/account-mail";
 import { pauseRecurringExpensesOf, stopRecurringExpensesOf } from "../recurring/recurring-expenses";
+import { deleteUserSubscriptions } from "../notifications/push";
 import { getBusinessProfile } from "../settings-store";
 import { businessLinkParam } from "../business-context";
 import { emailLinkBase, INACTIVE_STATUSES } from "./session";
@@ -631,10 +632,13 @@ export const update = defineOp({
     const inviteCancelled = updated.email.toLowerCase() !== member.email.toLowerCase();
     if (inviteCancelled) await ctx.services.identity.revokeUserTokens(updated.userSourceId);
     // A suspended, archived or deleted member loses every way into this business: its personal
-    // access tokens and connected apps, and their requests here are refused. Their sign-in stays
-    // for their other businesses (#814). (Tokens are not restored on reactivation.)
-    if (INACTIVE_STATUSES.has(updated.status))
+    // access tokens, connected apps and push subscriptions, and their requests here are refused.
+    // Their sign-in stays for their other businesses (#814). (Tokens and apps are not restored on
+    // reactivation.)
+    if (INACTIVE_STATUSES.has(updated.status)) {
       await ctx.services.identity.cutAccess(updated.userSourceId);
+      deleteUserSubscriptions(ctx.db, updated.userSourceId);
+    }
     // Deleted means gone from the team: their recurring expenses are deleted, like FreshBooks.
     // Archiving can be undone, so it only pauses them (#315). A suspension keeps their schedule.
     if (updated.status === "Deleted") stopMemberRecurringExpenses(ctx, updated);
@@ -722,7 +726,11 @@ export const updatePermissions = defineOp({
  */
 async function syncMembershipRole(ctx: OpContext, after: TeamMemberRecord): Promise<void> {
   const label = INACTIVE_STATUSES.has(after.status) ? null : after.roleLabel;
-  await ctx.services.identity.setMembershipRole(after.userSourceId, label);
+  await ctx.services.identity.setMembershipRole(
+    after.userSourceId,
+    label,
+    after.status === "Active",
+  );
 }
 
 /**
@@ -758,6 +766,7 @@ export const remove = defineOp({
     if (denied) throw new OpError(403, denied);
     const deleted = asBadRequest(() => deleteTeamMemberRecord(ctx.db, member.userSourceId));
     await ctx.services.identity.removeMember(deleted.userSourceId);
+    deleteUserSubscriptions(ctx.db, deleted.userSourceId);
     stopMemberRecurringExpenses(ctx, deleted);
     ctx.services.recordEvent("team_members.delete", "team-api", {
       userSourceId: auth.userSourceId,
