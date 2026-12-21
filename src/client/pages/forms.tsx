@@ -1146,6 +1146,12 @@ export function InvoiceEditPage() {
           return false;
         }}
         saveControl={saveControl}
+        // The server refuses the change too.
+        currencyLockedReason={
+          inv.payments?.some((p) => (p.currencyCode ?? inv.currencyCode) === inv.currencyCode)
+            ? "An invoice with payments keeps its currency"
+            : undefined
+        }
         onCreateInlineClient={createInlineClient}
         attachmentsSlot={<DocumentAttachments kind="invoice" sourceId={invoiceId} compact />}
         renderUnbilledImport={renderUnbilledImport}
