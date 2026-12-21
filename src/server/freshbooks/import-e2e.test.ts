@@ -331,13 +331,21 @@ describe("FreshBooks import end to end", () => {
         .prepare("SELECT invoice_source_id FROM time_entries WHERE source_id IN ('7001', '7002')")
         .all(),
     ).toEqual([{ invoice_source_id: "73012" }, { invoice_source_id: "73012" }]);
-    // The starter categories a fresh install seeds are folded into FreshBooks' own: no doubles.
-    const names = (
-      app.sqlite.prepare("SELECT category FROM expense_categories").all() as Array<{
+    // The starter categories a fresh install seeds are folded into FreshBooks' own: no doubles
+    // within the same parent/COGS group (Other Expenses exists once under Operating and once under COGS).
+    const keys = (
+      app.sqlite
+        .prepare("SELECT category, parent_source_id, is_cogs FROM expense_categories")
+        .all() as Array<{
         category: string;
+        parent_source_id: string | null;
+        is_cogs: number | null;
       }>
-    ).map((r) => r.category.toLowerCase().replace("&", "and"));
-    expect(names.length).toBe(new Set(names).size);
+    ).map(
+      (r) =>
+        `${r.parent_source_id ?? (r.is_cogs ? "cogs" : "op")}:${r.category.toLowerCase().replace("&", "and")}`,
+    );
+    expect(keys.length).toBe(new Set(keys).size);
     expect(
       app.sqlite
         .prepare(
@@ -801,10 +809,16 @@ describe("FreshBooks import end to end", () => {
       expect(res.status, JSON.stringify(res.json)).toBeLessThan(300);
       return res.json.data;
     };
-    // Before the import: a bank line was filed under the category bank imports make.
-    const bankCategory = await api("POST", "resources/expenseCategories", {
-      category: "Uncategorized Expenses",
-    });
+    // Before the import: a bank line was filed under the local Uncategorized Expenses category.
+    const existingCats = (await api("GET", "resources/expenseCategories")) as Array<{
+      sourceId: string;
+      category: string;
+    }>;
+    const bankCategory =
+      existingCats.find((c) => c.category === "Uncategorized Expenses") ??
+      (await api("POST", "resources/expenseCategories", {
+        category: "Uncategorized Expenses",
+      }));
     const local = await api("POST", "resources/expenses", {
       vendor: "Example Shop",
       currencyCode: "USD",

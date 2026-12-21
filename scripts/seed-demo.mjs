@@ -308,16 +308,16 @@ console.log("✓ 3 estimates (one accepted by the client)");
 const categories = (await api("GET", "/api/resources/expenseCategories")).data;
 const cat = (name) => categories.find((c) => c.category === name)?.sourceId;
 const expenseSpecs = [
-  ["Software & Subscriptions", "Figment Design Tools", 45, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]],
-  ["Software & Subscriptions", "CloudNine Hosting", 89, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]],
-  ["Rent", "Springfield Coworking", 650, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]],
-  ["Telephone & Internet", "Example Fiber", 79.99, [1, 3, 5, 7, 9]],
-  ["Equipment", "Gadget Depot", 1899, [8]],
-  ["Travel", "Skyway Airlines", 412.6, [6]],
-  ["Meals & Entertainment", "The Corner Bistro", 86.4, [2, 5, 0]],
+  ["Software", "Figment Design Tools", 45, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]],
+  ["Online Services", "CloudNine Hosting", 89, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]],
+  ["Office Space", "Springfield Coworking", 650, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]],
+  ["Phone", "Example Fiber", 79.99, [1, 3, 5, 7, 9]],
+  ["Hardware", "Gadget Depot", 1899, [8]],
+  ["Airfare", "Skyway Airlines", 412.6, [6]],
+  ["Restaurants/Dining", "The Corner Bistro", 86.4, [2, 5, 0]],
   ["Office Supplies", "Paper & Co.", 64.25, [9, 4, 1]],
-  ["Advertising & Marketing", "Pixel Ads", 300, [7, 3, 1]],
-  ["Professional Services", "Ledger & Lane CPA", 750, [10, 2]],
+  ["Advertising", "Pixel Ads", 300, [7, 3, 1]],
+  ["Accounting", "Ledger & Lane CPA", 750, [10, 2]],
 ];
 let expenseCount = 0;
 for (const [category, vendor, amount, months] of expenseSpecs) {

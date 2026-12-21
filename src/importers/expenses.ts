@@ -14,6 +14,7 @@ import {
   mergeUncategorizedCategories,
 } from "../db/merge-uncategorized";
 import { isUncategorizedName } from "../shared/uncategorized";
+import { ALL_STARTER_CATEGORY_NAMES } from "../shared/expense-categories";
 import { validBankMatchOn } from "../server/repositories/lock-date";
 import { importLockDate } from "./records";
 
@@ -261,27 +262,10 @@ function ensureImportedBankConnection(
 }
 
 /**
- * The starter categories a fresh install seeds (src/server/repositories/expense-categories.ts),
- * by normalized name. Kept here (not imported) so the importer doesn't load the resources
- * repository that file depends on.
+ * The starter categories a fresh install seeds (legacy 13 + FreshBooks' starter set, #1179),
+ * by normalized name.
  */
-const SEEDED_CATEGORY_NAMES = new Set(
-  [
-    "Advertising & Marketing",
-    "Bank Fees",
-    "Cost of Goods Sold",
-    "Equipment",
-    "Insurance",
-    "Meals & Entertainment",
-    "Office Supplies",
-    "Professional Services",
-    "Rent",
-    "Software & Subscriptions",
-    "Telephone & Internet",
-    "Travel",
-    "Utilities",
-  ].map(normalizeCategoryName),
-);
+const SEEDED_CATEGORY_NAMES = new Set(ALL_STARTER_CATEGORY_NAMES.map(normalizeCategoryName));
 
 /** "Meals & Entertainment" and "meals and entertainment" are the same category. */
 export function normalizeCategoryName(name: string): string {
@@ -322,23 +306,37 @@ function moveCategoryReferences(ctx: ImportContext, from: string, to: string) {
 export function foldSeededExpenseCategory(ctx: ImportContext, raw: JsonRecord): boolean {
   const categorySourceId = sourceId(raw);
   const name = stringOrNull(raw.category);
+  const rawIsCogs = Boolean(raw.is_cogs);
+  const rawHasParent = Boolean(stringOrNull(raw.parentid));
   const seeded = (
     ctx.sqlite
       .prepare(
-        `SELECT source_id AS sourceId, category FROM expense_categories c
+        `SELECT source_id AS sourceId, category, is_cogs AS isCogs, parent_source_id AS parentSourceId
+         FROM expense_categories c
          WHERE NOT EXISTS (
            SELECT 1 FROM source_records r
            WHERE r.endpoint_id = 'expenseCategories' AND r.source_id = c.source_id
          )`,
       )
-      .all() as Array<{ sourceId: string; category: string | null }>
+      .all() as Array<{
+      sourceId: string;
+      category: string | null;
+      isCogs: number | null;
+      parentSourceId: string | null;
+    }>
   ).filter((row) => row.category && SEEDED_CATEGORY_NAMES.has(normalizeCategoryName(row.category)));
   if (seeded.length === 0) return false;
 
   const sameId = seeded.find((row) => row.sourceId === categorySourceId);
-  const sameName = name
-    ? seeded.find((row) => normalizeCategoryName(row.category!) === normalizeCategoryName(name))
-    : undefined;
+  const nameMatches = name
+    ? seeded.filter(
+        (row) =>
+          normalizeCategoryName(row.category!) === normalizeCategoryName(name) &&
+          Boolean(row.isCogs) === rawIsCogs,
+      )
+    : [];
+  const sameName =
+    nameMatches.find((row) => Boolean(row.parentSourceId) === rawHasParent) ?? nameMatches[0];
   if (sameName?.sourceId === categorySourceId) return true; // the upsert turns it into the import
   // A category created or renamed here sits on this id: don't fold another starter row into it.
   if (

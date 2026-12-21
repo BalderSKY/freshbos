@@ -100,6 +100,12 @@ export function loadCategoryOptions(db: DatabaseClient) {
   const rows = db.select().from(expenseCategories).all();
   const nameById = new Map<string, string>();
   for (const c of rows) if (c.sourceId && c.category) nameById.set(c.sourceId, c.category.trim());
+  const topLevelCounts = new Map<string, number>();
+  for (const c of rows) {
+    if (!c.sourceId || !c.category || !isActiveCategory(c) || c.parentSourceId) continue;
+    const key = c.category.trim().toLowerCase();
+    topLevelCounts.set(key, (topLevelCounts.get(key) ?? 0) + 1);
+  }
   const uncategorizedIds = new Set<string>();
   const options: CategoryOption[] = [];
   for (const c of rows) {
@@ -112,11 +118,12 @@ export function loadCategoryOptions(db: DatabaseClient) {
     // Hidden (archived) categories aren't offered for new expenses, so the model never picks one.
     if (!isActiveCategory(c)) continue;
     const parent = c.parentSourceId ? nameById.get(c.parentSourceId) : undefined;
+    const dupTopLevel = !parent && (topLevelCounts.get(name.toLowerCase()) ?? 0) > 1;
     options.push({
       key: `c${options.length + 1}`,
       sourceId: c.sourceId,
       name,
-      label: parent ? `${parent} › ${name}` : name,
+      label: parent ? `${parent} › ${name}` : dupTopLevel && c.isCogs ? `${name} (COGS)` : name,
     });
   }
   return { options, uncategorizedIds, nameById };

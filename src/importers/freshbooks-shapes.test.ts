@@ -141,6 +141,27 @@ describe("starter expense categories", () => {
       sqlite!.prepare("SELECT category_source_id AS c FROM expenses WHERE source_id = '900'").get(),
     ).toEqual({ c: "5003" });
   });
+
+  it("folds Operating and COGS starter categories named Other Expenses independently (#1179)", () => {
+    const c = ctx();
+    const insert = c.sqlite.prepare(
+      "INSERT INTO expense_categories (source_id, category, is_cogs, raw_json) VALUES (?, ?, ?, '{}')",
+    );
+    insert.run("1", "Other Expenses", 0);
+    insert.run("2", "Other Expenses", 1);
+    const result = importRecordBatch(c, { exportId: "x", mode: "merge" }, "expenseCategories", [
+      { id: 7001, categoryid: 7001, category: "Other Expenses", is_cogs: true, vis_state: 0 },
+    ]);
+    expect(result).toMatchObject({ imported: 1, conflicts: [] });
+    expect(
+      sqlite!
+        .prepare("SELECT source_id, category, is_cogs FROM expense_categories ORDER BY is_cogs")
+        .all(),
+    ).toEqual([
+      { source_id: "1", category: "Other Expenses", is_cogs: 0 },
+      { source_id: "7001", category: "Other Expenses", is_cogs: 1 },
+    ]);
+  });
 });
 
 describe("the category that comes with an expense", () => {

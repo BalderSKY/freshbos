@@ -700,12 +700,14 @@ function expenseListRows(ctx: OpContext): ExpenseListRow[] {
     .prepare(
       `SELECT
          e.source_id, e.vendor, e.notes, e.amount, e.currency_code, e.date, e.client_source_id,
+         e.category_source_id,
          e.billable, e.is_personal, e.has_receipt, coalesce(e.visibility_state, 0) AS vis,
          coalesce(
            nullif(c.category, ''),
            nullif(cast(${raw("$.category_name")} AS text), ''),
            (SELECT category FROM expense_categories WHERE source_id = cast(${raw("$.categoryid")} AS text))
          ) AS category_name,
+         pc.source_id AS category_parent_source_id,
          pc.category AS category_parent,
          EXISTS (SELECT 1 FROM expense_attachments ea WHERE ea.expense_source_id = e.source_id)
            OR coalesce(${raw("$.has_receipt")}, 0) IN (1, 'true')
@@ -725,11 +727,13 @@ function expenseListRows(ctx: OpContext): ExpenseListRow[] {
     currency_code: string | null;
     date: string | null;
     client_source_id: string | null;
+    category_source_id: string | null;
     billable: number | null;
     is_personal: number | null;
     has_receipt: number | null;
     vis: number;
     category_name: string | null;
+    category_parent_source_id: string | null;
     category_parent: string | null;
     any_receipt: number;
   }>;
@@ -747,7 +751,10 @@ function expenseListRows(ctx: OpContext): ExpenseListRow[] {
       !e.category_name || isUncategorizedName(e.category_name)
         ? UNCATEGORIZED_LABEL
         : e.category_name,
+    categorySourceId:
+      !e.category_name || isUncategorizedName(e.category_name) ? null : e.category_source_id,
     categoryParent: e.category_parent ?? "",
+    categoryParentSourceId: e.category_parent_source_id ?? null,
     billable: Boolean(e.billable),
     isPersonal: Boolean(e.is_personal),
     hasReceipt: Boolean(e.has_receipt) || Boolean(e.any_receipt),
