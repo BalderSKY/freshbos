@@ -51,6 +51,7 @@ import {
   formatCurrencyMinor,
   formatMinor,
   moneyFractionDigits,
+  shownQty,
 } from "../../shared/money";
 import { agreementTranslator } from "../../shared/agreement-i18n";
 import {
@@ -966,7 +967,7 @@ function invoicePaperParts(db: DatabaseClient, sourceId: string): PaperParts | n
               ${l.description ? `<div class="line-desc">${esc(l.description)}</div>` : ""}
             </td>
             <td class="num">${esc(fmtRate(l.unitCost, currency))}</td>
-            <td class="num">${esc(l.qty)}</td>
+            <td class="num">${esc(shownQty(l.qty))}</td>
             <td class="num">${esc(fmtMoney(l.amount, currency))}</td>
           </tr>`,
           )
@@ -1235,7 +1236,7 @@ export function renderEstimatePdfHtml(
               ${l.description ? `<div class="line-desc">${esc(l.description)}</div>` : ""}
             </td>
             <td class="num">${esc(fmtRate(l.unitCost, currency))}</td>
-            <td class="num">${esc(l.qty)}</td>
+            <td class="num">${esc(shownQty(l.qty))}</td>
             <td class="num">${esc(fmtMoney(l.amount, currency))}</td>
           </tr>`,
           )
@@ -2794,7 +2795,7 @@ function drawLineItemRow(
       maxWidth: LINE_COLUMNS.rate[1],
       tag: "TD",
     });
-    pdf.drawText(String(line.qty), LINE_COLUMNS.qty[0], rowTop, {
+    pdf.drawText(String(shownQty(line.qty)), LINE_COLUMNS.qty[0], rowTop, {
       fontSize: 9.5,
       color: INK_RGB,
       align: "right",

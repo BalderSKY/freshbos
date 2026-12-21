@@ -67,6 +67,7 @@ import {
   MAX_MONEY_MINOR,
   MAX_MONEY_TEXT,
   QTY_DECIMALS,
+  shownQty,
   UNIT_COST_DECIMALS,
 } from "../../../shared/money";
 import { DecimalInput } from "../decimal-input";
@@ -820,7 +821,7 @@ export function PaperDocumentSheet({
                           ) : null}
                         </td>
                         <td>{unitPrice(line.rate, currency, locale)}</td>
-                        <td>{line.qty}</td>
+                        <td>{shownQty(line.qty)}</td>
                         <td style={{ fontWeight: 500 }}>{fmtMoney(line.lineTotal, currency)}</td>
                       </tr>
                     );
@@ -2568,6 +2569,7 @@ export function PaperDocumentEditor({
                         Qty
                       </span>
                       <DecimalInput
+                        quantity
                         maxDecimals={QTY_DECIMALS}
                         aria-label="Qty"
                         className="input"
