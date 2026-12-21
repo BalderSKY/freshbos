@@ -215,3 +215,62 @@ test("one deposit matched to several payments posts them to the bank account's o
   await page.goto(`/reports/trial-balance?asOf=${today()}`);
   await expect(rowNamed(page, accountName)).toContainText("$425.50");
 });
+
+/** Opens a reconciliation in progress for a new bank account. */
+async function openReconciliation(page: Page, accountName: string) {
+  const bank = await create(page, "bankConnections", {
+    institutionName: "Example Bank",
+    accountName,
+  });
+  const { reconciliation } = await api(page, "POST", "/api/banking/reconciliations", {
+    bankConnectionSourceId: bank.sourceId,
+    statementEndDate: today(),
+    openingBalance: "0",
+    endingBalance: "10.00",
+  });
+  await page.goto(`/banking/reconcile/${reconciliation.sourceId}`);
+}
+
+test("leaving while a reconciliation is being deleted doesn't bring you back", async ({ page }) => {
+  await openReconciliation(page, uniq("Slow Checking"));
+  let finishDelete = () => {};
+  const held = new Promise<void>((resolve) => (finishDelete = resolve));
+  await page.route("**/api/banking/reconciliations/*", async (route) => {
+    if (route.request().method() === "DELETE") await held;
+    await route.continue();
+  });
+  await page.getByRole("button", { name: "Delete", exact: true }).click();
+  await page.getByRole("link", { name: "Clients", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Clients", exact: true })).toBeVisible();
+
+  const deleted = page.waitForResponse((r) => r.request().method() === "DELETE");
+  finishDelete();
+  expect((await deleted).ok()).toBe(true);
+  // Long enough for the page to have moved.
+  await page.waitForTimeout(500);
+  await expect(page).toHaveURL(/\/clients$/);
+});
+
+test("deleting a reconciliation in progress goes back to the list without fetching it again", async ({
+  page,
+}) => {
+  const accountName = uniq("Statement Checking");
+  await openReconciliation(page, accountName);
+  const refused: string[] = [];
+  page.on("response", (r) => {
+    if (r.status() >= 400) refused.push(`${r.request().method()} ${r.url()}`);
+  });
+  await page.getByRole("button", { name: "Delete", exact: true }).click();
+
+  await expect(
+    page.getByRole("heading", { name: "Bank Reconciliation", exact: true }),
+  ).toBeVisible();
+  // The account can start a new one: the list was refreshed.
+  await expect(
+    page
+      .getByRole("row", { name: new RegExp(accountName) })
+      .getByRole("button", { name: "Reconcile" }),
+  ).toBeVisible();
+  await expect(page.getByText("Reconciliation not found")).toHaveCount(0);
+  expect(refused).toEqual([]);
+});
