@@ -183,7 +183,8 @@ function actionChangeType(action: string): AuditChangeType {
     /create|add|import|connect|exchange|upload|invite|issued|generate|scan|copy|link/.test(action)
   )
     return "create";
-  if (/update|edit|change|rates|permissions|merge|categoriz|set|save/.test(action)) return "edit";
+  if (/update|edit|change|rates|permissions|merge|dismiss|categoriz|set|save/.test(action))
+    return "edit";
   return "other";
 }
 

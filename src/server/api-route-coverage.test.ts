@@ -256,6 +256,7 @@ describe("permission paths match the router's matching", () => {
   it.each([
     ["POST", "/api/clients/x/MERGE"],
     ["POST", "/api/clients/x/merge/"],
+    ["POST", "/api/clients/x/Dismiss-Duplicates/"],
     ["POST", "/api/clients/x/Portal-Invite"],
     ["POST", "/api/clients/x/CARD-REQUEST"],
     ["DELETE", "/api/clients/x/PORTAL-TEAM/y"],

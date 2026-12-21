@@ -28,6 +28,7 @@ describe("module overrides on owner/admin endpoints", () => {
   it.each([
     ["POST", "/api/payments/x/refund"],
     ["POST", "/api/clients/x/merge"],
+    ["POST", "/api/clients/x/dismiss-duplicates"],
     ["POST", "/api/clients/x/portal-invite"],
     ["POST", "/api/clients/x/card-request"],
     ["DELETE", "/api/clients/x/portal-team/y"],

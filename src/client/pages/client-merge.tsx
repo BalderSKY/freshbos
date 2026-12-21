@@ -21,10 +21,17 @@ function displayName(c: ClientRow): string {
 }
 
 const mergePath = (sourceId: string) => `/api/clients/${encodeURIComponent(sourceId)}/merge`;
+export const dismissDuplicatesPath = (sourceId: string) =>
+  `/api/clients/${encodeURIComponent(sourceId)}/dismiss-duplicates`;
 
 /** Whether the signed-in member may merge clients (owners and admins). */
 export function useCanMergeClients(): boolean {
   return useCanRequest()("POST", mergePath("x"));
+}
+
+/** Whether the signed-in member may dismiss possible-duplicate notices (same rule as merge). */
+export function useCanDismissDuplicates(): boolean {
+  return useCanRequest()("POST", dismissDuplicatesPath("x"));
 }
 
 type MergeResult = {
