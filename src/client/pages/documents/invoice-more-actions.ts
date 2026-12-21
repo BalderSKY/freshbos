@@ -106,3 +106,28 @@ export function markPaidConfirmText(opts: {
 
 /** The method Mark as Paid records, as bulk Mark as Paid on the list defaults to. */
 export const MARK_PAID_METHOD = "Bank Transfer";
+
+export type MarkPaidToastOutcome =
+  | { status: "paid"; amount: string }
+  | { status: "already_paid" }
+  | { status: "balance_changed"; outstanding: string };
+
+/** Toast after one-click Mark as Paid: never claim "already paid" when the balance rose instead. */
+export function markPaidResultToast(
+  result: MarkPaidToastOutcome,
+  formatAmount: (value: string) => string,
+): { message: string; variant: "success" | "error" } {
+  if (result.status === "paid") {
+    return {
+      message: `Recorded a payment of ${formatAmount(result.amount)}`,
+      variant: "success",
+    };
+  }
+  if (result.status === "balance_changed") {
+    return {
+      message: `Balance changed — this invoice now owes ${formatAmount(result.outstanding)}. Nothing was recorded.`,
+      variant: "error",
+    };
+  }
+  return { message: "This invoice is already paid", variant: "success" };
+}

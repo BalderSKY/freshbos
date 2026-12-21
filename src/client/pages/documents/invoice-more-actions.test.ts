@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vite-plus/test";
-import { invoiceMoreActions, markPaidConfirmText } from "./invoice-more-actions";
+import {
+  invoiceMoreActions,
+  markPaidConfirmText,
+  markPaidResultToast,
+} from "./invoice-more-actions";
 import type { InvoiceMoreActionsState } from "./invoice-more-actions";
 
 const all = {
@@ -134,5 +138,21 @@ describe("invoice More Actions (#1018)", () => {
     expect(text).toContain("Dec 20, 2026");
     expect(text).toContain("Bank Transfer");
     expect(text).toContain("0000021");
+  });
+
+  it("Mark as Paid's toast reports what is owed now on balance_changed instead of already paid", () => {
+    const fmt = (v: string) => `$${v}`;
+    expect(markPaidResultToast({ status: "paid", amount: "60.00" }, fmt)).toEqual({
+      message: "Recorded a payment of $60.00",
+      variant: "success",
+    });
+    expect(markPaidResultToast({ status: "already_paid" }, fmt)).toEqual({
+      message: "This invoice is already paid",
+      variant: "success",
+    });
+    const changed = markPaidResultToast({ status: "balance_changed", outstanding: "100.00" }, fmt);
+    expect(changed.variant).toBe("error");
+    expect(changed.message).toContain("$100.00");
+    expect(changed.message).not.toMatch(/already paid/i);
   });
 });
