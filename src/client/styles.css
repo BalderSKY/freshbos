@@ -879,7 +879,9 @@ a {
   padding: 0 24px;
   position: sticky;
   top: 0;
-  z-index: 25;
+  /* Above the floating timer (45) so topbar menus (notifications, account, search) never fall behind it (#695),
+     and below the mobile nav drawer scrim (55) and drawer (60). */
+  z-index: 50;
 }
 .topbar .spacer {
   flex: 1;
@@ -2988,7 +2990,8 @@ table.ui-table tbody tr:focus-within .ui-row-hover-pill,
   position: fixed;
   right: 72px;
   bottom: 18px;
-  z-index: 95;
+  /* Above page overlays/tooltips (<=40) and below the topbar menus (50) and mobile drawer (55/60) (#695). */
+  z-index: 45;
   background: var(--surface);
   border: 1px solid var(--control-border);
   border-radius: 10px;
@@ -3014,7 +3017,7 @@ body:has(.ui-floating-timer:not(.ui-floating-timer-popout)) main.content {
   position: fixed;
   right: 70px;
   bottom: 18px;
-  z-index: 90;
+  z-index: 44;
   height: 42px;
   padding: 0 14px;
   border-radius: 999px;

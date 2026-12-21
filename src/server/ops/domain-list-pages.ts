@@ -853,7 +853,10 @@ function timeEntryListRows(
   const raw = (path: string) =>
     `CASE WHEN json_valid(t.raw_json) THEN json_extract(t.raw_json, '${path}') END`;
   const day = `substr(coalesce(${raw("$.local_started_at")}, ${raw("$.started_at")}, t.started_at, ${raw("$.created_at")}, ''), 1, 10)`;
-  const where: string[] = [];
+  const where: string[] = [
+    // Unlogged active timers (the floating timer or an in-progress start_timer) aren't logged entries yet.
+    "NOT (coalesce(t.is_logged, 1) = 0 AND coalesce(t.active_timer, 0) <> 0)",
+  ];
   const params: string[] = [];
   if (between?.from) {
     where.push(`${day} >= ?`);

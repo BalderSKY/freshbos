@@ -63,6 +63,7 @@ import { Route as ApiSettingsRouteImport } from "./routes/api/settings"
 import { Route as ApiSetupRouteImport } from "./routes/api/setup"
 import { Route as ApiTaxPaymentsRouteImport } from "./routes/api/tax-payments"
 import { Route as ApiTeamMembersRouteImport } from "./routes/api/team-members"
+import { Route as ApiTimerRouteImport } from "./routes/api/timer"
 import { Route as appBankingDotreconcileRouteImport } from "./routes/app/banking.reconcile"
 import { Route as appBillsDotnewRouteImport } from "./routes/app/bills.new"
 import { Route as appCDotslugRouteImport } from "./routes/app/c.$slug"
@@ -631,6 +632,11 @@ const ApiTaxPaymentsRoute = ApiTaxPaymentsRouteImport.update({
 const ApiTeamMembersRoute = ApiTeamMembersRouteImport.update({
   id: "/api/team-members",
   path: "/api/team-members",
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiTimerRoute = ApiTimerRouteImport.update({
+  id: "/api/timer",
+  path: "/api/timer",
   getParentRoute: () => rootRouteImport,
 } as any)
 const appBankingDotreconcileRoute = appBankingDotreconcileRouteImport.update({
@@ -2337,6 +2343,7 @@ export interface FileRoutesByFullPath {
   "/api/setup": typeof ApiSetupRouteWithChildren
   "/api/tax-payments": typeof ApiTaxPaymentsRouteWithChildren
   "/api/team-members": typeof ApiTeamMembersRouteWithChildren
+  "/api/timer": typeof ApiTimerRoute
   "/banking/reconcile": typeof appBankingDotreconcileRoute
   "/bills/new": typeof appBillsDotnewRoute
   "/c/$slug": typeof appCDotslugRoute
@@ -2691,6 +2698,7 @@ export interface FileRoutesByTo {
   "/api/setup": typeof ApiSetupRouteWithChildren
   "/api/tax-payments": typeof ApiTaxPaymentsRouteWithChildren
   "/api/team-members": typeof ApiTeamMembersRouteWithChildren
+  "/api/timer": typeof ApiTimerRoute
   "/banking/reconcile": typeof appBankingDotreconcileRoute
   "/bills/new": typeof appBillsDotnewRoute
   "/c/$slug": typeof appCDotslugRoute
@@ -3046,6 +3054,7 @@ export interface FileRoutesById {
   "/api/setup": typeof ApiSetupRouteWithChildren
   "/api/tax-payments": typeof ApiTaxPaymentsRouteWithChildren
   "/api/team-members": typeof ApiTeamMembersRouteWithChildren
+  "/api/timer": typeof ApiTimerRoute
   "/banking/reconcile": typeof appBankingDotreconcileRoute
   "/bills/new": typeof appBillsDotnewRoute
   "/c/$slug": typeof appCDotslugRoute
@@ -3402,6 +3411,7 @@ export interface FileRouteTypes {
     | "/api/setup"
     | "/api/tax-payments"
     | "/api/team-members"
+    | "/api/timer"
     | "/banking/reconcile"
     | "/bills/new"
     | "/c/$slug"
@@ -3756,6 +3766,7 @@ export interface FileRouteTypes {
     | "/api/setup"
     | "/api/tax-payments"
     | "/api/team-members"
+    | "/api/timer"
     | "/banking/reconcile"
     | "/bills/new"
     | "/c/$slug"
@@ -4110,6 +4121,7 @@ export interface FileRouteTypes {
     | "/api/setup"
     | "/api/tax-payments"
     | "/api/team-members"
+    | "/api/timer"
     | "/banking/reconcile"
     | "/bills/new"
     | "/c/$slug"
@@ -4465,6 +4477,7 @@ export interface RootRouteChildren {
   ApiSetupRoute: typeof ApiSetupRouteWithChildren
   ApiTaxPaymentsRoute: typeof ApiTaxPaymentsRouteWithChildren
   ApiTeamMembersRoute: typeof ApiTeamMembersRouteWithChildren
+  ApiTimerRoute: typeof ApiTimerRoute
   appBankingDotreconcileRoute: typeof appBankingDotreconcileRoute
   appBillsDotnewRoute: typeof appBillsDotnewRoute
   appCDotslugRoute: typeof appCDotslugRoute
@@ -5002,6 +5015,13 @@ declare module "@tanstack/react-router" {
       path: "/api/team-members"
       fullPath: "/api/team-members"
       preLoaderRoute: typeof ApiTeamMembersRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    "/api/timer": {
+      id: "/api/timer"
+      path: "/api/timer"
+      fullPath: "/api/timer"
+      preLoaderRoute: typeof ApiTimerRouteImport
       parentRoute: typeof rootRouteImport
     }
     "/banking/reconcile": {
@@ -8040,6 +8060,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiSetupRoute: ApiSetupRouteWithChildren,
   ApiTaxPaymentsRoute: ApiTaxPaymentsRouteWithChildren,
   ApiTeamMembersRoute: ApiTeamMembersRouteWithChildren,
+  ApiTimerRoute: ApiTimerRoute,
   appBankingDotreconcileRoute: appBankingDotreconcileRoute,
   appBillsDotnewRoute: appBillsDotnewRoute,
   appCDotslugRoute: appCDotslugRoute,

@@ -43,6 +43,7 @@ import {
 } from "../lib/api";
 import type { ClientRow, EstimateRow, ExpenseRow, GenericRow, InvoiceRow, Raw } from "../lib/api";
 import { Dropdown, Loading, PageHeader, StatusBadge } from "../components/ui";
+import { isSyncedTimerRow } from "../../shared/timer";
 import {
   AmountStatusCell,
   FolderSubTabs,
@@ -1520,8 +1521,9 @@ export function ClientDetailPage() {
   );
   const clientTimeEntries = (timeEntriesQuery.data ?? []).filter(
     (t) =>
-      t.clientSourceId === effectiveClientId ||
-      String(t.rawJson?.client_id ?? "") === effectiveClientId,
+      !isSyncedTimerRow(t.rawJson) &&
+      (t.clientSourceId === effectiveClientId ||
+        String(t.rawJson?.client_id ?? "") === effectiveClientId),
   );
   const clientRecurring = (recurringQuery.data ?? []).filter(
     (r) => r.clientSourceId === effectiveClientId,

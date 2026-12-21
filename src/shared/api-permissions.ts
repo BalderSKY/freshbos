@@ -340,13 +340,23 @@ export function checkApiEndpointPermission(
   // own drafts (src/server/ops/domain-expense-drafts.ts); the Expenses module check below still applies.
   const isDraftDiscard = isDelete && /^\/api\/expenses\/drafts\/[^/]+$/.test(pathname);
 
+  // Clearing your own running or paused timer isn't deleting a logged record, so it doesn't need
+  // Delete Records. The Time Tracking module check below still applies.
+  const isTimerClear = isDelete && pathname === "/api/timer";
+
   // A member's own unbilled time entries and expenses are theirs to delete, as in FreshBooks (an
   // Employee manages "only their own time entries" and "only their own expenses"). The ops check
   // it's their own and not on an invoice (assertMayDelete in src/server/ops/record-scope.ts);
   // anything else still needs Delete Records.
   const isOwnWorkDelete = isDelete && OWN_WORK_DELETE.test(pathname);
 
-  if (isDelete && !isDraftDiscard && !isOwnWorkDelete && !perms.capabilities.canDeleteRecords) {
+  if (
+    isDelete &&
+    !isDraftDiscard &&
+    !isTimerClear &&
+    !isOwnWorkDelete &&
+    !perms.capabilities.canDeleteRecords
+  ) {
     return {
       allowed: false,
       requiredCapability: "canDeleteRecords",
@@ -611,6 +621,12 @@ export function checkApiEndpointPermission(
       };
     }
     return { allowed: true };
+  }
+
+  // A member's own synced running/paused timer (#695): requires the Time Tracking module.
+  if (pathname === "/api/timer") {
+    if (perms.modules.timeTracking) return { allowed: true };
+    return denyModule(perms, "timeTracking", "Time Tracking");
   }
 
   for (const rule of RESOURCE_MODULES) {
