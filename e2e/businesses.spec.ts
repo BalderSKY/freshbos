@@ -507,6 +507,20 @@ test("API tokens and the MCP address belong to one business", async ({ page, bro
   await owner.context.close();
 });
 
+test("a token that can't be created says why next to the form", async ({ page }) => {
+  await page.goto("/settings/mcp");
+  await page.getByLabel("Token name").fill("Example client");
+  await page.getByRole("radio", { name: /Read-only/ }).check();
+  await page.getByLabel("Expires in").selectOption("custom");
+  await page.getByLabel("Custom expiry (days)").fill("0");
+  await page.getByRole("button", { name: "Create token" }).click();
+  await expect(page.getByRole("alert")).toHaveText(
+    "Enter a custom expiry between 1 and 3650 days.",
+  );
+  // The form is at the bottom of a long page, so a message at the top isn't seen.
+  await expect(page.getByRole("alert")).toBeInViewport({ ratio: 1 });
+});
+
 test("Backups work on the business you're in; BACKUP_TOKEN exports the business it names", async ({
   page,
   browser,
