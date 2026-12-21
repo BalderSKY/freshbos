@@ -505,6 +505,7 @@ export class DirectoryService {
         "UPDATE business_memberships SET status = 'active', last_used_at = ? WHERE user_id = ? AND business_id = ?",
       )
       .run(nowIso(), userId, businessId);
+    this.revokeBusinessInviteToken(businessId, userId);
     return true;
   }
 
@@ -517,6 +518,7 @@ export class DirectoryService {
     this.sqlite
       .prepare("DELETE FROM business_memberships WHERE user_id = ? AND business_id = ?")
       .run(userId, businessId);
+    this.revokeBusinessInviteToken(businessId, userId);
     return true;
   }
 
@@ -751,7 +753,7 @@ export class DirectoryService {
       .prepare("DELETE FROM business_memberships WHERE user_id = ? AND business_id = ?")
       .run(userId, businessId);
     this.revokeApiTokens(businessId, userId);
-    this.sqlite.prepare("DELETE FROM auth_tokens WHERE user_source_id = ?").run(userId);
+    this.revokeBusinessInviteToken(businessId, userId);
     const activeElsewhere = this.sqlite
       .prepare("SELECT 1 AS x FROM business_memberships WHERE user_id = ? AND status = 'active'")
       .get(userId);
@@ -760,6 +762,7 @@ export class DirectoryService {
       .prepare("SELECT COUNT(*) AS n FROM business_memberships WHERE user_id = ?")
       .get(userId) as { n: number };
     if (Number(others.n) > 0) return;
+    this.sqlite.prepare("DELETE FROM auth_tokens WHERE user_source_id = ?").run(userId);
     for (const table of ["oauth_access_token", "oauth_refresh_token", "oauth_consent"])
       this.sqlite.prepare(`DELETE FROM ${table} WHERE user_id = ?`).run(userId);
     this.sqlite.prepare("UPDATE oauth_client SET user_id = NULL WHERE user_id = ?").run(userId);
@@ -780,6 +783,7 @@ export class DirectoryService {
       .run(userId, businessId);
     this.revokeApiTokens(businessId, userId);
     this.disconnectAllApps(businessId, userId);
+    this.revokeBusinessInviteToken(businessId, userId);
     const elsewhere = this.sqlite
       .prepare(
         "SELECT 1 AS x FROM business_memberships WHERE user_id = ? AND business_id != ? AND status = 'active'",
@@ -935,6 +939,7 @@ export class DirectoryService {
       };
     if (!response.ok) return { ok: false, twoFactorRequired: false, cookies: [] };
     this.addMembers(businessId, [userId], profile.roleLabel ?? null);
+    this.revokeBusinessInviteToken(businessId, userId);
     const body = (await response.json().catch(() => ({}))) as { twoFactorRedirect?: boolean };
     return {
       ok: true,
@@ -994,24 +999,54 @@ export class DirectoryService {
   /**
    * A reset or invite link. `sentBy`: whose mail it is emailed through (a business id, or
    * "install"), noted so that using it confirms the address for that sender only.
+   * `businessId`: for invite tokens, scopes the link to one inviting business so concurrent
+   * invitations from different businesses do not overwrite each other or probe other businesses.
    */
   createUserToken(
     userId: string,
     purpose: TokenPurpose,
     sentBy: string | null = null,
+    businessId: string | null = null,
   ): { token: string; expiresAt: string } {
+    if (purpose === "invite" && businessId) {
+      this.revokeBusinessInviteToken(businessId, userId);
+      const { token, expiresAt } = createUserToken(this.sqlite, userId, purpose, false);
+      const hash = sha256Hex(token);
+      setMeta(this.sqlite, `invite-token:${businessId}:${userId}`, hash);
+      setMeta(this.sqlite, `invite-business:${hash}`, businessId);
+      if (sentBy) setMeta(this.sqlite, `link-sent-by:${hash}`, sentBy);
+      return { token, expiresAt: expiresAt.toISOString() };
+    }
     const { token, expiresAt } = createUserToken(this.sqlite, userId, purpose);
     if (sentBy) setMeta(this.sqlite, `link-sent-by:${sha256Hex(token)}`, sentBy);
     return { token, expiresAt: expiresAt.toISOString() };
   }
 
   peekUserToken(token: string) {
-    return peekUserToken(this.sqlite, token);
+    const found = peekUserToken(this.sqlite, token);
+    if (!found) return null;
+    const businessId =
+      found.purpose === "invite"
+        ? getMeta(this.sqlite, `invite-business:${sha256Hex(token)}`)
+        : null;
+    return { ...found, businessId };
   }
 
-  /** Cancels every invite and password link the person has open (an invitee's email was corrected). */
-  revokeUserTokens(userId: string): void {
-    this.sqlite.prepare("DELETE FROM auth_tokens WHERE user_source_id = ?").run(userId);
+  /** Revokes the single pending invite token for one `(businessId, userId)` pair, if any. */
+  private revokeBusinessInviteToken(businessId: string, userId: string): void {
+    const hash = this.takeMeta(`invite-token:${businessId}:${userId}`);
+    if (!hash) return;
+    this.sqlite.prepare("DELETE FROM auth_tokens WHERE token_hash = ?").run(hash);
+    this.takeMeta(`invite-business:${hash}`);
+    this.takeMeta(`invite-emailed:${hash}`);
+    this.takeMeta(`link-sent-by:${hash}`);
+  }
+
+  /** Cancels open invite/reset links (an invitee's email was corrected). */
+  revokeUserTokens(userId: string, businessId: string | null = null): void {
+    if (businessId) this.revokeBusinessInviteToken(businessId, userId);
+    if (!businessId || !this.hasEstablishedLogin(businessId, userId))
+      this.sqlite.prepare("DELETE FROM auth_tokens WHERE user_source_id = ?").run(userId);
   }
 
   /**
@@ -1031,6 +1066,28 @@ export class DirectoryService {
       );
   }
 
+  /**
+   * For an existing login signing in via an emailed invite link: if `token` is a live invite token
+   * for this `(businessId, userId)` that was emailed to their current sign-in address through this
+   * business's or the install's mail, consume it and mark their address confirmed for that sender.
+   * Copy-link fallbacks were never noted as emailed, so they return false without confirming.
+   */
+  confirmEmailedInvite(businessId: string, userId: string, token: string): boolean {
+    const peeked = this.peekUserToken(token);
+    if (!peeked || peeked.purpose !== "invite" || peeked.userSourceId !== userId) return false;
+    if (peeked.businessId && peeked.businessId !== businessId) return false;
+    const hash = sha256Hex(token);
+    const emailed = parseSentNote(getMeta(this.sqlite, `invite-emailed:${hash}`));
+    if (!emailed) return false;
+    if (emailed.by !== businessId && emailed.by !== "install") return false;
+    if (this.loginEmailOf(userId) !== emailed.email) return false;
+    const consumed = this.consumeUserToken(token);
+    if (!consumed) return false;
+    this.takeMeta(`invite-confirms:${userId}`);
+    this.markEmailVerified(userId, emailed.email, emailed.by);
+    return true;
+  }
+
   /** Takes a note made by noteInviteEmailed or consumeUserToken (it's used once). */
   private takeMeta(key: string): string | null {
     const value = getMeta(this.sqlite, key);
@@ -1041,10 +1098,18 @@ export class DirectoryService {
   consumeUserToken(token: string) {
     const hash = token ? sha256Hex(token) : "";
     const consumed = consumeUserToken(this.sqlite, token);
+    if (!consumed) return null;
+    const businessId = hash ? this.takeMeta(`invite-business:${hash}`) : null;
+    if (
+      businessId &&
+      getMeta(this.sqlite, `invite-token:${businessId}:${consumed.userSourceId}`) === hash
+    ) {
+      this.takeMeta(`invite-token:${businessId}:${consumed.userSourceId}`);
+    }
     const sentBy = hash ? this.takeMeta(`link-sent-by:${hash}`) : null;
     // A reset link is emailed to the sign-in address only: using it proves the person gets mail
     // there, as far as the mail it went through can tell.
-    if (consumed?.purpose === "reset")
+    if (consumed.purpose === "reset")
       this.markEmailVerified(
         consumed.userSourceId,
         this.loginEmailOf(consumed.userSourceId),
@@ -1052,9 +1117,9 @@ export class DirectoryService {
       );
     // So does an emailed invite link, once its password is set (setPassword makes the login).
     const emailed = hash ? this.takeMeta(`invite-emailed:${hash}`) : null;
-    if (consumed?.purpose === "invite" && emailed)
+    if (consumed.purpose === "invite" && emailed)
       setMeta(this.sqlite, `invite-confirms:${consumed.userSourceId}`, emailed);
-    return consumed;
+    return { ...consumed, businessId };
   }
 
   /**
@@ -1764,6 +1829,7 @@ export const DIRECTORY_METHODS = [
   "findUserByEmail",
   "nameOf",
   "noteInviteEmailed",
+  "confirmEmailedInvite",
   "loginEmailOf",
   "hasEstablishedLogin",
   "listBusinessesOf",

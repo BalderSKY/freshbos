@@ -257,20 +257,17 @@ function asBadRequest<T>(fn: () => T): T {
 }
 
 /**
- * Creates a one-time invite link and emails it when email is configured. The link is also returned
- * to the inviter when it couldn't be emailed, if the inviter already has everything the member will.
+ * Creates a one-time invitation link and emails it when email is configured. Used for both new and
+ * existing logins so the API answer, email copy and copy-link fallback never reveal whether the
+ * address already has a Freshbos login (#954). The link is returned to the inviter when it couldn't
+ * be emailed (or in dev), only if the inviter already has everything the member will.
  */
-async function sendInvite(
+async function deliverInvite(
   ctx: OpContext,
   inviter: TeamMemberRecord,
   member: TeamMemberRecord,
   personalMessage = "",
 ) {
-  // Someone who already has a login of their own (a password, or another business) is never sent a
-  // set-password link by a business: only the invitation in their switcher, which they accept
-  // signed in as themselves.
-  if (await ctx.services.identity.hasEstablishedLogin(member.userSourceId))
-    return sendJoinNotice(ctx, inviter, member, personalMessage);
   const { token } = await ctx.services.identity.createUserToken(member.userSourceId, "invite");
   const base = emailLinkBase(ctx.env, ctx.request, true)!;
   const inviteUrl = `${base}/login?reset=${encodeURIComponent(token)}&invite=1${businessLinkParam(ctx.sqlite)}`;
@@ -286,7 +283,7 @@ async function sendInvite(
         subject: `${inviter.fullName || "A teammate"} invited you to ${businessName || APP_NAME}`,
         body: `Hi ${member.firstName || "there"},\n\n${inviter.fullName || "A teammate"} has invited you to join ${
           businessName || "their business"
-        } on ${APP_NAME} as ${member.roleLabel}.\n\n${personalMessage ? `${personalMessage}\n\n` : ""}Set your password and sign in here:\n\n${inviteUrl}\n\nThis link works once and expires in 7 days.\n\n${APP_NAME}`,
+        } on ${APP_NAME} as ${member.roleLabel}.\n\n${personalMessage ? `${personalMessage}\n\n` : ""}Accept your invitation here:\n\n${inviteUrl}\n\nThis link works once and expires in 7 days.\n\n${APP_NAME}`,
         attachPdf: false,
       });
       emailSent = true;
@@ -310,9 +307,26 @@ async function sendInvite(
 }
 
 /**
+ * Creates a one-time invite link and emails it when email is configured. Someone who already has a
+ * login gets a pending invitation in their business switcher too (sendJoinNotice), with the same
+ * link shape so the inviter cannot tell whether the address already has an account (#954).
+ */
+async function sendInvite(
+  ctx: OpContext,
+  inviter: TeamMemberRecord,
+  member: TeamMemberRecord,
+  personalMessage = "",
+) {
+  if (await ctx.services.identity.hasEstablishedLogin(member.userSourceId))
+    return sendJoinNotice(ctx, inviter, member, personalMessage);
+  return deliverInvite(ctx, inviter, member, personalMessage);
+}
+
+/**
  * Someone who already has a login (in another business) is invited without a second one: the
- * invitation waits in their business switcher (FreshBooks: "You've been added to …"), and an email
- * tells them. No set-password link.
+ * invitation waits in their business switcher (FreshBooks: "You've been added to …"), and uses the
+ * same invitation link as a new login (#954) — signing in with their existing password accepts it
+ * (after confirming their email when needed), and the link can never set or overwrite their password.
  */
 async function sendJoinNotice(
   ctx: OpContext,
@@ -321,33 +335,7 @@ async function sendJoinNotice(
   personalMessage = "",
 ) {
   await ctx.services.identity.inviteMember(member.userSourceId, member.roleLabel);
-  const base = emailLinkBase(ctx.env, ctx.request, true)!;
-  const signInUrl = `${base}/login`;
-  const businessName = getBusinessProfile(ctx.db).name || "their business";
-  let emailSent = false;
-  let emailError: string | null = null;
-  if (isEmailConfigured(ctx.db)) {
-    try {
-      await sendEmail(ctx.db, {
-        entityType: "team_invite",
-        entitySourceId: member.sourceId,
-        toEmail: member.email,
-        subject: `${inviter.fullName || "A teammate"} added you to ${businessName}`,
-        body: `Hi ${member.firstName || "there"},\n\n${inviter.fullName || "A teammate"} has invited you to join ${businessName} on ${APP_NAME} as ${member.roleLabel}.\n\n${personalMessage ? `${personalMessage}\n\n` : ""}Sign in with your ${APP_NAME} account and accept the invitation from the business menu:\n\n${signInUrl}\n\n${APP_NAME}`,
-        attachPdf: false,
-      });
-      emailSent = true;
-    } catch (err) {
-      emailError = err instanceof Error ? err.message : String(err);
-    }
-  } else {
-    emailError = new EmailNotConfiguredError(ctx.db).message;
-  }
-  // The same answer as for a new login (sendInvite): an invite never tells the inviter whether
-  // the address already has an account. Accepting may need the person to confirm their email
-  // through this business's mail first; the invitation page says so.
-  const showLink = !(emailSent && ctx.env.production) && inviterCovers(ctx, inviter, member);
-  return { ...(showLink ? { inviteUrl: signInUrl } : {}), emailSent, emailError };
+  return deliverInvite(ctx, inviter, member, personalMessage);
 }
 
 /** The inviter's own note for the invite email (FreshBooks: "Add a personal message"). */

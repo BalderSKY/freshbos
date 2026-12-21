@@ -62,7 +62,7 @@ describe("set-password links in API responses (production)", () => {
     expect(resent.json.inviteUrl).toBeUndefined();
   });
 
-  it("never returns one for someone who already has a login", async () => {
+  it("returns the same copyable invite link shape for an existing login when email is off, without allowing password reset (#954)", async () => {
     const acme = await install(true, "none");
     const globex = createSecondBusiness(acme);
     apps.push(globex);
@@ -70,9 +70,41 @@ describe("set-password links in API responses (production)", () => {
       business: { ...TEST_BUSINESS, name: "Globex Ltd." },
       owner: { ...TEST_OWNER, email: "sam@globex.example.com" },
     });
+    const existing = await invite(globex, TEST_OWNER.email);
+    const fresh = await invite(globex, "fresh@example.com");
+    expect(existing.status).toBe(201);
+    expect(fresh.status).toBe(201);
+    expect(existing.json.existingAccount).toBeUndefined();
+    expect(existing.json.inviteUrl).toMatch(/\/login\?reset=[^&]+&invite=1&business=biz_/);
+    expect(fresh.json.inviteUrl).toMatch(/\/login\?reset=[^&]+&invite=1&business=biz_/);
+    // The link for an existing login can never set or overwrite its password.
+    const token = new URL(existing.json.inviteUrl as string).searchParams.get("reset")!;
+    const prev = globex.getCookie();
+    globex.setCookie("");
+    const attempt = await globex.request("POST", "/api/auth/reset-password", {
+      token,
+      password: "An-attackers-password-1",
+    });
+    globex.setCookie(prev);
+    expect(attempt.status).toBe(400);
+  });
+
+  it("never returns an invite link in production for an existing login when the email was sent", async () => {
+    const acme = await install(true, "works");
+    const globex = createSecondBusiness(acme, "Globex Ltd.", { production: true });
+    apps.push(globex);
+    await globex.request("POST", "/api/setup", {
+      business: { ...TEST_BUSINESS, name: "Globex Ltd." },
+      owner: { ...TEST_OWNER, email: "sam@globex.example.com" },
+    });
+    writeSettingsSection(globex.db, "emails", {
+      provider: "cloudflare",
+      smtpFrom: "books@globex.example.com",
+    });
     const res = await invite(globex, TEST_OWNER.email);
     expect(res.status).toBe(201);
-    expect(res.json.existingAccount).toBeUndefined();
+    expect(res.json.emailSent).toBe(true);
+    expect(res.json.inviteUrl).toBeUndefined();
     expect(JSON.stringify(res.json)).not.toMatch(SET_PASSWORD_LINK);
   });
 

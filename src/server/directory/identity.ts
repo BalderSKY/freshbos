@@ -319,10 +319,18 @@ export function createIdentity(deps: Deps) {
     },
     revokeSessions: (userId: string, exceptToken: string | null = null) =>
       dir.revokeSessions(userId, exceptToken),
-    createUserToken: (userId: string, purpose: TokenPurpose, sentBy: string | null = null) =>
-      dir.createUserToken(userId, purpose, sentBy),
+    async createUserToken(userId: string, purpose: TokenPurpose, sentBy: string | null = null) {
+      return dir.createUserToken(
+        userId,
+        purpose,
+        sentBy,
+        purpose === "invite" ? await businessId() : null,
+      );
+    },
     peekUserToken: (token: string) => dir.peekUserToken(token),
-    revokeUserTokens: (userId: string) => dir.revokeUserTokens(userId),
+    async revokeUserTokens(userId: string) {
+      return dir.revokeUserTokens(userId, await businessId());
+    },
     consumeUserToken: (token: string) => dir.consumeUserToken(token),
     async createApiToken(
       userId: string,
@@ -374,6 +382,9 @@ export function createIdentity(deps: Deps) {
     nameOf: (userId: string) => dir.nameOf(userId),
     noteInviteEmailed: (token: string, email: string, sentBy: string) =>
       dir.noteInviteEmailed(token, email, sentBy),
+    async confirmEmailedInvite(userId: string, token: string) {
+      return dir.confirmEmailedInvite(await businessId(), userId, token);
+    },
     async inviteMember(userId: string, roleLabel: string | null) {
       return dir.inviteMember(await businessId(), userId, roleLabel);
     },

@@ -96,6 +96,7 @@ export const LoginInput = z.object({
   identifier: looseText,
   email: looseText,
   username: looseText,
+  inviteToken: looseText,
   password: z
     .unknown()
     .optional()
@@ -216,11 +217,20 @@ export const login = defineOp({
       return openElsewhere(elsewhere);
     }
     // Invited with a login whose email isn't confirmed: signing in here doesn't join, as Accept
-    // doesn't (#809). They're signed in to a business they belong to, where they can confirm it.
-    const unconfirmedInvite =
+    // doesn't (#809). Opening an emailed invite link from this business (or the install) and
+    // proving the password confirms the address for that sender (#954); a copied link never does.
+    let unconfirmedInvite =
       member.status === "Invited" && !(await identity.isEmailVerified(member.userSourceId));
-    if (INACTIVE_STATUSES.has(member.status) || unconfirmedInvite) {
+    let passwordChecked = false;
+    if (unconfirmedInvite && input.inviteToken?.trim()) {
       if (!(await identity.verifyPassword(member.userSourceId, password))) throw await failed();
+      passwordChecked = true;
+      if (await identity.confirmEmailedInvite(member.userSourceId, input.inviteToken.trim()))
+        unconfirmedInvite = false;
+    }
+    if (INACTIVE_STATUSES.has(member.status) || unconfirmedInvite) {
+      if (!passwordChecked && !(await identity.verifyPassword(member.userSourceId, password)))
+        throw await failed();
       // Left (or removed from) this business but still in another (#748): open that one.
       const loginEmail = await identity.loginEmailOf(member.userSourceId);
       const elsewhere = loginEmail
@@ -247,7 +257,26 @@ export const login = defineOp({
     if (!result.ok) throw await failed();
     for (const cookie of result.cookies) ctx.appendHeader("Set-Cookie", cookie);
     await accountLimit.reset();
-    if (member.status === "Invited") activateInvitedMember(db, member.userSourceId);
+    if (member.status === "Invited") {
+      activateInvitedMember(db, member.userSourceId);
+      markHasPassword(sqlite, member.userSourceId);
+      // Until now the member kept the name typed in the invite; once accepted, take their own (#753).
+      const profile = await identity.profileOf(member.userSourceId);
+      if (profile) applyPersonalProfile(ctx, member, profile);
+      else {
+        const own = await identity.nameOf(member.userSourceId);
+        if (own) {
+          try {
+            updateTeamMemberRecord(db, member.userSourceId, own);
+          } catch (err) {
+            console.warn("Couldn't take the member's own name:", err);
+          }
+        }
+      }
+      ctx.services.recordEvent("auth.invite_accepted", "auth-api", {
+        userSourceId: member.userSourceId,
+      });
+    }
     if (result.twoFactorRequired) {
       return {
         ok: true as const,
@@ -496,14 +525,24 @@ export const forgotPassword = defineOp({
 
 export const CheckResetTokenInput = z.object({ token: z.string().max(512).default("") });
 
-/** GET /api/auth/reset-password?token=: is this reset/invite link still valid, and for whom? */
+/**
+ * GET /api/auth/reset-password?token=: is this reset/invite link still valid, and for whom?
+ * For invite tokens, returns the same neutral shape (`purpose: "invite"`) whether or not the
+ * address already has a Freshbos login (#954), and never reveals membership in another business.
+ */
 export const checkResetToken = defineOp({
   access: "public",
   input: CheckResetTokenInput,
   run: async (ctx, { token }) => {
     const found = await ctx.services.identity.peekUserToken(token);
     if (!found) throw new OpError(400, INVALID_LINK, { valid: false });
-    const member = getTeamMemberByUserId(ctx.db, found.userSourceId);
+    const wrongBusiness =
+      found.purpose === "invite" &&
+      Boolean(found.businessId) &&
+      found.businessId !== (await ctx.services.identity.businessId());
+    const member = wrongBusiness ? null : getTeamMemberByUserId(ctx.db, found.userSourceId);
+    if (found.purpose === "invite" && member && member.status !== "Invited")
+      throw new OpError(400, INVALID_LINK, { valid: false });
     return {
       ok: true as const,
       valid: true,
@@ -545,17 +584,26 @@ export const resetPassword = defineOp({
     if (!policy.ok) throw new OpError(400, policy.error);
     const peeked = await identity.peekUserToken(input.token);
     if (!peeked) throw new OpError(400, INVALID_LINK);
-    // An invite link never sets the password of a login that already has one of its own.
-    if (peeked.purpose === "invite" && (await identity.hasCredential(peeked.userSourceId)))
-      throw new OpError(400, INVALID_LINK);
     // Checked before the link is used up (#749): a request that reached a business the person
-    // isn't in (a link without its `&business=`) leaves the link working.
-    const found = getTeamMemberByUserId(db, peeked.userSourceId);
+    // isn't in (a link without its `&business=`) leaves the link working. Checked before the
+    // existing-login refusal so cross-business requests answer the same for new and existing logins.
+    const wrongBusiness =
+      peeked.purpose === "invite" &&
+      Boolean(peeked.businessId) &&
+      peeked.businessId !== (await identity.businessId());
+    const found = wrongBusiness ? null : getTeamMemberByUserId(db, peeked.userSourceId);
     if (!found)
       throw new OpError(
         404,
         "This link is for another business. Open it again from the email, without changing it.",
       );
+    // An invite link never sets or overwrites the password of a login that already has one (#954).
+    if (
+      peeked.purpose === "invite" &&
+      ((await identity.hasCredential(peeked.userSourceId)) ||
+        (await identity.hasEstablishedLogin(peeked.userSourceId)))
+    )
+      throw new OpError(400, INVALID_LINK);
     if (INACTIVE_STATUSES.has(found.status)) throw new OpError(403, "This account is disabled.");
     const consumed = await identity.consumeUserToken(input.token);
     if (!consumed || consumed.userSourceId !== found.userSourceId)
