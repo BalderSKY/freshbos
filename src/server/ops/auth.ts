@@ -381,10 +381,12 @@ export function requestInfo(ctx: OpContext) {
   };
 }
 
+const STOP_PUSH_TIMEOUT_MS = 3_000;
+
 /**
  * Stops push notifications in every business the person belongs to, as their sign-in is shared by
  * them: one browser's (`endpoint`, on sign-out), or all of theirs (their password changed). A
- * business that can't be reached never fails the sign-out or the password change.
+ * business that can't be reached or hangs never fails the sign-out or the password change.
  */
 async function stopPushEverywhere(
   ctx: OpContext,
@@ -395,12 +397,23 @@ async function stopPushEverywhere(
   const { identity } = ctx.services;
   try {
     const others = await identity.otherBusinessesOf(userSourceId);
-    const stopped = await Promise.allSettled(
-      others.map(async (businessId) => {
-        const business = await identity.directory.resolveBusiness(businessId);
-        if (business) await ctx.services.stopPushIn?.(business.doName, userSourceId, endpoint);
-      }),
-    );
+    if (!others.length) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const deadline = new Promise<never>((_, reject) => {
+      timer = setTimeout(
+        () => reject(new Error(`Timed out after ${STOP_PUSH_TIMEOUT_MS}ms`)),
+        STOP_PUSH_TIMEOUT_MS,
+      );
+    });
+    const stopped = await Promise.race([
+      Promise.allSettled(
+        others.map(async (businessId) => {
+          const business = await identity.directory.resolveBusiness(businessId);
+          if (business) await ctx.services.stopPushIn?.(business.doName, userSourceId, endpoint);
+        }),
+      ),
+      deadline,
+    ]).finally(() => clearTimeout(timer));
     for (const result of stopped) if (result.status === "rejected") throw result.reason;
   } catch (err) {
     console.warn(
@@ -420,9 +433,8 @@ export const logout = defineOp({
   input: LogoutInput,
   run: async (ctx, input) => {
     const pushEndpoint = input.pushEndpoint?.trim() || null;
-    if (pushEndpoint) {
-      const userId =
-        ctx.session?.userSourceId ??
+    const userId = pushEndpoint
+      ? (ctx.session?.userSourceId ??
         ctx.principalUserId ??
         (
           await ctx.services.identity.whoIs({
@@ -432,16 +444,17 @@ export const logout = defineOp({
             cookie: ctx.request.cookie,
           })
         )?.userId ??
-        null;
-      if (userId) await stopPushEverywhere(ctx, userId, pushEndpoint);
-    }
-    // Revoke whatever token was sent, even when its member has since been disabled.
+        null)
+      : null;
+    // Revoke whatever token was sent, even when its member has since been disabled, before waiting
+    // on other businesses to drop push notifications.
     const raw = parseSessionTokenFromHeaders({
       authorization: ctx.request.authorization ?? undefined,
       cookie: ctx.request.cookie ?? undefined,
     });
     if (raw) await ctx.services.identity.logout(raw);
     ctx.clearSessionCookie();
+    if (userId && pushEndpoint) await stopPushEverywhere(ctx, userId, pushEndpoint);
     return { ok: true as const, authenticated: false };
   },
 });

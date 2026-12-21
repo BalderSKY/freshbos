@@ -146,4 +146,33 @@ describe("push notifications in every business", () => {
       "Network connection lost.",
     );
   });
+
+  it("a business that never answers times out instead of holding up sign-out", async () => {
+    const { acme, jane } = await install();
+    const warned = vi.spyOn(console, "warn").mockImplementation(() => {});
+    acme.services.stopPushIn = () => new Promise<void>(() => {});
+    vi.useFakeTimers();
+    try {
+      const logout = acme.request("POST", "/api/auth/logout", { pushEndpoint: LAPTOP });
+      // Allow the logout op to revoke the session before the other business answers.
+      await vi.advanceTimersByTimeAsync(100);
+      expect(
+        (
+          acme.directory.sqlite
+            .prepare("SELECT COUNT(*) AS n FROM auth_session WHERE user_id = ?")
+            .get(jane) as { n: number }
+        ).n,
+      ).toBe(0);
+      await vi.advanceTimersByTimeAsync(5_000);
+      const res = await logout;
+      expect(res.status).toBe(200);
+      expect(endpoints(acme)).toEqual([PHONE]);
+      expect(warned).toHaveBeenCalledWith(
+        expect.stringContaining("push notifications"),
+        expect.stringContaining("Timed out"),
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
