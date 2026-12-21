@@ -710,21 +710,21 @@ test("wide reports collapse and expand, and reset width on navigation", async ({
 
   const sheet = page.locator(".report-print-area");
   await expect(sheet).toHaveAttribute("data-expanded", "true");
-  const collapseBtn = page.getByRole("button", { name: "Collapse" });
+  const collapseBtn = page.getByRole("button", { name: "Collapse", exact: true });
   await expect(collapseBtn).toBeVisible();
 
   await collapseBtn.click();
   await expect(sheet).toHaveAttribute("data-expanded", "false");
   await expect(sheet).toHaveCSS("max-width", "880px");
-  const expandBtn = page.getByRole("button", { name: "Expand" });
+  const expandBtn = page.getByRole("button", { name: "Expand", exact: true });
   await expect(expandBtn).toBeVisible();
 
   await expandBtn.click();
   await expect(sheet).toHaveAttribute("data-expanded", "true");
-  await expect(page.getByRole("button", { name: "Collapse" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Collapse", exact: true })).toBeVisible();
 
   // Collapse again, then navigate to another wide report via Reports hub: it opens expanded.
-  await page.getByRole("button", { name: "Collapse" }).click();
+  await page.getByRole("button", { name: "Collapse", exact: true }).click();
   await expect(sheet).toHaveAttribute("data-expanded", "false");
   await page.getByRole("button", { name: "Reports", exact: true }).click();
   await page.getByRole("button", { name: "Recurring Revenue Annual" }).click();
@@ -780,7 +780,7 @@ test("Journal Entry shows manual entries only by default and can opt in to autom
   const drawer = page.getByRole("dialog", { name: "Report Settings" });
   await drawer.getByLabel("Include automatic ledger postings").check();
   await drawer.getByRole("button", { name: "Apply" }).click();
-  await expect(page).toHaveURL(/includeAutomatic=1/);
+  await expect(page).toHaveURL(/includeAutomatic=(%22)?1(%22)?/);
   await expect(main).toContainText("All Ledger Postings");
   await expect(main).toContainText(inv.invoiceNumber);
 });
