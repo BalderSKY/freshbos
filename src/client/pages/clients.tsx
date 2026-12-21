@@ -58,11 +58,10 @@ import {
 import type { ListColumn, ListServerQuery, PaperDocumentData } from "../components/kit";
 import { exportCsv, parseCsv, readFileText } from "../lib/csv";
 import {
+  STATEMENT_CSV_COLUMNS,
   endSentence,
+  statementCsvRows,
   statementPeriodProblem,
-  statementLabelsFor,
-  statementRowDescription,
-  statementRowLabel,
 } from "../../shared/client-statement";
 import type { ClientStatement } from "../../shared/client-statement";
 import { documentTranslator } from "../../shared/document-i18n";
@@ -3498,45 +3497,10 @@ function ClientStatementModal({ client, onClose }: { client: ClientRow; onClose:
 
   const exportStatementCsv = () => {
     if (!statement) return;
-    const L = statementLabelsFor(documentTranslator("en"));
-    const rows: Array<Record<string, unknown>> = [];
-    {
-      const st = statement;
-      // Minor units of the statement's currency: cents, or fils for KWD (#481).
-      const amount = (minor: number) => formatCurrencyMinor(minor, st.currency);
-      if (st.start)
-        rows.push({
-          Date: st.start,
-          Document: "Opening Balance",
-          Balance: amount(st.openingMinor),
-        });
-      for (const r of st.rows) {
-        rows.push({
-          Date: r.date,
-          Document: statementRowLabel(r, L),
-          "Invoice Due": r.dueDate ?? "",
-          Description: statementRowDescription(r, L),
-          Amount: r.chargeMinor > 0 ? amount(r.chargeMinor) : "",
-          // An Overpayment credit is shown in brackets, as on the statement: it doesn't move the balance.
-          "Payment / Credit":
-            r.creditMinor > 0
-              ? amount(r.creditMinor)
-              : r.infoMinor > 0
-                ? `(${amount(r.infoMinor)})`
-                : "",
-          Balance: amount(r.balanceMinor),
-        });
-      }
-      rows.push({
-        Date: st.end ?? today,
-        Document: `Balance Due (${st.currency})`,
-        Balance: amount(st.closingMinor),
-      });
-    }
     exportCsv(
       `Statement-${name}-${statement.currency}-${from}-to-${to}`.replaceAll(/[^\w.-]+/g, "_"),
-      rows,
-      ["Date", "Document", "Invoice Due", "Description", "Amount", "Payment / Credit", "Balance"],
+      statementCsvRows(statement, documentTranslator("en"), today),
+      STATEMENT_CSV_COLUMNS,
     );
   };
 
