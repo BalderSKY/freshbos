@@ -33,6 +33,8 @@ test("decimal hours add up to the row's total in the Week view", async ({ page }
     const empty = cells.nth(values.indexOf(""));
     await empty.fill(".33");
     await empty.press("Enter");
+    // Wait for the saved whole-minute value, not just non-empty length (which matches the unsaved ".33" draft).
+    await expect(empty).toHaveValue("0:20");
     await expect.poll(async () => (await valuesOf()).length).toBe(logged);
   }
 
