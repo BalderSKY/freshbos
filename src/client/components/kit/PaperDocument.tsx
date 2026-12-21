@@ -113,6 +113,8 @@ export interface PaperLineItem {
   modernTimeEntries?: string[];
   /** The project a generated line bills, for the project's billed amount. */
   projectSourceId?: string;
+  /** Display name of the project assigned to this line (e.g. on credit note previews). */
+  projectName?: string;
   /** The billable expense this line rebills. Kept on save; removing the line unbills the expense. */
   expenseSourceId?: string;
   /** The late fee line added to an overdue invoice: not discounted, and left out of a percentage deposit. */
@@ -823,6 +825,11 @@ export function PaperDocumentSheet({
                           <div className="ui-paper-line-title">{line.name || t("item")}</div>
                           {line.description ? (
                             <div className="ui-paper-line-desc">{line.description}</div>
+                          ) : null}
+                          {line.projectName ? (
+                            <div style={{ fontSize: 11.5, color: "#64748b", marginTop: 4 }}>
+                              Project: {line.projectName}
+                            </div>
                           ) : null}
                           {taxBadges.length > 0 ? (
                             <div style={{ fontSize: 11.5, color: "#64748b", marginTop: 4 }}>

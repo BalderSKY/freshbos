@@ -29,6 +29,7 @@ import {
 import { CLIENT_REQUEST_ID_KEY } from "../../shared/record-version";
 import {
   apiGet,
+  apiSend,
   clientNameMap,
   newRequestId,
   useCreateResource,
@@ -106,14 +107,17 @@ import {
 import { currencyOptions, parseAmount, useBaseCurrency } from "./ops/shared";
 import { fetchShareLink } from "./documents/share-link";
 import {
+  clearInvalidCreditLineProjects,
   creditDraftProblem,
+  creditDraftsFromInvoice,
   creditDraftToApiLines,
   creditDraftTotals,
   creditNotePreviewLines,
+  creditNoteProjectChoices,
   creditNoteToDrafts,
   emptyCreditLine,
 } from "./documents/credit-note-lines";
-import { isOverpaymentCreditType } from "../../shared/credits";
+import { isMoneyOnAccountCreditType, isOverpaymentCreditType } from "../../shared/credits";
 import type { CreditLineDraft } from "./documents/credit-note-lines";
 import { compoundTaxLookup } from "../../shared/document-math";
 import { ONLINE_STATUSES, parseMaybeJson } from "../../shared/online-payment-list";
@@ -350,6 +354,7 @@ export function PaymentsPage() {
   const canDeleteOtherIncome = can("DELETE", "/api/resources/otherIncomes/x");
   const canDeleteCredits = can("DELETE", "/api/resources/creditNotes/x");
   const canEditCredits = can("PUT", "/api/resources/creditNotes/x");
+  const canCreateCredits = can("POST", "/api/resources/creditNotes");
   // More Actions → reports and payment settings, for roles that may open them.
   const canSeeReports = can("GET", "/api/reports/payments-collected");
   const canSeeSettings = can("PUT", "/api/settings/payments");
@@ -1750,6 +1755,32 @@ export function PaymentsPage() {
               icon: <DollarSign size={14} />,
               onClick: (r) => setApplyingCreditNote(r),
             },
+            {
+              label: "Duplicate",
+              icon: <Copy size={14} />,
+              isVisible: (r) =>
+                canCreateCredits &&
+                !isMoneyOnAccountCreditType(
+                  (r as unknown as { creditType?: string | null }).creditType ??
+                    r.rawJson?.credit_type,
+                ),
+              onClick: async (r) => {
+                try {
+                  await apiSend(
+                    `/api/resources/creditNotes/${encodeURIComponent(r.sourceId)}/actions/duplicate`,
+                    "POST",
+                    {},
+                  );
+                  await Promise.all([
+                    qc.invalidateQueries({ queryKey: ["resources", "creditNotes"] }),
+                    qc.invalidateQueries({ queryKey: ["resources", "clients"] }),
+                  ]);
+                  toast("Credit note duplicated", "success");
+                } catch (err) {
+                  toast(`Could not duplicate credit note: ${(err as Error).message}`, "error");
+                }
+              },
+            },
           ]}
           loading={creditNotesQuery.isLoading}
           loadError={creditNotesQuery.data ? undefined : creditNotesQuery.error}
@@ -1943,10 +1974,37 @@ function CreditNotePreviewModal({
   const amt = Number(creditNote.amount ?? (raw.amount as Raw | undefined)?.amount ?? 0);
   const desc = String(raw.description ?? raw.notes ?? "Credit Adjustment");
   const cType = String(raw.credit_type ?? creditNote.type ?? "overpayment");
+  const can = useCanRequest();
   const preview = creditNotePreviewLines(creditNote, {
     name: cType === "overpayment" ? "Invoice Overpayment Credit" : "Prepayment / Credit Note",
     description: desc,
   });
+  const hasLineProjects = preview.lines.some((l) => Boolean(l.projectSourceId));
+  const projectsQuery = useResourceList<GenericRow>("projects", undefined, {
+    list: { clientSourceId: creditNote.clientSourceId ?? undefined, includeArchived: true },
+    enabled:
+      hasLineProjects &&
+      Boolean(creditNote.clientSourceId) &&
+      can("GET", "/api/resources/projects"),
+  });
+  const projectNameById = useMemo(
+    () =>
+      new Map((projectsQuery.data ?? []).map((p) => [p.sourceId, String(p.title || p.sourceId)])),
+    [projectsQuery.data],
+  );
+  const previewLines = useMemo(
+    () =>
+      preview.lines.map((l) => ({
+        ...l,
+        ...(l.projectSourceId
+          ? {
+              projectName:
+                projectNameById.get(l.projectSourceId) ?? `Project #${l.projectSourceId}`,
+            }
+          : {}),
+      })),
+    [preview.lines, projectNameById],
+  );
 
   const docData: PaperDocumentData = {
     type: "credit_note",
@@ -1973,7 +2031,7 @@ function CreditNotePreviewModal({
       country: String(raw.country ?? ""),
     },
     // The credit's own lines and taxes (a taxable credit note), or one line for the amount.
-    lines: preview.lines,
+    lines: previewLines,
     subtotal: preview.totals.subtotal,
     taxes: preview.totals.taxes,
     total: preview.totals.total,
@@ -2103,12 +2161,70 @@ function NewCreditNoteModal({
   const updateLine = (id: string, patch: Partial<CreditLineDraft>) =>
     setLines((ls) => ls.map((l) => (l.id === id ? { ...l, ...patch } : l)));
   const [notifyClient, setNotifyClient] = useState(false);
+  const [fromInvoiceId, setFromInvoiceId] = useState("");
+  const can = useCanRequest();
+  const canReadProjects = can("GET", "/api/resources/projects");
+  const canReadInvoices = can("GET", "/api/resources/invoices");
+  const baseCurrency = useBaseCurrency();
 
   const selectedClient = usePickedClient(clientSourceId || undefined);
   const clientDisplay =
     selectedClient?.organization ||
     [selectedClient?.firstName, selectedClient?.lastName].filter(Boolean).join(" ") ||
     "Client";
+
+  const projectsQuery = useResourceList<GenericRow>("projects", undefined, {
+    list: { clientSourceId: clientSourceId || undefined, includeArchived: editing },
+    enabled: Boolean(clientSourceId) && canReadProjects,
+  });
+  const invoicesQuery = useResourceList<InvoiceRow>("invoices", undefined, {
+    list: { clientSourceId: clientSourceId || undefined },
+    enabled: !editing && Boolean(clientSourceId) && canReadInvoices,
+  });
+  const clientInvoices = useMemo(
+    () =>
+      (invoicesQuery.data ?? []).filter(
+        (inv) => inv.clientSourceId === clientSourceId && Number(inv.visibilityState ?? 0) !== 1,
+      ),
+    [invoicesQuery.data, clientSourceId],
+  );
+  const existingLineProjectIds = useMemo(
+    () =>
+      editing
+        ? new Set(
+            creditNoteToDrafts(existing!)
+              .map((l) => l.projectSourceId)
+              .filter(Boolean),
+          )
+        : undefined,
+    [editing, existing],
+  );
+  const projectOptions = useMemo(
+    () =>
+      creditNoteProjectChoices(projectsQuery.data ?? [], {
+        clientSourceId,
+        creditCurrency: currencyCode,
+        clientCurrency: selectedClient?.currencyCode,
+        businessCurrency: baseCurrency,
+        keepIds: existingLineProjectIds,
+      }),
+    [
+      projectsQuery.data,
+      clientSourceId,
+      currencyCode,
+      selectedClient?.currencyCode,
+      baseCurrency,
+      existingLineProjectIds,
+    ],
+  );
+  const validProjectIds = useMemo(
+    () => new Set(projectOptions.map((p) => p.sourceId)),
+    [projectOptions],
+  );
+  useEffect(() => {
+    if (editing || !projectsQuery.data || (clientSourceId && !selectedClient)) return;
+    setLines((ls) => clearInvalidCreditLineProjects(ls, validProjectIds));
+  }, [editing, projectsQuery.data, clientSourceId, selectedClient, validProjectIds]);
 
   return (
     <Modal
@@ -2174,7 +2290,9 @@ function NewCreditNoteModal({
             disabled={editing}
             onChange={(id, cl) => {
               setClientSourceId(id);
+              setFromInvoiceId("");
               if (cl?.currencyCode) setCurrencyCode(cl.currencyCode);
+              setLines((ls) => clearInvalidCreditLineProjects(ls, new Set()));
             }}
           />
         </Field>
@@ -2209,7 +2327,20 @@ function NewCreditNoteModal({
             className="select"
             value={currencyCode}
             disabled={editing}
-            onChange={(e) => setCurrencyCode(e.target.value)}
+            onChange={(e) => {
+              const nextCurrency = e.target.value;
+              setCurrencyCode(nextCurrency);
+              if (!projectsQuery.data) return;
+              const nextChoices = creditNoteProjectChoices(projectsQuery.data, {
+                clientSourceId,
+                creditCurrency: nextCurrency,
+                clientCurrency: selectedClient?.currencyCode,
+                businessCurrency: baseCurrency,
+              });
+              setLines((ls) =>
+                clearInvalidCreditLineProjects(ls, new Set(nextChoices.map((p) => p.sourceId))),
+              );
+            }}
           >
             {currencyOptions(currencyCode, defaultCurrency()).map((c) => (
               <option key={c} value={c}>
@@ -2218,6 +2349,47 @@ function NewCreditNoteModal({
             ))}
           </select>
         </Field>
+        {!editing && clientInvoices.length > 0 && (
+          <Field label="Copy Lines From Invoice">
+            <select
+              className="select"
+              aria-label="Copy lines from invoice"
+              value={fromInvoiceId}
+              onChange={(e) => {
+                const invId = e.target.value;
+                setFromInvoiceId(invId);
+                const inv = clientInvoices.find((i) => i.sourceId === invId);
+                if (!inv) return;
+                const invCurrency = (inv.currencyCode || currencyCode).toUpperCase();
+                setCurrencyCode(invCurrency);
+                const nextValid = projectsQuery.data
+                  ? new Set(
+                      creditNoteProjectChoices(projectsQuery.data, {
+                        clientSourceId,
+                        creditCurrency: invCurrency,
+                        clientCurrency: selectedClient?.currencyCode,
+                        businessCurrency: baseCurrency,
+                      }).map((p) => p.sourceId),
+                    )
+                  : undefined;
+                setLines(creditDraftsFromInvoice(inv, nextValid));
+                setDescription((prev) =>
+                  !prev.trim() || prev.startsWith("Credit for Invoice #")
+                    ? `Credit for Invoice #${inv.invoiceNumber || inv.sourceId}`
+                    : prev,
+                );
+              }}
+            >
+              <option value="">None (enter lines manually)</option>
+              {clientInvoices.map((inv) => (
+                <option key={inv.sourceId} value={inv.sourceId}>
+                  #{inv.invoiceNumber || inv.sourceId} —{" "}
+                  {money(inv.amount, inv.currencyCode || baseCurrency)}
+                </option>
+              ))}
+            </select>
+          </Field>
+        )}
         <TextField
           label="Description"
           value={description}
@@ -2332,6 +2504,33 @@ function NewCreditNoteModal({
                   </button>
                 )}
               </div>
+              {canReadProjects && (
+                <select
+                  className="select"
+                  style={{ gridColumn: "1 / -1" }}
+                  aria-label={`Line ${idx + 1} project`}
+                  value={l.projectSourceId}
+                  disabled={!clientSourceId || (projectOptions.length === 0 && !l.projectSourceId)}
+                  onChange={(e) => updateLine(l.id, { projectSourceId: e.target.value })}
+                >
+                  <option value="">
+                    {!clientSourceId
+                      ? "No Project (select a client first)"
+                      : projectOptions.length === 0 && !l.projectSourceId
+                        ? `No projects in ${currencyCode}`
+                        : "No Project"}
+                  </option>
+                  {projectOptions.map((p) => (
+                    <option key={p.sourceId} value={p.sourceId}>
+                      {p.title || p.sourceId}
+                    </option>
+                  ))}
+                  {l.projectSourceId &&
+                    !projectOptions.some((p) => p.sourceId === l.projectSourceId) && (
+                      <option value={l.projectSourceId}>Project #{l.projectSourceId}</option>
+                    )}
+                </select>
+              )}
             </div>
           );
         })}

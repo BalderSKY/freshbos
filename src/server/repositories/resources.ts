@@ -182,6 +182,7 @@ import {
   flatProjectsWithoutTime,
   inTimeInvoiceRange,
   noRateAdvice,
+  projectCurrencyResolver,
   projectServiceAmounts,
   timeInvoiceRange,
   timeRateResolver,
@@ -587,29 +588,39 @@ export function discountCopied(doc: {
 }
 
 /** A document line, as fields for a copy of it: amounts, taxes and the saved item it sells. */
-function lineCopied(l: Record<string, unknown>): Record<string, unknown> {
+function lineCopied(
+  l: Record<string, unknown>,
+  opts: { keepProject?: boolean } = {},
+): Record<string, unknown> {
   const raw = isRecord(l.rawJson) ? l.rawJson : {};
   const itemSourceId = str(l.itemSourceId ?? l.itemid ?? raw.itemid);
+  const projectSourceId = opts.keepProject
+    ? str(l.projectSourceId ?? l.project_id ?? raw.project_id ?? raw.projectSourceId)
+    : null;
   return {
     name: l.name,
     description: l.description,
     qty: l.quantity ?? l.qty ?? 1,
     unitCost: l.unitCostAmount ?? l.unitCost ?? 0,
     taxName1: l.taxName1,
-    taxRate1: l.taxRate1,
+    taxRate1: l.taxRate1 ?? raw.taxRate1 ?? raw.taxPercent1 ?? raw.tax_rate_1,
     taxName2: l.taxName2,
-    taxRate2: l.taxRate2,
-    compoundedTax: l.compoundedTax,
+    taxRate2: l.taxRate2 ?? raw.taxRate2 ?? raw.taxPercent2 ?? raw.tax_rate_2,
+    compoundedTax: l.compoundedTax ?? raw.compoundedTax ?? raw.compounded_tax,
     ...(itemSourceId ? { itemSourceId } : {}),
+    ...(projectSourceId ? { projectSourceId, project_id: projectSourceId } : {}),
   };
 }
 
 /** A document's lines, as fields for a copy of it. A late fee is left out: it was charged for that
  *  document being paid late, and the copy gets its own if it is paid late. */
-function linesCopied(lines: unknown): Record<string, unknown>[] {
+function linesCopied(
+  lines: unknown,
+  opts: { keepProject?: boolean } = {},
+): Record<string, unknown>[] {
   return (Array.isArray(lines) ? lines : [])
     .filter((l): l is Record<string, unknown> => isRecord(l) && !isLateFeeLine(l))
-    .map(lineCopied);
+    .map((l) => lineCopied(l, opts));
 }
 
 /** A document's payment schedule, as fields for a duplicate issued on `toDate` (see copiedSchedule). */
@@ -1118,6 +1129,88 @@ function assertInvoiceProject(
       "That project belongs to another client. Choose one of this invoice's client's projects.",
     );
   }
+}
+
+/** Raw JSON stored on a credit note line: keeps `project_id` like invoice lines for Profitability (#1006). */
+function creditNoteLineRaw(l: NormalizedLineItem): Record<string, unknown> {
+  return {
+    ...l,
+    ...(l.projectSourceId ? { project_id: l.projectSourceId } : {}),
+  };
+}
+
+/**
+ * Refuses (400) assigning a credit note line to a missing/deleted project, another client's
+ * project, or a project whose billing currency differs from the credit note's currency (#1006).
+ * Projects already on the credit note's lines stay valid during edits.
+ */
+function assertCreditNoteLineProjects(
+  db: DatabaseClient,
+  lines: ReadonlyArray<{ projectSourceId: string | null }>,
+  clientSourceId: string | null,
+  currency: string,
+  existingProjectIds?: ReadonlySet<string>,
+): void {
+  const wanted = new Set<string>();
+  for (const l of lines) {
+    if (!l.projectSourceId) continue;
+    if (existingProjectIds?.has(l.projectSourceId)) continue;
+    wanted.add(l.projectSourceId);
+  }
+  if (wanted.size === 0) return;
+  const currencyOf = projectCurrencyResolver(db);
+  const targetCurrency = currency.toUpperCase();
+  for (const pid of wanted) {
+    const row = db
+      .select({
+        sourceId: projects.sourceId,
+        clientSourceId: projects.clientSourceId,
+        active: projects.active,
+        internal: projects.internal,
+        rawJson: projects.rawJson,
+      })
+      .from(projects)
+      .where(eq(projects.sourceId, pid))
+      .get();
+    if (!row || projectVisibility(row) === 1) {
+      throw httpError(400, "Project not found. Choose one of this client's projects.");
+    }
+    if (row.internal || !clientSourceId || row.clientSourceId !== clientSourceId) {
+      throw httpError(
+        400,
+        "That project belongs to another client. Choose one of this credit note's client's projects.",
+      );
+    }
+    const projCurrency = currencyOf(row).toUpperCase();
+    if (projCurrency !== targetCurrency) {
+      throw httpError(
+        400,
+        `That project bills in ${projCurrency}, not ${targetCurrency}. Choose a project in ${targetCurrency}.`,
+      );
+    }
+  }
+}
+
+function isValidProjectForCreditNote(
+  db: DatabaseClient,
+  projectSourceId: string | null,
+  clientSourceId: string | null,
+  currency: string,
+): boolean {
+  if (!projectSourceId || !clientSourceId) return false;
+  const row = db
+    .select({
+      clientSourceId: projects.clientSourceId,
+      active: projects.active,
+      internal: projects.internal,
+      rawJson: projects.rawJson,
+    })
+    .from(projects)
+    .where(eq(projects.sourceId, projectSourceId))
+    .get();
+  if (!row || row.internal || projectVisibility(row) === 1) return false;
+  if (row.clientSourceId !== clientSourceId) return false;
+  return projectCurrencyResolver(db)(row).toUpperCase() === currency.toUpperCase();
 }
 
 function fbTimestamp(date = new Date()): string {
@@ -8792,20 +8885,98 @@ function createTypedResourceImpl(
       // IDs are always generated server-side; client-supplied IDs are ignored.
       const sourceId = nextNumericSourceId(db, creditNotes);
       const numId = Number(sourceId) || 0;
-      const clientSourceId = str(body.clientSourceId ?? body.clientid ?? body.customerid);
+      const fromInvoiceId = str(
+        body.invoiceSourceId ?? body.invoice_source_id ?? body.fromInvoiceSourceId,
+      );
+      const sourceInvoice = fromInvoiceId
+        ? db.select().from(invoices).where(eq(invoices.sourceId, fromInvoiceId)).get()
+        : undefined;
+      if (fromInvoiceId && (!sourceInvoice || Number(sourceInvoice.visibilityState ?? 0) === 1)) {
+        throw httpError(404, "Invoice not found");
+      }
+      const requestedClient = str(body.clientSourceId ?? body.clientid ?? body.customerid);
+      if (
+        sourceInvoice &&
+        requestedClient &&
+        sourceInvoice.clientSourceId &&
+        requestedClient !== sourceInvoice.clientSourceId
+      ) {
+        throw httpError(400, "That invoice belongs to another client.");
+      }
+      const clientSourceId = requestedClient ?? sourceInvoice?.clientSourceId ?? null;
       const creditNumber = str(body.creditNumber ?? body.credit_number) ?? nextCreditNumber(db);
       const creditType = str(body.creditType ?? body.credit_type) ?? "goodwill";
-      const currency = str(body.currencyCode ?? body.currency_code) ?? baseCurrency;
+      const currency =
+        str(body.currencyCode ?? body.currency_code) ?? sourceInvoice?.currencyCode ?? baseCurrency;
+
+      // Creating a credit note from an invoice defaults each line's project from the source
+      // invoice line (or invoice-level project) when that project is valid for the client/currency.
+      let lineInputBody: Body = body;
+      if (sourceInvoice) {
+        const invRaw = isRecord(sourceInvoice.rawJson) ? sourceInvoice.rawJson : {};
+        const invProject = str(invRaw.project_id ?? invRaw.projectSourceId);
+        const srcLines = db
+          .select()
+          .from(invoiceLines)
+          .where(eq(invoiceLines.invoiceSourceId, sourceInvoice.sourceId))
+          .orderBy(asc(invoiceLines.position), asc(invoiceLines.id))
+          .all()
+          .filter((l) => !isLateFeeLine(l as unknown as Record<string, unknown>));
+        const defaultProjectFor = (
+          invLine: (typeof srcLines)[number] | undefined,
+        ): string | null => {
+          const lr = invLine && isRecord(invLine.rawJson) ? invLine.rawJson : {};
+          const candidate = str(lr.project_id ?? lr.projectSourceId) ?? invProject;
+          return isValidProjectForCreditNote(db, candidate, clientSourceId, currency)
+            ? candidate
+            : null;
+        };
+        if (!Array.isArray(body.lines) && body.amount === undefined && srcLines.length > 0) {
+          lineInputBody = {
+            ...body,
+            lines: srcLines.map((il) => {
+              const pid = defaultProjectFor(il);
+              const base = lineCopied(il as unknown as Record<string, unknown>);
+              return pid ? { ...base, projectSourceId: pid, project_id: pid } : base;
+            }),
+          };
+        } else if (Array.isArray(body.lines) && srcLines.length > 0) {
+          const byId = new Map(srcLines.map((il) => [il.sourceId, il]));
+          lineInputBody = {
+            ...body,
+            lines: (body.lines as Array<Record<string, unknown>>).map((l, idx) => {
+              if (!isRecord(l)) return l;
+              const explicit =
+                "projectSourceId" in l ||
+                "project_id" in l ||
+                (isRecord(l.rawJson) &&
+                  ("project_id" in l.rawJson || "projectSourceId" in l.rawJson));
+              if (explicit) return l;
+              const srcId = str(l.sourceLineId ?? l.invoiceLineSourceId);
+              const matched = (srcId ? byId.get(srcId) : undefined) ?? srcLines[idx];
+              const pid = defaultProjectFor(matched);
+              return pid ? { ...l, projectSourceId: pid, project_id: pid } : l;
+            }),
+          };
+        }
+      }
+
       const math = computeDocumentLinesAndTotals(
-        body,
+        lineInputBody,
         body.amount,
         compoundTaxes(db),
         true,
         currency,
       );
+      assertCreditNoteLineProjects(db, math.lines, clientSourceId, currency);
+      const storedLines = math.lines.map(creditNoteLineRaw);
       const amountVal = fmt2(math.totalAmount, currency);
       const dateVal = str(body.date ?? body.create_date ?? body.createDate) ?? today;
-      const description = str(body.description ?? body.notes) ?? "Credit Note";
+      const description =
+        str(body.description ?? body.notes) ??
+        (sourceInvoice
+          ? `Credit for Invoice #${sourceInvoice.invoiceNumber || sourceInvoice.sourceId}`
+          : "Credit Note");
 
       const rawJson = {
         id: numId,
@@ -8846,13 +9017,14 @@ function createTypedResourceImpl(
           displayStatus: "created",
           v3Status: "created",
           extArchive: 0,
-          linesJson: math.lines,
+          linesJson: storedLines,
           visibilityState: 0,
           rawJson,
         })
         .run();
 
-      for (const l of math.lines) {
+      for (let i = 0; i < math.lines.length; i++) {
+        const l = math.lines[i];
         db.insert(creditNoteLines)
           .values({
             creditNoteSourceId: sourceId,
@@ -8867,7 +9039,7 @@ function createTypedResourceImpl(
             taxAmount1: fmt2(l.taxAmount1, currency),
             taxName2: l.taxName2,
             taxAmount2: fmt2(l.taxAmount2, currency),
-            rawJson: l,
+            rawJson: storedLines[i],
           })
           .run();
       }
@@ -11519,11 +11691,12 @@ function updateTypedResourceImpl(
       // Like an invoice, a credit note's total is its lines' total (taxes included), so its lines
       // and sales tax always agree with it. New lines recompute it; a bare amount that differs is
       // refused when the note has lines. A note without lines (some imports) keeps a plain amount.
-      const lineCount = db
-        .select({ id: creditNoteLines.id })
+      const existingLines = db
+        .select({ id: creditNoteLines.id, rawJson: creditNoteLines.rawJson })
         .from(creditNoteLines)
         .where(eq(creditNoteLines.creditNoteSourceId, sourceId))
-        .all().length;
+        .all();
+      const lineCount = existingLines.length;
       const cnCurrency = (existing.currencyCode as string | null) || baseCurrency;
       const math = Array.isArray(body.lines)
         ? computeDocumentLinesAndTotals(
@@ -11535,6 +11708,22 @@ function updateTypedResourceImpl(
           )
         : null;
       if (math && math.lines.length === 0) throw httpError(400, "Add at least one line");
+      if (math) {
+        const existingProjectIds = new Set<string>();
+        for (const el of existingLines) {
+          const lr = isRecord(el.rawJson) ? el.rawJson : {};
+          const pid = str(lr.project_id ?? lr.projectSourceId);
+          if (pid) existingProjectIds.add(pid);
+        }
+        assertCreditNoteLineProjects(
+          db,
+          math.lines,
+          (existing.clientSourceId as string | null) ?? null,
+          cnCurrency,
+          existingProjectIds,
+        );
+      }
+      const storedLines = math ? math.lines.map(creditNoteLineRaw) : null;
       if (
         !math &&
         body.amount !== undefined &&
@@ -11581,15 +11770,16 @@ function updateTypedResourceImpl(
           date,
           amount,
           visibilityState,
-          ...(math ? { linesJson: math.lines } : {}),
+          ...(storedLines ? { linesJson: storedLines } : {}),
           rawJson: nextRaw,
         })
         .where(eq(creditNotes.sourceId, sourceId))
         .run();
-      if (math) {
+      if (math && storedLines) {
         const currency = (cnRow?.currencyCode || baseCurrency).toUpperCase();
         db.delete(creditNoteLines).where(eq(creditNoteLines.creditNoteSourceId, sourceId)).run();
-        for (const l of math.lines) {
+        for (let i = 0; i < math.lines.length; i++) {
+          const l = math.lines[i];
           db.insert(creditNoteLines)
             .values({
               creditNoteSourceId: sourceId,
@@ -11604,7 +11794,7 @@ function updateTypedResourceImpl(
               taxAmount1: fmt2(l.taxAmount1, currency),
               taxName2: l.taxName2,
               taxAmount2: fmt2(l.taxAmount2, currency),
-              rawJson: l,
+              rawJson: storedLines[i],
             })
             .run();
         }
@@ -14150,6 +14340,21 @@ function executeSyncResourceAction(
           status: "draft",
           uiStatus: "draft",
           lines: linesCopied(orig.lines),
+        }) as Record<string, unknown>;
+        return { ok: true, data: dup, sourceId: String(dup.sourceId) };
+      }
+
+      if (resource === "creditNotes") {
+        const origLines = linesCopied(orig.lines, { keepProject: true });
+        const dup = createTypedResource(db, "creditNotes", {
+          clientSourceId: orig.clientSourceId,
+          creditType: orig.creditType,
+          currencyCode: orig.currencyCode,
+          description: orig.description,
+          notes: orig.notes,
+          terms: orig.terms,
+          date: today,
+          ...(origLines.length > 0 ? { lines: origLines } : { amount: orig.amount }),
         }) as Record<string, unknown>;
         return { ok: true, data: dup, sourceId: String(dup.sourceId) };
       }
