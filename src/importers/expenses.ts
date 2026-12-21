@@ -315,7 +315,7 @@ function moveCategoryReferences(ctx: ImportContext, from: string, to: string) {
  * Only untouched seeded rows (a starter name, never imported) are changed; categories the owner
  * created or renamed are left alone, and a real clash is still reported by the import.
  */
-export function foldSeededExpenseCategory(ctx: ImportContext, raw: JsonRecord): void {
+export function foldSeededExpenseCategory(ctx: ImportContext, raw: JsonRecord): boolean {
   const categorySourceId = sourceId(raw);
   const name = stringOrNull(raw.category);
   const seeded = (
@@ -329,13 +329,13 @@ export function foldSeededExpenseCategory(ctx: ImportContext, raw: JsonRecord): 
       )
       .all() as Array<{ sourceId: string; category: string | null }>
   ).filter((row) => row.category && SEEDED_CATEGORY_NAMES.has(normalizeCategoryName(row.category)));
-  if (seeded.length === 0) return;
+  if (seeded.length === 0) return false;
 
   const sameId = seeded.find((row) => row.sourceId === categorySourceId);
   const sameName = name
     ? seeded.find((row) => normalizeCategoryName(row.category!) === normalizeCategoryName(name))
     : undefined;
-  if (sameName?.sourceId === categorySourceId) return; // the upsert turns it into the import
+  if (sameName?.sourceId === categorySourceId) return true; // the upsert turns it into the import
   // A category created or renamed here sits on this id: don't fold another starter row into it.
   if (
     !sameId &&
@@ -351,7 +351,7 @@ export function foldSeededExpenseCategory(ctx: ImportContext, raw: JsonRecord): 
       )
       .get(categorySourceId)
   ) {
-    return;
+    return false;
   }
 
   if (sameId) {
@@ -372,6 +372,7 @@ export function foldSeededExpenseCategory(ctx: ImportContext, raw: JsonRecord): 
     moveCategoryReferences(ctx, sameName.sourceId, categorySourceId);
     ctx.sqlite.prepare("DELETE FROM expense_categories WHERE source_id = ?").run(sameName.sourceId);
   }
+  return false;
 }
 
 export function importExpenseCategory(ctx: ImportContext, raw: JsonRecord) {

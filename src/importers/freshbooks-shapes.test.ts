@@ -221,6 +221,28 @@ describe("the category that comes with an expense", () => {
       ).toEqual({ c: "9" });
     },
   );
+
+  it.each(["merge", "refresh"] as const)(
+    "claims a starter category with the same id and name instead of reporting a conflict (%s)",
+    (mode) => {
+      const c = ctx();
+      c.sqlite
+        .prepare(
+          "INSERT INTO expense_categories (source_id, category, is_cogs, raw_json) VALUES ('4', 'Rent', 0, '{}')",
+        )
+        .run();
+      expect(importInto(c, mode, "expenses", expense(77))).toMatchObject({ imported: 1 });
+      expect(importInto(c, mode, "expenseCategories", rent)).toMatchObject({
+        imported: 1,
+        conflicts: [],
+      });
+      expect(
+        sqlite!
+          .prepare("SELECT source_id FROM source_records WHERE endpoint_id = 'expenseCategories'")
+          .all(),
+      ).toEqual([{ source_id: "4" }]);
+    },
+  );
 });
 
 describe("a record that can't be saved", () => {

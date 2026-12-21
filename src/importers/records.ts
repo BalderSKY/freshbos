@@ -208,8 +208,7 @@ export function importRecordBatch(
   const writesCategory = (category: JsonRecord) => {
     const id = sourceId(category);
     if (previous.get("expenseCategories", id)) return !skipExisting;
-    foldSeededExpenseCategory(ctx, category);
-    return !localCategory.get(id);
+    return foldSeededExpenseCategory(ctx, category) || !localCategory.get(id);
   };
 
   const importOne = (raw: unknown, result: BatchResult) => {
@@ -227,8 +226,9 @@ export function importRecordBatch(
       return;
     }
     // Starter categories a fresh install seeded are not "records created in Freshbos".
-    if (endpointId === "expenseCategories" && !wasImported) foldSeededExpenseCategory(ctx, raw);
-    if (!wasImported && locallyCreated?.get(id)) {
+    const claimsSeeded =
+      endpointId === "expenseCategories" && !wasImported && foldSeededExpenseCategory(ctx, raw);
+    if (!wasImported && !claimsSeeded && locallyCreated?.get(id)) {
       result.conflicts.push(id);
       return;
     }
