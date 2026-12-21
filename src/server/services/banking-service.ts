@@ -98,6 +98,8 @@ export type ParsedStatementTransaction = {
   confidence: number;
   matchedRule: string;
   isDuplicate?: boolean;
+  /** The account has this row with money in and money out the other way around. */
+  isOppositeImported?: boolean;
   matchedExpenseSourceId?: string | null;
 };
 
@@ -1142,13 +1144,16 @@ export function canAutoCreateExpense(db: DatabaseClient, date: string | null | u
   return !isDateLocked(db, date);
 }
 
-/** Stable de-duplication signature for a statement line (minor units, no float rounding). */
+/**
+ * Stable de-duplication signature for a statement line (minor units, no float rounding). `amount` is
+ * positive for money out: a refund isn't the charge it gives back.
+ */
 function statementSignature(
   date: string | null | undefined,
   amount: number | string | null | undefined,
   merchant: string | null | undefined,
 ) {
-  return `${date ?? ""}|${Math.abs(parseMinor(amount ?? 0, 3))}|${normalizeMerchantKey(merchant)}`;
+  return `${date ?? ""}|${parseMinor(amount ?? 0, 3)}|${normalizeMerchantKey(merchant)}`;
 }
 
 function slugify(value: string | null | undefined): string {
@@ -1269,6 +1274,34 @@ export function parseStatementRaw(
   amountSign?: CsvStatementParse["amountSign"];
   transactions: ParsedStatementTransaction[];
 } {
+  return parseStatement(db, payload);
+}
+
+function parseStatement(
+  db: DatabaseClient,
+  payload: {
+    content: string;
+    filename?: string;
+    format?: string;
+    defaultCurrency?: string;
+    bankConnectionSourceId?: string;
+    institutionName?: string;
+    accountName?: string;
+    amountSign?: AmountSign;
+  },
+  madeUpFitIds?: Set<number>,
+): {
+  formatDetected: "ofx" | "csv";
+  /** The account the statement is (or will be) imported into; duplicates are checked against it. */
+  bankConnectionSourceId: string;
+  currencyCode: string;
+  accountId: string | null;
+  bankId: string | null;
+  ledgerBalance: number | null;
+  /** CSV only: how a single Amount column was read (see parseCsvStatement). */
+  amountSign?: CsvStatementParse["amountSign"];
+  transactions: ParsedStatementTransaction[];
+} {
   const content = (payload.content || "").trim();
   const ext = (payload.filename || "").toLowerCase();
   const isOfx =
@@ -1292,16 +1325,29 @@ export function parseStatementRaw(
   const existingExpenses = db.select().from(expenses).all();
   const txById = new Map(existingBankTxs.map((tx) => [tx.sourceId, tx]));
 
-  const existingByFitId = new Map<string, { txId?: string; expId?: string }>();
-  const existingBySig = new Map<string, { txId?: string; expId?: string }>();
+  type ExistingLine = { txId?: string; expId?: string; moneyIn?: boolean };
+  const existingByFitId = new Map<string, ExistingLine[]>();
+  const existingBySig = new Map<string, ExistingLine>();
+  // An id made up here leaves out the sign, so a refund and its charge can share it in one account.
+  const byMadeUpId = (id: string, isCharge: boolean) =>
+    existingByFitId.get(id)?.find((line) => !line.moneyIn === isCharge);
 
   for (const tx of existingBankTxs) {
     if (tx.bankConnectionSourceId !== bankConnectionSourceId) continue;
-    const entry = { txId: tx.sourceId, expId: tx.matchedExpenseSourceId ?? undefined };
-    existingByFitId.set(bankTxFitId(tx), entry);
+    const entry = {
+      txId: tx.sourceId,
+      expId: tx.matchedExpenseSourceId ?? undefined,
+      moneyIn: Number(tx.amount) < 0,
+    };
+    const fitIdKey = bankTxFitId(tx);
+    const list = existingByFitId.get(fitIdKey) ?? [];
+    list.push(entry);
+    existingByFitId.set(fitIdKey, list);
     const sig = statementSignature(tx.date, tx.amount, tx.merchant || tx.description);
     existingBySig.set(sig, entry);
   }
+  const oppositeImported = (date: string, amount: number, name: string) =>
+    Boolean(existingBySig.get(statementSignature(date, -amount, name))?.txId);
   // One of several records of another transaction: it is accounted for already.
   const matchedWithOthers = new Set(multipleMatchIds(db, "expense"));
   for (const exp of existingExpenses) {
@@ -1312,8 +1358,18 @@ export function parseStatementRaw(
       if (tx && tx.bankConnectionSourceId !== bankConnectionSourceId) continue;
       const key = tx ? bankTxFitId(tx) : exp.transactionSourceId;
       // Keep the transaction ID found above: it is what marks the row as already imported.
-      const prev = existingByFitId.get(key);
-      existingByFitId.set(key, { txId: prev?.txId, expId: prev?.expId ?? exp.sourceId });
+      const list = existingByFitId.get(key) ?? [];
+      const prev = tx
+        ? list.find((line) => line.txId === tx.sourceId)
+        : list.find((line) => !line.txId && !line.moneyIn);
+      if (prev) prev.expId = prev.expId ?? exp.sourceId;
+      else
+        list.push({
+          txId: tx?.sourceId,
+          expId: exp.sourceId,
+          moneyIn: tx ? Number(tx.amount) < 0 : false,
+        });
+      existingByFitId.set(key, list);
     }
     const sig = statementSignature(exp.date, exp.amount, exp.vendor || exp.notes);
     if (!existingBySig.has(sig)) {
@@ -1355,9 +1411,7 @@ export function parseStatementRaw(
       const bankFitId = extractOfxTag(rawBlock, "FITID");
       const fitId =
         bankFitId || `ofx-${dtPosted}-${storedMoney(Math.abs(trnAmtRaw), currencyCode)}-${idx + 1}`;
-      const legacyFitId = bankFitId
-        ? fitId
-        : `ofx-${dtPosted}-${normalizeMoney(Math.abs(trnAmtRaw))}-${idx + 1}`;
+      const legacyFitId = `ofx-${dtPosted}-${normalizeMoney(Math.abs(trnAmtRaw))}-${idx + 1}`;
       const name = extractOfxTag(rawBlock, "NAME") || "";
       const memo = extractOfxTag(rawBlock, "MEMO") || "";
       const description = [name, memo].filter(Boolean).join(" ").trim() || "Bank Transaction";
@@ -1380,10 +1434,14 @@ export function parseStatementRaw(
         currencyCode,
       });
 
-      const sig = statementSignature(dtPosted, trnAmtRaw, merchant || description);
+      const sig = statementSignature(dtPosted, normalizedAmount, merchant || description);
       const dupMatch =
-        existingByFitId.get(fitId) ?? existingByFitId.get(legacyFitId) ?? existingBySig.get(sig);
+        (bankFitId
+          ? existingByFitId.get(bankFitId)?.[0]
+          : (byMadeUpId(fitId, isCharge) ?? byMadeUpId(legacyFitId, isCharge))) ??
+        existingBySig.get(sig);
 
+      if (!bankFitId) madeUpFitIds?.add(transactions.length);
       transactions.push({
         fitId,
         date: dtPosted,
@@ -1395,6 +1453,7 @@ export function parseStatementRaw(
         trnType,
         ...cat,
         isDuplicate: Boolean(dupMatch?.txId),
+        isOppositeImported: oppositeImported(dtPosted, normalizedAmount, merchant || description),
         matchedExpenseSourceId: dupMatch?.expId ?? null,
       });
     }
@@ -1441,8 +1500,9 @@ export function parseStatementRaw(
 
     const sig = statementSignature(date, amount, merchant || description);
     const dupMatch =
-      existingByFitId.get(fitId) ?? existingByFitId.get(legacyFitId) ?? existingBySig.get(sig);
+      byMadeUpId(fitId, isCharge) ?? byMadeUpId(legacyFitId, isCharge) ?? existingBySig.get(sig);
 
+    madeUpFitIds?.add(transactions.length);
     transactions.push({
       fitId,
       date,
@@ -1454,6 +1514,7 @@ export function parseStatementRaw(
       trnType: isCharge ? "DEBIT" : "CREDIT",
       ...cat,
       isDuplicate: Boolean(dupMatch?.txId),
+      isOppositeImported: oppositeImported(date, amount, merchant || description),
       matchedExpenseSourceId: dupMatch?.expId ?? null,
     });
   }
@@ -1486,7 +1547,8 @@ export function parseAndImportBankStatement(
     importFrom?: string | null;
   },
 ) {
-  const parsed = parseStatementRaw(db, payload);
+  const madeUpFitIds = new Set<number>();
+  const parsed = parseStatement(db, payload, madeUpFitIds);
   const autoConvertExpenses = payload.autoConvertExpenses !== false;
   const instName = payload.institutionName || parsed.bankId || "Bank statement";
   const connectionSourceId = parsed.bankConnectionSourceId;
@@ -1546,7 +1608,16 @@ export function parseAndImportBankStatement(
   let lockedPeriodCount = 0;
   const importedRows: Array<Record<string, unknown>> = [];
 
-  for (const row of parsed.transactions) {
+  const sourceIdTaken = (id: string) =>
+    Boolean(
+      db
+        .select({ id: bankTransactions.id })
+        .from(bankTransactions)
+        .where(eq(bankTransactions.sourceId, id))
+        .get(),
+    );
+
+  for (const [idx, row] of parsed.transactions.entries()) {
     if (isBeforeImportFrom(row.date, importFrom)) {
       skippedBeforeStartCount++;
       continue;
@@ -1557,24 +1628,19 @@ export function parseAndImportBankStatement(
     }
     // The FITID is the row's ID unless another account already uses it; then it is scoped to this account.
     let txSourceId = row.fitId;
-    if (
-      db
-        .select({ id: bankTransactions.id })
-        .from(bankTransactions)
-        .where(eq(bankTransactions.sourceId, txSourceId))
-        .get()
-    ) {
+    if (sourceIdTaken(txSourceId)) {
       txSourceId = `${connectionSourceId}:${row.fitId}`;
-      if (
-        db
-          .select({ id: bankTransactions.id })
-          .from(bankTransactions)
-          .where(eq(bankTransactions.sourceId, txSourceId))
-          .get()
-      ) {
-        // Already imported into this account (e.g. the same FITID twice in one file).
-        skippedDuplicatesCount++;
-        continue;
+      if (sourceIdTaken(txSourceId)) {
+        if (!madeUpFitIds.has(idx)) {
+          // Already imported into this account (e.g. the same bank FITID twice in one file).
+          skippedDuplicatesCount++;
+          continue;
+        }
+        // A made-up id leaves out the sign, so a refund and its charge can share it in one account
+        // after another account took the bare id.
+        let n = 2;
+        while (sourceIdTaken(`${connectionSourceId}:${row.fitId}:${n}`)) n++;
+        txSourceId = `${connectionSourceId}:${row.fitId}:${n}`;
       }
     }
 

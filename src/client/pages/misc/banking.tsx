@@ -45,7 +45,7 @@ import { BankExpenseDialog } from "./BankExpenseDialog";
 import { useDuplicateExpenseCheck } from "../../components/duplicate-expense-check";
 import { hasCategorySuggestion } from "./bank-expense";
 import { ImportFromField } from "./ImportFromField";
-import { isBeforeImportFrom } from "../../../shared/bank-import-from";
+import { importedOtherWayAround, isBeforeImportFrom } from "../../../shared/bank-import-from";
 import { assertNoRefusedAmount } from "../../lib/refused-amount";
 
 type Row = GenericRow & Record<string, unknown>;
@@ -1716,6 +1716,7 @@ type PreviewRow = {
   currencyCode: string;
   categoryName: string;
   isDuplicate?: boolean;
+  isOppositeImported?: boolean;
 };
 
 const NEW_ACCOUNT = "__new__";
@@ -1840,6 +1841,7 @@ function ImportBankStatementModal({
           currencyCode: str(t.currencyCode),
           categoryName: str(t.categoryName),
           isDuplicate: Boolean(t.isDuplicate),
+          isOppositeImported: Boolean(t.isOppositeImported),
         })),
       );
       setPreviewInfo({
@@ -1950,7 +1952,7 @@ function ImportBankStatementModal({
       <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
         <p className="muted" style={{ margin: 0, fontSize: 13 }}>
           Upload an OFX, QFX or CSV statement exported from your bank. Transactions already imported
-          (same bank transaction id, or same date, amount and merchant) are skipped.
+          (same bank transaction id, or same date, amount, direction and merchant) are skipped.
         </p>
 
         <div className="form-grid">
@@ -2086,6 +2088,13 @@ function ImportBankStatementModal({
                         : "Detected: positive is money in"}
                   </span>
                 ) : null}
+              </div>
+            ) : null}
+            {importedOtherWayAround(preview, importFrom) ? (
+              <div className="notice warn" role="status" style={{ marginBottom: 8, fontSize: 13 }}>
+                Every row to import matches a transaction already on this account with money in and
+                money out the other way around. If you imported this file already, importing adds
+                duplicates; if these are same-day refunds, continue.
               </div>
             ) : null}
             <div

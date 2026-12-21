@@ -143,6 +143,16 @@ test("a statement CSV is imported into a bank account, and importing it again sk
   // The same file again: both rows are already there, so there's nothing to import.
   const again = await importCsv();
   await expect(again.getByRole("button", { name: "Import 0 transaction(s)" })).toBeDisabled();
+
+  // Read with the other plus/minus choice, both rows count as new: say what importing them does.
+  const warning = again.getByText(
+    /matches a transaction already on this account with money in and money out the other way around/,
+  );
+  await expect(warning).toBeHidden();
+  await again.getByRole("button", { name: /Detect automatically/ }).click();
+  await page.getByRole("option", { name: "Positive is money out (some cards)" }).click();
+  await expect(again.getByRole("button", { name: "Import 2 transaction(s)" })).toBeEnabled();
+  await expect(warning).toBeVisible();
   await again.getByRole("button", { name: "Cancel" }).click();
   expect(await lines()).toHaveLength(2);
 });
