@@ -4411,7 +4411,8 @@ export function ProjectFormPage() {
   const canInviteClient = useCanRequest()("POST", "/api/clients/client/portal-invite");
   const currentUserId = useCurrentUser().id;
   // The project's services: Settings → Time Tracking's defaults until picked here.
-  const serviceOptions = useResourceList<GenericRow>("services").data ?? [];
+  const servicesQuery = useResourceList<GenericRow>("services");
+  const serviceOptions = servicesQuery.data ?? [];
   const defaultServiceIds = (useBusinessProfile().defaultProjectServiceIds ?? []).filter((id) =>
     serviceOptions.some((o) => String(o.sourceId) === id),
   );
@@ -4548,6 +4549,9 @@ export function ProjectFormPage() {
           legend="Services"
           hint="The services time on this project is logged to. With none selected, every service is offered."
           services={serviceOptions}
+          loading={servicesQuery.isPending}
+          loadError={servicesQuery.data ? undefined : servicesQuery.error}
+          onRetry={() => void servicesQuery.refetch()}
           value={serviceIds ?? defaultServiceIds}
           onChange={setServiceIds}
         />
@@ -4781,7 +4785,8 @@ export function ProjectEditPage() {
   const [clientAccess, setClientAccess] = useState(false);
   const [sendInvite, setSendInvite] = useState(true);
   const clientRetainer = useClientRetainer(f.client_id);
-  const serviceOptions = useResourceList<GenericRow>("services").data ?? [];
+  const servicesQuery = useResourceList<GenericRow>("services");
+  const serviceOptions = servicesQuery.data ?? [];
   // The project's services as loaded; sent only when changed.
   const [serviceIds, setServiceIds] = useState<string[]>([]);
   const [loadedServiceIds, setLoadedServiceIds] = useState<string[]>([]);
@@ -5061,6 +5066,9 @@ export function ProjectEditPage() {
           legend="Services"
           hint="The services time on this project is logged to. With none selected, every service is offered."
           services={serviceOptions}
+          loading={servicesQuery.isPending}
+          loadError={servicesQuery.data ? undefined : servicesQuery.error}
+          onRetry={() => void servicesQuery.refetch()}
           value={serviceIds}
           onChange={setServiceIds}
         />

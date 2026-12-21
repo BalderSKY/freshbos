@@ -30,6 +30,7 @@ import { isFlatRateProject } from "../../../shared/time-rates";
 import { timerMinuteSeconds } from "../../../shared/time-entry-times";
 import type { ServerTimerState, TimerPreset, TimerResponse } from "../../../shared/timer";
 import { ClientPicker } from "../client-picker";
+import { noServiceLabel } from "../../pages/ops/project-services";
 import { NoteField } from "../form-bits";
 import { useToast } from "../toast";
 
@@ -464,9 +465,10 @@ export function FloatingTimer({ popout = false }: { popout?: boolean } = {}) {
   const { data: projects } = useResourceList<GenericRow>("projects", undefined, {
     enabled: listsEnabled,
   });
-  const { data: services } = useResourceList<GenericRow>("services", undefined, {
+  const servicesQuery = useResourceList<GenericRow>("services", undefined, {
     enabled: listsEnabled,
   });
+  const services = servicesQuery.data;
   const { data: retainers } = useResourceList<GenericRow>("retainers", undefined, {
     enabled: listsEnabled,
   });
@@ -1172,7 +1174,7 @@ export function FloatingTimer({ popout = false }: { popout?: boolean } = {}) {
                 updateLocal((prev) => ({ ...prev, serviceSourceId: sid }));
               }}
             >
-              <option value="">{(services ?? []).length ? "No service" : "No services yet"}</option>
+              <option value="">{noServiceLabel(servicesQuery)}</option>
               {(services ?? []).map((s) => (
                 <option key={s.sourceId} value={s.sourceId}>
                   {s.title ?? s.sourceId}
