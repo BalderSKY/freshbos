@@ -50,6 +50,50 @@ test("expense with a receipt and tax included in the total", async ({ page }) =>
   await expect(page.getByRole("main")).toContainText("receipt.png");
 });
 
+test("an expense in a hidden category still shows it, and keeps it when saved", async ({
+  page,
+}) => {
+  const name = uniq("Old travel");
+  const category = await create(page, "expenseCategories", { title: name, category: name });
+  const template = { vendor: uniq("Skyway Airlines"), amount: "21.00", currencyCode: "USD" };
+  const categorySourceId = category.sourceId;
+  const { sourceId } = await create(page, "expenses", {
+    ...template,
+    date: "2026-03-05",
+    categorySourceId,
+  });
+  const recurring = await api(page, "POST", "/api/expenses/recurring", {
+    frequency: "m",
+    nextDate: "2099-01-15",
+    template: { ...template, categorySourceId },
+  });
+  await api(page, "PUT", `/api/resources/expenseCategories/${categorySourceId}`, {
+    visibilityState: 2,
+  });
+
+  await page.goto(`/expenses/${sourceId}`);
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByLabel("Category", { exact: true }).locator("option:checked")).toHaveText(
+    name,
+  );
+  await dialog.getByLabel("Description / Notes").fill("Client workshop");
+  await dialog.getByRole("button", { name: "Save Changes" }).click();
+  await expect(page.getByText("Expense updated")).toBeVisible();
+  const { data } = await api(page, "GET", `/api/expenses/${sourceId}`);
+  expect(data.expense).toMatchObject({
+    notes: "Client workshop",
+    category_source_id: categorySourceId,
+  });
+
+  for (const path of [
+    `/expenses/${sourceId}/edit`,
+    `/recurring-expenses/${recurring.data.sourceId}/edit`,
+  ]) {
+    await page.goto(path);
+    await expect(page.getByRole("button", { name: `Category ${name}` }), path).toBeVisible();
+  }
+});
+
 test("bill with lines and tax, then paid", async ({ page }) => {
   const tax = uniq("Bill Tax");
   await create(page, "taxes", { name: tax, amount: "10" });

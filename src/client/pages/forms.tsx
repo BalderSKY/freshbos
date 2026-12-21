@@ -2898,6 +2898,10 @@ function ExpenseForm({
   const toast = useToast();
 
   const categories = useResourceList<GenericRow>("expenseCategories");
+  const savedCategory = useResource<GenericRow>(
+    "expenseCategories",
+    initial.categorySourceId || undefined,
+  ).data?.data;
   const projects = useResourceList<GenericRow>("projects");
   // A new expense started on a project (its Expenses tab) starts with the project's markup (#578).
   const presetMarkupDone = useRef(allowZero || !initial.projectSourceId);
@@ -2921,9 +2925,12 @@ function ExpenseForm({
 
   // Category is optional, as in FreshBooks: a blank one is reported under Uncategorized Expenses.
   // Every category named Uncategorized is that one choice (#430); an expense already in one keeps it.
+  // Its own category is a choice too when it's hidden.
   const catOptions: Option[] = useMemo(() => {
+    const rows = categories.data ?? [];
+    const missing = savedCategory && !rows.some((c) => c.sourceId === savedCategory.sourceId);
     const folded = foldUncategorized(
-      (categories.data ?? []).map((c) => ({
+      (missing ? [...rows, savedCategory] : rows).map((c) => ({
         value: c.sourceId,
         label: c.title ?? String((c.rawJson as Raw)?.category ?? c.sourceId),
       })),
@@ -2932,7 +2939,7 @@ function ExpenseForm({
       initial.categorySourceId,
     );
     return [{ value: folded.uncategorizedValue, label: UNCATEGORIZED_LABEL }, ...folded.items];
-  }, [categories.data, initial.categorySourceId]);
+  }, [categories.data, savedCategory, initial.categorySourceId]);
   // Merchants already used, offered as suggestions (FreshBooks' merchant list): from the most
   // recent expenses, not every expense of large books (#492).
   const expenseRows = useExpenses({ limit: 1000 });

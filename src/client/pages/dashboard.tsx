@@ -2170,7 +2170,7 @@ function SpendingCard({
                 </strong>
               </div>
 
-              <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+              <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
                 {breakdown.categories.map((cat) => (
                   <div
                     key={cat.name}
@@ -2208,7 +2208,13 @@ function SpendingCard({
                               ? { from: periodDates.start, to: periodDates.end }
                               : {}),
                           }}
-                          style={{ color: "var(--accent)" }}
+                          style={{
+                            color: "var(--accent)",
+                            display: "inline-flex",
+                            alignItems: "center",
+                            minWidth: 24,
+                            minHeight: 24,
+                          }}
                         >
                           {cat.name}
                         </Link>
