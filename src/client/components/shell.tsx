@@ -147,7 +147,12 @@ const UTILITY_NAV: NavEntry[] = [
   { label: "Apps", to: "/apps", moduleKey: "apps" },
   { label: "Team Members", to: "/team-members", moduleKey: "teamMembers" },
   { label: "Items and Services", to: "/items", moduleKey: "itemsAndServices" },
-  { label: "Bank Connections", to: "/banking", moduleKey: "banking" },
+  {
+    label: "Bank Connections",
+    to: "/banking",
+    moduleKey: "banking",
+    notActiveUnder: ["/banking/reconcile"],
+  },
   {
     label: "Settings",
     to: "/settings",
@@ -863,8 +868,12 @@ function NavGroup({
   return (
     <div className={`nav-group ${isExpanded ? "group-open" : ""}`}>
       <div style={{ position: "relative" }}>
+        {/* exact: the router's own "active" lights every parent path (Bank Connections on Bank
+            Reconciliation, Settings on AI Assistants); selfActive and childActive decide instead. */}
         <Link
           to={entry.to}
+          activeOptions={{ exact: true }}
+          aria-current={selfActive ? "page" : undefined}
           className={`nav-item ${isUtility ? "nav-item--utility" : ""} ${selfActive || childActive ? "active" : ""}`}
         >
           {Icon ? <Icon size={18} /> : null}
@@ -888,7 +897,13 @@ function NavGroup({
           {entry.children.map((c) => {
             const isChildCurrent = pathname === c.to || pathname.startsWith(`${c.to}/`);
             return (
-              <Link key={c.to} to={c.to} className={`nav-item ${isChildCurrent ? "active" : ""}`}>
+              <Link
+                key={c.to}
+                to={c.to}
+                activeOptions={{ exact: true }}
+                aria-current={isChildCurrent ? "page" : undefined}
+                className={`nav-item ${isChildCurrent ? "active" : ""}`}
+              >
                 {c.label}
               </Link>
             );
