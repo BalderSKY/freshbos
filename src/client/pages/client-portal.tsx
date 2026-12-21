@@ -1971,9 +1971,11 @@ function TeamSection({
                 ? t("teamFull")
                 : code === "invalid_email"
                   ? t("teamEmailError")
-                  : res.status === 429
-                    ? t("tooManyAttempts")
-                    : t("teamInviteError"),
+                  : code === "message_has_link"
+                    ? t("teamMessageNoLinks")
+                    : res.status === 429
+                      ? t("tooManyAttempts")
+                      : t("teamInviteError"),
         });
       }
     } catch {

@@ -22,6 +22,7 @@ import { cimd } from "@better-auth/cimd";
 import type { DatabaseClient } from "../../db/d1-adapter";
 import * as schema from "../../db/schema";
 import { APP_NAME } from "../../shared/app-info";
+import { MAX_PASSWORD_LENGTH } from "../../shared/password-policy";
 import { hashPassword } from "../security/passwords";
 import { SESSION_COOKIE_NAME, SESSION_TTL_MS, verifyStoredPassword } from "../services/auth-store";
 import type { SqlLike } from "../services/auth-store";
@@ -188,6 +189,7 @@ export function createFreshbosAuth(deps: AuthDeps) {
       enabled: true,
       // Team members are created by first-run setup and invites, never by self sign-up.
       disableSignUp: true,
+      maxPasswordLength: MAX_PASSWORD_LENGTH,
       password: {
         hash: async (password) => hashPassword(password),
         verify: async ({ hash, password }) => verifyStoredPassword(deps.sqlite, hash, password),

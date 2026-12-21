@@ -108,13 +108,22 @@ export async function executeOp(
 ): Promise<OpResult> {
   const { services } = deps;
   const headers: Array<[string, string]> = [];
-  const fail = (status: number, error: string, details?: Record<string, unknown>): OpResult => ({
-    ok: false,
-    status,
-    error,
-    details,
-    headers,
-  });
+  const fail = (status: number, error: string, details?: Record<string, unknown>): OpResult => {
+    if (
+      status === 429 &&
+      typeof details?.retryAfterSeconds === "number" &&
+      !headers.some(([h]) => h.toLowerCase() === "retry-after")
+    ) {
+      headers.push(["Retry-After", String(details.retryAfterSeconds)]);
+    }
+    return {
+      ok: false,
+      status,
+      error,
+      details,
+      headers,
+    };
+  };
 
   const found = Object.hasOwn(ops, name) ? ops[name as OpName] : undefined;
   if (!found) return fail(404, "Not found");
@@ -142,7 +151,8 @@ export async function executeOp(
           "Set-Cookie",
           cookieFor(encodeURIComponent(signed), Math.floor(SESSION_TTL_MS / 1000)),
         ]);
-      const viaBearer = (meta.authorization ?? "").toLowerCase().startsWith("bearer ");
+      const rawAuth = (meta.authorization ?? "").trim();
+      const viaBearer = rawAuth.toLowerCase().startsWith("bearer ");
 
       // Admin ops authenticate with the seed token only; they never look at sessions.
       let session: AuthInfo | null = null;
@@ -203,28 +213,38 @@ export async function executeOp(
         if (authenticated?.refreshedCookie && session && !viaBearer)
           setSessionCookie(authenticated.refreshedCookie);
 
+        // Count failed Bearer tokens across every /api/* route in one shared per-IP (/64 for IPv6)
+        // bucket, so invalid personal tokens anywhere under /api are rate-limited consistently.
+        // Requests without an Authorization header (such as token-less MCP OAuth discovery probes)
+        // are not counted here, so OAuth discovery keeps returning 401 + WWW-Authenticate.
+        if (
+          viaBearer &&
+          pathname.startsWith("/api/") &&
+          !authenticated?.notMember &&
+          (!principal || !member)
+        ) {
+          const limit = durableRateLimit(
+            services.sqlite,
+            `api-failed-bearer-ip:${rateLimitIp(meta.clientIp)}`,
+            MCP_UNAUTHENTICATED_LIMIT,
+            MCP_UNAUTHENTICATED_WINDOW_MS,
+          );
+          if (!limit.allowed) {
+            const retryAfterSeconds = Math.max(1, Math.ceil(limit.retryAfterMs / 1000));
+            return fail(
+              429,
+              `Too many unauthorized API requests. Try again in ${retryAfterSeconds} seconds.`,
+              { retryAfterSeconds, authFailed: true },
+            );
+          }
+        }
+
         if (op.access === "session") {
           // A valid sign-in of someone who isn't in this business (the directory says so, or this
           // business has no member record for them): 403, not 401, which would sign them out.
           if (authenticated?.notMember || (principal && !member))
             return fail(403, "You don't have access to this business.", { business: "denied" });
           if (!principal || !member) {
-            if (isMcpPath(pathname)) {
-              const limit = durableRateLimit(
-                services.sqlite,
-                `mcp-unauthenticated-ip:${rateLimitIp(meta.clientIp)}`,
-                MCP_UNAUTHENTICATED_LIMIT,
-                MCP_UNAUTHENTICATED_WINDOW_MS,
-              );
-              if (!limit.allowed) {
-                const retryAfterSeconds = Math.max(1, Math.ceil(limit.retryAfterMs / 1000));
-                return fail(
-                  429,
-                  `Too many unauthorized MCP requests. Try again in ${retryAfterSeconds} seconds.`,
-                  { retryAfterSeconds },
-                );
-              }
-            }
             return fail(401, "unauthorized");
           }
           if (!active)

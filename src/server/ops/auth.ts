@@ -5,7 +5,7 @@
 import { z } from "zod";
 import { APP_NAME } from "../../shared/app-info";
 import { runAfterResponse } from "../app-context";
-import { validatePasswordPolicy } from "../security/passwords";
+import { MAX_PASSWORD_LENGTH, validatePasswordPolicy } from "../security/passwords";
 import {
   activateInvitedMember,
   findLoginMember,
@@ -170,6 +170,10 @@ export const login = defineOp({
         },
       );
     }
+
+    // Reject oversized passwords before the account lookup so existing and unknown addresses take
+    // the exact same path without hashing.
+    if (password.length > MAX_PASSWORD_LENGTH) throw await failed();
 
     const identity = ctx.services.identity;
     /** Signed in, for a business other than this one: the browser opens that one. */

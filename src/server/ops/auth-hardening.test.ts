@@ -4,6 +4,7 @@
  */
 import { createHash, randomBytes } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import * as passwords from "../security/passwords";
 import { writeSettingsSection } from "../settings-store";
 import { durableRateLimit, purgeExpiredAuthRows } from "../services/auth-store";
 import { configureEmailBinding } from "../services/email-service";
@@ -458,5 +459,72 @@ describe("sign-in email change", () => {
   it("masks addresses", () => {
     expect(maskEmail("jane@example.com")).toBe("j***@example.com");
     expect(maskEmail("bad")).toBe("***");
+  });
+});
+
+describe("password length handling", () => {
+  it("supports 200-character passwords across setup, password change, and sign-in", async () => {
+    const firstPassword = `A1-${"x".repeat(197)}`;
+    const secondPassword = `B2-${"y".repeat(197)}`;
+    expect(firstPassword).toHaveLength(200);
+    expect(secondPassword).toHaveLength(200);
+
+    t = createTestApp();
+    const setupRes = await t.request("POST", "/api/setup", {
+      business: TEST_BUSINESS,
+      owner: { ...TEST_OWNER, password: firstPassword },
+    });
+    expect(setupRes.status, JSON.stringify(setupRes.json)).toBe(200);
+
+    // Sign out and sign in with the 200-character setup password.
+    t.setCookie("");
+    const signIn1 = await t.request("POST", "/api/auth/login", {
+      identifier: TEST_OWNER.email,
+      password: firstPassword,
+    });
+    expect(signIn1.status, JSON.stringify(signIn1.json)).toBe(200);
+
+    // Change to another 200-character password, then sign in with it.
+    const changed = await t.request("POST", "/api/auth/change-password", {
+      currentPassword: firstPassword,
+      newPassword: secondPassword,
+    });
+    expect(changed.status, JSON.stringify(changed.json)).toBe(200);
+
+    t.setCookie("");
+    const signIn2 = await t.request("POST", "/api/auth/login", {
+      identifier: TEST_OWNER.email,
+      password: secondPassword,
+    });
+    expect(signIn2.status, JSON.stringify(signIn2.json)).toBe(200);
+  });
+
+  it("rejects 300-character passwords before account lookup without hashing for both known and unknown accounts", async () => {
+    const { t } = await setup();
+    const oversized = `Z9-${"z".repeat(297)}`;
+    expect(oversized).toHaveLength(300);
+
+    const verifySpy = vi.spyOn(passwords, "verifyPasswordHash");
+    try {
+      t.setCookie("");
+      const existingRes = await t.request(
+        "POST",
+        "/api/auth/login",
+        { identifier: TEST_OWNER.email, password: oversized },
+        { "cf-connecting-ip": "198.51.100.41" },
+      );
+      const unknownRes = await t.request(
+        "POST",
+        "/api/auth/login",
+        { identifier: "unknown@example.com", password: oversized },
+        { "cf-connecting-ip": "198.51.100.42" },
+      );
+      expect(existingRes.status).toBe(401);
+      expect(unknownRes.status).toBe(401);
+      expect(existingRes.json.error).toBe(unknownRes.json.error);
+      expect(verifySpy).not.toHaveBeenCalled();
+    } finally {
+      verifySpy.mockRestore();
+    }
   });
 });

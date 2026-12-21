@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import { rateLimitIp } from "./client-ip";
-import { MAX_RATE_BUCKETS, rateLimit } from "./services/auth-store";
+import { durableRateLimit, MAX_RATE_BUCKETS, rateLimit } from "./services/auth-store";
+import { createTestApp } from "./test-utils";
 
 describe("rate-limit keys for client addresses", () => {
   it("count an IPv6 address as its /64, however it's written", () => {
@@ -12,6 +13,7 @@ describe("rate-limit keys for client addresses", () => {
       "2001:db8:1:2::a:b",
       "2001:db8:1:2:0:0:1.2.3.4",
       "2001:db8:1:2::1%eth0",
+      "[2001:db8:1:2::99]",
     ])
       expect(rateLimitIp(ip), ip).toBe(key);
     expect(rateLimitIp("2001:db8:1:3::1")).not.toBe(key);
@@ -29,13 +31,29 @@ describe("rate-limit keys for client addresses", () => {
     expect(rateLimitIp("1::2::3")).toBe("1::2::3");
   });
 
-  it("make every address of one /64 share a limit", () => {
+  it("make every address of one /64 share a limit and a single durable row", () => {
     const scope = {};
     let allowed = 0;
     for (let i = 0; i < 100; i++)
       if (rateLimit(scope, `public:doc:${rateLimitIp(`2001:db8::${i.toString(16)}`)}`, 20, 60_000))
         allowed++;
     expect(allowed).toBe(20);
+
+    const app = createTestApp();
+    try {
+      let durableAllowed = 0;
+      for (let i = 0; i < 15; i++) {
+        const key = `login-ip:${rateLimitIp(`2001:db8:abcd:1::${(i + 1).toString(16)}`)}`;
+        if (durableRateLimit(app.sqlite, key, 5, 60_000).allowed) durableAllowed++;
+      }
+      expect(durableAllowed).toBe(5);
+      const rows = app.sqlite.prepare("SELECT COUNT(*) AS n FROM auth_rate_limits").get() as {
+        n: number;
+      };
+      expect(rows.n).toBe(1);
+    } finally {
+      app.close();
+    }
   });
 });
 
