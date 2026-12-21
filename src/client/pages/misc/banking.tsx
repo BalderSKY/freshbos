@@ -1041,10 +1041,10 @@ function ConnectionCard({
                       style={{
                         textAlign: "right",
                         fontVariantNumeric: "tabular-nums",
-                        color: isCharge ? undefined : "var(--success)",
+                        color: tx.amount < 0 ? "var(--success)" : undefined,
                       }}
                     >
-                      {isCharge ? "" : "+"}
+                      {isCharge ? "−" : tx.amount < 0 ? "+" : ""}
                       {money(Math.abs(tx.amount), tx.currencyCode || currency)}
                     </td>
                     <td style={{ textAlign: "right" }}>

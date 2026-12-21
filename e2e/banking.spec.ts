@@ -294,3 +294,34 @@ test("a bank account shows its balance only when one was given", async ({ page }
   await expect(page.getByRole("row", { name: new RegExp(zero) })).toContainText("$0.00");
   await expect(page.getByRole("row", { name: new RegExp(unknown) })).not.toContainText("$0.00");
 });
+
+test("the transaction list signs money out as well as money in", async ({ page }) => {
+  const accountName = uniq("Signs Checking");
+  const bank = await create(page, "bankConnections", {
+    institutionName: "Example Bank",
+    accountName,
+  });
+  for (const [merchant, amount] of [
+    ["Paper Store", 25],
+    ["Deposit Acme", -100],
+    ["Waived Fee", 0],
+  ] as const)
+    await create(page, "bankTransactions", {
+      bankConnectionSourceId: bank.sourceId,
+      date: today(),
+      merchant,
+      amount,
+    });
+  await page.goto("/banking");
+  const card = page.locator("section.card").filter({ hasText: accountName });
+  await card.getByRole("button", { name: "Show transactions" }).click();
+  const amountOf = (merchant: string) =>
+    card
+      .getByRole("row", { name: new RegExp(merchant) })
+      .getByRole("cell")
+      .nth(3);
+  // As in the import preview.
+  await expect(amountOf("Paper Store")).toHaveText("−$25.00");
+  await expect(amountOf("Deposit Acme")).toHaveText("+$100.00");
+  await expect(amountOf("Waived Fee")).toHaveText("$0.00");
+});
