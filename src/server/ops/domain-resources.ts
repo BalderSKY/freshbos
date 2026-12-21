@@ -31,6 +31,7 @@ import {
   getRawSourceRecord,
   getResource,
   inTransaction,
+  isDraftInvoice,
   isTypedResource,
   listPageFromSql,
   listResources,
@@ -1377,6 +1378,8 @@ const RESTORE_ACTIONS = new Set(["restore", "undelete"]);
  * of a November credit can still be recorded or deleted once November is locked.
  */
 const LOCKED_PERIOD_ACTIONS = new Set(["mark_sent", "undelete", "restore"]);
+/** Actions that mark a draft invoice sent, which posts it; one sent already isn't changed by them. */
+const DRAFT_POSTING_ACTIONS = new Set(["send_by_email", "share_link"]);
 
 /** Actions that also write invoices, so they need the invoice permission as well as the URL's. */
 const ACTION_ALSO_NEEDS: Record<string, [method: string, path: string]> = {
@@ -1571,7 +1574,12 @@ export const action = defineOp({
     }
     // Lock Date: actions that change a transaction in the locked period (sending a draft into the
     // books, bringing a deleted one back) are refused like an edit.
-    if (LOCKED_PERIOD_ACTIONS.has(input.action))
+    if (
+      LOCKED_PERIOD_ACTIONS.has(input.action) ||
+      (DRAFT_POSTING_ACTIONS.has(input.action) &&
+        resource === "invoices" &&
+        isDraftInvoice(existing as Parameters<typeof isDraftInvoice>[0]))
+    )
       assertTransactionUnlocked(ctx.db, resource, input.sourceId);
     // The document's attachments go with the email, like FreshBooks includes them with the PDF.
     // On by default whenever the PDF is attached; `includeAttachments: false` leaves them out.

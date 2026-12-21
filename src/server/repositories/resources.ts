@@ -5750,6 +5750,18 @@ function linkTimeEntriesToInvoice(
 }
 
 /**
+ * Refuses (409) to archive a deleted invoice: an archived one counts in the books, so archiving
+ * would bring it back without restore's checks (its time, expenses and estimate billed elsewhere).
+ */
+function assertInvoiceNotDeleted(existing: Record<string, unknown>): void {
+  if (Number(existing.visibilityState ?? 0) === 1)
+    throw httpError(
+      409,
+      `Invoice ${String(existing.invoiceNumber || existing.sourceId)} was deleted, so it can't be archived. Restore it first.`,
+    );
+}
+
+/**
  * Restoring a deleted invoice (#242): deleting it released its time and expenses, so they bill on
  * it again. Refuses (409) when any of them, or a flat-rate project it bills, has been billed on
  * another invoice since, so nothing is invoiced twice. Time or expenses deleted since are skipped.
@@ -10262,11 +10274,13 @@ function updateTypedResourceImpl(
           if (!linkedBefore.has(id)) markExpenseInvoiced(db, id, sourceId);
       }
 
-      // Un-deleting by setting visibilityState bills its time and expenses again, as restore does.
-      const relinked =
-        Number(existing.visibilityState ?? 0) === 1 && visibilityState !== 1
-          ? relinkRestoredInvoice(db, sourceId)
-          : new Set<string>();
+      if (visibilityState === 2) assertInvoiceNotDeleted(existing);
+      // Un-deleting by setting visibilityState bills its estimate, time and expenses again, as
+      // restore does.
+      const restoringDeleted = Number(existing.visibilityState ?? 0) === 1 && visibilityState !== 1;
+      if (restoringDeleted && existing.estimateSourceId)
+        relinkConvertedEstimate(db, String(existing.estimateSourceId), sourceId);
+      const relinked = restoringDeleted ? relinkRestoredInvoice(db, sourceId) : new Set<string>();
       db.update(invoices)
         .set({
           clientSourceId,
@@ -14741,6 +14755,7 @@ function executeSyncResourceAction(
         raw.ext_archive = targetVis === 2 ? 1 : 0;
 
         if (resource === "invoices") {
+          if (action === "archive") assertInvoiceNotDeleted(existing);
           // Restoring a deleted invoice bills its time and expenses again, or is refused (#242).
           const restoringDeleted = targetVis === 0 && Number(existing.visibilityState ?? 0) === 1;
           // Its estimate is converted again, unless it has been converted to another invoice since.
