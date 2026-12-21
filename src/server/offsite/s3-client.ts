@@ -202,6 +202,18 @@ export function createS3Client(
         throw err;
       }
     },
+    /** Streams an object's body (for database.sql.enc and large files), enforcing the same checks. */
+    async getObjectStream(key: string): Promise<ReadableStream<Uint8Array>> {
+      const res = await send("GET", key);
+      return (
+        res.body ??
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.close();
+          },
+        })
+      );
+    },
     async putObject(key: string, body: Uint8Array): Promise<void> {
       await (await send("PUT", key, { body })).body?.cancel();
     },

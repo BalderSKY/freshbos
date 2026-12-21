@@ -31,6 +31,7 @@ import {
   markCopied,
   patchOffsiteState,
   readOffsiteConfig,
+  readOffsiteRestoreStatus,
   readOffsiteState,
   SCHEDULE_MS,
 } from "./store";
@@ -77,7 +78,7 @@ export function isConfigured(config: OffsiteConfig | null): config is OffsiteCon
 }
 
 /** An http://localhost endpoint: only saved in development (src/server/ops/offsite-backups.ts). */
-function isLocalEndpoint(endpoint: string): boolean {
+export function isLocalEndpoint(endpoint: string): boolean {
   try {
     const url = new URL(endpoint);
     return url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
@@ -110,6 +111,8 @@ export function s3ClientFor(
 
 /** When the next off-site backup (or the rest of one) is due, or null when they're off. */
 export function offsiteBackupPendingAt(sqlite: SqliteDatabase, now = Date.now()): number | null {
+  // Never start or continue a scheduled backup while an off-site file restore is writing files back.
+  if (readOffsiteRestoreStatus(sqlite)?.status === "running") return null;
   const config = readOffsiteConfig(sqlite);
   if (!config?.enabled || !isConfigured(config)) return null;
   const state = readOffsiteState(sqlite);
@@ -135,7 +138,7 @@ export function offsiteBackupPendingAt(sqlite: SqliteDatabase, now = Date.now())
 const base64 = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes));
 const unbase64 = (text: string) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
 
-async function* streamOf(body: Uint8Array | ReadableStream): AsyncGenerator<Uint8Array> {
+export async function* streamOf(body: Uint8Array | ReadableStream): AsyncGenerator<Uint8Array> {
   if (body instanceof Uint8Array) {
     yield body;
     return;
@@ -227,7 +230,7 @@ export async function applyRetention(
   return (await retainBackupFolders(client, prefix, keep)).deleted;
 }
 
-function parseManifestFileKeys(bytes: Uint8Array): string[] | null {
+export function parseManifestFileKeys(bytes: Uint8Array): string[] | null {
   let parsed: unknown;
   try {
     parsed = JSON.parse(new TextDecoder().decode(bytes));

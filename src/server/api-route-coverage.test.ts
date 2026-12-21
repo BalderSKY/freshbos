@@ -100,6 +100,8 @@ const PUBLIC_ROUTES: Record<string, string> = {
     "your own invitation: the directory says who you are, the business has your invited member record",
   "businesses/$businessId/decline":
     "your own invitation: the directory says who you are, the business has your invited member record",
+  "setup/offsite/list": "first-run setup off-site backup listing; SETUP_TOKEN or one-time code",
+  "setup/offsite/restore": "first-run setup off-site restore; SETUP_TOKEN or one-time code",
   "setup/status": "first-run setup state",
   "webhooks/paypal": "signature-verified webhook",
   "webhooks/plaid": "signature-verified webhook",

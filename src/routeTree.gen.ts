@@ -225,6 +225,8 @@ import { Route as ApiAuthPushTestRouteImport } from "./routes/api/auth/push/test
 import { Route as ApiAuthTokensTokenIdRouteImport } from "./routes/api/auth/tokens/$tokenId"
 import { Route as ApiAuthVerifyEmailSendRouteImport } from "./routes/api/auth/verify-email/send"
 import { Route as ApiBackupsOffsiteHealthRouteImport } from "./routes/api/backups/offsite/health"
+import { Route as ApiBackupsOffsiteListRouteImport } from "./routes/api/backups/offsite/list"
+import { Route as ApiBackupsOffsiteRestoreRouteImport } from "./routes/api/backups/offsite/restore"
 import { Route as ApiBackupsOffsiteRunRouteImport } from "./routes/api/backups/offsite/run"
 import { Route as ApiBackupsOffsiteTestRouteImport } from "./routes/api/backups/offsite/test"
 import { Route as ApiBackupsRestorePointsRestoreRouteImport } from "./routes/api/backups/restore-points/restore"
@@ -295,6 +297,8 @@ import { Route as ApiResourcesResourceSourceIdRouteImport } from "./routes/api/r
 import { Route as ApiSettingsPaymentOptionsFeeExpensesPreviewRouteImport } from "./routes/api/settings/payment-options/fee-expenses-preview"
 import { Route as ApiSettingsStripeSavedCardsApplyRouteImport } from "./routes/api/settings/stripe-saved-cards/apply"
 import { Route as ApiSettingsStripeSavedCardsPreviewRouteImport } from "./routes/api/settings/stripe-saved-cards/preview"
+import { Route as ApiSetupOffsiteListRouteImport } from "./routes/api/setup/offsite/list"
+import { Route as ApiSetupOffsiteRestoreRouteImport } from "./routes/api/setup/offsite/restore"
 import { Route as ApiTaxPaymentsSourceIdHistoryRouteImport } from "./routes/api/tax-payments/$sourceId/history"
 import { Route as ApiTeamMembersSourceIdInviteRouteImport } from "./routes/api/team-members/$sourceId/invite"
 import { Route as ApiTeamMembersSourceIdPermissionsRouteImport } from "./routes/api/team-members/$sourceId/permissions"
@@ -1482,6 +1486,17 @@ const ApiBackupsOffsiteHealthRoute = ApiBackupsOffsiteHealthRouteImport.update({
   path: "/health",
   getParentRoute: () => ApiBackupsOffsiteRoute,
 } as any)
+const ApiBackupsOffsiteListRoute = ApiBackupsOffsiteListRouteImport.update({
+  id: "/list",
+  path: "/list",
+  getParentRoute: () => ApiBackupsOffsiteRoute,
+} as any)
+const ApiBackupsOffsiteRestoreRoute =
+  ApiBackupsOffsiteRestoreRouteImport.update({
+    id: "/restore",
+    path: "/restore",
+    getParentRoute: () => ApiBackupsOffsiteRoute,
+  } as any)
 const ApiBackupsOffsiteRunRoute = ApiBackupsOffsiteRunRouteImport.update({
   id: "/run",
   path: "/run",
@@ -1885,6 +1900,16 @@ const ApiSettingsStripeSavedCardsPreviewRoute =
     path: "/stripe-saved-cards/preview",
     getParentRoute: () => ApiSettingsRoute,
   } as any)
+const ApiSetupOffsiteListRoute = ApiSetupOffsiteListRouteImport.update({
+  id: "/offsite/list",
+  path: "/offsite/list",
+  getParentRoute: () => ApiSetupRoute,
+} as any)
+const ApiSetupOffsiteRestoreRoute = ApiSetupOffsiteRestoreRouteImport.update({
+  id: "/offsite/restore",
+  path: "/offsite/restore",
+  getParentRoute: () => ApiSetupRoute,
+} as any)
 const ApiTaxPaymentsSourceIdHistoryRoute =
   ApiTaxPaymentsSourceIdHistoryRouteImport.update({
     id: "/history",
@@ -2499,6 +2524,8 @@ export interface FileRoutesByFullPath {
   "/api/auth/tokens/$tokenId": typeof ApiAuthTokensTokenIdRoute
   "/api/auth/verify-email/send": typeof ApiAuthVerifyEmailSendRoute
   "/api/backups/offsite/health": typeof ApiBackupsOffsiteHealthRoute
+  "/api/backups/offsite/list": typeof ApiBackupsOffsiteListRoute
+  "/api/backups/offsite/restore": typeof ApiBackupsOffsiteRestoreRoute
   "/api/backups/offsite/run": typeof ApiBackupsOffsiteRunRoute
   "/api/backups/offsite/test": typeof ApiBackupsOffsiteTestRoute
   "/api/backups/restore-points/restore": typeof ApiBackupsRestorePointsRestoreRoute
@@ -2569,6 +2596,8 @@ export interface FileRoutesByFullPath {
   "/api/settings/payment-options/fee-expenses-preview": typeof ApiSettingsPaymentOptionsFeeExpensesPreviewRoute
   "/api/settings/stripe-saved-cards/apply": typeof ApiSettingsStripeSavedCardsApplyRoute
   "/api/settings/stripe-saved-cards/preview": typeof ApiSettingsStripeSavedCardsPreviewRoute
+  "/api/setup/offsite/list": typeof ApiSetupOffsiteListRoute
+  "/api/setup/offsite/restore": typeof ApiSetupOffsiteRestoreRoute
   "/api/tax-payments/$sourceId/history": typeof ApiTaxPaymentsSourceIdHistoryRoute
   "/api/team-members/$sourceId/invite": typeof ApiTeamMembersSourceIdInviteRoute
   "/api/team-members/$sourceId/permissions": typeof ApiTeamMembersSourceIdPermissionsRoute
@@ -2853,6 +2882,8 @@ export interface FileRoutesByTo {
   "/api/auth/tokens/$tokenId": typeof ApiAuthTokensTokenIdRoute
   "/api/auth/verify-email/send": typeof ApiAuthVerifyEmailSendRoute
   "/api/backups/offsite/health": typeof ApiBackupsOffsiteHealthRoute
+  "/api/backups/offsite/list": typeof ApiBackupsOffsiteListRoute
+  "/api/backups/offsite/restore": typeof ApiBackupsOffsiteRestoreRoute
   "/api/backups/offsite/run": typeof ApiBackupsOffsiteRunRoute
   "/api/backups/offsite/test": typeof ApiBackupsOffsiteTestRoute
   "/api/backups/restore-points/restore": typeof ApiBackupsRestorePointsRestoreRoute
@@ -2923,6 +2954,8 @@ export interface FileRoutesByTo {
   "/api/settings/payment-options/fee-expenses-preview": typeof ApiSettingsPaymentOptionsFeeExpensesPreviewRoute
   "/api/settings/stripe-saved-cards/apply": typeof ApiSettingsStripeSavedCardsApplyRoute
   "/api/settings/stripe-saved-cards/preview": typeof ApiSettingsStripeSavedCardsPreviewRoute
+  "/api/setup/offsite/list": typeof ApiSetupOffsiteListRoute
+  "/api/setup/offsite/restore": typeof ApiSetupOffsiteRestoreRoute
   "/api/tax-payments/$sourceId/history": typeof ApiTaxPaymentsSourceIdHistoryRoute
   "/api/team-members/$sourceId/invite": typeof ApiTeamMembersSourceIdInviteRoute
   "/api/team-members/$sourceId/permissions": typeof ApiTeamMembersSourceIdPermissionsRoute
@@ -3208,6 +3241,8 @@ export interface FileRoutesById {
   "/api/auth/tokens/$tokenId": typeof ApiAuthTokensTokenIdRoute
   "/api/auth/verify-email/send": typeof ApiAuthVerifyEmailSendRoute
   "/api/backups/offsite/health": typeof ApiBackupsOffsiteHealthRoute
+  "/api/backups/offsite/list": typeof ApiBackupsOffsiteListRoute
+  "/api/backups/offsite/restore": typeof ApiBackupsOffsiteRestoreRoute
   "/api/backups/offsite/run": typeof ApiBackupsOffsiteRunRoute
   "/api/backups/offsite/test": typeof ApiBackupsOffsiteTestRoute
   "/api/backups/restore-points/restore": typeof ApiBackupsRestorePointsRestoreRoute
@@ -3278,6 +3313,8 @@ export interface FileRoutesById {
   "/api/settings/payment-options/fee-expenses-preview": typeof ApiSettingsPaymentOptionsFeeExpensesPreviewRoute
   "/api/settings/stripe-saved-cards/apply": typeof ApiSettingsStripeSavedCardsApplyRoute
   "/api/settings/stripe-saved-cards/preview": typeof ApiSettingsStripeSavedCardsPreviewRoute
+  "/api/setup/offsite/list": typeof ApiSetupOffsiteListRoute
+  "/api/setup/offsite/restore": typeof ApiSetupOffsiteRestoreRoute
   "/api/tax-payments/$sourceId/history": typeof ApiTaxPaymentsSourceIdHistoryRoute
   "/api/team-members/$sourceId/invite": typeof ApiTeamMembersSourceIdInviteRoute
   "/api/team-members/$sourceId/permissions": typeof ApiTeamMembersSourceIdPermissionsRoute
@@ -3564,6 +3601,8 @@ export interface FileRouteTypes {
     | "/api/auth/tokens/$tokenId"
     | "/api/auth/verify-email/send"
     | "/api/backups/offsite/health"
+    | "/api/backups/offsite/list"
+    | "/api/backups/offsite/restore"
     | "/api/backups/offsite/run"
     | "/api/backups/offsite/test"
     | "/api/backups/restore-points/restore"
@@ -3634,6 +3673,8 @@ export interface FileRouteTypes {
     | "/api/settings/payment-options/fee-expenses-preview"
     | "/api/settings/stripe-saved-cards/apply"
     | "/api/settings/stripe-saved-cards/preview"
+    | "/api/setup/offsite/list"
+    | "/api/setup/offsite/restore"
     | "/api/tax-payments/$sourceId/history"
     | "/api/team-members/$sourceId/invite"
     | "/api/team-members/$sourceId/permissions"
@@ -3918,6 +3959,8 @@ export interface FileRouteTypes {
     | "/api/auth/tokens/$tokenId"
     | "/api/auth/verify-email/send"
     | "/api/backups/offsite/health"
+    | "/api/backups/offsite/list"
+    | "/api/backups/offsite/restore"
     | "/api/backups/offsite/run"
     | "/api/backups/offsite/test"
     | "/api/backups/restore-points/restore"
@@ -3988,6 +4031,8 @@ export interface FileRouteTypes {
     | "/api/settings/payment-options/fee-expenses-preview"
     | "/api/settings/stripe-saved-cards/apply"
     | "/api/settings/stripe-saved-cards/preview"
+    | "/api/setup/offsite/list"
+    | "/api/setup/offsite/restore"
     | "/api/tax-payments/$sourceId/history"
     | "/api/team-members/$sourceId/invite"
     | "/api/team-members/$sourceId/permissions"
@@ -4272,6 +4317,8 @@ export interface FileRouteTypes {
     | "/api/auth/tokens/$tokenId"
     | "/api/auth/verify-email/send"
     | "/api/backups/offsite/health"
+    | "/api/backups/offsite/list"
+    | "/api/backups/offsite/restore"
     | "/api/backups/offsite/run"
     | "/api/backups/offsite/test"
     | "/api/backups/restore-points/restore"
@@ -4342,6 +4389,8 @@ export interface FileRouteTypes {
     | "/api/settings/payment-options/fee-expenses-preview"
     | "/api/settings/stripe-saved-cards/apply"
     | "/api/settings/stripe-saved-cards/preview"
+    | "/api/setup/offsite/list"
+    | "/api/setup/offsite/restore"
     | "/api/tax-payments/$sourceId/history"
     | "/api/team-members/$sourceId/invite"
     | "/api/team-members/$sourceId/permissions"
@@ -6138,6 +6187,20 @@ declare module "@tanstack/react-router" {
       preLoaderRoute: typeof ApiBackupsOffsiteHealthRouteImport
       parentRoute: typeof ApiBackupsOffsiteRoute
     }
+    "/api/backups/offsite/list": {
+      id: "/api/backups/offsite/list"
+      path: "/list"
+      fullPath: "/api/backups/offsite/list"
+      preLoaderRoute: typeof ApiBackupsOffsiteListRouteImport
+      parentRoute: typeof ApiBackupsOffsiteRoute
+    }
+    "/api/backups/offsite/restore": {
+      id: "/api/backups/offsite/restore"
+      path: "/restore"
+      fullPath: "/api/backups/offsite/restore"
+      preLoaderRoute: typeof ApiBackupsOffsiteRestoreRouteImport
+      parentRoute: typeof ApiBackupsOffsiteRoute
+    }
     "/api/backups/offsite/run": {
       id: "/api/backups/offsite/run"
       path: "/run"
@@ -6627,6 +6690,20 @@ declare module "@tanstack/react-router" {
       fullPath: "/api/settings/stripe-saved-cards/preview"
       preLoaderRoute: typeof ApiSettingsStripeSavedCardsPreviewRouteImport
       parentRoute: typeof ApiSettingsRoute
+    }
+    "/api/setup/offsite/list": {
+      id: "/api/setup/offsite/list"
+      path: "/offsite/list"
+      fullPath: "/api/setup/offsite/list"
+      preLoaderRoute: typeof ApiSetupOffsiteListRouteImport
+      parentRoute: typeof ApiSetupRoute
+    }
+    "/api/setup/offsite/restore": {
+      id: "/api/setup/offsite/restore"
+      path: "/offsite/restore"
+      fullPath: "/api/setup/offsite/restore"
+      preLoaderRoute: typeof ApiSetupOffsiteRestoreRouteImport
+      parentRoute: typeof ApiSetupRoute
     }
     "/api/tax-payments/$sourceId/history": {
       id: "/api/tax-payments/$sourceId/history"
@@ -7152,12 +7229,16 @@ const ApiAgreementsRouteWithChildren = ApiAgreementsRoute._addFileChildren(
 
 interface ApiBackupsOffsiteRouteChildren {
   ApiBackupsOffsiteHealthRoute: typeof ApiBackupsOffsiteHealthRoute
+  ApiBackupsOffsiteListRoute: typeof ApiBackupsOffsiteListRoute
+  ApiBackupsOffsiteRestoreRoute: typeof ApiBackupsOffsiteRestoreRoute
   ApiBackupsOffsiteRunRoute: typeof ApiBackupsOffsiteRunRoute
   ApiBackupsOffsiteTestRoute: typeof ApiBackupsOffsiteTestRoute
 }
 
 const ApiBackupsOffsiteRouteChildren: ApiBackupsOffsiteRouteChildren = {
   ApiBackupsOffsiteHealthRoute: ApiBackupsOffsiteHealthRoute,
+  ApiBackupsOffsiteListRoute: ApiBackupsOffsiteListRoute,
+  ApiBackupsOffsiteRestoreRoute: ApiBackupsOffsiteRestoreRoute,
   ApiBackupsOffsiteRunRoute: ApiBackupsOffsiteRunRoute,
   ApiBackupsOffsiteTestRoute: ApiBackupsOffsiteTestRoute,
 }
@@ -7417,10 +7498,14 @@ const ApiSettingsRouteWithChildren = ApiSettingsRoute._addFileChildren(
 
 interface ApiSetupRouteChildren {
   ApiSetupStatusRoute: typeof ApiSetupStatusRoute
+  ApiSetupOffsiteListRoute: typeof ApiSetupOffsiteListRoute
+  ApiSetupOffsiteRestoreRoute: typeof ApiSetupOffsiteRestoreRoute
 }
 
 const ApiSetupRouteChildren: ApiSetupRouteChildren = {
   ApiSetupStatusRoute: ApiSetupStatusRoute,
+  ApiSetupOffsiteListRoute: ApiSetupOffsiteListRoute,
+  ApiSetupOffsiteRestoreRoute: ApiSetupOffsiteRestoreRoute,
 }
 
 const ApiSetupRouteWithChildren = ApiSetupRoute._addFileChildren(

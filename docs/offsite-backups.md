@@ -131,7 +131,29 @@ take both.
 
 ## Restore from an off-site copy
 
-You need the passphrase, a copy of the Freshbos repository with `pnpm install` done, and a
+### Restore from Settings (recommended)
+
+If your Freshbos install is running and has an off-site destination saved:
+
+1. Open **Settings → Backups → Off-site backups** (owner only).
+2. Under **Copies in this bucket**, find the backup you want (newest first) and click **Restore**.
+3. Confirm with your Freshbos password (plus two-factor code if enabled) and the **backup passphrase** for that copy.
+
+Freshbos decrypts `database.sql.enc` inside the Durable Object, saves a restore point first, replaces this business's database in one transaction (keeping your off-site backup settings unchanged), and copies the backup's uploaded files back into your R2 bucket in batches in the background. You can watch file-restore progress in **Settings → Backups → Off-site backups**.
+
+### Restore on a new deployment (first-run setup)
+
+If your Cloudflare account was lost and you deployed a fresh Freshbos instance:
+
+1. Open the new deployment's first-run setup wizard and click **Restore from an off-site backup**.
+2. Enter your S3-compatible bucket details (and `SETUP_TOKEN` or the one-time setup code from the Worker log), then click **Find backups**.
+3. Pick the copy to restore, enter its **backup passphrase**, and click **Restore backup**.
+
+Once the database is restored, sign in with your restored owner account while uploaded files finish copying back into R2 in the background.
+
+### Restore from the command line
+
+You can also decrypt and restore a copy manually using the CLI. You need the passphrase, a copy of the Freshbos repository with `pnpm install` done, and a
 running Freshbos to restore into (the same one, or a new deployment: see
 [deploy-cloudflare.md](deploy-cloudflare.md)).
 
