@@ -5,6 +5,7 @@
 import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, expect, it } from "vite-plus/test";
 import { invoices, payments } from "../db/schema";
+import { invoiceCurrencyLockedReason } from "../client/pages/forms";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "./test-utils";
 
 let t: ReturnType<typeof createTestApp>;
@@ -116,4 +117,24 @@ it("lets an invoice that was changed before go back to its payments' currency", 
     currencyCode: "USD",
     paidAmount: "40.00",
   });
+});
+
+it("matches payment and invoice currency case-insensitively and handles empty payment currency", async () => {
+  const id = await invoice();
+  await pay(id, "40.00", { currencyCode: "usd" });
+  const invLowerPay = (await send("GET", `invoices/${id}`)).data;
+  expect(invoiceCurrencyLockedReason(invLowerPay as any)).toBe(
+    "An invoice with payments keeps its currency",
+  );
+  expect(await setCurrency(id, "EUR")).toMatchObject(refused);
+
+  expect(
+    invoiceCurrencyLockedReason({ currencyCode: "USD", payments: [{ currencyCode: "" }] }),
+  ).toBe("An invoice with payments keeps its currency");
+  expect(
+    invoiceCurrencyLockedReason({ currencyCode: "usd", payments: [{ currencyCode: "USD" }] }),
+  ).toBe("An invoice with payments keeps its currency");
+  expect(
+    invoiceCurrencyLockedReason({ currencyCode: null, payments: [{ currencyCode: null }] }),
+  ).toBeUndefined();
 });

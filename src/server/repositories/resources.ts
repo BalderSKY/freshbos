@@ -10023,7 +10023,7 @@ function updateTypedResourceImpl(
       if (paidIn)
         throw httpError(
           400,
-          `This invoice has payments in ${paidIn}, so its currency can't change. Delete the payments first, or make a new invoice.`,
+          `This invoice has payments in ${paidIn.toUpperCase()}, so its currency can't change. Delete the payments first, or make a new invoice.`,
         );
 
       const hasLinesUpdate = Array.isArray(body.lines);

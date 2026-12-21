@@ -996,6 +996,17 @@ export function InvoiceFormPage() {
   );
 }
 
+/** Why the currency picker is disabled on a paid invoice (matches the server's currency lock). */
+export function invoiceCurrencyLockedReason(
+  inv: Pick<InvoiceRow, "currencyCode" | "payments">,
+): string | undefined {
+  const code = inv.currencyCode?.toUpperCase();
+  if (!code) return undefined;
+  return inv.payments?.some((p) => (p.currencyCode || code).toUpperCase() === code)
+    ? "An invoice with payments keeps its currency"
+    : undefined;
+}
+
 export function InvoiceEditPage() {
   const { invoiceId } = useParams({ from: "/invoices/$invoiceId/edit" });
   const navigate = useNavigate();
@@ -1147,11 +1158,7 @@ export function InvoiceEditPage() {
         }}
         saveControl={saveControl}
         // The server refuses the change too.
-        currencyLockedReason={
-          inv.payments?.some((p) => (p.currencyCode ?? inv.currencyCode) === inv.currencyCode)
-            ? "An invoice with payments keeps its currency"
-            : undefined
-        }
+        currencyLockedReason={invoiceCurrencyLockedReason(inv)}
         onCreateInlineClient={createInlineClient}
         attachmentsSlot={<DocumentAttachments kind="invoice" sourceId={invoiceId} compact />}
         renderUnbilledImport={renderUnbilledImport}
