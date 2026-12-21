@@ -1625,9 +1625,9 @@ export function ListTable<T>({
           <button type="button" onClick={() => setFeedbackOpen(true)}>
             Share Feedback
           </button>
-          {feedbackOpen ? <FeedbackModal onClose={() => setFeedbackOpen(false)} /> : null}
         </div>
       )}
+      {feedbackOpen ? <FeedbackModal onClose={() => setFeedbackOpen(false)} /> : null}
     </section>
   );
 }

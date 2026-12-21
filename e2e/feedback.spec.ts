@@ -77,3 +77,26 @@ test("feedback dialog opens from sidebar, Help menu, and error screen with safe 
   await expect(dialog).toBeHidden();
   await expect(reportBtn).toBeFocused();
 });
+
+for (const path of ["/time-tracking", "/team-members"]) {
+  test(`the dialog from Share Feedback on ${path} looks like the sidebar's`, async ({ page }) => {
+    await page.goto(path);
+    const dialog = page.getByRole("dialog", { name: "Send feedback" });
+    const looks = () =>
+      dialog.locator("a, button").evaluateAll((els) =>
+        els.map((el) => {
+          const s = getComputedStyle(el);
+          return [el.textContent, s.textDecorationLine, s.padding, s.borderTopWidth, s.fontSize];
+        }),
+      );
+    await page.locator("button.sidebar-feedback").click();
+    await expect(dialog).toBeVisible();
+    const expected = await looks();
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+
+    await page.getByRole("button", { name: "Share Feedback" }).click();
+    await expect(dialog).toBeVisible();
+    expect(await looks()).toEqual(expected);
+  });
+}
