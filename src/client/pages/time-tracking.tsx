@@ -515,6 +515,8 @@ export function TimeTrackingPage() {
   /** The date of the entry being edited (YYYY-MM-DD); the server keeps its time of day. */
   const [editDate, setEditDate] = useState("");
   const [newBillable, setNewBillable] = useState(Boolean(presetClientId));
+  /** Billable was set by hand on this entry: a new client or project no longer changes it. */
+  const [billableByHand, setBillableByHand] = useState(false);
   /** Team member the entry is logged for ("" = the default below). Only owners, admins and managers pick. */
   const [newMemberId, setNewMemberId] = useState("");
   const [newApplyToRetainer, setNewApplyToRetainer] = useState(true);
@@ -810,6 +812,7 @@ export function TimeTrackingPage() {
       return;
     }
     toast(`Logged ${formatHMM(sec)} on ${formatDayLabel(selectedDate)}`, "success");
+    setBillableByHand(false);
     setNewNote("");
     setNewDuration("");
     setNewStart("");
@@ -827,6 +830,7 @@ export function TimeTrackingPage() {
     setNewEnd("");
     setEditStartEnd("");
     setNewBillable(false);
+    setBillableByHand(false);
     setNewApplyToRetainer(true);
     setNewMemberId("");
   };
@@ -874,6 +878,7 @@ export function TimeTrackingPage() {
     setNewEnd(end);
     setEditStartEnd(`${start}-${end}`);
     setNewBillable(entryIsBillable(e));
+    setBillableByHand(false);
     setNewApplyToRetainer(entryAppliesToRetainer(e));
     setNewMemberId(entryIdentityId(e));
     setEditDate(date ?? "");
@@ -1088,7 +1093,8 @@ export function TimeTrackingPage() {
             // A project of another client no longer fits.
             const keepProject = !(cid && newProjectId && projectClientId(newProjectId) !== cid);
             if (!keepProject) setNewProjectId("");
-            setNewBillable(defaultBillable(cid, keepProject ? newProjectId : ""));
+            if (!billableByHand)
+              setNewBillable(defaultBillable(cid, keepProject ? newProjectId : ""));
           }}
         />
       </div>
@@ -1101,7 +1107,7 @@ export function TimeTrackingPage() {
           disabled={billedLocked}
           onChange={(e) => {
             setNewProjectId(e.target.value);
-            setNewBillable(defaultBillable(newClientId, e.target.value));
+            if (!billableByHand) setNewBillable(defaultBillable(newClientId, e.target.value));
           }}
         >
           <option value="">No project</option>
@@ -1217,7 +1223,10 @@ export function TimeTrackingPage() {
             className="ui-checkbox"
             checked={newBillable}
             disabled={billedLocked}
-            onChange={(e) => setNewBillable(e.target.checked)}
+            onChange={(e) => {
+              setNewBillable(e.target.checked);
+              setBillableByHand(true);
+            }}
           />
           Billable
         </label>
@@ -1528,6 +1537,7 @@ export function TimeTrackingPage() {
       totalSec: number;
       billedSec: number;
       unbilledSec: number;
+      nonBillableSec: number;
     }> = [];
 
     // Whole weeks: 5 or 6 rows, so a 31-day month starting late in the week keeps its last days.
@@ -1538,7 +1548,7 @@ export function TimeTrackingPage() {
       cur.setDate(gridStart.getDate() + i);
       const iso = toISODate(cur);
       const list = entriesByDate.get(iso) ?? [];
-      const { totalSec, billedSec, unbilledSec } = dayTimeTotals(
+      const { totalSec, billedSec, unbilledSec, nonBillableSec } = dayTimeTotals(
         list.map((e) => ({
           seconds: entryDurationSec(e),
           billed: entryIsBilled(e),
@@ -1553,6 +1563,7 @@ export function TimeTrackingPage() {
         totalSec,
         billedSec,
         unbilledSec,
+        nonBillableSec,
       });
     }
 
@@ -2685,6 +2696,11 @@ export function TimeTrackingPage() {
                         {cell.unbilledSec > 0 && (
                           <div style={{ color: "var(--accent)", fontWeight: 600 }}>
                             Unbilled: {formatHMM(cell.unbilledSec)}
+                          </div>
+                        )}
+                        {cell.nonBillableSec > 0 && (
+                          <div style={{ fontWeight: 600 }}>
+                            Non-Billable: {formatHMM(cell.nonBillableSec)}
                           </div>
                         )}
                         <div

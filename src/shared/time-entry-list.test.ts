@@ -56,7 +56,7 @@ describe("dayTimeTotals", () => {
         { seconds: 20700, billed: false, billable: true },
         { seconds: 1800, billed: true, billable: true },
       ]),
-    ).toEqual({ totalSec: 25200, billedSec: 1800, unbilledSec: 20700 });
+    ).toEqual({ totalSec: 25200, billedSec: 1800, unbilledSec: 20700, nonBillableSec: 2700 });
   });
 
   it("shows no unbilled time for a day of non-billable work", () => {
@@ -64,6 +64,7 @@ describe("dayTimeTotals", () => {
       totalSec: 2700,
       billedSec: 0,
       unbilledSec: 0,
+      nonBillableSec: 2700,
     });
   });
 });
