@@ -845,7 +845,12 @@ export function ProjectsPage() {
               }}
             >
               <h3 style={{ margin: 0, fontSize: 18 }}>Log Time — {logTimeProject.title}</h3>
-              <button type="button" className="icon-btn" onClick={() => setLogTimeProject(null)}>
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label="Close"
+                onClick={() => setLogTimeProject(null)}
+              >
                 <X size={16} />
               </button>
             </div>

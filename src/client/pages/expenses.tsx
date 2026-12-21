@@ -3829,7 +3829,7 @@ function ImportExpensesCsvModal({
       }
     >
       <div className="field">
-        <label>
+        <label htmlFor="expense-import-csv">
           Upload CSV File or Paste Rows (columns: date, vendor, category, amount, currency, notes)
         </label>
         <FileButton
@@ -3847,6 +3847,7 @@ function ImportExpensesCsvModal({
           }}
         />
         <textarea
+          id="expense-import-csv"
           className="textarea"
           rows={7}
           value={csvText}
@@ -4553,8 +4554,9 @@ function UploadReceiptToExpenseModal({
           ) : null}
 
           <div className="field">
-            <label>Merchant *</label>
+            <label htmlFor="receipt-merchant">Merchant *</label>
             <input
+              id="receipt-merchant"
               className="input"
               value={vendor}
               onChange={(e) => setVendor(e.target.value)}
@@ -4564,8 +4566,9 @@ function UploadReceiptToExpenseModal({
 
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
             <div className="field">
-              <label>Category</label>
+              <label htmlFor="receipt-category">Category</label>
               <select
+                id="receipt-category"
                 className="select"
                 value={category}
                 onChange={(e) => setCategory(e.target.value)}
@@ -4597,8 +4600,9 @@ function UploadReceiptToExpenseModal({
               />
             </div>
             <div className="field">
-              <label>Currency</label>
+              <label htmlFor="receipt-currency">Currency</label>
               <select
+                id="receipt-currency"
                 className="select"
                 value={currency}
                 onChange={(e) => setCurrency(e.target.value)}
@@ -4629,8 +4633,9 @@ function UploadReceiptToExpenseModal({
           ) : null}
 
           <div className="field">
-            <label>Notes</label>
+            <label htmlFor="receipt-notes">Notes</label>
             <input
+              id="receipt-notes"
               className="input"
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
@@ -6102,16 +6107,18 @@ export function VendorsPage() {
               </Field>
             </div>
             <div className="field">
-              <label>Contact First Name</label>
+              <label htmlFor="vendor-first-name">Contact First Name</label>
               <input
+                id="vendor-first-name"
                 className="input"
                 value={contactFirst}
                 onChange={(e) => setContactFirst(e.target.value)}
               />
             </div>
             <div className="field">
-              <label>Contact Last Name</label>
+              <label htmlFor="vendor-last-name">Contact Last Name</label>
               <input
+                id="vendor-last-name"
                 className="input"
                 value={contactLast}
                 onChange={(e) => setContactLast(e.target.value)}
@@ -6126,20 +6133,27 @@ export function VendorsPage() {
               />
             </Field>
             <div className="field">
-              <label>Phone Number</label>
-              <input className="input" value={phone} onChange={(e) => setPhone(e.target.value)} />
+              <label htmlFor="vendor-phone">Phone Number</label>
+              <input
+                id="vendor-phone"
+                className="input"
+                value={phone}
+                onChange={(e) => setPhone(e.target.value)}
+              />
             </div>
             <div className="field">
-              <label>Account Number</label>
+              <label htmlFor="vendor-account-number">Account Number</label>
               <input
+                id="vendor-account-number"
                 className="input"
                 value={accountNumber}
                 onChange={(e) => setAccountNumber(e.target.value)}
               />
             </div>
             <div className="field">
-              <label>Website</label>
+              <label htmlFor="vendor-website">Website</label>
               <input
+                id="vendor-website"
                 className="input"
                 placeholder="https://"
                 value={website}

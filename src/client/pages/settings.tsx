@@ -2334,6 +2334,7 @@ export function SettingsDetailPage() {
                 <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
                   <input
                     type="color"
+                    aria-label="Custom accent color"
                     value={accentColor}
                     onChange={(e) => set("accentColor")(e.target.value)}
                     style={{

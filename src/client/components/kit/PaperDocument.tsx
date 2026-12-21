@@ -2274,6 +2274,7 @@ export function PaperDocumentEditor({
                 <div className="ui-paper-label">PO Number</div>
                 <input
                   type="text"
+                  aria-label="PO Number"
                   className="input"
                   placeholder="Optional"
                   style={{
@@ -2355,6 +2356,7 @@ export function PaperDocumentEditor({
                   <div style={{ display: "flex", gap: 8 }}>
                     <input
                       className="input"
+                      aria-label={`Section ${idx + 1} title`}
                       style={{ fontWeight: 600 }}
                       value={sec.title}
                       onChange={(e) =>
@@ -2367,6 +2369,7 @@ export function PaperDocumentEditor({
                       <button
                         type="button"
                         className="btn btn-ghost btn-sm"
+                        aria-label={`Remove section ${idx + 1}`}
                         onClick={() =>
                           setProposalSections((prev) => prev.filter((_, i) => i !== idx))
                         }
@@ -3252,6 +3255,7 @@ export function PaperDocumentEditor({
             <div>
               <div className="ui-paper-label">Notes</div>
               <textarea
+                aria-label="Notes"
                 className="textarea"
                 style={{ minHeight: 58, fontSize: 13 }}
                 placeholder={
@@ -3268,6 +3272,7 @@ export function PaperDocumentEditor({
             <div>
               <div className="ui-paper-label">Terms</div>
               <textarea
+                aria-label="Terms"
                 className="textarea"
                 style={{ minHeight: 58, fontSize: 13 }}
                 placeholder={

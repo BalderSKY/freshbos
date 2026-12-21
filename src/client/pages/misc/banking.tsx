@@ -2070,6 +2070,7 @@ function ImportBankStatementModal({
                 <span style={{ fontSize: 12.5 }}>Amounts:</span>
                 <div style={{ minWidth: 260 }}>
                   <Select
+                    ariaLabel="Amounts"
                     value={amountSign}
                     options={AMOUNT_SIGN_OPTIONS}
                     onChange={(v) => {
