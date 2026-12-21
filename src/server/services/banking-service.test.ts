@@ -358,6 +358,39 @@ describe("statement import", () => {
     ]);
   });
 
+  it("keeps a charge and refund separate when they share a made-up id in one account", () => {
+    const csvCharge = "Date,Description,Debit,Credit\n2026-12-10,Acme Cloud,49.99,";
+    const csvRefund = "Date,Description,Debit,Credit\n2026-12-10,Acme Cloud,,49.99";
+    parseAndImportBankStatement(db, { content: csvCharge, bankConnectionSourceId: "conn-1" });
+    parseAndImportBankStatement(db, { content: csvRefund, bankConnectionSourceId: "conn-1" });
+    const refundPreview = parseStatementRaw(db, {
+      content: csvRefund,
+      bankConnectionSourceId: "conn-1",
+    });
+    expect(refundPreview.transactions[0]).toMatchObject({
+      isDuplicate: true,
+      matchedExpenseSourceId: null,
+    });
+    // OFX without bank ids omits the merchant, so a third file's charge at the same line matches
+    // the first charge in preview just as import skips it.
+    const noId = (amount: string, name: string) =>
+      ofx("1111", [["a", "20261210", amount, name]]).replaceAll(/<FITID>\w/g, "");
+    parseAndImportBankStatement(db, {
+      content: noId("-49.99", "SHOP A"),
+      bankConnectionSourceId: "conn-2",
+    });
+    parseAndImportBankStatement(db, {
+      content: noId("49.99", "SHOP B"),
+      bankConnectionSourceId: "conn-2",
+    });
+    expect(
+      parseStatementRaw(db, {
+        content: noId("-49.99", "SHOP C"),
+        bankConnectionSourceId: "conn-2",
+      }).transactions[0].isDuplicate,
+    ).toBe(true);
+  });
+
   // Was a bug (critical): bank_transactions.source_id was the bare FITID, which is only unique per
   // account. A second account's statement reusing a FITID was "matched" to the first account's
   // expense, the insert hit onConflictDoNothing, and the summary still counted it as imported.

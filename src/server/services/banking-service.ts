@@ -1296,13 +1296,11 @@ export function parseStatementRaw(
   const txById = new Map(existingBankTxs.map((tx) => [tx.sourceId, tx]));
 
   type ExistingLine = { txId?: string; expId?: string; moneyIn?: boolean };
-  const existingByFitId = new Map<string, ExistingLine>();
+  const existingByFitId = new Map<string, ExistingLine[]>();
   const existingBySig = new Map<string, ExistingLine>();
-  // An id made up here leaves out the sign, so a refund's can be that of the charge it gives back.
-  const byMadeUpId = (id: string, isCharge: boolean) => {
-    const line = existingByFitId.get(id);
-    return line && !line.moneyIn === isCharge ? line : undefined;
-  };
+  // An id made up here leaves out the sign, so a refund and its charge can share it in one account.
+  const byMadeUpId = (id: string, isCharge: boolean) =>
+    existingByFitId.get(id)?.find((line) => !line.moneyIn === isCharge);
 
   for (const tx of existingBankTxs) {
     if (tx.bankConnectionSourceId !== bankConnectionSourceId) continue;
@@ -1311,7 +1309,10 @@ export function parseStatementRaw(
       expId: tx.matchedExpenseSourceId ?? undefined,
       moneyIn: Number(tx.amount) < 0,
     };
-    existingByFitId.set(bankTxFitId(tx), entry);
+    const fitIdKey = bankTxFitId(tx);
+    const list = existingByFitId.get(fitIdKey) ?? [];
+    list.push(entry);
+    existingByFitId.set(fitIdKey, list);
     const sig = statementSignature(tx.date, tx.amount, tx.merchant || tx.description);
     existingBySig.set(sig, entry);
   }
@@ -1325,8 +1326,18 @@ export function parseStatementRaw(
       if (tx && tx.bankConnectionSourceId !== bankConnectionSourceId) continue;
       const key = tx ? bankTxFitId(tx) : exp.transactionSourceId;
       // Keep the transaction ID found above: it is what marks the row as already imported.
-      const prev = existingByFitId.get(key);
-      existingByFitId.set(key, { ...prev, expId: prev?.expId ?? exp.sourceId });
+      const list = existingByFitId.get(key) ?? [];
+      const prev = tx
+        ? list.find((line) => line.txId === tx.sourceId)
+        : list.find((line) => !line.txId && !line.moneyIn);
+      if (prev) prev.expId = prev.expId ?? exp.sourceId;
+      else
+        list.push({
+          txId: tx?.sourceId,
+          expId: exp.sourceId,
+          moneyIn: tx ? Number(tx.amount) < 0 : false,
+        });
+      existingByFitId.set(key, list);
     }
     const sig = statementSignature(exp.date, exp.amount, exp.vendor || exp.notes);
     if (!existingBySig.has(sig)) {
@@ -1394,7 +1405,7 @@ export function parseStatementRaw(
       const sig = statementSignature(dtPosted, normalizedAmount, merchant || description);
       const dupMatch =
         (bankFitId
-          ? existingByFitId.get(bankFitId)
+          ? existingByFitId.get(bankFitId)?.[0]
           : (byMadeUpId(fitId, isCharge) ?? byMadeUpId(legacyFitId, isCharge))) ??
         existingBySig.get(sig);
 
