@@ -2539,7 +2539,7 @@ export function InvoiceDetailPage() {
   };
 
   return (
-    <div style={{ maxWidth: 960, margin: "0 auto" }}>
+    <div className="doc-view" style={{ maxWidth: 960, margin: "0 auto" }}>
       {/* Back Link */}
       <div style={{ marginBottom: 8 }}>
         <button

@@ -1033,7 +1033,7 @@ export function PublicInvoicePortalPage() {
         {outstanding > 0 && !canPayOnline && !autoBillCard ? (
           <div className="card pad" style={{ fontSize: 13.5, lineHeight: 1.6 }}>
             <strong>{t("howToPay")}</strong>
-            <div style={{ whiteSpace: "pre-line", marginTop: 4 }}>
+            <div style={{ whiteSpace: "pre-line", overflowWrap: "anywhere", marginTop: 4 }}>
               {instructions || (docData.terms ? t("seePaymentTerms") : null)}
             </div>
             <div style={{ marginTop: 4 }}>{contactLine(company, t)}</div>
