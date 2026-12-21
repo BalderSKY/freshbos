@@ -57,6 +57,7 @@ import {
   resolveDocumentLocale,
 } from "../../shared/document-i18n";
 import type { DocumentStringKey, Translate } from "../../shared/document-i18n";
+import { requestedDepositMinor } from "../../shared/deposit";
 import {
   currencyMinor,
   formatCurrencyMinor,
@@ -1022,7 +1023,7 @@ function invoicePaperParts(db: DatabaseClient, sourceId: string): PaperParts | n
           <td class="val">${esc(fmtMoney(totalAmount, currency))}</td>
         </tr>
         ${(() => {
-          const d = depositOf(rawObj, totalAmount);
+          const d = depositOf(rawObj, totalAmount, currency);
           return d
             ? `<tr>
                 <td class="label">${esc(depositLabel(d))}</td>
@@ -1203,7 +1204,7 @@ export function renderEstimatePdfHtml(
           </div>`,
     )
     .join("");
-  const estDeposit = depositOf(rawObj, totalAmount);
+  const estDeposit = depositOf(rawObj, totalAmount, currency);
 
   const bodyHtml = `
     ${senderBlockHtml(sender)}
@@ -3121,17 +3122,17 @@ function scheduleTextLines(
   });
 }
 
-/** Deposit requested on a document (amount, or percent of the total), if any. */
+/** Deposit requested on a document, if any: what Checkout charges for it (shared/deposit.ts). */
 function depositOf(
   raw: Record<string, unknown>,
   total: number,
+  currencyCode: string,
 ): { amount: number; percent: number } | null {
-  const percent = num(raw.depositPercent ?? raw.deposit_percentage ?? raw.deposit_percent);
-  let amount = num(raw.depositAmount ?? raw.deposit_amount);
-  if (amount <= 0 && percent > 0) amount = Math.round(total * percent) / 100;
-  // Never more than the total, as Checkout charges it (shared/deposit.ts).
-  amount = Math.min(amount, Math.max(0, total));
-  return amount > 0 ? { amount, percent } : null;
+  const { percent, amountMinor } = requestedDepositMinor(raw, currencyMinor(total, currencyCode), {
+    currencyCode,
+  });
+  if (amountMinor <= 0) return null;
+  return { amount: Number(formatCurrencyMinor(amountMinor, currencyCode)), percent };
 }
 
 function depositLabel(d: { percent: number }): string {
@@ -3409,7 +3410,7 @@ function renderInvoicePdfBuffer(
   pdf.end();
   pdf.y -= 19;
 
-  const invDeposit = depositOf(rawObj, totalAmount);
+  const invDeposit = depositOf(rawObj, totalAmount, currency);
   if (invDeposit) {
     pdf.begin("TR");
     pdf.drawText(depositLabel(invDeposit), labelX, pdf.y, {
@@ -3737,7 +3738,7 @@ function renderEstimatePdfBuffer(
   pdf.drawLine(320, pdf.y - 2.5, 564, pdf.y - 2.5, 1.0, INK_RGB);
   pdf.y -= 24;
 
-  const estDeposit = depositOf(rawObj, totalAmount);
+  const estDeposit = depositOf(rawObj, totalAmount, currency);
   if (estDeposit) {
     pdf.begin("TR");
     pdf.drawText(depositLabel(estDeposit), labelX, pdf.y, {
