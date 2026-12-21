@@ -96,6 +96,13 @@ import {
   documentStyle,
   lineTaxPercent,
 } from "./documents/line-taxes";
+import { catalogItemTax } from "./documents/catalog-tax";
+import {
+  CREATE_TAX,
+  CREATE_TAX_OPTION,
+  CreateTaxModal,
+  useInlineCreateTax,
+} from "../components/kit/paper-editor-modals";
 import {
   clearExpenseDraft,
   clientForProject,
@@ -410,31 +417,6 @@ export function computeTaxesFromPaperLines(
   return list;
 }
 
-/**
- * Catalog items flagged as taxable (`tax1`/`tax2` from an import) map to the user's own tax records
- * by name. Never invent a tax name or rate.
- */
-function catalogItemTax(raw: Raw, taxRows: GenericRow[] | undefined): Partial<CatalogItemOption> {
-  // Imported items reference a tax by id (FreshBooks `tax1`) or by name. 0/empty means "no tax".
-  const ref = raw.tax1 ?? raw.taxName1;
-  if (ref === undefined || ref === null || ref === "" || ref === 0 || ref === "0" || ref === false)
-    return {};
-  const key = String(ref);
-  const row = (taxRows ?? []).find((t) => {
-    const tr = (t.rawJson ?? {}) as Raw;
-    return (
-      t.sourceId === key ||
-      String(tr.taxid ?? tr.id ?? "") === key ||
-      String(tr.name ?? t.title ?? "") === key
-    );
-  });
-  if (!row) return {};
-  const tr = (row.rawJson ?? {}) as Raw;
-  const name = String(tr.name ?? row.title ?? "").trim();
-  const percent = amt(tr.amount ?? row.amount);
-  return name && percent ? { taxName1: name, taxPercent1: percent } : {};
-}
-
 /** The editor's client picker: clients matching `q`, searched on the server (#492). */
 async function searchPaperClients(q: string): Promise<PaperClientInfo[]> {
   const qs = new URLSearchParams({ limit: "15" });
@@ -482,7 +464,7 @@ function usePaperEditorResources(clientIds: Array<string | null | undefined> = [
         description: raw.description ? String(raw.description) : undefined,
         rate: amt(raw.unit_cost ?? item.amount ?? 0),
         currencyCode: itemCurrency(raw, item),
-        ...catalogItemTax(raw, taxRowsForCatalog),
+        ...catalogItemTax(raw, taxRowsForCatalog, item as unknown as Raw),
       });
     }
     for (const srv of servicesQuery.data ?? []) {
@@ -494,6 +476,7 @@ function usePaperEditorResources(clientIds: Array<string | null | undefined> = [
         name,
         description: raw.description ? String(raw.description) : undefined,
         rate: amt(raw.rate ?? srv.amount ?? 0),
+        ...catalogItemTax(raw, taxRowsForCatalog, srv as unknown as Raw),
       });
     }
     return list;
@@ -528,9 +511,9 @@ function usePaperEditorResources(clientIds: Array<string | null | undefined> = [
     servicesQuery.isLoading ||
     taxesQuery.isLoading;
 
-  // Edit Client and Create Tax from the editor (#519).
+  // Edit Client and Create Tax from the editor (#519, #998).
   const updateClient = useUpdateResource<ClientRow>("clients");
-  const createTax = useCreateResource<GenericRow>("taxes");
+  const { canCreateTax, createTax } = useInlineCreateTax();
   const editorActions: Pick<PaperDocumentEditorProps, "onUpdateClient" | "onCreateTax"> = {
     onUpdateClient: async (c) => {
       if (!c.id) throw new Error("This client hasn't been saved yet.");
@@ -552,17 +535,7 @@ function usePaperEditorResources(clientIds: Array<string | null | undefined> = [
       });
       return mapClientRowToPaperClient(res.data) ?? c;
     },
-    onCreateTax: async (t) => {
-      const res = await createTax.mutateAsync({
-        name: t.name,
-        amount: String(t.percent),
-        ...(t.number ? { number: t.number } : {}),
-        compound: t.compound,
-      });
-      const id = res.data?.sourceId;
-      if (!id) throw new Error("The server didn't return the new tax.");
-      return { id, name: t.name, percent: t.percent, number: t.number, compound: t.compound };
-    },
+    onCreateTax: canCreateTax ? createTax : undefined,
   };
   return {
     editorActions,
@@ -4022,71 +3995,126 @@ export function ItemFormPage() {
   const toast = useToast();
   const [nameError, checkName] = useFieldError();
   const create = useCreateResource("items");
+  const { canCreateTax, createTax } = useInlineCreateTax();
+  const [creatingTaxSlot, setCreatingTaxSlot] = useState<1 | 2 | null>(null);
   const [f, setF] = useState({
     name: "",
     description: "",
     sku: "",
     unit_cost: "",
     taxSourceId: "",
+    tax2SourceId: "",
   });
   const [stock, setStock] = useState<StockValues>(NO_STOCK);
   const set = (k: keyof typeof f) => (v: string | boolean) => setF((s) => ({ ...s, [k]: v }));
   const taxesQuery = useResourceList<GenericRow>("taxes");
-  const taxOptions: Option[] = [
+  const baseTaxOptions: Option[] = (taxesQuery.data ?? []).map((t) => {
+    const raw = (t.rawJson ?? {}) as Raw;
+    return {
+      value: t.sourceId,
+      label: `${String(raw.name ?? t.title ?? "Tax")} (${amt(raw.amount ?? t.amount)}%)`,
+    };
+  });
+  const tax1Options: Option[] = [
     { value: "", label: "No tax" },
-    ...(taxesQuery.data ?? []).map((t) => {
-      const raw = (t.rawJson ?? {}) as Raw;
-      return {
-        value: t.sourceId,
-        label: `${String(raw.name ?? t.title ?? "Tax")} (${amt(raw.amount ?? t.amount)}%)`,
-      };
-    }),
+    ...baseTaxOptions.filter((o) => o.value !== f.tax2SourceId),
+    ...(canCreateTax ? [CREATE_TAX_OPTION] : []),
   ];
+  const tax2Options: Option[] = [
+    { value: "", label: "No second tax" },
+    ...baseTaxOptions.filter((o) => o.value !== f.taxSourceId),
+    ...(canCreateTax ? [CREATE_TAX_OPTION] : []),
+  ];
+  const onPickTax = (slot: 1 | 2) => (v: string) => {
+    if (v === CREATE_TAX) {
+      setCreatingTaxSlot(slot);
+      return;
+    }
+    setF((s) =>
+      slot === 1
+        ? {
+            ...s,
+            taxSourceId: v,
+            ...(v && v === s.tax2SourceId ? { tax2SourceId: "" } : {}),
+          }
+        : { ...s, tax2SourceId: v },
+    );
+  };
   return (
-    <FormShell
-      unsavedValues={[f, stock]}
-      title="New Item"
-      onCancel={() => navigate({ to: "/items" })}
-      onSave={guardSave(toast, async () => {
-        checkName(Boolean(f.name.trim()), "Enter an item name.");
-        await create.mutateAsync({
-          ...f,
-          ...stockPayload(stock),
-          title: f.name,
-          type: "item",
-          amount: f.unit_cost,
-          unit_cost: { amount: f.unit_cost || "0.00", code: defaultCurrency() },
-          tax1: f.taxSourceId || 0,
-        });
-        toast("Item created", "success");
-        navigate({ to: "/items" });
-      })}
-      saving={create.isPending}
-    >
-      <div className="form-grid">
-        <TextField label="Name" value={f.name} onChange={set("name")} required error={nameError} />
-        <TextField label="SKU" value={f.sku} onChange={set("sku")} />
-        <TextField label="Description" value={f.description} onChange={set("description")} full />
-        <Field label="Rate / Unit Cost">
-          <MoneyInput
-            currency={defaultCurrency()}
-            value={f.unit_cost}
-            onChange={set("unit_cost")}
-            maxDecimals={UNIT_COST_DECIMALS}
+    <>
+      <FormShell
+        unsavedValues={[f, stock]}
+        title="New Item"
+        onCancel={() => navigate({ to: "/items" })}
+        onSave={guardSave(toast, async () => {
+          checkName(Boolean(f.name.trim()), "Enter an item name.");
+          await create.mutateAsync({
+            ...f,
+            ...stockPayload(stock),
+            title: f.name,
+            type: "item",
+            amount: f.unit_cost,
+            unit_cost: { amount: f.unit_cost || "0.00", code: defaultCurrency() },
+            tax1: f.taxSourceId || 0,
+            tax2: f.tax2SourceId || 0,
+            tax1SourceId: f.taxSourceId || "0",
+            tax2SourceId: f.tax2SourceId || "0",
+          });
+          toast("Item created", "success");
+          navigate({ to: "/items" });
+        })}
+        saving={create.isPending}
+      >
+        <div className="form-grid">
+          <TextField
+            label="Name"
+            value={f.name}
+            onChange={set("name")}
+            required
+            error={nameError}
           />
-        </Field>
-        <StockFields value={stock} onChange={setStock} />
-        <Field label="Tax">
-          {taxOptions.length > 1 ? (
-            <Select value={f.taxSourceId} options={taxOptions} onChange={set("taxSourceId")} />
-          ) : (
-            <div style={{ fontSize: 13, color: "var(--text-muted)" }}>
-              No taxes set up yet. <a href="/settings">Add taxes in Settings</a>.
-            </div>
-          )}
-        </Field>
-      </div>
-    </FormShell>
+          <TextField label="SKU" value={f.sku} onChange={set("sku")} />
+          <TextField label="Description" value={f.description} onChange={set("description")} full />
+          <Field label="Rate / Unit Cost">
+            <MoneyInput
+              currency={defaultCurrency()}
+              value={f.unit_cost}
+              onChange={set("unit_cost")}
+              maxDecimals={UNIT_COST_DECIMALS}
+            />
+          </Field>
+          <StockFields value={stock} onChange={setStock} />
+          <Field label="Default Tax">
+            {baseTaxOptions.length > 0 || canCreateTax ? (
+              <Select value={f.taxSourceId} options={tax1Options} onChange={onPickTax(1)} />
+            ) : (
+              <div style={{ fontSize: 13, color: "var(--text-muted)" }}>
+                No taxes set up yet. <a href="/settings">Add taxes in Settings</a>.
+              </div>
+            )}
+          </Field>
+          {baseTaxOptions.length > 0 || canCreateTax ? (
+            <Field label="Second Default Tax">
+              <Select value={f.tax2SourceId} options={tax2Options} onChange={onPickTax(2)} />
+            </Field>
+          ) : null}
+        </div>
+      </FormShell>
+      {creatingTaxSlot && canCreateTax ? (
+        <CreateTaxModal
+          onClose={() => setCreatingTaxSlot(null)}
+          onSave={async (tax) => {
+            const created = await createTax(tax);
+            setF((s) =>
+              creatingTaxSlot === 1
+                ? { ...s, taxSourceId: created.id }
+                : { ...s, tax2SourceId: created.id },
+            );
+            setCreatingTaxSlot(null);
+          }}
+        />
+      ) : null}
+    </>
   );
 }
 
@@ -4505,6 +4533,9 @@ export function VendorFormPage() {
   const toast = useToast();
   const [nameError, checkName] = useFieldError();
   const create = useCreateResource("billVendors");
+  const taxesQuery = useResourceList<GenericRow>("taxes");
+  const { canCreateTax, createTax } = useInlineCreateTax();
+  const [creatingTaxSlot, setCreatingTaxSlot] = useState<1 | 2 | null>(null);
   const [f, setF] = useState({
     name: "",
     contactName: "",
@@ -4513,55 +4544,121 @@ export function VendorFormPage() {
     website: "",
     currencyCode: defaultCurrency(),
     accountNumber: "",
+    defaultTax1: "",
+    defaultTax2: "",
   });
   const set = (k: keyof typeof f) => (v: string) => setF((s) => ({ ...s, [k]: v }));
+  const baseTaxOptions: Option[] = (taxesQuery.data ?? [])
+    .map((t) => {
+      const raw = (t.rawJson ?? {}) as Raw;
+      const name = String(raw.name ?? t.title ?? "").trim();
+      return name ? { value: name, label: `${name} (${amt(raw.amount ?? t.amount)}%)` } : null;
+    })
+    .filter((o): o is Option => Boolean(o));
+  const tax1Options: Option[] = [
+    { value: "", label: "No default tax" },
+    ...baseTaxOptions.filter((o) => o.value.toLowerCase() !== f.defaultTax2.toLowerCase()),
+    ...(canCreateTax ? [CREATE_TAX_OPTION] : []),
+  ];
+  const tax2Options: Option[] = [
+    { value: "", label: "No second default tax" },
+    ...baseTaxOptions.filter((o) => o.value.toLowerCase() !== f.defaultTax1.toLowerCase()),
+    ...(canCreateTax ? [CREATE_TAX_OPTION] : []),
+  ];
+  const onPickTax = (slot: 1 | 2) => (v: string) => {
+    if (v === CREATE_TAX) {
+      setCreatingTaxSlot(slot);
+      return;
+    }
+    setF((s) =>
+      slot === 1
+        ? {
+            ...s,
+            defaultTax1: v,
+            ...(v && v.toLowerCase() === s.defaultTax2.toLowerCase() ? { defaultTax2: "" } : {}),
+          }
+        : { ...s, defaultTax2: v },
+    );
+  };
   return (
-    <FormShell
-      unsavedValues={f}
-      title="New Vendor"
-      onCancel={() => navigate({ to: "/vendors" })}
-      onSave={guardSave(toast, async () => {
-        checkName(Boolean(f.name.trim()), "Enter the vendor name.");
-        await create.mutateAsync({
-          ...f,
-          name: f.name.trim(),
-          vendor_name: f.name.trim(),
-          title: f.name.trim(),
-          status: "active",
-        });
-        toast("Vendor created", "success");
-        navigate({ to: "/vendors" });
-      })}
-      saving={create.isPending}
-    >
-      <div className="form-grid">
-        <TextField
-          label="Vendor Name"
-          value={f.name}
-          onChange={set("name")}
-          required
-          full
-          error={nameError}
+    <>
+      <FormShell
+        unsavedValues={f}
+        title="New Vendor"
+        onCancel={() => navigate({ to: "/vendors" })}
+        onSave={guardSave(toast, async () => {
+          checkName(Boolean(f.name.trim()), "Enter the vendor name.");
+          await create.mutateAsync({
+            ...f,
+            name: f.name.trim(),
+            vendor_name: f.name.trim(),
+            title: f.name.trim(),
+            defaultTax1: f.defaultTax1 || null,
+            defaultTax2: f.defaultTax2 || null,
+            status: "active",
+          });
+          toast("Vendor created", "success");
+          navigate({ to: "/vendors" });
+        })}
+        saving={create.isPending}
+      >
+        <div className="form-grid">
+          <TextField
+            label="Vendor Name"
+            value={f.name}
+            onChange={set("name")}
+            required
+            full
+            error={nameError}
+          />
+          <TextField
+            label="Primary Contact Name"
+            value={f.contactName}
+            onChange={set("contactName")}
+          />
+          <TextField label="Email" value={f.email} onChange={set("email")} type="email" />
+          <TextField label="Phone" value={f.phone} onChange={set("phone")} />
+          <TextField
+            label="Website"
+            value={f.website}
+            onChange={set("website")}
+            placeholder="https://"
+          />
+          <TextField
+            label="Account Number"
+            value={f.accountNumber}
+            onChange={set("accountNumber")}
+          />
+          <Field label="Default Currency">
+            <Select value={f.currencyCode} options={CURRENCIES} onChange={set("currencyCode")} />
+          </Field>
+          {baseTaxOptions.length > 0 || canCreateTax ? (
+            <>
+              <Field label="Default Tax 1">
+                <Select value={f.defaultTax1} options={tax1Options} onChange={onPickTax(1)} />
+              </Field>
+              <Field label="Default Tax 2">
+                <Select value={f.defaultTax2} options={tax2Options} onChange={onPickTax(2)} />
+              </Field>
+            </>
+          ) : null}
+        </div>
+      </FormShell>
+      {creatingTaxSlot && canCreateTax ? (
+        <CreateTaxModal
+          onClose={() => setCreatingTaxSlot(null)}
+          onSave={async (tax) => {
+            const created = await createTax(tax);
+            setF((s) =>
+              creatingTaxSlot === 1
+                ? { ...s, defaultTax1: created.name }
+                : { ...s, defaultTax2: created.name },
+            );
+            setCreatingTaxSlot(null);
+          }}
         />
-        <TextField
-          label="Primary Contact Name"
-          value={f.contactName}
-          onChange={set("contactName")}
-        />
-        <TextField label="Email" value={f.email} onChange={set("email")} type="email" />
-        <TextField label="Phone" value={f.phone} onChange={set("phone")} />
-        <TextField
-          label="Website"
-          value={f.website}
-          onChange={set("website")}
-          placeholder="https://"
-        />
-        <TextField label="Account Number" value={f.accountNumber} onChange={set("accountNumber")} />
-        <Field label="Default Currency">
-          <Select value={f.currencyCode} options={CURRENCIES} onChange={set("currencyCode")} />
-        </Field>
-      </div>
-    </FormShell>
+      ) : null}
+    </>
   );
 }
 
@@ -4934,30 +5031,43 @@ export function ItemEditPage() {
   const [nameError, checkName] = useFieldError();
   const { data, isLoading, error } = useResource<GenericRow>("items", itemId);
   const update = useUpdateResource("items");
+  const { canCreateTax, createTax } = useInlineCreateTax();
+  const [creatingTaxSlot, setCreatingTaxSlot] = useState<1 | 2 | null>(null);
   const [f, setF] = useState({
     name: "",
     description: "",
     sku: "",
     unit_cost: "",
     taxSourceId: "",
+    tax2SourceId: "",
   });
   const [stock, setStock] = useState<StockValues>(NO_STOCK);
   const [ready, setReady] = useState(false);
   const taxesQuery = useResourceList<GenericRow>("taxes");
-  const taxOptions: Option[] = [
+  const baseTaxOptions: Option[] = (taxesQuery.data ?? []).map((t) => {
+    const raw = (t.rawJson ?? {}) as Raw;
+    return {
+      value: t.sourceId,
+      label: `${String(raw.name ?? t.title ?? "Tax")} (${amt(raw.amount ?? t.amount)}%)`,
+    };
+  });
+  const tax1Options: Option[] = [
     { value: "", label: "No tax" },
-    ...(taxesQuery.data ?? []).map((t) => {
-      const raw = (t.rawJson ?? {}) as Raw;
-      return {
-        value: t.sourceId,
-        label: `${String(raw.name ?? t.title ?? "Tax")} (${amt(raw.amount ?? t.amount)}%)`,
-      };
-    }),
+    ...baseTaxOptions.filter((o) => o.value !== f.tax2SourceId),
+    ...(canCreateTax ? [CREATE_TAX_OPTION] : []),
+  ];
+  const tax2Options: Option[] = [
+    { value: "", label: "No second tax" },
+    ...baseTaxOptions.filter((o) => o.value !== f.taxSourceId),
+    ...(canCreateTax ? [CREATE_TAX_OPTION] : []),
   ];
   if (data?.data && !ready) {
     const r = (data.data.rawJson ?? {}) as Raw;
     const tax1 = String(
       (data.data as { tax1SourceId?: string | null }).tax1SourceId ?? r.tax1 ?? "",
+    );
+    const tax2 = String(
+      (data.data as { tax2SourceId?: string | null }).tax2SourceId ?? r.tax2 ?? "",
     );
     setF({
       name: String(r.name ?? data.data.title ?? ""),
@@ -4965,6 +5075,7 @@ export function ItemEditPage() {
       sku: String(r.sku ?? ""),
       unit_cost: String(amt(r.unit_cost ?? data.data.amount)),
       taxSourceId: tax1 && tax1 !== "0" ? tax1 : "",
+      tax2SourceId: tax2 && tax2 !== "0" ? tax2 : "",
     });
     const inventory = (data.data as { inventory?: string | null }).inventory;
     setStock({
@@ -4989,54 +5100,97 @@ export function ItemEditPage() {
       />
     );
   const set = (k: keyof typeof f) => (v: string) => setF((s) => ({ ...s, [k]: v }));
+  const onPickTax = (slot: 1 | 2) => (v: string) => {
+    if (v === CREATE_TAX) {
+      setCreatingTaxSlot(slot);
+      return;
+    }
+    setF((s) =>
+      slot === 1
+        ? {
+            ...s,
+            taxSourceId: v,
+            ...(v && v === s.tax2SourceId ? { tax2SourceId: "" } : {}),
+          }
+        : { ...s, tax2SourceId: v },
+    );
+  };
   return (
-    <FormShell
-      unsavedValues={[f, stock]}
-      title={`Edit ${f.name || "Item"}`}
-      onCancel={() => navigate({ to: "/items" })}
-      onSave={guardSave(toast, async () => {
-        checkName(Boolean(f.name.trim()), "Enter an item name.");
-        const { taxSourceId, ...rest } = f;
-        await update.mutateAsync({
-          sourceId: itemId,
-          body: {
-            ...rest,
-            ...stockPayload(stock),
-            title: f.name,
-            amount: f.unit_cost,
-            unit_cost: { amount: f.unit_cost, code: defaultCurrency() },
-            tax1SourceId: taxSourceId || "0",
-          },
-        });
-        toast("Item saved", "success");
-        navigate({ to: "/items" });
-      })}
-      saving={update.isPending}
-    >
-      <div className="form-grid">
-        <TextField label="Name" value={f.name} onChange={set("name")} required error={nameError} />
-        <TextField label="SKU" value={f.sku} onChange={set("sku")} />
-        <TextField label="Description" value={f.description} onChange={set("description")} full />
-        <Field label="Rate / Unit Cost">
-          <MoneyInput
-            currency={defaultCurrency()}
-            value={f.unit_cost}
-            onChange={set("unit_cost")}
-            maxDecimals={UNIT_COST_DECIMALS}
+    <>
+      <FormShell
+        unsavedValues={[f, stock]}
+        title={`Edit ${f.name || "Item"}`}
+        onCancel={() => navigate({ to: "/items" })}
+        onSave={guardSave(toast, async () => {
+          checkName(Boolean(f.name.trim()), "Enter an item name.");
+          const { taxSourceId, tax2SourceId, ...rest } = f;
+          await update.mutateAsync({
+            sourceId: itemId,
+            body: {
+              ...rest,
+              ...stockPayload(stock),
+              title: f.name,
+              amount: f.unit_cost,
+              unit_cost: { amount: f.unit_cost, code: defaultCurrency() },
+              tax1SourceId: taxSourceId || "0",
+              tax2SourceId: tax2SourceId || "0",
+            },
+          });
+          toast("Item saved", "success");
+          navigate({ to: "/items" });
+        })}
+        saving={update.isPending}
+      >
+        <div className="form-grid">
+          <TextField
+            label="Name"
+            value={f.name}
+            onChange={set("name")}
+            required
+            error={nameError}
           />
-        </Field>
-        <StockFields value={stock} onChange={setStock} />
-        <Field label="Tax">
-          {taxOptions.length > 1 ? (
-            <Select value={f.taxSourceId} options={taxOptions} onChange={set("taxSourceId")} />
-          ) : (
-            <div style={{ fontSize: 13, color: "var(--text-muted)" }}>
-              No taxes set up yet. <a href="/settings">Add taxes in Settings</a>.
-            </div>
-          )}
-        </Field>
-      </div>
-    </FormShell>
+          <TextField label="SKU" value={f.sku} onChange={set("sku")} />
+          <TextField label="Description" value={f.description} onChange={set("description")} full />
+          <Field label="Rate / Unit Cost">
+            <MoneyInput
+              currency={defaultCurrency()}
+              value={f.unit_cost}
+              onChange={set("unit_cost")}
+              maxDecimals={UNIT_COST_DECIMALS}
+            />
+          </Field>
+          <StockFields value={stock} onChange={setStock} />
+          <Field label="Default Tax">
+            {baseTaxOptions.length > 0 || canCreateTax ? (
+              <Select value={f.taxSourceId} options={tax1Options} onChange={onPickTax(1)} />
+            ) : (
+              <div style={{ fontSize: 13, color: "var(--text-muted)" }}>
+                No taxes set up yet. <a href="/settings">Add taxes in Settings</a>.
+              </div>
+            )}
+          </Field>
+          {baseTaxOptions.length > 0 || canCreateTax ? (
+            <Field label="Second Default Tax">
+              <Select value={f.tax2SourceId} options={tax2Options} onChange={onPickTax(2)} />
+            </Field>
+          ) : null}
+        </div>
+      </FormShell>
+      {creatingTaxSlot && canCreateTax ? (
+        <CreateTaxModal
+          onClose={() => setCreatingTaxSlot(null)}
+          onSave={async (tax) => {
+            const created = await createTax(tax);
+            setF((s) =>
+              creatingTaxSlot === 1
+                ? { ...s, taxSourceId: created.id }
+                : { ...s, tax2SourceId: created.id },
+            );
+            setCreatingTaxSlot(null);
+          }}
+        />
+      ) : null}
+    </>
   );
 }
 

@@ -37,6 +37,11 @@ import { parseCsv, readFileText } from "../lib/csv";
 import type { OtherIncomeTax } from "./other-income";
 import { DatePicker } from "../components/date-input";
 import { paymentMethodOptions } from "./forms";
+import {
+  CREATE_TAX,
+  CreateTaxModal,
+  useInlineCreateTax,
+} from "../components/kit/paper-editor-modals";
 
 type TaxSlot = { name: string; percent: string | null; amount: string };
 
@@ -78,6 +83,8 @@ export function OtherIncomeForm({
   const create = useCreateResource("otherIncomes", { idempotent: true });
   const update = useUpdateResource("otherIncomes");
   const opened = useOpenedVersion("otherIncomes", row?.sourceId);
+  const { canCreateTax, createTax } = useInlineCreateTax();
+  const [creatingTaxSlot, setCreatingTaxSlot] = useState<number | null>(null);
   const taxesQuery = useResourceList<
     GenericRow & { name?: string | null; amount?: string | null; compound?: unknown }
   >("taxes");
@@ -384,6 +391,10 @@ export function OtherIncomeForm({
                   className="select"
                   value={slot.name}
                   onChange={(e) => {
+                    if (e.target.value === CREATE_TAX) {
+                      setCreatingTaxSlot(i);
+                      return;
+                    }
                     const t = taxChoices(slot).find((x) => x.name === e.target.value);
                     setSlot(i, {
                       name: e.target.value,
@@ -404,6 +415,7 @@ export function OtherIncomeForm({
                       </option>
                     );
                   })}
+                  {canCreateTax ? <option value={CREATE_TAX}>+ Create Tax</option> : null}
                 </select>
                 {i === 1 && extraTaxes.length > 0 ? (
                   <span className="faint" style={{ fontSize: 12 }}>
@@ -445,6 +457,20 @@ export function OtherIncomeForm({
       <p className="faint" style={{ fontSize: 12, margin: "8px 0 0" }}>
         The amount includes any tax.
       </p>
+      {creatingTaxSlot !== null && canCreateTax ? (
+        <CreateTaxModal
+          onClose={() => setCreatingTaxSlot(null)}
+          onSave={async (tax) => {
+            const created = await createTax(tax);
+            setSlot(creatingTaxSlot, {
+              name: created.name,
+              percent: String(created.percent),
+              amount: "",
+            });
+            setCreatingTaxSlot(null);
+          }}
+        />
+      ) : null}
     </div>
   );
 }

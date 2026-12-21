@@ -26,14 +26,21 @@ import { money } from "../lib/format";
 import { fromMinor, toMinor } from "../../shared/business";
 import { RECEIPT_ACCEPT, currencyOptions, useBaseCurrency } from "./ops/shared";
 import {
+  applyVendorTaxesToBillLines,
   billLinesBody,
   billLineAmountMinor,
   billLinesFromRaw,
   billLineTaxesMinor,
   billTotalsMinor,
   blankBillLine,
+  vendorDefaultTaxes,
 } from "./bill-lines";
-import type { BillLineDraft, BillTaxOption } from "./bill-lines";
+import type { BillLineDraft, BillTaxOption, VendorTaxDefaults } from "./bill-lines";
+import {
+  CREATE_TAX,
+  CreateTaxModal,
+  useInlineCreateTax,
+} from "../components/kit/paper-editor-modals";
 import { documentRef, OriginalDocument } from "./document-inbox";
 import type { InboxItem } from "./document-inbox";
 import { DecimalInput } from "../components/decimal-input";
@@ -208,6 +215,12 @@ export function useBillForm({
   // Saves are refused (409) if the bill changed elsewhere after this form opened.
   const openedVersion = useOpenedVersion("bills", bill?.sourceId);
   const createVendor = useCreateResource("billVendors");
+  const { canCreateTax, createTax } = useInlineCreateTax();
+  const [creatingTaxFor, setCreatingTaxFor] = useState<{
+    lineKey: string;
+    slot: 1 | 2;
+  } | null>(null);
+  const lastVendorTaxesRef = useRef<VendorTaxDefaults>({ taxName: "", taxName2: "" });
 
   const taxes: BillTaxOption[] = useMemo(
     () =>
@@ -302,9 +315,27 @@ export function useBillForm({
   const major = (minor: number) => fromMinor(minor, scale);
   const zeroText = formatCurrencyMinor(0, cur);
 
+  const selectedVendor = useMemo(
+    () =>
+      (vendorsQuery.data ?? []).find(
+        (x) =>
+          String(x.title ?? "")
+            .trim()
+            .toLowerCase() === vendorName.trim().toLowerCase(),
+      ),
+    [vendorsQuery.data, vendorName],
+  );
+  const selectedVendorTaxDefaults = useMemo(
+    () =>
+      editing
+        ? { taxName: "", taxName2: "" }
+        : vendorDefaultTaxes(selectedVendor, taxesQuery.isLoading ? undefined : taxes),
+    [editing, selectedVendor, taxes, taxesQuery.isLoading],
+  );
+
   function pickVendor(name: string) {
     setVendorName(name);
-    // A vendor's default currency becomes a new bill's currency.
+    // A vendor's default currency and default sales taxes apply to a new bill (#998).
     if (editing) return;
     const v = (vendorsQuery.data ?? []).find(
       (x) =>
@@ -314,6 +345,15 @@ export function useBillForm({
     );
     const vCur = rawOf(v).currency_code;
     if (typeof vCur === "string" && vCur) setCurrency(vCur);
+    const nextDefaults = vendorDefaultTaxes(v, taxesQuery.isLoading ? undefined : taxes);
+    const prevDefaults = lastVendorTaxesRef.current;
+    if (
+      nextDefaults.taxName !== prevDefaults.taxName ||
+      nextDefaults.taxName2 !== prevDefaults.taxName2
+    ) {
+      setLines(applyVendorTaxesToBillLines(lines, nextDefaults, prevDefaults));
+      lastVendorTaxesRef.current = nextDefaults;
+    }
   }
 
   // Review the already stored upload once. Only Save Bill can attach it or consume a draft.
@@ -668,7 +708,11 @@ export function useBillForm({
                   className="select"
                   aria-label={`Tax${n}`}
                   value={l.taxName}
-                  onChange={(e) =>
+                  onChange={(e) => {
+                    if (e.target.value === CREATE_TAX) {
+                      setCreatingTaxFor({ lineKey: l.key, slot: 1 });
+                      return;
+                    }
                     updateLine(l.key, {
                       taxName: e.target.value,
                       taxAmount: "",
@@ -676,8 +720,8 @@ export function useBillForm({
                       ...(e.target.value && e.target.value === l.taxName2
                         ? { taxName2: "", taxAmount2: "" }
                         : {}),
-                    })
-                  }
+                    });
+                  }}
                 >
                   <option value="">No tax</option>
                   {taxChoices.map((t) => (
@@ -685,15 +729,20 @@ export function useBillForm({
                       {t.percent ? `${t.name} (${t.percent}%)` : t.name}
                     </option>
                   ))}
+                  {canCreateTax ? <option value={CREATE_TAX}>+ Create Tax</option> : null}
                 </select>
                 {showTax2 ? (
                   <select
                     className="select"
                     aria-label={`Second tax${n}`}
                     value={l.taxName2}
-                    onChange={(e) =>
-                      updateLine(l.key, { taxName2: e.target.value, taxAmount2: "" })
-                    }
+                    onChange={(e) => {
+                      if (e.target.value === CREATE_TAX) {
+                        setCreatingTaxFor({ lineKey: l.key, slot: 2 });
+                        return;
+                      }
+                      updateLine(l.key, { taxName2: e.target.value, taxAmount2: "" });
+                    }}
                   >
                     <option value="">No second tax</option>
                     {taxChoices2.map((t) => (
@@ -701,6 +750,7 @@ export function useBillForm({
                         {t.percent ? `${t.name} (${t.percent}%)` : t.name}
                       </option>
                     ))}
+                    {canCreateTax ? <option value={CREATE_TAX}>+ Create Tax</option> : null}
                   </select>
                 ) : null}
               </div>
@@ -740,7 +790,7 @@ export function useBillForm({
           <button
             type="button"
             className="btn sm"
-            onClick={() => setLines([...lines, blankBillLine()])}
+            onClick={() => setLines([...lines, blankBillLine("", selectedVendorTaxDefaults)])}
           >
             <Plus size={14} aria-hidden="true" /> Add a Line
           </button>
@@ -777,6 +827,23 @@ export function useBillForm({
           onChange={(e) => setNotes(e.target.value)}
         />
       </div>
+      {creatingTaxFor && canCreateTax ? (
+        <CreateTaxModal
+          description="The tax is added to Settings → Taxes and to this line."
+          onClose={() => setCreatingTaxFor(null)}
+          onSave={async (tax) => {
+            const created = await createTax(tax);
+            const { lineKey, slot } = creatingTaxFor;
+            updateLine(
+              lineKey,
+              slot === 1
+                ? { taxName: created.name, taxAmount: "" }
+                : { taxName2: created.name, taxAmount2: "" },
+            );
+            setCreatingTaxFor(null);
+          }}
+        />
+      ) : null}
     </div>
   );
 

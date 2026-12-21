@@ -55,6 +55,12 @@ import { teamMemberEditAccess } from "../../shared/team-access";
 import type { TeamMemberEditAccess } from "../../shared/team-access";
 import { currencyOptions, isValidEmail } from "./settings/options";
 import { stopForRefusedAmount } from "../lib/refused-amount";
+import {
+  CREATE_TAX,
+  CREATE_TAX_OPTION,
+  CreateTaxModal,
+  useInlineCreateTax,
+} from "../components/kit/paper-editor-modals";
 export { SettingsPage } from "./settings";
 export { BankingPage } from "./misc/banking";
 export { AppsPage } from "./misc/apps";
@@ -330,8 +336,15 @@ export function ItemsPage() {
     const currency =
       rateEntry?.currency ?? String(s.currencyCode ?? raw.currencyCode ?? defaultCurrency());
 
-    const t1 = String(raw.tax1 ?? "");
-    const taxInfo = t1 && t1 !== "0" ? (taxMap.get(t1)?.label ?? t1) : "—";
+    const t1 = String((s as any).tax1 ?? raw.tax1 ?? "");
+    const t2 = String((s as any).tax2 ?? raw.tax2 ?? "");
+    const taxLabels: string[] = [];
+    for (const tid of [t1, t2]) {
+      if (!tid || tid === "0" || tid === "null" || tid === "undefined") continue;
+      const found = taxMap.get(tid);
+      if (found) taxLabels.push(found.label);
+      else if (Number.isNaN(Number(tid))) taxLabels.push(tid);
+    }
     const vis = getVisState(s);
 
     return {
@@ -341,8 +354,9 @@ export function ItemsPage() {
       rate,
       currency,
       rateSourceId: rateEntry?.rateSourceId,
-      taxesText: taxInfo,
+      taxesText: taxLabels.length > 0 ? taxLabels.join(", ") : "—",
       tax1: t1 && t1 !== "0" ? t1 : "",
+      tax2: t2 && t2 !== "0" ? t2 : "",
       vis,
     };
   };
@@ -490,6 +504,7 @@ export function ItemsPage() {
         description: info.description,
         billable: info.billable,
         tax1: info.tax1,
+        tax2: info.tax2,
         rate: moneyString(info.rate, info.currency),
         currencyCode: info.currency,
       });
@@ -1179,10 +1194,12 @@ export function ItemsPage() {
           initialRate={serviceModalState.currentRate}
           initialCurrency={serviceModalState.currentCurrency}
           rateSourceId={serviceModalState.rateSourceId}
-          taxOptions={Array.from(taxMap.entries()).map(([id, t]) => ({
-            value: id,
-            label: t.label,
-          }))}
+          taxOptions={(taxesQuery.data ?? []).map((t) => {
+            const raw = (t.rawJson ?? {}) as Raw;
+            const name = String((t as any).name ?? raw.name ?? t.title ?? t.sourceId);
+            const rate = String(t.amount ?? raw.amount ?? "0");
+            return { value: String(t.sourceId), label: `${name} (${rate}%)` };
+          })}
           onClose={() => setServiceModalState(null)}
           onSave={async (values) => {
             const rate = moneyString(values.rate, values.currency);
@@ -1195,6 +1212,7 @@ export function ItemsPage() {
                   description: values.description,
                   billable: values.billable,
                   tax1: values.tax1,
+                  tax2: values.tax2,
                   rate,
                   currencyCode: values.currency,
                 });
@@ -1209,6 +1227,7 @@ export function ItemsPage() {
                     description: values.description,
                     billable: values.billable,
                     tax1: values.tax1,
+                    tax2: values.tax2,
                     rate,
                     currencyCode: values.currency,
                   },
@@ -1249,9 +1268,12 @@ function ServiceFormModal({
     currency: string;
     billable: boolean;
     tax1: string;
+    tax2: string;
   }) => Promise<void>;
 }) {
   const toast = useToast();
+  const { canCreateTax, createTax } = useInlineCreateTax();
+  const [creatingTaxSlot, setCreatingTaxSlot] = useState<1 | 2 | null>(null);
   const raw = (service?.rawJson ?? {}) as Raw;
   const [name, setName] = useState(String(service?.name ?? raw.name ?? service?.title ?? ""));
   const [description, setDescription] = useState(String(raw.description ?? ""));
@@ -1264,8 +1286,22 @@ function ServiceFormModal({
         ? Boolean(raw.billable)
         : true,
   );
-  const [tax1, setTax1] = useState(String(raw.tax1 ?? ""));
+  const initialTax1 = String((service as any)?.tax1 ?? raw.tax1 ?? "");
+  const initialTax2 = String((service as any)?.tax2 ?? raw.tax2 ?? "");
+  const [tax1, setTax1] = useState(initialTax1 && initialTax1 !== "0" ? initialTax1 : "");
+  const [tax2, setTax2] = useState(initialTax2 && initialTax2 !== "0" ? initialTax2 : "");
   const [saving, setSaving] = useState(false);
+
+  const tax1Options: Option[] = [
+    { value: "", label: "No Tax" },
+    ...taxOptions.filter((o) => o.value !== tax2),
+    ...(canCreateTax ? [CREATE_TAX_OPTION] : []),
+  ];
+  const tax2Options: Option[] = [
+    { value: "", label: "No Second Tax" },
+    ...taxOptions.filter((o) => o.value !== tax1),
+    ...(canCreateTax ? [CREATE_TAX_OPTION] : []),
+  ];
 
   const handleSubmit = async () => {
     if (!name.trim()) {
@@ -1281,6 +1317,7 @@ function ServiceFormModal({
         currency,
         billable,
         tax1,
+        tax2,
       });
     } finally {
       setSaving(false);
@@ -1288,66 +1325,99 @@ function ServiceFormModal({
   };
 
   return (
-    <Modal
-      title={mode === "create" ? "New Service" : `Edit Service — ${name || "Service"}`}
-      onClose={onClose}
-      footer={
-        <>
-          <button type="button" className="btn" onClick={onClose}>
-            Cancel
-          </button>
-          <button type="button" className="btn primary" disabled={saving} onClick={handleSubmit}>
-            {saving ? "Saving…" : mode === "create" ? "Create Service" : "Save Service"}
-          </button>
-        </>
-      }
-    >
-      <div className="form-grid">
-        <TextField
-          label="Service Name"
-          value={name}
-          onChange={setName}
-          required
-          full
-          placeholder="e.g. Web Development"
+    <>
+      <Modal
+        title={mode === "create" ? "New Service" : `Edit Service — ${name || "Service"}`}
+        onClose={onClose}
+        footer={
+          <>
+            <button type="button" className="btn" onClick={onClose}>
+              Cancel
+            </button>
+            <button type="button" className="btn primary" disabled={saving} onClick={handleSubmit}>
+              {saving ? "Saving…" : mode === "create" ? "Create Service" : "Save Service"}
+            </button>
+          </>
+        }
+      >
+        <div className="form-grid">
+          <TextField
+            label="Service Name"
+            value={name}
+            onChange={setName}
+            required
+            full
+            placeholder="e.g. Web Development"
+          />
+          <TextField
+            label="Description"
+            value={description}
+            onChange={setDescription}
+            full
+            placeholder="Optional description shown on invoices & time entries"
+          />
+          <Field label="Hourly Rate">
+            <MoneyInput value={rate} onChange={setRate} currency={currency} />
+          </Field>
+          <Field
+            label="Currency"
+            hint={`The rate values time billed in ${currency} only. Rates aren't converted: time for a client billed in another currency isn't billed at it, so give that client's project its own rate.`}
+          >
+            <Select
+              value={currency}
+              options={currencyOptions(currency)}
+              onChange={setCurrency}
+              searchable
+            />
+          </Field>
+          <Field label="Default Tax">
+            <Select
+              value={tax1}
+              options={tax1Options}
+              onChange={(v) => {
+                if (v === CREATE_TAX) {
+                  setCreatingTaxSlot(1);
+                  return;
+                }
+                setTax1(v);
+                if (v && v === tax2) setTax2("");
+              }}
+            />
+          </Field>
+          <Field label="Second Default Tax">
+            <Select
+              value={tax2}
+              options={tax2Options}
+              onChange={(v) => {
+                if (v === CREATE_TAX) {
+                  setCreatingTaxSlot(2);
+                  return;
+                }
+                setTax2(v);
+              }}
+            />
+          </Field>
+          <Field label="Billable Service" full>
+            <Toggle
+              checked={billable}
+              onChange={setBillable}
+              label="Mark hours tracked against this service as billable to clients"
+            />
+          </Field>
+        </div>
+      </Modal>
+      {creatingTaxSlot && canCreateTax ? (
+        <CreateTaxModal
+          onClose={() => setCreatingTaxSlot(null)}
+          onSave={async (tax) => {
+            const created = await createTax(tax);
+            if (creatingTaxSlot === 1) setTax1(created.id);
+            else setTax2(created.id);
+            setCreatingTaxSlot(null);
+          }}
         />
-        <TextField
-          label="Description"
-          value={description}
-          onChange={setDescription}
-          full
-          placeholder="Optional description shown on invoices & time entries"
-        />
-        <Field label="Hourly Rate">
-          <MoneyInput value={rate} onChange={setRate} currency={currency} />
-        </Field>
-        <Field
-          label="Currency"
-          hint={`The rate values time billed in ${currency} only. Rates aren't converted: time for a client billed in another currency isn't billed at it, so give that client's project its own rate.`}
-        >
-          <Select
-            value={currency}
-            options={currencyOptions(currency)}
-            onChange={setCurrency}
-            searchable
-          />
-        </Field>
-        <Field label="Default Tax" full>
-          <Select
-            value={tax1}
-            options={[{ value: "", label: "No Tax" }, ...taxOptions]}
-            onChange={setTax1}
-          />
-        </Field>
-        <Field label="Billable Service" full>
-          <Toggle
-            checked={billable}
-            onChange={setBillable}
-            label="Mark hours tracked against this service as billable to clients"
-          />
-        </Field>
-      </div>
-    </Modal>
+      ) : null}
+    </>
   );
 }
 

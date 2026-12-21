@@ -109,6 +109,11 @@ import { SafePdfFrame } from "./ops/FilePreview";
 import { BillDocuments, useBillForm } from "./bill-form";
 import { BillPaymentsToReview } from "./bill-payments-review";
 import { expenseVendorMatches, vendorContactName } from "./bill-vendors";
+import {
+  CREATE_TAX,
+  CreateTaxModal,
+  useInlineCreateTax,
+} from "../components/kit/paper-editor-modals";
 import { ExpensesSubTabs } from "./recurring-expenses";
 import { useAccountMappingOptions } from "./reporting/chart-of-accounts";
 import {
@@ -5540,6 +5545,9 @@ export function VendorsPage() {
   const createVendor = useCreateResource("billVendors");
   const updateVendor = useUpdateResource("billVendors");
   const deleteVendor = useDeleteResource("billVendors");
+  const taxesQuery = useResourceList<GenericRow>("taxes");
+  const { canCreateTax, createTax } = useInlineCreateTax();
+  const [creatingTaxSlot, setCreatingTaxSlot] = useState<1 | 2 | null>(null);
   const canDeleteVendors = useCanRequest()("DELETE", "/api/resources/billVendors/x");
   const baseCurrency = useBaseCurrency();
 
@@ -5557,6 +5565,19 @@ export function VendorsPage() {
   const [accountNumber, setAccountNumber] = useState("");
   const [website, setWebsite] = useState("");
   const [currency, setCurrency] = useState("");
+  const [defaultTax1, setDefaultTax1] = useState("");
+  const [defaultTax2, setDefaultTax2] = useState("");
+
+  const vendorTaxOptions = useMemo(() => {
+    return (taxesQuery.data ?? [])
+      .map((t) => {
+        const raw = parseRaw(t);
+        const name = String(raw.name ?? t.title ?? "").trim();
+        const rate = raw.amount ?? t.amount;
+        return name ? { name, label: rate != null ? `${name} (${rate}%)` : name } : null;
+      })
+      .filter((o): o is { name: string; label: string } => Boolean(o));
+  }, [taxesQuery.data]);
 
   const vendors = vendorsQuery.data ?? [];
   const activeVendors = vendors.filter(
@@ -5622,12 +5643,15 @@ export function VendorsPage() {
     setAccountNumber("");
     setWebsite("");
     setCurrency("");
+    setDefaultTax1("");
+    setDefaultTax2("");
     setShowNewVendorModal(true);
   }
 
   /** Opens the vendor form filled in with this vendor's details, to edit them. */
   function openEditVendor(v: GenericRow) {
     const raw = parseRaw(v);
+    const rec = v as Record<string, unknown>;
     const [first = "", ...rest] = vendorContactName(v).split(/\s+/).filter(Boolean);
     setEditingVendorId(v.sourceId);
     setVendorName(String(v.title ?? raw.vendor_name ?? ""));
@@ -5638,6 +5662,8 @@ export function VendorsPage() {
     setAccountNumber(String(raw.account_number ?? ""));
     setWebsite(String(raw.website ?? ""));
     setCurrency(String(raw.currency_code ?? v.currencyCode ?? ""));
+    setDefaultTax1(String(rec.defaultTax1 ?? raw.default_tax1 ?? ""));
+    setDefaultTax2(String(rec.defaultTax2 ?? raw.default_tax2 ?? ""));
     setActiveVendor(null);
     setShowNewVendorModal(true);
   }
@@ -5659,6 +5685,8 @@ export function VendorsPage() {
             phone: phone.trim(),
             account_number: accountNumber.trim(),
             website: website.trim(),
+            defaultTax1: defaultTax1 || null,
+            defaultTax2: defaultTax2 || null,
             ...(currency ? { currencyCode: currency } : {}),
           },
         });
@@ -5681,6 +5709,8 @@ export function VendorsPage() {
       phone: phone.trim(),
       account_number: accountNumber.trim(),
       website: website.trim(),
+      defaultTax1: defaultTax1 || null,
+      defaultTax2: defaultTax2 || null,
       currencyCode: currency || baseCurrency,
       status: "active",
     });
@@ -5692,6 +5722,8 @@ export function VendorsPage() {
     setPhone("");
     setAccountNumber("");
     setWebsite("");
+    setDefaultTax1("");
+    setDefaultTax2("");
     setShowNewVendorModal(false);
   }
 
@@ -5983,9 +6015,91 @@ export function VendorsPage() {
                 onChange={(e) => setWebsite(e.target.value)}
               />
             </div>
+            {(vendorTaxOptions.length > 0 || canCreateTax || defaultTax1 || defaultTax2) && (
+              <>
+                <div className="field">
+                  <label htmlFor="vendor-default-tax1">Default Tax 1</label>
+                  <select
+                    id="vendor-default-tax1"
+                    className="select"
+                    value={defaultTax1}
+                    onChange={(e) => {
+                      if (e.target.value === CREATE_TAX) {
+                        setCreatingTaxSlot(1);
+                        return;
+                      }
+                      setDefaultTax1(e.target.value);
+                      if (
+                        e.target.value &&
+                        e.target.value.toLowerCase() === defaultTax2.toLowerCase()
+                      )
+                        setDefaultTax2("");
+                    }}
+                  >
+                    <option value="">No default tax</option>
+                    {defaultTax1 &&
+                    !vendorTaxOptions.some(
+                      (t) => t.name.toLowerCase() === defaultTax1.toLowerCase(),
+                    ) ? (
+                      <option value={defaultTax1}>{defaultTax1}</option>
+                    ) : null}
+                    {vendorTaxOptions
+                      .filter((t) => t.name.toLowerCase() !== defaultTax2.toLowerCase())
+                      .map((t) => (
+                        <option key={t.name} value={t.name}>
+                          {t.label}
+                        </option>
+                      ))}
+                    {canCreateTax ? <option value={CREATE_TAX}>+ Create Tax</option> : null}
+                  </select>
+                </div>
+                <div className="field">
+                  <label htmlFor="vendor-default-tax2">Default Tax 2</label>
+                  <select
+                    id="vendor-default-tax2"
+                    className="select"
+                    value={defaultTax2}
+                    onChange={(e) => {
+                      if (e.target.value === CREATE_TAX) {
+                        setCreatingTaxSlot(2);
+                        return;
+                      }
+                      setDefaultTax2(e.target.value);
+                    }}
+                  >
+                    <option value="">No second default tax</option>
+                    {defaultTax2 &&
+                    !vendorTaxOptions.some(
+                      (t) => t.name.toLowerCase() === defaultTax2.toLowerCase(),
+                    ) ? (
+                      <option value={defaultTax2}>{defaultTax2}</option>
+                    ) : null}
+                    {vendorTaxOptions
+                      .filter((t) => t.name.toLowerCase() !== defaultTax1.toLowerCase())
+                      .map((t) => (
+                        <option key={t.name} value={t.name}>
+                          {t.label}
+                        </option>
+                      ))}
+                    {canCreateTax ? <option value={CREATE_TAX}>+ Create Tax</option> : null}
+                  </select>
+                </div>
+              </>
+            )}
           </div>
         </LocalModal>
       )}
+      {creatingTaxSlot && canCreateTax ? (
+        <CreateTaxModal
+          onClose={() => setCreatingTaxSlot(null)}
+          onSave={async (tax) => {
+            const created = await createTax(tax);
+            if (creatingTaxSlot === 1) setDefaultTax1(created.name);
+            else setDefaultTax2(created.name);
+            setCreatingTaxSlot(null);
+          }}
+        />
+      ) : null}
 
       {/* Vendor Detail Modal showing Linked Bills & Expenses */}
       {activeVendor && (
@@ -6052,6 +6166,16 @@ export function VendorsPage() {
                   )}
                   {info("Phone", String(vraw.phone ?? ""))}
                   {info("Account #", String(vraw.account_number ?? ""))}
+                  {(() => {
+                    const rec = activeVendor as Record<string, unknown>;
+                    const dt = [
+                      rec.defaultTax1 ?? vraw.default_tax1,
+                      rec.defaultTax2 ?? vraw.default_tax2,
+                    ]
+                      .map((x) => String(x ?? "").trim())
+                      .filter(Boolean);
+                    return dt.length > 0 ? info("Default Taxes", dt.join(", ")) : null;
+                  })()}
                   {info(
                     "Outstanding",
                     formatCurrencyTotals(vendorOutstanding(activeVendor), baseCurrency),

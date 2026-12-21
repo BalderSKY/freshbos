@@ -1602,8 +1602,11 @@ export function SettingsDetailPage() {
       taxNumber: taxForm.number.trim() || null,
       compound: taxForm.compound,
       recoverable: taxForm.recoverable === "" ? null : taxForm.recoverable === "yes",
-      // Only sent when the chart of accounts can be read (the list of accounts loaded).
-      ...(taxAccountOptions.length > 0 ? { accountSourceId: taxForm.accountSourceId || null } : {}),
+      // On edit, null clears the mapping to default. On create, leaving Default omits the field so
+      // the server creates a sub-account under Sales Taxes Payable (#998).
+      ...(taxAccountOptions.length > 0 && (editingTaxId || taxForm.accountSourceId)
+        ? { accountSourceId: taxForm.accountSourceId || null }
+        : {}),
     };
     setSavingTax(true);
     try {

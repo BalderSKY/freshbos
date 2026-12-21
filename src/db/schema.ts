@@ -713,6 +713,8 @@ export const taxes = sqliteTable("taxes", {
   accountSourceId: text("account_source_id"),
   /** Tax paid on expenses is claimed back (true) or part of the cost (false); null follows the business setting. */
   recoverable: integer("recoverable", { mode: "boolean" }),
+  /** 0 = active, 1 = deleted/archived (kept for historical reports and account mapping, migration 62). */
+  visibilityState: integer("visibility_state").default(0),
 });
 
 export const projects = sqliteTable(
@@ -871,6 +873,9 @@ export const billVendors = sqliteTable("bill_vendors", {
   name: text("name"),
   email: text("email"),
   phone: text("phone"),
+  /** Default sales tax names pre-filled on new bill lines for this vendor (migration 62). */
+  defaultTax1: text("default_tax1"),
+  defaultTax2: text("default_tax2"),
   visibilityState: integer("visibility_state"),
   rawJson: text("raw_json", { mode: "json" }).notNull(),
 });

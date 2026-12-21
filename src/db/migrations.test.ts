@@ -533,4 +533,23 @@ describe("migrateDatabase", () => {
         .all(),
     ).toEqual(rows);
   });
+
+  it("adds vendor default taxes and tax visibility_state, backfilling existing taxes as active (migration 62)", () => {
+    sqlite = new Database(":memory:");
+    migrateDatabase(sqlite);
+    sqlite.exec(`
+      DELETE FROM schema_migrations WHERE id = 62;
+      INSERT INTO taxes (source_id, name, amount, visibility_state, raw_json) VALUES ('t1', 'GST', '5', NULL, '{}');
+    `);
+    expect(migrateDatabase(sqlite)).toEqual(["62_tax_setup_parity"]);
+    expect(
+      sqlite.prepare("SELECT visibility_state FROM taxes WHERE source_id = 't1'").get(),
+    ).toEqual({
+      visibility_state: 0,
+    });
+    const vendorCols = tableColumns(sqlite).bill_vendors;
+    expect(vendorCols).toContain("default_tax1");
+    expect(vendorCols).toContain("default_tax2");
+    expect(tableColumns(sqlite).taxes).toContain("visibility_state");
+  });
 });

@@ -418,6 +418,8 @@ const LINKED_RESOURCES: Record<string, string[]> = {
   creditNotes: ["clients"],
   // A project's header and list show its logged and unbilled time and amount (#763).
   timeEntries: ["projects"],
+  // Creating a tax can add a sub-account under Sales Taxes Payable (#998).
+  taxes: ["journalEntryAccounts", "journalEntrySubAccounts"],
 };
 
 /** The resources whose lists and records go stale when `resource` is written. */
