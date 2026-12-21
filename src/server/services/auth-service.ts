@@ -527,6 +527,7 @@ export function createTeamMemberRecord(
   const accountSourceId = business?.accountId ?? null;
   const userSourceId = options.userSourceId ?? `user-${crypto.randomUUID()}`;
   const membershipSourceId = `team-${crypto.randomUUID()}`;
+  const now = new Date().toISOString();
 
   db.insert(users)
     .values({
@@ -558,6 +559,8 @@ export function createTeamMemberRecord(
         clientAccessPending,
         clientAccessCap,
         hasPassword: false,
+        createdAt: now,
+        ...(status === "Active" ? { joinedAt: now } : {}),
       },
     })
     .run();
@@ -883,6 +886,13 @@ export function updateTeamMemberRecord(
       ? normalizeClientAccess(body.clientAccess)
       : member.clientAccess;
 
+  const joinedAt =
+    typeof uRaw.joinedAt === "string" && uRaw.joinedAt
+      ? uRaw.joinedAt
+      : member.status === "Invited" && status === "Active"
+        ? new Date().toISOString()
+        : undefined;
+
   const nextUserRaw = {
     ...uRaw,
     username,
@@ -904,6 +914,7 @@ export function updateTeamMemberRecord(
     ...(body.clientAccess !== undefined ? { clientAccessPending: false } : {}),
     customPermissions,
     restoreAsInvited,
+    ...(joinedAt ? { joinedAt } : {}),
   };
   delete (nextUserRaw as Record<string, unknown>).level;
 
@@ -1031,7 +1042,10 @@ export function touchLastLogin(db: AppDatabase, userSourceId: string): void {
   if (!row) return;
   const raw = isRecord(row.rawJson) ? { ...row.rawJson } : {};
   raw.lastLoginAt = new Date().toISOString();
-  if (raw.status === "Invited") raw.status = "Active";
+  if (raw.status === "Invited") {
+    raw.status = "Active";
+    if (typeof raw.joinedAt !== "string" || !raw.joinedAt) raw.joinedAt = raw.lastLoginAt;
+  }
   db.update(users).set({ rawJson: raw }).where(eq(users.sourceId, userSourceId)).run();
 }
 

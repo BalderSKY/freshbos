@@ -7332,24 +7332,54 @@ function buildReport(
       const teamMember = (params.teamMember ?? "").trim();
       // Capacity (#560): each member's weekly Capacity times the weeks in the period, as
       // FreshBooks measures utilization against it. An open-ended range (All Time, from the API)
-      // counts from the first time logged to today, and a deleted member only until they left.
+      // counts from the first time logged to today; each member's window starts when they joined
+      // (#1013) and a deleted member's ends when they left.
       const daysBetween = (start: string, end: string) =>
         Math.round((Date.parse(`${end}T00:00:00Z`) - Date.parse(`${start}T00:00:00Z`)) / 86400000) +
         1;
+      const isoDay = (value: unknown): string | undefined => {
+        if (typeof value !== "string") return undefined;
+        const day = value.slice(0, 10);
+        return /^\d{4}-\d{2}-\d{2}$/.test(day) && Number.isFinite(Date.parse(`${day}T00:00:00Z`))
+          ? day
+          : undefined;
+      };
+      const earlierDay = (a: string | undefined, b: string | undefined): string | undefined =>
+        a && b ? (a < b ? a : b) : (a ?? b);
       const today = businessToday(business);
-      const deletedOn = new Map<string, string>();
-      for (const u of db.select({ id: users.sourceId, raw: users.rawJson }).from(users).all()) {
-        const at = isRecord(u.raw) && typeof u.raw.deletedAt === "string" ? u.raw.deletedAt : "";
-        if (at) deletedOn.set(u.id, at.slice(0, 10));
-      }
-      const entries = db
+      const allEntries = db
         .select()
         .from(timeEntries)
         .all()
         .filter(entryVisible)
-        .filter(ownEntry)
         // A running timer isn't logged time yet.
-        .filter((t) => !isRunningTimer(t))
+        .filter((t) => !isRunningTimer(t));
+      const firstLoggedByMember = new Map<string, string>();
+      for (const t of allEntries) {
+        const key = team.memberIdOf(t.identitySourceId);
+        const day = isoDay(t.localStartedAt || t.startedAt);
+        if (!key || !day) continue;
+        const prev = firstLoggedByMember.get(key);
+        if (!prev || day < prev) firstLoggedByMember.set(key, day);
+      }
+      const deletedOn = new Map<string, string>();
+      const joinedOn = new Map<string, string>();
+      for (const u of db.select({ id: users.sourceId, raw: users.rawJson }).from(users).all()) {
+        if (!isRecord(u.raw)) continue;
+        const deleted = isoDay(u.raw.deletedAt);
+        if (deleted) deletedOn.set(u.id, deleted);
+        const explicitJoined = isoDay(u.raw.joinedAt);
+        const created = isoDay(u.raw.createdAt ?? u.raw.created_at);
+        const firstTime = firstLoggedByMember.get(u.id);
+        // Prefer joinedAt; fall back to createdAt/first time entry for existing members without it.
+        // Never start after the member's earliest logged time so back-dated imports keep capacity.
+        const start = explicitJoined
+          ? earlierDay(explicitJoined, firstTime)
+          : earlierDay(created, firstTime);
+        if (start) joinedOn.set(u.id, start);
+      }
+      const entries = allEntries
+        .filter(ownEntry)
         .filter((t) => !teamMember || team.memberIdOf(t.identitySourceId) === teamMember)
         .filter((t) => inRange(t.localStartedAt || t.startedAt, period.start, period.end));
       const firstLogged = entries
@@ -7359,9 +7389,11 @@ function buildReport(
       const capStart = period.start <= "1900-01-01" ? (firstLogged ?? today) : period.start;
       const capEnd = period.end >= "9999-12-31" ? today : period.end;
       const weeksFor = (userSourceId: string, active: boolean) => {
+        const joined = joinedOn.get(userSourceId);
+        const start = joined && joined > capStart ? joined : capStart;
         const left = !active ? deletedOn.get(userSourceId) : undefined;
         const end = left && left < capEnd ? left : capEnd;
-        const days = daysBetween(capStart, end);
+        const days = daysBetween(start, end);
         return Number.isFinite(days) && days > 0 ? days / 7 : 0;
       };
       type Hours = { total: number; billable: number; billed: number; capacity: number };
@@ -7386,10 +7418,12 @@ function buildReport(
         // their own capacity: a teammate's hours there are a slice of their week, not a rate.
         if (ownTime && !ownTime.ownerIds.has(m.userSourceId)) continue;
         const logged = byMember.get(m.userSourceId);
-        // Active members are expected to work; a member who has left shows only for their time.
-        if (!logged && !m.active) continue;
+        const capacity = Math.round(m.capacityHours * weeksFor(m.userSourceId, m.active) * 3600);
+        // Active members are expected to work during the period; someone who hadn't joined yet or
+        // had already left shows only if they logged time.
+        if (!logged && (!m.active || capacity <= 0)) continue;
         const cur = logged ?? blank();
-        cur.capacity = Math.round(m.capacityHours * weeksFor(m.userSourceId, m.active) * 3600);
+        cur.capacity = capacity;
         byMember.set(m.userSourceId, cur);
       }
       // Hours are numbers (shown "1.50h", exported to four decimals, #975).
