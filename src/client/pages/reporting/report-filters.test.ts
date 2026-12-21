@@ -112,3 +112,18 @@ describe("multiSelect report filters (#996, #1002)", () => {
     expect(chosenHtml).not.toContain('<option value="paid">');
   });
 });
+
+describe("Profitability Details Show team members filter (#1007)", () => {
+  it("declares Show team members as an optional Yes/No select", () => {
+    const field = reportFilters("profitability-details").fields.find(
+      (f) => fieldParam(f) === "showTeamMembers",
+    );
+    expect(field).toEqual({
+      kind: "select",
+      param: "showTeamMembers",
+      label: "Show team members",
+      allLabel: "No",
+      options: [{ value: "yes", label: "Yes" }],
+    });
+  });
+});

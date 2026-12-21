@@ -344,6 +344,8 @@ export type Params = {
   entryType?: string;
   /** Audit Log: one record, by its number (an invoice's number) or id (#976). */
   entryNumber?: string;
+  /** Profitability Details: "yes" adds a per-team-member labour breakdown under each project (#1007). */
+  showTeamMembers?: string;
 };
 
 /**
@@ -7203,6 +7205,12 @@ function buildReport(
       const rows: ReportRow[] = [];
       const total = zero();
       const isDetails = type === "profitability-details";
+      const showTeamMembers =
+        isDetails &&
+        (params.showTeamMembers === "yes" ||
+          params.showTeamMembers === "1" ||
+          params.showTeamMembers === "true");
+      const team = showTeamMembers ? teamMemberIndex(db) : null;
       const byClient = !isDetails && params.groupBy === "client";
       const clientTotals = new Map<string, { figures: Figures; projects: number }>();
 
@@ -7321,6 +7329,44 @@ function buildReport(
             });
           }
         }
+        if (team && pEntries.length > 0) {
+          const byMember = new Map<string, { secs: number; labourMinor: number }>();
+          for (const t of pEntries) {
+            const id = team.memberIdOf(t.identitySourceId);
+            const cur = byMember.get(id) ?? { secs: 0, labourMinor: 0 };
+            cur.secs += t.duration ?? 0;
+            cur.labourMinor += labourMinorOf(t);
+            byMember.set(id, cur);
+          }
+          const memberLabelOf = (id: string) => (id ? team.memberName(id) : "Unassigned");
+          const memberList = Array.from(byMember).sort(([a], [b]) =>
+            memberLabelOf(a).localeCompare(memberLabelOf(b)),
+          );
+          rows.push({
+            label: "Team Members",
+            cells: ["", "", "", "", "", "", "", ""],
+            kind: "line",
+            indent: true,
+          });
+          for (const [id, m] of memberList) {
+            rows.push({
+              label: memberLabelOf(id),
+              cells: [
+                "Team member",
+                hoursText(m.secs),
+                "",
+                "",
+                fromMinor(m.labourMinor),
+                "",
+                "",
+                "",
+              ],
+              kind: "line",
+              indent: true,
+              indentLevel: 2,
+            });
+          }
+        }
         rows.push({
           label: `Total ${title}`,
           cells: ["", ...figureCells(f)],
@@ -7374,6 +7420,11 @@ function buildReport(
         "Labour Cost is the time logged to the project at each team member's cost rate: their cost rate on the project, else the Cost Rate on their team member profile. Net Profit is revenue less expenses and labour.",
         "Unbilled is billable time and billable expenses that weren't on an invoice dated up to this date, valued at their billing rates, and what was left of each flat-rate project's price.",
       ];
+      if (showTeamMembers) {
+        footnotes.push(
+          "Team Members breaks down each project's logged hours and labour cost by team member; project and report totals are unchanged.",
+        );
+      }
       // Cost rates are in the base currency (#971): say so rather than show a silent zero.
       if (!countLabour && total.secs > 0) {
         footnotes.push(

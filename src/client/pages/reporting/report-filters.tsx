@@ -531,8 +531,21 @@ export const REPORT_FILTERS: Record<string, ReportFilterDecl> = {
       PROJECT_FIELD,
     ],
   },
-  // Its rows are a project's breakdown: they read top to bottom, under each project.
-  "profitability-details": { sortable: false, fields: [{ kind: "clients" }, PROJECT_FIELD] },
+  // Its rows are a project's breakdown: they read top to bottom, under each project (#971, #1007).
+  "profitability-details": {
+    sortable: false,
+    fields: [
+      { kind: "clients" },
+      PROJECT_FIELD,
+      {
+        kind: "select",
+        param: "showTeamMembers",
+        label: "Show team members",
+        allLabel: "No",
+        options: [{ value: "yes", label: "Yes" }],
+      },
+    ],
+  },
   // FreshBooks' Audit Log filters (#976). The server lists only events of records the member's
   // modules open, and offers only those entry types.
   "audit-log": {
