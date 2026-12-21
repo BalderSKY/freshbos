@@ -186,6 +186,14 @@ export const ReportInput = z.object({
   timeStatus: reportParam,
   /** Customize Report: extra columns, comma-separated (Time Entry Details: rate, cost-rate, cost). */
   columns: z.string().max(400).optional(),
+  /** Audit Log: one team member's changes (their user id), or "me" (Your Changes, #976). */
+  user: z.string().max(200).optional(),
+  /** Audit Log: create, delete, edit, settings, status or undelete (#976). */
+  changeType: reportParam,
+  /** Audit Log: one entry type (invoice, expense, bank-account, setting…, #976). */
+  entryType: reportParam,
+  /** Audit Log: one record, by its number or id (#976). */
+  entryNumber: z.string().max(100).optional(),
   /** Audit Log: the previous page's `nextCursor`, for older events. */
   cursor: z.string().max(300).optional(),
 });
@@ -221,9 +229,19 @@ function runReportFor(
   const ownExpenses = scope.expenses === "own" ? { ownerIds: scope.ownerIds } : null;
   // Team rates (Time Entry Details' Billable Rate and Cost columns) are for owners and admins, as
   // Team Members shows them (#935).
-  const seesRates = sessionOf(ctx).member.permissions.capabilities.canEditTeamRoles === true;
+  const { member } = sessionOf(ctx);
+  const seesRates = member.permissions.capabilities.canEditTeamRoles === true;
+  // The Audit Log lists only the events of records the member's modules open (#976).
+  const modules = member.permissions.modules;
   return withRequestCache(db, () =>
-    runReport(db, type, params, { allowClient, ownTime, ownExpenses, seesRates }),
+    runReport(db, type, params, {
+      allowClient,
+      ownTime,
+      ownExpenses,
+      seesRates,
+      currentUserSourceId: member.userSourceId,
+      modules,
+    }),
   );
 }
 

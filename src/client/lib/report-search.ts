@@ -73,6 +73,14 @@ export type ReportSearch = {
   timeStatus?: string;
   /** Customize Report: the extra columns shown, comma-separated. */
   columns?: string;
+  /** Audit Log: one team member's changes, or "me" (Your Changes). */
+  user?: string;
+  /** Audit Log: one change type (create, delete, edit, settings, status, undelete). */
+  changeType?: string;
+  /** Audit Log: one entry type (invoice, expense, bank-account…). */
+  entryType?: string;
+  /** Audit Log: one record, by its number or id. */
+  entryNumber?: string;
   /** Sortable headers: the column key the rows are sorted by, and which way. */
   sort?: string;
   order?: "asc" | "desc";
@@ -106,6 +114,10 @@ export const REPORT_FILTER_PARAMS = {
   project: /^[\w.-]{1,100}$/,
   timeStatus: /^(billed|unbilled|non-billable)$/,
   columns: /^[\w-]+(,[\w-]+){0,19}$/,
+  user: /^[\w.@:-]{1,200}$/,
+  changeType: /^(create|delete|edit|settings|status|undelete)$/,
+  entryType: /^[a-z-]{1,40}$/,
+  entryNumber: /^[\w.#/ -]{1,100}$/,
 } as const satisfies Partial<Record<keyof ReportSearch, RegExp>>;
 export type ReportFilterParam = keyof typeof REPORT_FILTER_PARAMS;
 
@@ -196,6 +208,10 @@ export function validateReportSearch(search: Record<string, unknown>): ReportSea
   if (timeStatus && REPORT_FILTER_PARAMS.timeStatus.test(timeStatus)) out.timeStatus = timeStatus;
   const columns = str(search.columns, 400);
   if (columns && REPORT_FILTER_PARAMS.columns.test(columns)) out.columns = columns;
+  for (const key of ["user", "changeType", "entryType", "entryNumber"] as const) {
+    const value = str(search[key], 200);
+    if (value && REPORT_FILTER_PARAMS[key].test(value)) out[key] = value;
+  }
   const sort = str(search.sort, 60);
   if (sort && /^[\w-]+$/.test(sort)) {
     out.sort = sort;

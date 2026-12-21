@@ -31,8 +31,8 @@ it("records the start date an import was given", async () => {
   expect(r.status, JSON.stringify(r.json)).toBe(200);
   expect(importEvents().at(-1)).toMatchObject({ importFrom: "2026-03-03" });
   const log = runReport(app.db, "audit-log", { start: "2000-01-01", end: "2100-12-31" });
-  const row = log.rows.find((x) => x.cells[0] === "banking.import_statement")!;
-  expect(String(row.cells[3])).toMatch(/2026-03-03|Mar/);
+  const row = log.rows.find((x) => x.cells[5] === "banking.import_statement")!;
+  expect(String(row.cells[4])).toMatch(/2026-03-03|Mar/);
 });
 
 it("says when an import was asked for all history, and adds nothing when it wasn't given one", async () => {

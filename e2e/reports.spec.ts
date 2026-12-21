@@ -576,3 +576,33 @@ test("Time Entry Details: group by client, limit to unbilled hours, add the cost
     .click();
   await expect(page).toHaveURL(new RegExp(`/clients/${client.sourceId}`));
 });
+
+// #976: the Audit Log's Change Type, Entry Type and Entry Number filters, and its record links.
+test("Audit Log: filter to one invoice's creation by type and number, then open it", async ({
+  page,
+}) => {
+  const client = await createClient(page);
+  const invoice = await createInvoice(page, client.sourceId, 25, {
+    createDate: today(),
+    dueDate: today(),
+  });
+
+  await page.goto("/reports/audit-log?preset=thisMonth");
+  await page.getByRole("button", { name: "Report Settings" }).click();
+  const drawer = page.getByRole("dialog", { name: "Report Settings" });
+  await expect(drawer.getByLabel("User")).toContainText("Your Changes");
+  await drawer.getByLabel("Change Type").selectOption({ label: "Create" });
+  await drawer.getByLabel("Entry Type").selectOption({ label: "Invoice" });
+  await drawer.getByLabel("Entry Number").fill(invoice.invoiceNumber);
+  await drawer.getByRole("button", { name: "Apply" }).click();
+  await expect(page).toHaveURL(/changeType=create/);
+  await expect(page).toHaveURL(/entryType=invoice/);
+  await expect(page).toHaveURL(/entryNumber=/);
+
+  const main = page.getByRole("main");
+  const rows = main.getByRole("row").filter({ hasText: invoice.invoiceNumber });
+  await expect(rows).toHaveCount(1);
+  await expect(rows.first()).toContainText("Create");
+  await rows.first().getByRole("link", { name: invoice.invoiceNumber }).click();
+  await expect(page).toHaveURL(new RegExp(`/invoices/${invoice.sourceId}`));
+});

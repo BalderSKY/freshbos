@@ -412,9 +412,9 @@ describe("PayPal", () => {
     ]);
     expect(audits.every((e) => (e.payloadJson as { actor: string }).actor === "PayPal")).toBe(true);
     const report = runReport(s.t.db, "audit-log", {}).rows.filter((r) =>
-      String(r.cells[0]).startsWith("audit."),
+      String(r.cells[5]).startsWith("audit."),
     );
-    expect(report.map((r) => r.cells[2])).toEqual(["PayPal", "PayPal", "PayPal"]);
+    expect(report.map((r) => r.cells[3])).toEqual(["PayPal", "PayPal", "PayPal"]);
   });
 
   it("gives the tip back on a full refund, after the payment (#548)", async () => {
