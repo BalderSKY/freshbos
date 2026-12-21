@@ -172,7 +172,14 @@ test("forms name their fields and icon buttons for a screen reader", async ({ pa
   await visit(page, "/journal-entries");
   await button("New Journal Entry").click();
   await expect(dialog).toBeVisible();
+  // Remove line buttons appear from the third line on.
+  await button("Add Line").click();
+  await expect(dialog.getByRole("button", { name: "Remove line 1" })).toBeVisible();
   await expectNoSeriousViolations(page, "New Journal Entry", testInfo);
+  await dialog.getByLabel("Line 2 description").fill("Second line");
+  await dialog.getByLabel("Line 3 description").fill("Third line");
+  await dialog.getByRole("button", { name: "Remove line 2" }).click();
+  await expect(dialog.getByLabel("Line 2 description")).toHaveValue("Third line");
 
   await visit(page, "/accounts");
   await button("New Account").click();
