@@ -16,7 +16,7 @@ import { useDebouncedValue } from "../../lib/use-debounced-value";
 import { useToday } from "../../lib/business";
 import { useSession } from "../../lib/session";
 import { money, unitPrice } from "../../lib/format";
-import { hourlyRateProblem } from "../../../shared/money";
+import { hourlyRateProblem, shownQty } from "../../../shared/money";
 import { addMoney } from "../../../shared/business";
 import { RATE_SOURCE_LABEL } from "../../../shared/time-rates";
 import type { RateSource } from "../../../shared/time-rates";
@@ -780,7 +780,7 @@ function PreviewLines({
                 ? "flat rate"
                 : l.rateSource === "blended"
                   ? "blended rate"
-                  : `${l.qty} h × ${unitPrice(l.unitCost, currency)}, ${RATE_SOURCE_LABEL[l.rateSource as RateSource] ?? l.rateSource}`}
+                  : `${shownQty(l.qty)} h × ${unitPrice(l.unitCost, currency)}, ${RATE_SOURCE_LABEL[l.rateSource as RateSource] ?? l.rateSource}`}
               )
             </span>
           </span>

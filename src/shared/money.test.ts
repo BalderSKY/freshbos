@@ -17,9 +17,19 @@ import {
   normalizeMoney,
   parseMinor,
   percentOfMinor,
+  shownQty,
   subtractMoney,
   sumMoney,
 } from "./money";
+
+describe("shownQty", () => {
+  it("shows at most four decimals, and never 0 for a quantity that isn't", () => {
+    // A minute, 47 minutes and a second, as FreshBooks shows them.
+    expect([0.016667, 0.783333, 0.000278].map(shownQty)).toEqual([0.0167, 0.7833, 0.0003]);
+    expect([2, 1.5, 0.0125, 0, -0.016667].map(shownQty)).toEqual([2, 1.5, 0.0125, 0, -0.0167]);
+    expect(shownQty(0.00004)).toBe(0.00004);
+  });
+});
 
 describe("parseMinor / formatMinor", () => {
   it("parses decimal strings exactly, rounding half away from zero", () => {

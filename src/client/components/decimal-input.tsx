@@ -29,7 +29,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { InputHTMLAttributes } from "react";
 import { flushSync } from "react-dom";
 import { defaultLocale } from "../lib/format";
-import { moneyDecimals } from "../../shared/money";
+import { moneyDecimals, shownQty } from "../../shared/money";
 
 // useLayoutEffect warns during SSR; the attributes it sets only matter in the browser.
 const useIsoLayoutEffect = typeof window === "undefined" ? useEffect : useLayoutEffect;
@@ -407,6 +407,11 @@ export type DecimalInputProps = InputProps &
     currency?: string | null;
     /** Leave the currency symbol out of the formatted amount ("1,234.50"): the symbol is shown beside it. */
     hideCurrencySymbol?: boolean;
+    /**
+     * A document line's quantity: when it isn't focused it shows at most four decimals (shownQty).
+     * The value, and the text it edits, keep them all.
+     */
+    quantity?: boolean;
   };
 
 export function DecimalInput({
@@ -420,6 +425,7 @@ export function DecimalInput({
   onRefusedChange,
   currency,
   hideCurrencySymbol,
+  quantity,
   onBlur,
   onKeyDown,
   onFocus,
@@ -460,6 +466,7 @@ export function DecimalInput({
     });
   }, [value, maxDecimals, blankZero, decimalSeparator]);
   const refusedId = useId();
+  const exactQty = parseDecimalText(text, decimalSeparator, whole);
   const shownText =
     currency && !focused && !invalid
       ? formatMoneyText(text, currency, {
@@ -468,7 +475,9 @@ export function DecimalInput({
           symbol: !hideCurrencySymbol,
           decimalSeparator,
         })
-      : text;
+      : quantity && !focused && !invalid && shownQty(exactQty) !== exactQty
+        ? shown(String(shownQty(exactQty)), decimalSeparator)
+        : text;
   // After every render: describe the field by the refusal while there is one, keep its custom
   // validity (a form won't submit), and keep an aria-invalid that a surrounding Field set.
   useIsoLayoutEffect(() => {
@@ -498,12 +507,14 @@ export function DecimalInput({
           // A money field shows the plain number to edit: "$1,234.50" → "1234.50", "$10" → "10.00".
           // It changes now, inside the focus event, and the whole amount is selected, ready to type
           // over: Tab or a script's select-all made before the focus isn't lost to the new text, and a
-          // click still puts the caret where it lands.
-          if (currency) {
+          // click still puts the caret where it lands. A rounded quantity shows its own number the
+          // same way: "0.0167" → "0.016667".
+          if (currency || shownText !== text) {
             const el = e.currentTarget;
-            const edit = invalid
-              ? text
-              : moneyEditText(text, currency, maxDecimals, decimalSeparator);
+            const edit =
+              invalid || !currency
+                ? text
+                : moneyEditText(text, currency, maxDecimals, decimalSeparator);
             flushSync(() => {
               setFocused(true);
               if (edit !== text) setText(edit);

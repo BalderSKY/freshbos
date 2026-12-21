@@ -11,6 +11,8 @@ import {
   generateClientStatementPdfBuffer,
   generateEstimatePdfBuffer,
   generateInvoicePdfBuffer,
+  renderEstimatePdfHtml,
+  renderInvoicePdfHtml,
 } from "./services/pdf-service";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "./test-utils";
 import { overlappingTextBoxes, pdfTextBoxes } from "./pdf-test-text";
@@ -120,6 +122,26 @@ function check(bytes: Uint8Array | Buffer | null, what: string): PdfTextBox[] {
 }
 
 describe("PDF text fitting", () => {
+  it("shows a time line's quantity to four decimals, without repricing it", async () => {
+    const t = await setup("en");
+    const lines = [
+      { name: "A minute", qty: 0.016667, unit_cost: "150.00", amount: "2.50" },
+      { name: "An hour and a half", qty: 1.5, unit_cost: "150.00", amount: "225.00" },
+    ];
+    t.db.update(invoices).set({ rawJson: { lines } }).run();
+    t.db.update(estimates).set({ rawJson: { lines } }).run();
+    for (const [what, bytes, html] of [
+      ["invoice", generateInvoicePdfBuffer(t.db, "i1"), renderInvoicePdfHtml(t.db, "i1")],
+      ["estimate", generateEstimatePdfBuffer(t.db, "e1"), renderEstimatePdfHtml(t.db, "e1")],
+    ] as const) {
+      const drawn = check(bytes, what).map((b) => b.text);
+      expect(drawn, what).toEqual(expect.arrayContaining(["0.0167", "€2.50", "1.5", "€225.00"]));
+      expect(html, what).toContain('<td class="num">0.0167</td>');
+      expect(html, what).toContain('<td class="num">1.5</td>');
+      expect(`${drawn.join(" ")} ${html}`, what).not.toContain("0.016667");
+    }
+  });
+
   for (const language of DOCUMENT_LANGUAGES) {
     it(`keeps every text run apart and on the page (${language})`, async () => {
       const t = await setup(language);
