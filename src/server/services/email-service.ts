@@ -55,6 +55,8 @@ export type SendEmailInput = {
   /** Client statements: the period to cover (YYYY-MM-DD). */
   periodStart?: string | null;
   periodEnd?: string | null;
+  /** Client statements: the one currency to attach (the Currency filter, #968). */
+  statementCurrency?: string | null;
   /**
    * Reply-To for this email. Without it: the email type's template (Settings → Email → Email
    * templates), else the Reply-To in Settings → Email.
@@ -755,7 +757,7 @@ async function generatePdfAttachment(
   entityType: string,
   entitySourceId: string | null,
   clientSourceId: string | null,
-  period: { start?: string; end?: string } = {},
+  period: { start?: string; end?: string; currency?: string } = {},
 ): Promise<PdfAttachment | null> {
   const options = { logo: await loadDocumentLogo(db) };
   if (entityType === "invoice" && entitySourceId) {
@@ -1069,6 +1071,7 @@ export async function sendEmail(db: DatabaseClient, input: SendEmailInput) {
     ? await generatePdfAttachment(db, entityType, entitySourceId, clientSourceId, {
         start: str(input.periodStart) ?? undefined,
         end: str(input.periodEnd) ?? undefined,
+        currency: str(input.statementCurrency)?.toUpperCase() ?? undefined,
       })
     : null;
   // An explicitly requested PDF that can't be built must not be silently dropped.

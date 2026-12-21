@@ -54,7 +54,9 @@ import {
 } from "../../shared/money";
 import { agreementTranslator } from "../../shared/agreement-i18n";
 import {
+  computeClientStatement,
   computeClientStatements,
+  statementCurrencies,
   statementLabelsFor,
   statementRowDescription,
   statementRowLabel,
@@ -1298,7 +1300,7 @@ export function loadClientStatement(
   db: DatabaseClient,
   clientSourceId: string,
   currency: string,
-  opts?: { start?: string | null; end?: string | null },
+  opts?: StatementOptions,
 ): ClientStatement {
   return loadClientStatements(db, clientSourceId, currency, opts)[0];
 }
@@ -1311,22 +1313,70 @@ export function loadClientStatements(
   db: DatabaseClient,
   clientSourceId: string,
   currency: string,
-  opts?: { start?: string | null; end?: string | null },
+  opts?: StatementOptions,
 ): ClientStatement[] {
+  const input = clientStatementInput(db, clientSourceId, currency, opts);
+  // The Currency filter (#968): that one currency's statement, in place of all of them.
+  const only = opts?.currency?.trim().toUpperCase();
+  if (only)
+    return [computeClientStatement({ ...input, currency: only, defaultCurrency: currency })];
+  return computeClientStatements(input);
+}
+
+/** A statement's period, and optionally the one currency to show (#968). */
+export type StatementOptions = {
+  start?: string | null;
+  end?: string | null;
+  currency?: string | null;
+};
+
+function clientStatementInput(
+  db: DatabaseClient,
+  clientSourceId: string,
+  currency: string,
+  opts?: StatementOptions,
+) {
   const rows = <T extends { clientSourceId: unknown; visibilityState: unknown }>(table: any) =>
     db
       .select()
       .from(table)
       .where(and(eq(table.clientSourceId, clientSourceId), sql`${table.visibilityState} IS NOT 1`))
       .all() as T[];
-  return computeClientStatements({
+  return {
     currency,
     start: opts?.start,
     end: opts?.end,
     invoices: rows<typeof invoices.$inferSelect>(invoices),
     payments: rows<typeof payments.$inferSelect>(payments),
     credits: rows<typeof creditNotes.$inferSelect>(creditNotes),
-  });
+  };
+}
+
+/**
+ * Why a statement can't be shown in `currency` (the Currency filter, #968), or null when it can:
+ * it must be one of the currencies the client has records in (or their own). Blank means all.
+ */
+export function statementCurrencyProblem(
+  db: DatabaseClient,
+  client: { sourceId: string; currencyCode: string | null } | undefined,
+  currency: string | null | undefined,
+): string | null {
+  const wanted = (currency ?? "").trim().toUpperCase();
+  if (!wanted || !client) return null;
+  if (!/^[A-Z]{3}$/.test(wanted)) return "currency must be a three-letter currency code";
+  const own = (client.currencyCode || getBusinessProfile(db).currency || "USD").toUpperCase();
+  if (!loadStatementCurrencies(db, client.sourceId, own).includes(wanted))
+    return `This client has no invoices, payments or credits in ${wanted}`;
+  return null;
+}
+
+/** The currencies a client's statement can be shown in: their own first (#968). */
+export function loadStatementCurrencies(
+  db: DatabaseClient,
+  clientSourceId: string,
+  currency: string,
+): string[] {
+  return statementCurrencies(clientStatementInput(db, clientSourceId, currency));
 }
 
 /** "Jan 1, 2026 – Dec 31, 2026"; open ends show as "…". */
@@ -1338,7 +1388,7 @@ function statementPeriodText(st: ClientStatement): string | null {
 export function renderClientStatementHtml(
   db: DatabaseClient,
   clientSourceId: string,
-  opts?: { start?: string; end?: string; print?: boolean },
+  opts?: StatementOptions & { print?: boolean },
 ): string | null {
   R = freshRenderState();
   const client = findClient(db, clientSourceId);
@@ -1347,9 +1397,14 @@ export function renderClientStatementHtml(
   const effectiveClientId = client.sourceId;
   const sender = getSenderInfo(db);
   applyClientLanguage(sender, client);
-  const currency = client.currencyCode || sender.currency;
-
-  const [st, ...others] = loadClientStatements(db, effectiveClientId, currency, opts);
+  const [st, ...others] = loadClientStatements(
+    db,
+    effectiveClientId,
+    client.currencyCode || sender.currency,
+    opts,
+  );
+  // The statement's currency: the client's, or the one the Currency filter chose (#968).
+  const currency = st.currency;
   const L = statementLabelsFor(R.t);
   // Minor units of the statement's currency: cents, or fils for KWD (#481).
   const fromMinorNum = (m: number, cur: string) => Number(formatCurrencyMinor(m, cur));
@@ -1369,9 +1424,10 @@ export function renderClientStatementHtml(
     <table class="line-table">
       <thead>
         <tr>
-          <th style="width: 14%;">${esc(R.t("date"))}</th>
-          <th style="width: 22%;">${esc(R.t("document"))}</th>
-          <th style="width: 28%;">${esc(R.t("description"))}</th>
+          <th style="width: 12%;">${esc(R.t("date"))}</th>
+          <th style="width: 20%;">${esc(R.t("document"))}</th>
+          <th style="width: 12%;">${esc(R.t("invoiceDue"))}</th>
+          <th style="width: 20%;">${esc(R.t("description"))}</th>
           <th class="num" style="width: 12%;">${esc(R.t("amount"))}</th>
           <th class="num" style="width: 12%;">${esc(R.t("paymentCredit"))}</th>
           <th class="num" style="width: 12%;">${esc(R.t("balance"))}</th>
@@ -1382,7 +1438,7 @@ export function renderClientStatementHtml(
           x.start
             ? `<tr>
             <td>${esc(fmtDate(x.start))}</td>
-            <td colspan="4"><div class="line-name">${esc(R.t("openingBalance"))}</div></td>
+            <td colspan="5"><div class="line-name">${esc(R.t("openingBalance"))}</div></td>
             <td class="num">${esc(fmtMoney(fromMinorNum(x.openingMinor, x.currency), x.currency))}</td>
           </tr>`
             : ""
@@ -1395,6 +1451,7 @@ export function renderClientStatementHtml(
           <tr>
             <td>${esc(fmtDate(r.date))}</td>
             <td><div class="line-name">${esc(statementRowLabel(r, L))}</div></td>
+            <td>${r.dueDate ? esc(fmtDate(r.dueDate)) : ""}</td>
             <td><div class="line-desc">${esc(statementRowDescription(r, L))}</div></td>
             <td class="num">${r.chargeMinor > 0 ? esc(fmtMoney(fromMinorNum(r.chargeMinor, x.currency), x.currency)) : "—"}</td>
             <td class="num">${r.creditMinor > 0 ? esc(fmtMoney(fromMinorNum(r.creditMinor, x.currency), x.currency)) : r.infoMinor > 0 ? `(${esc(fmtMoney(fromMinorNum(r.infoMinor, x.currency), x.currency))})` : "—"}</td>
@@ -1402,7 +1459,7 @@ export function renderClientStatementHtml(
           </tr>`,
                 )
                 .join("")
-            : `<tr><td colspan="6" style="text-align:center;color:#64748b;padding:24px;">${esc(R.t("noActivity"))}</td></tr>`
+            : `<tr><td colspan="7" style="text-align:center;color:#64748b;padding:24px;">${esc(R.t("noActivity"))}</td></tr>`
         }
       </tbody>
     </table>
@@ -3545,7 +3602,7 @@ function renderEstimatePdfBuffer(
 function renderClientStatementPdfBuffer(
   db: DatabaseClient,
   clientSourceId: string,
-  opts?: { start?: string; end?: string },
+  opts?: StatementOptions,
   options: PdfOptions = {},
 ): Buffer | null {
   const client = findClient(db, clientSourceId);
@@ -3554,9 +3611,14 @@ function renderClientStatementPdfBuffer(
   const effectiveClientId = client.sourceId;
   const sender = withLogo(getSenderInfo(db), options);
   applyClientLanguage(sender, client);
-  const currency = client.currencyCode || sender.currency;
-
-  const [st, ...others] = loadClientStatements(db, effectiveClientId, currency, opts);
+  const [st, ...others] = loadClientStatements(
+    db,
+    effectiveClientId,
+    client.currencyCode || sender.currency,
+    opts,
+  );
+  // The statement's currency: the client's, or the one the Currency filter chose (#968).
+  const currency = st.currency;
   const L = statementLabelsFor(R.t);
   // Minor units of the statement's currency: cents, or fils for KWD (#481).
   const fromMinorNum = (m: number, cur: string) => Number(formatCurrencyMinor(m, cur));
@@ -3614,7 +3676,8 @@ function renderClientStatementPdfBuffer(
     // Each column's edge (left for date and document, right for the amounts) and width, 8pt apart.
     const col = {
       date: [48, 64],
-      document: [118, 202],
+      document: [118, 128],
+      due: [254, 66],
       amount: [410, 82],
       payment: [485, 67],
       balance: [564, 71],
@@ -3626,6 +3689,7 @@ function renderClientStatementPdfBuffer(
         ...th,
         maxWidth: col.document[1],
       });
+      pdf.drawText(upper("invoiceDue"), col.due[0], pdf.y, { ...th, maxWidth: col.due[1] });
       for (const key of ["amount", "payment", "balance"] as const) {
         pdf.drawText(upper(key), col[key][0], pdf.y, {
           ...th,
@@ -3644,6 +3708,7 @@ function renderClientStatementPdfBuffer(
       charge: string,
       credit: string,
       balance: number,
+      due = "",
     ) => {
       pdf.ensureSpace(26);
       pdf.tag("TR", () => {
@@ -3658,6 +3723,12 @@ function renderClientStatementPdfBuffer(
           bold: true,
           color: INK_RGB,
           maxWidth: col.document[1],
+          tag: "TD",
+        });
+        pdf.drawText(due, col.due[0], pdf.y, {
+          fontSize: 9,
+          color: MUTED_RGB,
+          maxWidth: col.due[1],
           tag: "TD",
         });
         pdf.drawText(charge, col.amount[0], pdf.y, {
@@ -3703,7 +3774,7 @@ function renderClientStatementPdfBuffer(
           fontSize: 9.5,
           color: MUTED_RGB,
           tag: "TD",
-          attrs: "<< /O /Table /ColSpan 5 >>",
+          attrs: "<< /O /Table /ColSpan 6 >>",
         }),
       );
       pdf.y -= 19;
@@ -3719,6 +3790,7 @@ function renderClientStatementPdfBuffer(
             ? `(${pdfMoney(fromMinorNum(r.infoMinor, x.currency), x.currency)})`
             : "-",
         fromMinorNum(r.balanceMinor, x.currency),
+        r.dueDate ? fmtDate(r.dueDate) : "",
       );
     }
 

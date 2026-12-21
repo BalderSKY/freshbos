@@ -29,6 +29,7 @@ export type StatementInvoiceInput = {
   sourceId: string;
   invoiceNumber?: string | null;
   createDate?: string | null;
+  dueDate?: string | null;
   amount?: string | number | null;
   description?: string | null;
   currencyCode?: string | null;
@@ -77,6 +78,13 @@ export type StatementRow = {
   kind: StatementRowKind;
   /** The invoice or credit number (a payment: its invoice's number, when it has one). */
   number: string | null;
+  /**
+   * The invoice the row is (an invoice) or pays (a payment), for the Invoice # link: its id, or
+   * null when there is none (FreshBooks links the Invoice # on a statement, #968).
+   */
+  invoiceSourceId: string | null;
+  /** An invoice's due date (YYYY-MM-DD): FreshBooks' Invoice Due column (#968). Null on other rows. */
+  dueDate: string | null;
   /** Payment method (payments only). */
   method: string | null;
   /** Text the business typed (invoice description, payment note, credit description). */
@@ -198,6 +206,9 @@ export function computeClientStatement(input: {
   const inCurrency = (c: string | null | undefined) => (c || fallback).toUpperCase() === currency;
 
   const invoiceNumbers = new Map<string, string>();
+  const liveInvoices = new Set(
+    input.invoices.filter((inv) => !isDeleted(inv) && !isDraft(inv)).map((inv) => inv.sourceId),
+  );
   const all: Array<Omit<StatementRow, "balanceMinor">> = [];
   for (const inv of input.invoices) {
     invoiceNumbers.set(inv.sourceId, inv.invoiceNumber || inv.sourceId);
@@ -206,6 +217,8 @@ export function computeClientStatement(input: {
       date: day(inv.createDate),
       kind: "invoice",
       number: inv.invoiceNumber || inv.sourceId,
+      invoiceSourceId: inv.sourceId,
+      dueDate: statementDate(day(inv.dueDate)),
       method: null,
       description: inv.description ?? "",
       chargeMinor: currencyMinor(inv.amount, currency),
@@ -223,6 +236,10 @@ export function computeClientStatement(input: {
       number: p.invoiceSourceId
         ? (invoiceNumbers.get(p.invoiceSourceId) ?? p.invoiceSourceId)
         : null,
+      // Only an invoice the statement knows (not deleted) is linked.
+      invoiceSourceId:
+        p.invoiceSourceId && liveInvoices.has(p.invoiceSourceId) ? p.invoiceSourceId : null,
+      dueDate: null,
       method: p.type || null,
       description: p.note ?? "",
       chargeMinor: 0,
@@ -243,6 +260,8 @@ export function computeClientStatement(input: {
         date: day(cn.date),
         kind: "payment",
         number: unapplied.invoiceNumber,
+        invoiceSourceId: null,
+        dueDate: null,
         method: unapplied.gateway,
         description: cn.description || cn.notes || "",
         chargeMinor: 0,
@@ -254,6 +273,8 @@ export function computeClientStatement(input: {
         date: day(cn.date),
         kind: overpayment ? "overpayment_credit" : "credit_note",
         number,
+        invoiceSourceId: null,
+        dueDate: null,
         method: null,
         description:
           cn.description ||
@@ -270,6 +291,8 @@ export function computeClientStatement(input: {
         date: day(refund.date),
         kind: "credit_refund",
         number,
+        invoiceSourceId: null,
+        dueDate: null,
         method: refund.method ?? null,
         description: refund.note ?? "",
         chargeMinor: refunded,
@@ -322,6 +345,19 @@ type StatementInput = Parameters<typeof computeClientStatement>[0];
  */
 export function computeClientStatements(input: StatementInput): ClientStatement[] {
   const main = input.currency.toUpperCase();
+  const others = statementCurrencies(input)
+    .slice(1)
+    .map((currency) => computeClientStatement({ ...input, currency, defaultCurrency: main }))
+    .filter((st) => st.rows.length > 0 || st.openingMinor !== 0);
+  return [computeClientStatement(input), ...others];
+}
+
+/**
+ * The currencies a client's statement can be in (its Currency filter, #968): the client's own
+ * first, always, then each other currency they were invoiced, paid or credited in, alphabetically.
+ */
+export function statementCurrencies(input: StatementInput): string[] {
+  const main = input.currency.toUpperCase();
   const used = new Set<string>();
   const note = (c: string | null | undefined, r: { visibilityState?: number | null }) => {
     if (!isDeleted(r) && c) used.add(c.toUpperCase());
@@ -330,11 +366,7 @@ export function computeClientStatements(input: StatementInput): ClientStatement[
   for (const p of input.payments) note(p.currencyCode, p);
   for (const cn of input.credits) if (!isDraft(cn)) note(cn.currencyCode, cn);
   used.delete(main);
-  const others = [...used]
-    .sort()
-    .map((currency) => computeClientStatement({ ...input, currency, defaultCurrency: main }))
-    .filter((st) => st.rows.length > 0 || st.openingMinor !== 0);
-  return [computeClientStatement(input), ...others];
+  return [main, ...[...used].sort()];
 }
 
 /** Strings a statement row needs, so the server (any client language) and the app share labels. */

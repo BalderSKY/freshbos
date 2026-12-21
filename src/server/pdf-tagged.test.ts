@@ -513,8 +513,16 @@ describe("tagged PDFs (#413)", () => {
     expectTagged(st);
     const [activity, balance] = st.all().filter((el) => el.type === "Table");
     const rows = tableRows(st, activity);
-    expect(rows[0]).toEqual(["TH DATE", "TH DOCUMENT", "TH AMOUNT", "TH PAYMENT", "TH BALANCE"]);
-    expect(rows[1].slice(1, 3)).toEqual(["TD Invoice #0044", "TD €10.00"]);
+    expect(rows[0]).toEqual([
+      "TH DATE",
+      "TH DOCUMENT",
+      "TH INVOICE DUE",
+      "TH AMOUNT",
+      "TH PAYMENT",
+      "TH BALANCE",
+    ]);
+    expect(rows[1][1]).toBe("TD Invoice #0044");
+    expect(rows[1][3]).toBe("TD €10.00");
     expect(tableRows(st, balance)).toEqual([["TH Balance Due (EUR)", "TD €10.00"]]);
   });
 

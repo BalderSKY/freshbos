@@ -59,6 +59,7 @@ import type { ListColumn, ListServerQuery, PaperDocumentData } from "../componen
 import { exportCsv, parseCsv, readFileText } from "../lib/csv";
 import {
   endSentence,
+  statementPeriodProblem,
   statementLabelsFor,
   statementRowDescription,
   statementRowLabel,
@@ -92,7 +93,11 @@ import {
   money,
   moneyCompact,
 } from "../lib/format";
-import { useToday } from "../lib/business";
+import { useBusinessProfile, useToday } from "../lib/business";
+import { ReportPeriodField } from "./reporting/report-filters";
+import type { ReportPeriod } from "./reporting/report-period";
+import { rangePresetOptions } from "../../shared/report-presets";
+import type { RangePresetKey } from "../../shared/report-presets";
 import {
   currencyOptions,
   memberDisplayName,
@@ -3328,53 +3333,91 @@ function ImportClientsModal({
   );
 }
 
+/** The Date Range presets a statement offers, in FreshBooks' order (Custom comes last). */
+const STATEMENT_PRESETS: readonly RangePresetKey[] = [
+  "thisMonth",
+  "thisQuarter",
+  "lastQuarter",
+  "thisYear",
+  "lastYear",
+];
+
+function reportPeriodError(period: ReportPeriod): string | null {
+  return statementPeriodProblem(period.start, period.end);
+}
+
 function ClientStatementModal({ client, onClose }: { client: ClientRow; onClose: () => void }) {
   const [sendEmailOpen, setSendEmailOpen] = useState(false);
   const today = useToday();
   const name = clientDisplayName(client);
   const currency = clientCurrency(client);
   const raw = (client.rawJson ?? {}) as Raw;
-  // Statement period chosen by the user; defaults to year-to-date.
-  const [periodFrom, setPeriodFrom] = useState("");
-  const [periodTo, setPeriodTo] = useState("");
-  const from = periodFrom || `${today.slice(0, 4)}-01-01`;
-  const to = periodTo || today;
+  // The Date Range (FreshBooks: This Month, This Quarter, Last Quarter, This Year, Last Year or
+  // Custom, #968), This Year to start with, and the one Currency shown.
+  const profile = useBusinessProfile();
+  const presetOptions = useMemo(
+    () =>
+      rangePresetOptions(STATEMENT_PRESETS, today, {
+        fiscalStartMonth: profile.fiscalYearStartMonth,
+        fiscalStartDay: profile.fiscalYearStartDay,
+      }).filter((o) => (STATEMENT_PRESETS as readonly string[]).includes(o.value)),
+    [today, profile.fiscalYearStartMonth, profile.fiscalYearStartDay],
+  );
+  const defaultPeriod = (): ReportPeriod => {
+    const year = presetOptions.find((o) => o.value === "thisYear");
+    return year
+      ? { preset: "thisYear", start: year.start, end: year.end }
+      : { preset: "custom", start: `${today.slice(0, 4)}-01-01`, end: today };
+  };
+  const [chosenPeriod, setChosenPeriod] = useState<ReportPeriod | null>(null);
+  const period = chosenPeriod ?? defaultPeriod();
+  const periodError = reportPeriodError(period);
+  const [chosenCurrency, setChosenCurrency] = useState("");
+  const from = period.start;
+  const to = period.end;
 
+  // The server computes the statement (src/shared/client-statement.ts), so this view, the printable
+  // page, the PDF, the emailed PDF and the CSV all show the same rows and totals. Without a chosen
+  // currency it answers in the client's own, and lists the others in `currencies`.
+  const statementQuery = useQuery({
+    queryKey: ["client-statement", client.sourceId, from, to, chosenCurrency],
+    enabled: !periodError,
+    queryFn: () =>
+      apiGet<{ data: ClientStatement & { currencies?: string[] } }>(
+        `/api/clients/${encodeURIComponent(client.sourceId)}/statement?${new URLSearchParams({
+          start: from,
+          end: to,
+          format: "json",
+          ...(chosenCurrency ? { currency: chosenCurrency } : {}),
+        })}`,
+      ).then((r) => r.data),
+  });
+  const statement = statementQuery.data;
+  const statementCurrency = chosenCurrency || statement?.currency || currency;
+  const currencyChoices = statement?.currencies ?? [statementCurrency];
   const statementUrl = (params: Record<string, string>) =>
     `/api/clients/${encodeURIComponent(client.sourceId)}/statement?${new URLSearchParams({
       start: from,
       end: to,
+      currency: statementCurrency,
       ...params,
     })}`;
-  // The server computes the statement (src/shared/client-statement.ts), so this view, the printable
-  // page, the PDF, the emailed PDF and the CSV all show the same rows and totals.
-  const statementQuery = useQuery({
-    queryKey: ["client-statement", client.sourceId, from, to],
-    queryFn: () =>
-      apiGet<{ data: ClientStatement & { otherCurrencies?: ClientStatement[] } }>(
-        statementUrl({ format: "json" }),
-      ).then((r) => r.data),
-  });
-  const statement = statementQuery.data;
-  // Invoices, payments or credits in other currencies than the client's: a section for each.
-  const otherStatements = statement?.otherCurrencies ?? [];
+  const resetAll = () => {
+    setChosenPeriod(null);
+    setChosenCurrency("");
+  };
+  const isDefault = chosenPeriod === null && !chosenCurrency;
   const amountDueNow = statement
     ? Number(formatCurrencyMinor(statement.closingMinor, statement.currency))
     : 0;
 
-  const sheetFor = (st: ClientStatement | undefined, sheetCurrency: string): PaperDocumentData => ({
-    ...statementData,
-    currencyCode: sheetCurrency,
-    statement: st,
-    amountDue: st ? Number(formatCurrencyMinor(st.closingMinor, st.currency)) : 0,
-  });
   const statementData = useMemo<PaperDocumentData>(
     () => ({
       type: "statement",
       documentNumber: `STMT-${client.sourceId}`,
       issueDate: today,
       dueDate: `${formatDate(from)} – ${formatDate(to)}`,
-      currencyCode: currency,
+      currencyCode: statementCurrency,
       client: {
         id: client.sourceId,
         organization: client.organization ?? name,
@@ -3392,18 +3435,24 @@ function ClientStatementModal({ client, onClose }: { client: ClientRow; onClose:
       statement,
       amountDue: amountDueNow,
       notes: `${endSentence(`Statement of Account for ${name}`)} Please remit any overdue balance at your earliest convenience.`,
+      // Invoice # opens the invoice (FreshBooks links it, #968).
+      statementInvoiceLink: (invoiceId, children) => (
+        <Link to="/invoices/$invoiceId" params={{ invoiceId }} onClick={onClose}>
+          {children}
+        </Link>
+      ),
     }),
-    [client, statement, amountDueNow, name, currency, raw, from, to, today],
+    [client, statement, amountDueNow, name, statementCurrency, raw, from, to, today, onClose],
   );
 
   const exportStatementCsv = () => {
     if (!statement) return;
     const L = statementLabelsFor(documentTranslator("en"));
     const rows: Array<Record<string, unknown>> = [];
-    for (const st of [statement, ...otherStatements]) {
-      // Minor units of this section's currency: cents, or fils for KWD (#481).
+    {
+      const st = statement;
+      // Minor units of the statement's currency: cents, or fils for KWD (#481).
       const amount = (minor: number) => formatCurrencyMinor(minor, st.currency);
-      if (st !== statement) rows.push({ Document: `Statement (${st.currency})` });
       if (st.start)
         rows.push({
           Date: st.start,
@@ -3414,6 +3463,7 @@ function ClientStatementModal({ client, onClose }: { client: ClientRow; onClose:
         rows.push({
           Date: r.date,
           Document: statementRowLabel(r, L),
+          "Invoice Due": r.dueDate ?? "",
           Description: statementRowDescription(r, L),
           Amount: r.chargeMinor > 0 ? amount(r.chargeMinor) : "",
           // An Overpayment credit is shown in brackets, as on the statement: it doesn't move the balance.
@@ -3432,14 +3482,11 @@ function ClientStatementModal({ client, onClose }: { client: ClientRow; onClose:
         Balance: amount(st.closingMinor),
       });
     }
-    exportCsv(`Statement-${name}-${from}-to-${to}`.replaceAll(/[^\w.-]+/g, "_"), rows, [
-      "Date",
-      "Document",
-      "Description",
-      "Amount",
-      "Payment / Credit",
-      "Balance",
-    ]);
+    exportCsv(
+      `Statement-${name}-${statement.currency}-${from}-to-${to}`.replaceAll(/[^\w.-]+/g, "_"),
+      rows,
+      ["Date", "Document", "Invoice Due", "Description", "Amount", "Payment / Credit", "Balance"],
+    );
   };
 
   return (
@@ -3489,19 +3536,54 @@ function ClientStatementModal({ client, onClose }: { client: ClientRow; onClose:
           className="modal-body"
           style={{ overflowY: "auto", background: "var(--surface-muted)", padding: 24 }}
         >
-          <div style={{ display: "flex", gap: 12, alignItems: "end", marginBottom: 14 }}>
-            <div className="field">
-              <label>Period from</label>
-              <DatePicker
-                aria-label="Period from"
-                value={from}
-                onChange={(v) => setPeriodFrom(v)}
-              />
+          <div
+            role="group"
+            aria-label="Statement filters"
+            style={{
+              display: "grid",
+              gridTemplateColumns: "minmax(0, 2fr) minmax(0, 1fr) auto",
+              gap: 16,
+              alignItems: "start",
+              marginBottom: 14,
+            }}
+          >
+            <ReportPeriodField
+              mode={{ asOf: false, presets: STATEMENT_PRESETS }}
+              options={presetOptions}
+              value={period}
+              onChange={setChosenPeriod}
+              error={periodError}
+            />
+            <div>
+              <label
+                htmlFor="statement-currency"
+                style={{ display: "block", fontSize: 13, fontWeight: 700, marginBottom: 6 }}
+              >
+                Currency
+              </label>
+              <select
+                id="statement-currency"
+                className="input"
+                value={statementCurrency}
+                onChange={(e) => setChosenCurrency(e.target.value)}
+                style={{ width: "100%" }}
+              >
+                {currencyChoices.map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
             </div>
-            <div className="field">
-              <label>to</label>
-              <DatePicker aria-label="Period to" value={to} onChange={(v) => setPeriodTo(v)} />
-            </div>
+            <button
+              type="button"
+              className="btn sm"
+              onClick={resetAll}
+              disabled={isDefault}
+              style={{ marginTop: 22 }}
+            >
+              Reset all
+            </button>
           </div>
           {statementQuery.isError ? (
             <div className="form-error" role="alert" style={{ color: "var(--danger-text)" }}>
@@ -3510,12 +3592,6 @@ function ClientStatementModal({ client, onClose }: { client: ClientRow; onClose:
           ) : statement ? (
             <>
               <PaperDocumentSheet data={statementData} />
-              {otherStatements.map((o) => (
-                <div key={o.currency} style={{ marginTop: 20 }}>
-                  <h4 style={{ margin: "0 0 8px" }}>In {o.currency}</h4>
-                  <PaperDocumentSheet data={sheetFor(o, o.currency)} />
-                </div>
-              ))}
             </>
           ) : (
             <Loading />
@@ -3530,9 +3606,9 @@ function ClientStatementModal({ client, onClose }: { client: ClientRow; onClose:
         recipientEmail={client.email ?? ""}
         recipientName={emailGreetingName(client)}
         language={client.language}
-        amountFormatted={money(amountDueNow, currency)}
+        amountFormatted={money(amountDueNow, statementCurrency)}
         amount={amountDueNow}
-        currencyCode={currency}
+        currencyCode={statementCurrency}
         onSent={({ to: toEmail, cc, subject, message, attachPdf }) =>
           apiSend("/api/emails/send", "POST", {
             entityType: "client_statement",
@@ -3545,6 +3621,7 @@ function ClientStatementModal({ client, onClose }: { client: ClientRow; onClose:
             attachPdf,
             periodStart: from,
             periodEnd: to,
+            statementCurrency,
           })
         }
       />

@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
-import { computeClientStatement, computeClientStatements, endSentence } from "./client-statement";
+import {
+  computeClientStatement,
+  computeClientStatements,
+  endSentence,
+  statementCurrencies,
+} from "./client-statement";
 
 const inv = (sourceId: string, amount: string, createDate: string, extra = {}) => ({
   sourceId,
@@ -185,5 +190,42 @@ describe("online payments kept as credit, and other currencies", () => {
     expect([cad.currency, cad.closingMinor, cad.rows.length]).toEqual(["CAD", 7000, 2]);
     expect([eur.currency, eur.closingMinor]).toEqual(["EUR", 2000]);
     expect([usd.currency, usd.closingMinor, usd.paidMinor]).toEqual(["USD", 0, 5000]);
+  });
+});
+
+describe("statement currencies and invoice links (#968)", () => {
+  it("lists the client's currency first, then the others it has records in", () => {
+    const input = {
+      currency: "cad",
+      invoices: [
+        inv("1", "10", "2026-01-01", { currencyCode: "USD" }),
+        inv("2", "10", "2026-01-01", { currencyCode: "GBP", status: "draft" }),
+        inv("3", "10", "2026-01-01", { currencyCode: "EUR", visibilityState: 1 }),
+      ],
+      payments: [{ sourceId: "p", amount: "5", date: "2026-01-02", currencyCode: "AUD" }],
+      credits: [],
+    };
+    expect(statementCurrencies(input)).toEqual(["CAD", "AUD", "USD"]);
+  });
+
+  it("gives invoice rows their id and due date, and payments their invoice", () => {
+    const st = computeClientStatement({
+      currency: "USD",
+      invoices: [
+        inv("i1", "100", "2026-01-01", { invoiceNumber: "0001", dueDate: "2026-01-31" }),
+        inv("i2", "100", "2026-01-01", { invoiceNumber: "0002", visibilityState: 1 }),
+      ],
+      payments: [
+        { sourceId: "p1", invoiceSourceId: "i1", amount: "40", date: "2026-01-05" },
+        { sourceId: "p2", invoiceSourceId: "i2", amount: "10", date: "2026-01-06" },
+      ],
+      credits: [],
+    });
+    expect(st.rows.map((r) => [r.kind, r.number, r.invoiceSourceId, r.dueDate])).toEqual([
+      ["invoice", "0001", "i1", "2026-01-31"],
+      ["payment", "0001", "i1", null],
+      // A deleted invoice isn't linked.
+      ["payment", "0002", null, null],
+    ]);
   });
 });

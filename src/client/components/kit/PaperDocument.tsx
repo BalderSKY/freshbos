@@ -226,6 +226,8 @@ export interface PaperDocumentData {
   attachments?: Array<{ name: string; size?: string; url?: string }>;
   /** Statements: the ledger computed by src/shared/client-statement.ts (shown instead of lines). */
   statement?: ClientStatement;
+  /** Statements: wraps a row's invoice number in a link to the invoice (#968). */
+  statementInvoiceLink?: (invoiceSourceId: string, children: ReactNode) => ReactNode;
 }
 
 /** One installment of an invoice's payment schedule, with its progress (amounts as decimal strings). */
@@ -761,7 +763,13 @@ export function PaperDocumentSheet({
         <hr className="ui-paper-divider" />
 
         {type === "statement" && data.statement ? (
-          <StatementLedger statement={data.statement} t={t} fmtDate={fmtDate} fmtMoney={fmtMoney} />
+          <StatementLedger
+            statement={data.statement}
+            t={t}
+            fmtDate={fmtDate}
+            fmtMoney={fmtMoney}
+            invoiceLink={data.statementInvoiceLink}
+          />
         ) : (
           <>
             {/* Line Items Table: Description | Rate | Qty | Line Total */}
@@ -3592,11 +3600,13 @@ function StatementLedger({
   t,
   fmtDate,
   fmtMoney,
+  invoiceLink,
 }: {
   statement: ClientStatement;
   t: Translate;
   fmtDate: (v: string | null | undefined) => string;
   fmtMoney: (v: number | string | null | undefined, c?: string) => string;
+  invoiceLink?: (invoiceSourceId: string, children: ReactNode) => ReactNode;
 }) {
   // Minor units of the statement's currency: cents, or fils for KWD (#481).
   const money = (minor: number) => fmtMoney(formatCurrencyMinor(minor, st.currency), st.currency);
@@ -3606,9 +3616,10 @@ function StatementLedger({
       <table className="ui-paper-lines-table ui-paper-statement-table">
         <thead>
           <tr>
-            <th style={{ width: "13%" }}>{t("date")}</th>
-            <th style={{ width: "22%" }}>{t("document")}</th>
-            <th style={{ width: "26%" }}>{t("description")}</th>
+            <th style={{ width: "12%" }}>{t("date")}</th>
+            <th style={{ width: "20%" }}>{t("document")}</th>
+            <th style={{ width: "12%" }}>{t("invoiceDue")}</th>
+            <th style={{ width: "17%" }}>{t("description")}</th>
             <th style={{ width: "13%" }}>{t("amount")}</th>
             <th style={{ width: "13%" }}>{t("paymentCredit")}</th>
             <th style={{ width: "13%" }}>{t("balance")}</th>
@@ -3618,7 +3629,7 @@ function StatementLedger({
           {st.start ? (
             <tr>
               <td>{fmtDate(st.start)}</td>
-              <td colSpan={4}>
+              <td colSpan={5}>
                 <div className="ui-paper-line-title">{t("openingBalance")}</div>
               </td>
               <td>{money(st.openingMinor)}</td>
@@ -3626,7 +3637,7 @@ function StatementLedger({
           ) : null}
           {st.rows.length === 0 ? (
             <tr>
-              <td colSpan={6} style={{ color: "var(--text-faint)", padding: "24px 0" }}>
+              <td colSpan={7} style={{ color: "var(--text-faint)", padding: "24px 0" }}>
                 {t("noActivity")}
               </td>
             </tr>
@@ -3635,10 +3646,23 @@ function StatementLedger({
               <tr key={i}>
                 <td>{fmtDate(r.date)}</td>
                 <td>
-                  <div className="ui-paper-line-title">{statementRowLabel(r, L)}</div>
+                  <div className="ui-paper-line-title">
+                    {r.kind === "invoice" && r.invoiceSourceId && invoiceLink
+                      ? invoiceLink(r.invoiceSourceId, statementRowLabel(r, L))
+                      : statementRowLabel(r, L)}
+                  </div>
                 </td>
+                <td>{r.dueDate ? fmtDate(r.dueDate) : ""}</td>
                 <td>
-                  <div className="ui-paper-line-desc">{statementRowDescription(r, L)}</div>
+                  <div className="ui-paper-line-desc">
+                    {r.kind === "payment" &&
+                    !r.description &&
+                    r.number &&
+                    r.invoiceSourceId &&
+                    invoiceLink
+                      ? invoiceLink(r.invoiceSourceId, statementRowDescription(r, L))
+                      : statementRowDescription(r, L)}
+                  </div>
                 </td>
                 <td>{r.chargeMinor > 0 ? money(r.chargeMinor) : "—"}</td>
                 <td>

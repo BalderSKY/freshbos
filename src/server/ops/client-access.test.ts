@@ -407,6 +407,9 @@ describe("REST", () => {
       `/api/estimates/${globexEstimate}/pdf`,
       `/api/invoices/${globexInvoice}/attachments`,
       `/api/clients/${globex}/statement`,
+      // The Currency filter (#968) can't probe a hidden client's currencies: hidden first.
+      `/api/clients/${globex}/statement?format=json&currency=USD`,
+      `/api/clients/${globex}/statement?format=json&currency=JPY`,
       `/api/invoices/${globexInvoice}/share-link`,
       `/api/invoices/${globexInvoice}/charge`,
       `/api/invoices/${globexInvoice}/autopay`,
