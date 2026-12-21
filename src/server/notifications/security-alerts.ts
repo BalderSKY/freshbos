@@ -1,11 +1,13 @@
 /**
  * Security emails for self-hosted installs. Once a day the Durable Object alarm
- * (src/server/runtime/database-do.ts) asks GitHub, as the update banner does (src/server/ops/system.ts):
- * - the project's published security advisories: one whose fixed version is newer than the running
- *   version is `security.advisory_published`, told once per advisory;
- * - security-releases.json on the project's main branch, where a coming security release is
- *   announced a couple of days ahead (SECURITY.md): `security.release_announced`, told once per
- *   version and time (a release moved to another time is told again).
+ * (src/server/runtime/database-do.ts) checks `security-releases.json` on the project's main branch
+ * (falling back to GitHub's advisories API only when that file can't be read or omits `advisories`,
+ * #955), and shares the fetched result across businesses via the install's directory:
+ * - shipped security advisories whose fixed version is newer than the running version are
+ *   `security.advisory_published`, told once per advisory;
+ * - coming security releases announced a couple of days ahead (SECURITY.md) are
+ *   `security.release_announced`, told once per version and time (a release moved to another time
+ *   is told again).
  *
  * Each is claimed in `notification_alerts` before it is recorded, as the document alerts are
  * (./document-alerts.ts), and the event emails the owners and admins (./notification-emails.ts).
@@ -24,16 +26,30 @@ import { claimNotificationAlert } from "./preferences";
 type RecordEvent = (type: string, source: string, payload: Record<string, unknown>) => void;
 type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
 
+/** Shared per-install cache (backed by FreshbosDirectoryDO's app_meta in production). */
+export type SecurityFeedCache = {
+  get: () => Promise<string | null>;
+  set: (value: string) => Promise<void>;
+};
+
+type ParsedAdvisory = { ghsaId: string; severity: string | null; fixedVersion: string };
+type ParsedAnnouncement = { version: string; releaseAt: string; severity: string | null };
+type SecurityFeed = { advisories: ParsedAdvisory[]; announcements: ParsedAnnouncement[] };
+type CachedSecurityFeed = SecurityFeed & { fetchedAt: number };
+
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
+const MAX_CLOCK_SKEW_MS = 60 * 1000;
 /** When to check GitHub next (app_meta, epoch ms). */
 const NEXT_CHECK_KEY = "security_alerts_next_at";
+const GHSA_ID = /^GHSA(-[a-z0-9]{4}){3}$/i;
 const RELEASE_VERSION = /^v?(\d+\.\d+\.\d+)$/i;
 const ISO_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})$/i;
 const PATCHED_VERSION = /(?:^|[^a-z0-9.])v?(\d+\.\d+\.\d+)(?![\d.])/gi;
 const SEVERITIES = new Set(["low", "medium", "high", "critical"]);
 
 const repo = () => new URL(REPO_URL).pathname.replaceAll(/^\/|\/$/g, "");
+const normalizeGhsaId = (id: string) => `GHSA-${id.slice(5).toLowerCase()}`;
 
 /** GitHub's JSON, or undefined when it can't be read. With `allow404`, 404 is null (no file). */
 async function getJson(fetchImpl: Fetch, url: string, allow404 = false): Promise<unknown> {
@@ -50,43 +66,161 @@ async function getJson(fetchImpl: Fetch, url: string, allow404 = false): Promise
   }
 }
 
-const severityOf = (v: unknown) => (SEVERITIES.has(String(v)) ? String(v) : null);
+const severityOf = (v: unknown) => {
+  const s = String(v ?? "")
+    .trim()
+    .toLowerCase();
+  return SEVERITIES.has(s) ? s : null;
+};
 
-/** Published advisories fixed in a version newer than this one: id, severity, fixed version. */
-function newerFixes(json: unknown) {
+/** The `advisories` array from `security-releases.json`, or null when missing / not an array. */
+function manifestAdvisories(notice: unknown): unknown[] | null {
+  if (!notice || typeof notice !== "object" || Array.isArray(notice)) return null;
+  const list = (notice as { advisories?: unknown }).advisories;
+  return Array.isArray(list) ? list : null;
+}
+
+/** Valid advisories listed in `security-releases.json`: id, severity, fixed version. */
+function parseManifestAdvisories(list: unknown[]): ParsedAdvisory[] {
+  return list.flatMap((a) => {
+    if (!a || typeof a !== "object") return [];
+    const rec = a as {
+      ghsaId?: unknown;
+      id?: unknown;
+      severity?: unknown;
+      fixedVersion?: unknown;
+      patchedVersion?: unknown;
+    };
+    const id = String(rec.ghsaId ?? rec.id ?? "").trim();
+    if (!GHSA_ID.test(id)) return [];
+    const fixed = String(rec.fixedVersion ?? rec.patchedVersion ?? "")
+      .trim()
+      .match(RELEASE_VERSION)?.[1];
+    if (!fixed) return [];
+    return [
+      {
+        ghsaId: normalizeGhsaId(id),
+        severity: severityOf(rec.severity),
+        fixedVersion: fixed,
+      },
+    ];
+  });
+}
+
+/** Valid published advisories from GitHub's advisories REST API: id, severity, fixed version. */
+function parseApiAdvisories(json: unknown): ParsedAdvisory[] {
   if (!Array.isArray(json)) return [];
   return json.flatMap((a) => {
-    const id = String(a?.ghsa_id ?? "");
-    if (!/^GHSA(-[a-z0-9]{4}){3}$/i.test(id) || !Array.isArray(a.vulnerabilities)) return [];
-    const fixed = a.vulnerabilities
-      .flatMap((v: any) =>
-        [...String(v?.patched_versions ?? "").matchAll(PATCHED_VERSION)].map((m) => m[1]!),
+    if (!a || typeof a !== "object") return [];
+    const rec = a as { ghsa_id?: unknown; severity?: unknown; vulnerabilities?: unknown };
+    const id = String(rec.ghsa_id ?? "").trim();
+    if (!GHSA_ID.test(id) || !Array.isArray(rec.vulnerabilities)) return [];
+    const fixed = rec.vulnerabilities
+      .flatMap((v: unknown) =>
+        [
+          ...String((v as { patched_versions?: unknown } | null)?.patched_versions ?? "").matchAll(
+            PATCHED_VERSION,
+          ),
+        ].map((m) => m[1]!),
       )
       .sort(compareVersions)
       .at(-1);
-    if (!fixed || compareVersions(fixed, APP_VERSION) <= 0) return [];
-    return [{ ghsaId: id, severity: severityOf(a.severity), fixedVersion: fixed }];
+    if (!fixed) return [];
+    return [
+      {
+        ghsaId: normalizeGhsaId(id),
+        severity: severityOf(rec.severity),
+        fixedVersion: fixed,
+      },
+    ];
   });
 }
 
-/** Announced releases still to come, for a version newer than this one. */
-function comingReleases(json: unknown, now: number) {
-  const list = (json as { announcements?: unknown } | null)?.announcements;
+/** Valid announced releases from `security-releases.json`. */
+function parseAnnouncements(json: unknown): ParsedAnnouncement[] {
+  const list =
+    json && typeof json === "object" && !Array.isArray(json)
+      ? (json as { announcements?: unknown }).announcements
+      : undefined;
   if (!Array.isArray(list)) return [];
   return list.flatMap((n) => {
-    const version = String(n?.version ?? "")
+    if (!n || typeof n !== "object") return [];
+    const rec = n as { version?: unknown; releaseAt?: unknown; severity?: unknown };
+    const version = String(rec.version ?? "")
       .trim()
       .match(RELEASE_VERSION)?.[1];
-    const rawAt = String(n?.releaseAt ?? "").trim();
+    const rawAt = String(rec.releaseAt ?? "").trim();
     const at = ISO_TIMESTAMP.test(rawAt) ? Date.parse(rawAt) : Number.NaN;
-    if (!version || !(at > now) || compareVersions(version, APP_VERSION) <= 0) return [];
-    return [{ version, releaseAt: new Date(at).toISOString(), severity: severityOf(n.severity) }];
+    if (!version || !Number.isFinite(at)) return [];
+    return [{ version, releaseAt: new Date(at).toISOString(), severity: severityOf(rec.severity) }];
   });
+}
+
+/** Reads a fresh cached feed from the shared install cache, or null on miss / corrupt data. */
+async function readCachedFeed(
+  cache: SecurityFeedCache | undefined,
+  now: number,
+): Promise<SecurityFeed | null> {
+  if (!cache) return null;
+  try {
+    const raw = await cache.get();
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<CachedSecurityFeed> | null;
+    if (
+      !parsed ||
+      typeof parsed !== "object" ||
+      typeof parsed.fetchedAt !== "number" ||
+      !Number.isFinite(parsed.fetchedAt) ||
+      parsed.fetchedAt > now + MAX_CLOCK_SKEW_MS ||
+      now - parsed.fetchedAt >= DAY_MS ||
+      !Array.isArray(parsed.advisories) ||
+      !Array.isArray(parsed.announcements)
+    ) {
+      return null;
+    }
+    return {
+      advisories: parseManifestAdvisories(parsed.advisories),
+      announcements: parseAnnouncements({ announcements: parsed.announcements }),
+    };
+  } catch {
+    return null;
+  }
 }
 
 /**
- * One alarm step: asks GitHub when a day has passed since it last answered, and records what's new.
- * Returns when to run next (an hour when GitHub couldn't be read), or null when it is off
+ * Fetches `security-releases.json` from raw.githubusercontent.com first; falls back to the
+ * rate-limited GitHub advisories REST API only when the manifest can't be read or has no
+ * `advisories` array (#955).
+ */
+async function fetchSecurityFeed(
+  fetchImpl: Fetch,
+): Promise<{ feed: SecurityFeed; complete: boolean }> {
+  const notice = await getJson(
+    fetchImpl,
+    `https://raw.githubusercontent.com/${repo()}/main/security-releases.json`,
+    true,
+  );
+  const announcements = parseAnnouncements(notice);
+  const listed = manifestAdvisories(notice);
+  if (listed !== null) {
+    return {
+      feed: { advisories: parseManifestAdvisories(listed), announcements },
+      complete: true,
+    };
+  }
+  const apiAdvisories = await getJson(
+    fetchImpl,
+    `https://api.github.com/repos/${repo()}/security-advisories?state=published&per_page=100`,
+  );
+  return {
+    feed: { advisories: parseApiAdvisories(apiAdvisories), announcements },
+    complete: apiAdvisories !== undefined && notice !== undefined,
+  };
+}
+
+/**
+ * One alarm step: checks GitHub when a day has passed since it last answered, and records what's
+ * new. Returns when to run next (an hour when GitHub couldn't be read), or null when it is off
  * (securityAlertsPendingAt). Never throws.
  */
 export async function runSecurityAlertsStep(deps: {
@@ -95,34 +229,45 @@ export async function runSecurityAlertsStep(deps: {
   fetch?: Fetch;
   recordEvent: RecordEvent;
   vars?: Record<string, unknown>;
+  sharedCache?: SecurityFeedCache;
   now?: number;
 }): Promise<number | null> {
   const now = deps.now ?? Date.now();
   const due = securityAlertsPendingAt(deps, deps.vars, now);
   if (due === null || due > now) return due;
   try {
-    const fetchImpl = deps.fetch ?? fetch;
-    const [advisories, notice] = await Promise.all([
-      getJson(
-        fetchImpl,
-        `https://api.github.com/repos/${repo()}/security-advisories?state=published&per_page=100`,
-      ),
-      getJson(
-        fetchImpl,
-        `https://raw.githubusercontent.com/${repo()}/main/security-releases.json`,
-        true,
-      ),
-    ]);
+    const cached = await readCachedFeed(deps.sharedCache, now);
+    let feed: SecurityFeed;
+    let complete: boolean;
+    if (cached) {
+      feed = cached;
+      complete = true;
+    } else {
+      const fetched = await fetchSecurityFeed(deps.fetch ?? fetch);
+      feed = fetched.feed;
+      complete = fetched.complete;
+      if (complete && deps.sharedCache) {
+        try {
+          const payload: CachedSecurityFeed = { fetchedAt: now, ...feed };
+          await deps.sharedCache.set(JSON.stringify(payload));
+        } catch {
+          // Best effort: this business still processes its own alerts even if the directory hiccups.
+        }
+      }
+    }
     const links = { updateLinks: updateLinks(deps.vars) };
-    const fixes = newerFixes(advisories).filter((f) =>
-      claimNotificationAlert(deps.sqlite, `security_advisory:${f.ghsaId}`),
-    );
+    const fixes = feed.advisories
+      .filter((f) => compareVersions(f.fixedVersion, APP_VERSION) > 0)
+      .filter((f) => claimNotificationAlert(deps.sqlite, `security_advisory:${f.ghsaId}`));
     if (fixes.length)
       deps.recordEvent("security.advisory_published", "updates", { advisories: fixes, ...links });
-    for (const r of comingReleases(notice, now))
-      if (claimNotificationAlert(deps.sqlite, `security_release:${r.version}:${r.releaseAt}`))
-        deps.recordEvent("security.release_announced", "updates", { ...r, ...links });
-    const next = now + (advisories === undefined || notice === undefined ? HOUR_MS : DAY_MS);
+    for (const r of feed.announcements) {
+      if (Date.parse(r.releaseAt) > now && compareVersions(r.version, APP_VERSION) > 0) {
+        if (claimNotificationAlert(deps.sqlite, `security_release:${r.version}:${r.releaseAt}`))
+          deps.recordEvent("security.release_announced", "updates", { ...r, ...links });
+      }
+    }
+    const next = now + (complete ? DAY_MS : HOUR_MS);
     setMeta(deps.sqlite, NEXT_CHECK_KEY, String(next));
     return next;
   } catch (err) {

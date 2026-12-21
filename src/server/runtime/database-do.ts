@@ -660,6 +660,10 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
       fetch: this.services.fetch,
       recordEvent: this.services.recordEvent,
       vars: this.config.runtimeEnv.vars,
+      sharedCache: {
+        get: () => this.services.directory.getSecurityAlertsCache(),
+        set: (value) => this.services.directory.setSecurityAlertsCache(value),
+      },
     });
     // Last, so emails queued by the steps above (a recurring invoice sent) go out in this run.
     const emailsAt = await deliverNotificationEmails({ db: this.db, sqlite: this.sqlite! });
