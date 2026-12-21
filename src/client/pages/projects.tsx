@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { useEstimateWording } from "../lib/estimate-wording";
 import { LinkedAgreements } from "../components/linked-agreements";
 import { BILLING_METHODS, normalizeBillingMethod } from "../../shared/time-rates";
+import { durationInputError, parseDurationInput } from "../../shared/time-entry-times";
 import { useNavigate, useParams } from "@tanstack/react-router";
 import {
   ArrowLeft,
@@ -96,21 +97,6 @@ import { ProjectReports } from "./ops/project-reports";
 
 function projRaw(p: GenericRow): Raw {
   return (p.rawJson ?? {}) as Raw;
-}
-
-/** Parse "H:MM" or decimal hours into seconds. Returns 0 for blank/invalid input. */
-function parseDurationInput(val: string): number {
-  const t = val.trim();
-  if (!t) return 0;
-  if (t.includes(":")) {
-    const [h, m] = t.split(":");
-    const hn = Number(h || 0);
-    const mn = Number(m || 0);
-    if (!Number.isFinite(hn) || !Number.isFinite(mn)) return 0;
-    return Math.round(hn * 3600 + mn * 60);
-  }
-  const n = Number(t);
-  return Number.isFinite(n) && n > 0 ? Math.round(n * 3600) : 0;
 }
 
 export type ProjectStats = {
@@ -385,8 +371,8 @@ export function ProjectsPage() {
   const handleSaveQuickLogTime = async () => {
     if (!logTimeProject) return;
     const sec = parseDurationInput(logDuration);
-    if (sec <= 0) {
-      toast("Enter a duration greater than zero (e.g. 1:30)", "error");
+    if (sec === null || sec <= 0) {
+      toast(durationInputError(logDuration), "error");
       return;
     }
     const date = logDate || today;
@@ -1260,8 +1246,8 @@ export function ProjectDetailPage() {
 
   const handleAddInlineTime = async () => {
     const sec = parseDurationInput(newDuration);
-    if (sec <= 0) {
-      toast("Enter a duration greater than zero (e.g. 1:30)", "error");
+    if (sec === null || sec <= 0) {
+      toast(durationInputError(newDuration), "error");
       return;
     }
     const date = newDate || today;
