@@ -845,6 +845,7 @@ export function AiSettingsPage() {
                           <select
                             className="input"
                             style={{ minWidth: 180 }}
+                            aria-label={`Category for ${s.vendor || "expense"}, ${s.date}`}
                             value={chosen[s.expenseSourceId] ?? s.categorySourceId ?? ""}
                             onChange={(e) =>
                               setChosen((c) => ({ ...c, [s.expenseSourceId]: e.target.value }))

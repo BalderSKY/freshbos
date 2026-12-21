@@ -2243,12 +2243,14 @@ function ClientForm({
                     >
                       <input
                         className="input"
+                        aria-label={`Contact ${idx + 1} first name`}
                         placeholder="First Name"
                         value={ct.firstName}
                         onChange={(e) => updateSecondaryContact(idx, { firstName: e.target.value })}
                       />
                       <input
                         className="input"
+                        aria-label={`Contact ${idx + 1} last name`}
                         placeholder="Last Name"
                         value={ct.lastName}
                         onChange={(e) => updateSecondaryContact(idx, { lastName: e.target.value })}
@@ -2256,12 +2258,14 @@ function ClientForm({
                       <input
                         className="input"
                         type="email"
+                        aria-label={`Contact ${idx + 1} email`}
                         placeholder="Email address"
                         value={ct.email}
                         onChange={(e) => updateSecondaryContact(idx, { email: e.target.value })}
                       />
                       <input
                         className="input"
+                        aria-label={`Contact ${idx + 1} phone`}
                         placeholder="Phone"
                         value={ct.phone}
                         onChange={(e) => updateSecondaryContact(idx, { phone: e.target.value })}
@@ -2271,6 +2275,7 @@ function ClientForm({
                         className="btn ghost sm"
                         onClick={() => removeSecondaryContact(idx)}
                         title="Remove contact"
+                        aria-label={`Remove contact ${idx + 1}`}
                       >
                         <Trash2 size={14} />
                       </button>
@@ -3195,6 +3200,7 @@ function ExpenseForm({
                   <div key={t.id} className="expense-tax-row">
                     <input
                       className="input"
+                      aria-label={`Tax ${idx + 1} name`}
                       placeholder="Tax name (e.g. Sales tax)"
                       value={t.name}
                       onChange={(e) =>
@@ -3229,6 +3235,7 @@ function ExpenseForm({
                       }}
                     />
                     <MoneyInput
+                      ariaLabel={`Tax ${idx + 1} amount`}
                       value={t.amount}
                       currency={f.currencyCode}
                       onChange={(val) =>
@@ -3243,6 +3250,7 @@ function ExpenseForm({
                     <button
                       type="button"
                       className="btn ghost sm"
+                      aria-label={`Remove tax ${idx + 1}`}
                       onClick={() =>
                         setF((s) => ({
                           ...s,

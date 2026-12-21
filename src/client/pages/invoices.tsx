@@ -1902,8 +1902,9 @@ function ImportInvoicesCsvModal({
                 />
               </div>
               <div className="field">
-                <label>CSV Content</label>
+                <label htmlFor="invoice-import-csv">CSV Content</label>
                 <textarea
+                  id="invoice-import-csv"
                   className="textarea"
                   rows={4}
                   value={csvText}
@@ -1927,11 +1928,12 @@ function ImportInvoicesCsvModal({
                   >
                     {CSV_COLUMNS.map((c) => (
                       <div className="field" key={c.key}>
-                        <label>
+                        <label htmlFor={`invoice-import-${c.key}`}>
                           {c.label}
                           {c.key === "client" || c.key === "amount" ? " *" : ""}
                         </label>
                         <select
+                          id={`invoice-import-${c.key}`}
                           className="select"
                           value={columnFor(c.key)}
                           onChange={(e) => setMapping((m) => ({ ...m, [c.key]: e.target.value }))}

@@ -130,7 +130,7 @@ import type { ClientBalancesJson, SentEmailListRow } from "../../shared/client-l
 import { expenseBilledAmount, isUnbilledBillableExpense } from "../../shared/project-expenses";
 import type { ProjectExpenseRow } from "../../shared/project-expenses";
 import { DecimalInput } from "../components/decimal-input";
-import { DialogBox, ModalBackdrop } from "../components/form-bits";
+import { DialogBox, ModalBackdrop, TextField } from "../components/form-bits";
 import { DatePicker } from "../components/date-input";
 
 type CurrencyCode = string;
@@ -941,6 +941,7 @@ export function ClientsPage() {
                     {k}: {v}
                     <button
                       type="button"
+                      aria-label={`Remove ${k} filter`}
                       style={{
                         border: 0,
                         background: "transparent",
@@ -2124,8 +2125,9 @@ export function ClientDetailPage() {
 
           <div className="form-grid">
             <div className="field full">
-              <label>Internal Notes</label>
+              <label htmlFor="client-internal-notes">Internal Notes</label>
               <textarea
+                id="client-internal-notes"
                 className="input"
                 placeholder="Add private notes about this client relationship..."
                 value={effectiveNote}
@@ -2133,24 +2135,14 @@ export function ClientDetailPage() {
               />
             </div>
 
-            <div className="field">
-              <label>Tax / VAT Name</label>
-              <input
-                className="input"
-                value={effectiveVatName}
-                onChange={(e) => setRelVatName(e.target.value)}
-              />
-            </div>
+            <TextField label="Tax / VAT Name" value={effectiveVatName} onChange={setRelVatName} />
 
-            <div className="field">
-              <label>Tax / VAT ID Number</label>
-              <input
-                className="input"
-                placeholder="e.g. tax registration number"
-                value={effectiveVatNumber}
-                onChange={(e) => setRelVatNumber(e.target.value)}
-              />
-            </div>
+            <TextField
+              label="Tax / VAT ID Number"
+              placeholder="e.g. tax registration number"
+              value={effectiveVatNumber}
+              onChange={setRelVatNumber}
+            />
 
             {/* Billing Address */}
             <div className="field full" style={{ marginTop: 8 }}>
@@ -2158,46 +2150,24 @@ export function ClientDetailPage() {
                 Billing Address
               </h3>
               <div className="form-grid">
-                <div className="field full">
-                  <label>Street Address</label>
-                  <input
-                    className="input"
-                    value={effectiveStreet}
-                    onChange={(e) => setRelStreet(e.target.value)}
-                  />
-                </div>
-                <div className="field">
-                  <label>City</label>
-                  <input
-                    className="input"
-                    value={effectiveCity}
-                    onChange={(e) => setRelCity(e.target.value)}
-                  />
-                </div>
-                <div className="field">
-                  <label>Province / State</label>
-                  <input
-                    className="input"
-                    value={effectiveProvince}
-                    onChange={(e) => setRelProvince(e.target.value)}
-                  />
-                </div>
-                <div className="field">
-                  <label>Postal / ZIP Code</label>
-                  <input
-                    className="input"
-                    value={effectivePostal}
-                    onChange={(e) => setRelPostal(e.target.value)}
-                  />
-                </div>
-                <div className="field">
-                  <label>Country</label>
-                  <input
-                    className="input"
-                    value={effectiveCountry}
-                    onChange={(e) => setRelCountry(e.target.value)}
-                  />
-                </div>
+                <TextField
+                  label="Street Address"
+                  full
+                  value={effectiveStreet}
+                  onChange={setRelStreet}
+                />
+                <TextField label="City" value={effectiveCity} onChange={setRelCity} />
+                <TextField
+                  label="Province / State"
+                  value={effectiveProvince}
+                  onChange={setRelProvince}
+                />
+                <TextField
+                  label="Postal / ZIP Code"
+                  value={effectivePostal}
+                  onChange={setRelPostal}
+                />
+                <TextField label="Country" value={effectiveCountry} onChange={setRelCountry} />
               </div>
             </div>
 
@@ -2207,46 +2177,28 @@ export function ClientDetailPage() {
                 Shipping Address
               </h3>
               <div className="form-grid">
-                <div className="field full">
-                  <label>Street Address</label>
-                  <input
-                    className="input"
-                    value={effectiveShipStreet}
-                    onChange={(e) => setRelShipStreet(e.target.value)}
-                  />
-                </div>
-                <div className="field">
-                  <label>City</label>
-                  <input
-                    className="input"
-                    value={effectiveShipCity}
-                    onChange={(e) => setRelShipCity(e.target.value)}
-                  />
-                </div>
-                <div className="field">
-                  <label>Province / State</label>
-                  <input
-                    className="input"
-                    value={effectiveShipProvince}
-                    onChange={(e) => setRelShipProvince(e.target.value)}
-                  />
-                </div>
-                <div className="field">
-                  <label>Postal / ZIP Code</label>
-                  <input
-                    className="input"
-                    value={effectiveShipPostal}
-                    onChange={(e) => setRelShipPostal(e.target.value)}
-                  />
-                </div>
-                <div className="field">
-                  <label>Country</label>
-                  <input
-                    className="input"
-                    value={effectiveShipCountry}
-                    onChange={(e) => setRelShipCountry(e.target.value)}
-                  />
-                </div>
+                <TextField
+                  label="Street Address"
+                  full
+                  value={effectiveShipStreet}
+                  onChange={setRelShipStreet}
+                />
+                <TextField label="City" value={effectiveShipCity} onChange={setRelShipCity} />
+                <TextField
+                  label="Province / State"
+                  value={effectiveShipProvince}
+                  onChange={setRelShipProvince}
+                />
+                <TextField
+                  label="Postal / ZIP Code"
+                  value={effectiveShipPostal}
+                  onChange={setRelShipPostal}
+                />
+                <TextField
+                  label="Country"
+                  value={effectiveShipCountry}
+                  onChange={setRelShipCountry}
+                />
               </div>
             </div>
 
@@ -3402,11 +3354,12 @@ function ImportClientsModal({
           </div>
 
           <div className="field">
-            <label>
+            <label htmlFor="client-import-csv">
               CSV Rows (Organization, First Name, Last Name, Email, Phone, Currency, Address Line 1,
               City, State/Province, Postal Code, Country, Tax ID, Language, Notes…)
             </label>
             <textarea
+              id="client-import-csv"
               className="input code"
               style={{ minHeight: 110 }}
               placeholder={
@@ -4019,8 +3972,11 @@ function NewRetainerModal({
         >
           <div className="modal-body">
             <div className="field">
-              <label className="req">Retainer Name</label>
+              <label htmlFor="retainer-name" className="req">
+                Retainer Name
+              </label>
               <input
+                id="retainer-name"
                 className="input"
                 required
                 value={title}
@@ -4029,8 +3985,11 @@ function NewRetainerModal({
             </div>
             <div className="form-grid">
               <div className="field">
-                <label className="req">Monthly Fee</label>
+                <label htmlFor="retainer-fee" className="req">
+                  Monthly Fee
+                </label>
                 <DecimalInput
+                  id="retainer-fee"
                   currency={currencyCode}
                   className="input"
                   required
@@ -4039,8 +3998,9 @@ function NewRetainerModal({
                 />
               </div>
               <div className="field">
-                <label>Currency</label>
+                <label htmlFor="retainer-currency">Currency</label>
                 <select
+                  id="retainer-currency"
                   className="select"
                   value={currencyCode}
                   onChange={(e) => setCurrencyCode(e.target.value)}
