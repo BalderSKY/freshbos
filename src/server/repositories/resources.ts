@@ -204,7 +204,13 @@ import {
   UNCATEGORIZED_LABEL,
 } from "../../shared/uncategorized";
 import { entryHours, isFlatRateProject, normalizeBillingMethod } from "../../shared/time-rates";
-import { startEndToEntry, timeInvoiceFormat } from "../../shared/time-entry-times";
+import {
+  entryLocalStart,
+  entryStartMs,
+  isInstant,
+  startEndToEntry,
+  timeInvoiceFormat,
+} from "../../shared/time-entry-times";
 import { timeInvoiceLines } from "../../shared/time-invoice-lines";
 import { formatBusinessDate } from "../../shared/field-date-format";
 
@@ -1639,6 +1645,8 @@ function rowDate(row: Record<string, unknown>): string | null {
   for (const key of [
     "date",
     "createDate",
+    // A time entry's day: its start in the business timezone.
+    "localStartedAt",
     "startedAt",
     "startDate",
     "issueDate",
@@ -1909,7 +1917,12 @@ export function listPageFromSql(
           : null,
         opts.projectSourceId ? eq(timeEntries.projectSourceId, opts.projectSourceId) : null,
         opts.invoiceSourceId ? eq(timeEntries.invoiceSourceId, opts.invoiceSourceId) : null,
-        ...dateRangeSql(timeEntries.startedAt, from, to),
+        // The entry's day is its local start, as rowDate reads it.
+        ...dateRangeSql(
+          sql`coalesce(nullif(${timeEntries.localStartedAt}, ''), ${timeEntries.startedAt})`,
+          from,
+          to,
+        ),
         timeEntrySearchSql(q),
         // The status is worked out from the entry's flags (formatTimeEntryRow).
         status ? timeEntryStatusSql(status) : null,
@@ -2156,7 +2169,7 @@ function formatTimeEntryRow(
     clientSourceId,
     ...names({ ...r, clientSourceId }),
     title: r.note || "Time Entry",
-    issueDate: r.startedAt ? r.startedAt.slice(0, 10) : null,
+    issueDate: (r.localStartedAt || r.startedAt)?.slice(0, 10) ?? null,
     startDate: r.startedAt,
     status: r.billed
       ? "billed"
@@ -8442,6 +8455,7 @@ function createTypedResourceImpl(
             : true;
       const activeTimer = Boolean(body.activeTimer ?? body.active_timer ?? !isLogged);
       const startedAt = str(body.startedAt ?? body.started_at ?? body.date) ?? nowIso;
+      const localStartedAt = entryLocalStart(startedAt, biz.timezone);
       const billable = Boolean(body.billable ?? true);
       const billed = Boolean(body.billed ?? false);
       const note = str(body.note ?? body.notes ?? body.description) ?? "";
@@ -8454,7 +8468,7 @@ function createTypedResourceImpl(
         is_logged: isLogged,
         started_at: startedAt,
         created_at: nowIso,
-        local_started_at: startedAt.replace(/Z$/, ""),
+        local_started_at: localStartedAt,
         local_timezone: biz.timezone,
         client_id: clientSourceId ? Number(clientSourceId) || clientSourceId : null,
         project_id: projectSourceId ? Number(projectSourceId) || projectSourceId : null,
@@ -8482,7 +8496,7 @@ function createTypedResourceImpl(
           taskSourceId,
           invoiceSourceId: str(body.invoiceSourceId ?? body.invoice_id),
           startedAt,
-          localStartedAt: startedAt.replace(/Z$/, ""),
+          localStartedAt,
           createdAt: nowIso,
           duration,
           note,
@@ -10897,7 +10911,7 @@ function updateTypedResourceImpl(
     case "timeEntries": {
       body = withStartEndTimes(
         body,
-        String(existing.localStartedAt ?? existing.startedAt ?? "").slice(0, 10),
+        String(existing.localStartedAt || existing.startedAt || "").slice(0, 10),
       );
       const duration =
         body.duration !== undefined
@@ -10955,21 +10969,38 @@ function updateTypedResourceImpl(
         (existing.identitySourceId as string | null);
 
       // The date: a full timestamp, or a YYYY-MM-DD that keeps the entry's time of day.
+      const timeZone = loadReportBusinessInfo(db).timezone;
       const prevStarted = (existing.startedAt as string | null) ?? null;
-      const prevLocal =
-        (existing.localStartedAt as string | null) ?? prevStarted?.replace(/Z$/, "") ?? null;
+      const prevLocal = (existing.localStartedAt as string | null) ?? null;
       const dateIn = str(body.startedAt ?? body.started_at ?? body.date ?? body.localStartedAt);
       let startedAt = prevStarted;
       let localStartedAt = prevLocal;
       if (dateIn) {
         if (/^\d{4}-\d{2}-\d{2}$/.test(dateIn)) {
           if (!isRealIsoDate(dateIn)) throw httpError(400, invalidDateMessage(dateIn));
-          const keepTime = (v: string | null) => (v && v.length > 10 ? v.slice(10) : "T12:00:00");
-          startedAt = `${dateIn}${keepTime(prevStarted)}`;
-          localStartedAt = `${dateIn}${keepTime(prevLocal)}`.replace(/Z$/, "");
+          // Saving the entry's current day keeps both timestamps as stored, so an older row
+          // (or one in a fall-back hour) isn't shifted or rejected as a date change.
+          if (dateIn !== (prevLocal || prevStarted || "").slice(0, 10)) {
+            // A local start that is only the UTC one with its "Z" cut (older rows) isn't the local time.
+            const localBase =
+              prevStarted && (!prevLocal || prevLocal === prevStarted.replace(/Z$/, ""))
+                ? entryLocalStart(prevStarted, timeZone)
+                : prevLocal;
+            const keepTime = (v: string | null) => (v && v.length > 10 ? v.slice(10) : "T12:00:00");
+            localStartedAt = `${dateIn}${keepTime(localBase)}`.replace(/Z$/, "");
+            // A UTC start moves with the local one: 8:30 PM Eastern is 01:30 UTC the next day.
+            startedAt =
+              prevStarted && isInstant(prevStarted)
+                ? new Date(entryStartMs(localStartedAt, timeZone))
+                    .toISOString()
+                    .replace(".000Z", "Z")
+                : `${dateIn}${keepTime(prevStarted)}`;
+          }
         } else if (!Number.isNaN(Date.parse(dateIn))) {
-          startedAt = dateIn;
-          localStartedAt = dateIn.replace(/Z$/, "");
+          if (dateIn !== prevStarted && dateIn !== prevLocal) {
+            startedAt = dateIn;
+            localStartedAt = entryLocalStart(dateIn, timeZone);
+          }
         } else {
           throw httpError(400, "Date must be YYYY-MM-DD or an ISO timestamp");
         }
@@ -14356,18 +14387,17 @@ function executeSyncResourceAction(
       // stop_timer, not a blank timer started in its place.
       if (sourceId !== "new" && !existing) return { ok: false, error: "Time entry not found" };
       if (existing) {
-        // Billed time is locked: a timer on it would change its duration and date (#275).
+        // Billed time is locked: a timer on it would change its duration (#275).
         assertTimerOnUnbilledTime(db, existing);
         assertProjectTakesTime(db, existing.projectSourceId);
         const raw = isRecord(existing.rawJson) ? { ...existing.rawJson } : {};
         raw.is_logged = false;
-        raw.started_at = nowIso;
-        raw.timer = { id: Number(sourceId) || 1, is_running: true };
+        // The entry stays on its day, as the Timer's resume keeps it; stop_timer counts from here.
+        raw.timer = { id: Number(sourceId) || 1, is_running: true, started_at: nowIso };
         db.update(timeEntries)
           .set({
             isLogged: false,
             activeTimer: true,
-            startedAt: nowIso,
             rawJson: raw,
           })
           .where(eq(timeEntries.sourceId, sourceId))
@@ -14408,14 +14438,19 @@ function executeSyncResourceAction(
       if (!te) return { ok: false, error: "Active timer not found" };
       assertTimerOnUnbilledTime(db, te);
 
-      const startedMs = te.startedAt ? Date.parse(te.startedAt) : Date.now() - 60_000;
+      const raw = isRecord(te.rawJson) ? { ...te.rawJson } : {};
+      // A timer resumed on an entry started at raw.timer.started_at; a new one at the entry's start,
+      // which a local time gives in the business timezone.
+      const timerStart = (isRecord(raw.timer) && str(raw.timer.started_at)) || te.startedAt;
+      const startedMs = timerStart
+        ? entryStartMs(timerStart, loadReportBusinessInfo(db).timezone)
+        : Date.now() - 60_000;
       const elapsed =
         body.duration !== undefined
           ? Math.round(num(body.duration))
           : Math.max(60, Math.round((Date.now() - startedMs) / 1000));
       const nextDuration = (te.duration && te.duration > 0 ? te.duration : 0) + elapsed;
 
-      const raw = isRecord(te.rawJson) ? { ...te.rawJson } : {};
       raw.is_logged = true;
       raw.duration = nextDuration;
       raw.timer = null;
