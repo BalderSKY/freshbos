@@ -43,10 +43,10 @@ function moneyMinor(value: unknown, currency?: string | null): number {
 }
 
 /**
- * Whether a bill's tax is exactly `rate` of `baseMinor`: whole units in JPY, or to the cent as JPY
- * bills were stored before.
+ * Whether a tax is exactly `rate` of `baseMinor`: rounded to what the currency keeps (whole yen), or
+ * to the cent as JPY bills were stored before. Bills and expenses (tax-lines.ts) use it.
  */
-function isTaxAtRate(
+export function isTaxAtRate(
   taxMinor: number,
   baseMinor: number,
   rate: string | null,
