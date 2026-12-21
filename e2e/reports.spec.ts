@@ -727,7 +727,7 @@ test("wide reports collapse and expand, and reset width on navigation", async ({
   await page.getByRole("button", { name: "Collapse", exact: true }).click();
   await expect(sheet).toHaveAttribute("data-expanded", "false");
   await page.getByRole("button", { name: "Reports", exact: true }).click();
-  await page.getByRole("button", { name: "Recurring Revenue Annual" }).click();
+  await page.getByRole("button", { name: "Recurring Revenue Annual", exact: true }).click();
   await expect(page).toHaveURL(/\/reports\/recurring-revenue/);
   await expect(page.locator(".report-print-area")).toHaveAttribute("data-expanded", "true");
 });
