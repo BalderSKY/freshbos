@@ -9,6 +9,7 @@ import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "./test-utils";
 
 let t: ReturnType<typeof createTestApp>;
 let mails: string[];
+let mailTexts: string[];
 let client: string;
 
 beforeEach(async () => {
@@ -17,9 +18,11 @@ beforeEach(async () => {
     (await t.request("POST", "/api/setup", { business: TEST_BUSINESS, owner: TEST_OWNER })).status,
   ).toBe(200);
   mails = [];
+  mailTexts = [];
   configureEmailBinding({
     send: async (m) => {
       mails.push(m.subject);
+      mailTexts.push(m.text ?? "");
       return { messageId: `<m${mails.length}@example.com>` };
     },
   });
@@ -127,5 +130,42 @@ describe("sending an invoice dated in a locked period", () => {
     await lockJanuary();
     expect((await t.request("GET", `/api/invoices/${id}/share-link`)).status).toBe(200);
     expect(await statusOf(id)).toBe("draft");
+  });
+
+  it("refuses to send or post a locked draft when its linked agreement is signed", async () => {
+    const id = await draft();
+    const ag = await t.request("POST", "/api/agreements", {
+      title: "Services agreement",
+      bodyHtml: "<p>Please sign.</p>",
+      clientSourceId: client,
+      signers: [{ name: "Sam Client", email: "sam@example.com" }],
+      invoiceSourceId: id,
+      onSignedSendInvoice: true,
+    });
+    expect(ag.status, JSON.stringify(ag.json)).toBe(201);
+    const agId = String(ag.json.data.sourceId);
+    const ownerCookie = t.getCookie();
+    expect((await t.request("POST", `/api/agreements/${agId}/send`, {})).status).toBe(200);
+    const token = /\/sign\/([A-Za-z0-9_-]+)/.exec(mailTexts.join("\n"))?.[1];
+    expect(token).toBeTruthy();
+    const mailsBeforeSign = mails.length;
+
+    await lockJanuary();
+    t.setCookie("");
+    const signed = await t.request("POST", `/api/public/agreements/${token}/sign`, {
+      signature: { type: "typed", text: "Sam Client" },
+      consent: true,
+    });
+    expect(signed.status).toBe(200);
+    t.setCookie(ownerCookie);
+    const after = (await t.request("GET", `/api/agreements/${agId}`)).json.data;
+    expect(after.onSignedResult?.invoice).toMatchObject({
+      ok: false,
+      error: expect.stringMatching(/^Your books are locked through .*, so this invoice can't be/),
+    });
+    // The signed-agreement copy goes out; no invoice email does.
+    expect(mails.slice(mailsBeforeSign).filter((s) => /invoice/i.test(s))).toEqual([]);
+    expect(await statusOf(id)).toBe("draft");
+    expect(january()).toEqual({ profit: 0, tax: 0 });
   });
 });
