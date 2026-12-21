@@ -7,6 +7,7 @@
  * business.
  */
 import { ApiError } from "./api";
+import { RefusedAmountError } from "./refused-amount";
 import { businessStorageKey } from "./tab-business";
 
 const PREFIX = "freshbos:refund-request:";
@@ -54,6 +55,8 @@ export function forgetRefundRequest(paymentSourceId: string, store = storage()):
  * (a proxy's error page), may have happened after the refund was made.
  */
 export function refundOutcomeUnknown(err: unknown): boolean {
+  // A refused amount field stops the refund before anything is sent.
+  if (err instanceof RefusedAmountError) return false;
   if (!(err instanceof ApiError)) return true;
   const body = err.body;
   if (body && typeof body === "object") {
