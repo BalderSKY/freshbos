@@ -97,3 +97,45 @@ test("expenses Advanced Search: every filter has a label", async ({ page }) => {
     await expect(page.getByRole("combobox", { name, exact: true })).toBeVisible();
   }
 });
+
+test("field errors clear as soon as the field is corrected (#1086)", async ({ page }) => {
+  // Items form (useFieldError): typing a valid name clears the error before the next Save.
+  await page.goto("/items/new");
+  await page.getByRole("button", { name: /^Save/ }).click();
+  const itemName = page.getByLabel("Name");
+  await expectTiedError(itemName, /Enter an item name/);
+  await itemName.fill("Design Hours");
+  await expect(itemName).not.toHaveAttribute("aria-invalid", "true");
+  await expect(page.getByRole("alert").filter({ hasText: /Enter an item name/ })).toHaveCount(0);
+
+  // Client form: correcting one field clears its error while leaving other invalid fields flagged.
+  await page.goto("/clients/new");
+  await page.getByLabel("Email Address").fill("jane@");
+  await page.getByRole("button", { name: "Save Client" }).click();
+  const first = page.getByLabel("First Name");
+  const email = page.getByLabel("Email Address");
+  await expectTiedError(first, /name or company name/);
+  await expectTiedError(email, /valid email address/);
+  await first.fill("Jane");
+  await expect(first).not.toHaveAttribute("aria-invalid", "true");
+  await expectTiedError(email, /valid email address/);
+  await email.fill("jane@example.com");
+  await expect(email).not.toHaveAttribute("aria-invalid", "true");
+});
+
+test("new vendor form refuses malformed email and clears the error once fixed (#1091)", async ({
+  page,
+}) => {
+  await page.goto("/vendors/new");
+  await page.getByLabel("Vendor Name").fill("Acme Paper Co.");
+  const email = page.getByLabel("Email");
+  await email.fill("not-an-email");
+  await page.getByRole("button", { name: /^Save/ }).click();
+  await expectTiedError(email, /Enter a valid email address, like jane@example\.com\./);
+  await expect(page).toHaveURL(/\/vendors\/new$/);
+
+  await email.fill("billing@example.com");
+  await expect(email).not.toHaveAttribute("aria-invalid", "true");
+  await page.getByRole("button", { name: /^Save/ }).click();
+  await expect(page).toHaveURL(/\/vendors$/);
+});

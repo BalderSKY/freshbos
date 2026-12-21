@@ -1376,4 +1376,269 @@ describe("resending failed completion emails (#934)", () => {
       ).status,
     ).toBe(200);
   });
+
+  it("refuses blank or whitespace-only template names and agreement titles (#1074)", async () => {
+    // Blank template name on create is refused (never defaults to "Untitled template").
+    for (const body of [{}, { name: "" }, { name: "   " }]) {
+      const res = await as(owner).request("POST", "/api/agreements/templates", body);
+      expect(res.status, JSON.stringify(body)).toBe(400);
+      expect(res.json.error).toMatch(/template name/i);
+    }
+    expect((await as(owner).request("GET", "/api/agreements/templates")).json.data).toHaveLength(0);
+
+    // Editing a template to blank name is refused and keeps its existing name.
+    const tpl = await as(owner).request("POST", "/api/agreements/templates", {
+      name: "MSA Template",
+      bodyHtml: "<p>Standard terms.</p>",
+    });
+    expect(tpl.status).toBe(201);
+    expect(tpl.json.data.title).toBe("MSA Template");
+    const badEdit = await as(owner).request(
+      "PUT",
+      `/api/agreements/templates/${tpl.json.data.sourceId}`,
+      { name: "   ", title: "MSA", bodyHtml: "<p>Updated.</p>" },
+    );
+    expect(badEdit.status).toBe(400);
+    expect(badEdit.json.error).toMatch(/template name/i);
+    expect((await as(owner).request("GET", "/api/agreements/templates")).json.data[0].name).toBe(
+      "MSA Template",
+    );
+
+    // Blank agreement title on create is refused (never defaults to "Agreement").
+    for (const body of [
+      {},
+      { title: "" },
+      { title: "   " },
+      { templateSourceId: tpl.json.data.sourceId, title: "   " },
+    ]) {
+      const res = await as(owner).request("POST", "/api/agreements", body);
+      expect(res.status, JSON.stringify(body)).toBe(400);
+      expect(res.json.error).toMatch(/agreement title/i);
+    }
+    expect((await as(owner).request("GET", "/api/agreements")).json.data).toHaveLength(0);
+
+    // Updating a draft's title to blank is refused and keeps its existing title.
+    const a = await draft({ title: "Design contract" });
+    const badUpdate = await as(owner).request("PUT", `/api/agreements/${a.sourceId}`, {
+      title: "   ",
+    });
+    expect(badUpdate.status).toBe(400);
+    expect(badUpdate.json.error).toMatch(/agreement title/i);
+    expect((await as(owner).request("GET", `/api/agreements/${a.sourceId}`)).json.data.title).toBe(
+      "Design contract",
+    );
+
+    // A legacy draft stored with a blank title cannot be sent.
+    t.db
+      .update(schema.agreements)
+      .set({ title: "   " })
+      .where(eq(schema.agreements.sourceId, a.sourceId))
+      .run();
+    const badSend = await as(owner).request("POST", `/api/agreements/${a.sourceId}/send`, {});
+    expect(badSend.status).toBe(400);
+    expect(badSend.json.error).toMatch(/agreement title/i);
+  });
+
+  it("lists and restores soft-deleted agreements and templates, keeping revoked links dead (#1089)", async () => {
+    // 1. Draft agreement: delete -> appears in deleted list -> restore -> send -> sign.
+    const d = await draft({
+      title: "Restorable draft",
+      signers: [{ name: "Sam Client", email: "sam@example.com" }],
+    });
+    expect((await as(owner).request("DELETE", `/api/agreements/${d.sourceId}`)).status).toBe(200);
+    expect((await as(owner).request("GET", "/api/agreements")).json.data).toHaveLength(0);
+    const deletedList = await as(owner).request("GET", "/api/agreements?deleted=1");
+    expect(deletedList.status).toBe(200);
+    expect(deletedList.json.data).toHaveLength(1);
+    expect(deletedList.json.data[0].sourceId).toBe(d.sourceId);
+    expect(deletedList.json.data[0].deletedAt).toBeTruthy();
+
+    const restoredDraft = await as(owner).request(
+      "POST",
+      `/api/agreements/${d.sourceId}/restore`,
+      {},
+    );
+    expect(restoredDraft.status).toBe(200);
+    expect(restoredDraft.json.data.deletedAt).toBeNull();
+    expect(restoredDraft.json.data.status).toBe("draft");
+    expect((await as(owner).request("GET", "/api/agreements?deleted=1")).json.data).toHaveLength(0);
+    expect((await as(owner).request("GET", "/api/agreements")).json.data).toHaveLength(1);
+
+    // Restored draft can be sent with a fresh signing link and completed.
+    expect((await as(owner).request("POST", `/api/agreements/${d.sourceId}/send`, {})).status).toBe(
+      200,
+    );
+    const freshToken = tokenFor("sam@example.com");
+    t.setCookie("");
+    expect((await sign(freshToken, { type: "typed", text: "Sam Client" })).status).toBe(200);
+
+    // 2. Voided agreement: delete revokes signer link; restore brings back record without re-enabling old link.
+    const v = await draft({
+      title: "Voided contract",
+      signers: [{ name: "Pat Partner", email: "pat@example.com" }],
+    });
+    expect((await as(owner).request("POST", `/api/agreements/${v.sourceId}/send`, {})).status).toBe(
+      200,
+    );
+    const oldToken = tokenFor("pat@example.com");
+    expect(
+      (
+        await as(owner).request("POST", `/api/agreements/${v.sourceId}/void`, {
+          reason: "Superseded",
+        })
+      ).status,
+    ).toBe(200);
+    expect((await as(owner).request("DELETE", `/api/agreements/${v.sourceId}`)).status).toBe(200);
+    const restoredVoided = await as(owner).request(
+      "POST",
+      `/api/agreements/${v.sourceId}/restore`,
+      {},
+    );
+    expect(restoredVoided.status).toBe(200);
+    expect(restoredVoided.json.data.status).toBe("voided");
+    expect(restoredVoided.json.data.deletedAt).toBeNull();
+    // Old revoked signing link stays dead even after restore.
+    t.setCookie("");
+    expect((await t.request("GET", `/api/public/agreements/${oldToken}`)).status).toBe(404);
+    // Restored voided agreement can still be duplicated into a fresh draft.
+    const dup = await as(owner).request("POST", `/api/agreements/${v.sourceId}/duplicate`, {});
+    expect(dup.status).toBe(201);
+    expect(dup.json.data.status).toBe("draft");
+
+    // 3. Templates: delete -> appears in deleted templates -> restore -> back in active templates.
+    const tpl = await as(owner).request("POST", "/api/agreements/templates", {
+      name: "NDA Template",
+      title: "Mutual NDA",
+      bodyHtml: "<p>Confidentiality terms.</p>",
+    });
+    expect(tpl.status).toBe(201);
+    const tplId = tpl.json.data.sourceId;
+    expect((await as(owner).request("DELETE", `/api/agreements/templates/${tplId}`)).status).toBe(
+      200,
+    );
+    expect((await as(owner).request("GET", "/api/agreements/templates")).json.data).toHaveLength(0);
+    const deletedTpls = await as(owner).request("GET", "/api/agreements/templates?deleted=1");
+    expect(deletedTpls.status).toBe(200);
+    expect(deletedTpls.json.data).toHaveLength(1);
+    expect(deletedTpls.json.data[0].sourceId).toBe(tplId);
+
+    const restoredTpl = await as(owner).request(
+      "POST",
+      `/api/agreements/templates/${tplId}/restore`,
+      {},
+    );
+    expect(restoredTpl.status).toBe(200);
+    expect(restoredTpl.json.data.deletedAt).toBeNull();
+    expect((await as(owner).request("GET", "/api/agreements/templates")).json.data).toHaveLength(1);
+    expect(
+      (await as(owner).request("GET", "/api/agreements/templates?deleted=1")).json.data,
+    ).toHaveLength(0);
+  });
+
+  it("enforces role permissions and client access scope when listing or restoring deleted agreements (#1089)", async () => {
+    const a = await draft({ title: "Scoped draft" });
+    expect((await as(owner).request("DELETE", `/api/agreements/${a.sourceId}`)).status).toBe(200);
+    const tpl = await as(owner).request("POST", "/api/agreements/templates", {
+      name: "Scoped template",
+      bodyHtml: "<p>Terms.</p>",
+    });
+    expect(
+      (await as(owner).request("DELETE", `/api/agreements/templates/${tpl.json.data.sourceId}`))
+        .status,
+    ).toBe(200);
+
+    // Employee without Estimates module -> 403 on restore and deleted list.
+    const employee = createTeamMemberRecord(
+      t.db,
+      { email: "emp-restore@example.com", firstName: "Eli", role: "employee" },
+      { status: "Active" },
+    );
+    expect(
+      (await as(t.sessionCookie(employee.userSourceId)).request("GET", "/api/agreements?deleted=1"))
+        .status,
+    ).toBe(403);
+    expect(
+      (
+        await as(t.sessionCookie(employee.userSourceId)).request(
+          "POST",
+          `/api/agreements/${a.sourceId}/restore`,
+          {},
+        )
+      ).status,
+    ).toBe(403);
+    expect(
+      (
+        await as(t.sessionCookie(employee.userSourceId)).request(
+          "POST",
+          `/api/agreements/templates/${tpl.json.data.sourceId}/restore`,
+          {},
+        )
+      ).status,
+    ).toBe(403);
+
+    // Manager restricted to another client cannot see or restore this client's deleted agreement.
+    const otherClient = String(
+      (
+        createTypedResource(t.db, "clients", {
+          organization: "Initech Corp",
+          firstName: "Lee",
+          email: "lee@example.com",
+        }) as Record<string, unknown>
+      ).sourceId,
+    );
+    const manager = createTeamMemberRecord(
+      t.db,
+      { email: "mgr-restore@example.com", firstName: "Morgan", role: "manager" },
+      { status: "Active" },
+    );
+    expect(
+      (
+        await as(owner).request("PUT", `/api/team-members/${manager.sourceId}`, {
+          clientAccess: { mode: "specific", clientIds: [otherClient] },
+        })
+      ).status,
+    ).toBe(200);
+    const mgrDeleted = await as(t.sessionCookie(manager.userSourceId)).request(
+      "GET",
+      "/api/agreements?deleted=1",
+    );
+    expect(mgrDeleted.status).toBe(200);
+    expect(mgrDeleted.json.data).toHaveLength(0);
+    expect(
+      (
+        await as(t.sessionCookie(manager.userSourceId)).request(
+          "POST",
+          `/api/agreements/${a.sourceId}/restore`,
+          {},
+        )
+      ).status,
+    ).toBe(404);
+
+    // Granting access to the client lets the manager list and restore it (and restore templates).
+    expect(
+      (
+        await as(owner).request("PUT", `/api/team-members/${manager.sourceId}`, {
+          clientAccess: { mode: "specific", clientIds: [clientId] },
+        })
+      ).status,
+    ).toBe(200);
+    expect(
+      (
+        await as(t.sessionCookie(manager.userSourceId)).request(
+          "POST",
+          `/api/agreements/${a.sourceId}/restore`,
+          {},
+        )
+      ).status,
+    ).toBe(200);
+    expect(
+      (
+        await as(t.sessionCookie(manager.userSourceId)).request(
+          "POST",
+          `/api/agreements/templates/${tpl.json.data.sourceId}/restore`,
+          {},
+        )
+      ).status,
+    ).toBe(200);
+  });
 });

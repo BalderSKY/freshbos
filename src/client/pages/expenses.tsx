@@ -59,6 +59,8 @@ import {
 import type { ListColumn, ListServerQuery } from "../components/kit";
 import type { ExpenseListRow } from "../../shared/expense-list";
 import { Dropdown, PageHeader, StatusBadge } from "../components/ui";
+import { Field, focusFirstInvalid } from "../components/form-bits";
+import { isValidEmail } from "./settings/options";
 import { FileButton } from "../components/inputs";
 import { CameraCaptureButton } from "../components/camera-capture";
 import { useToast } from "../components/toast";
@@ -4017,7 +4019,12 @@ function ManageCategoryList({
                     );
                     return;
                   }
-                  if (!window.confirm(`Delete the "${cat.name}" category?`)) return;
+                  if (
+                    !window.confirm(
+                      `Delete the "${cat.name}" category? This cannot be undone (hide it instead if you may need it again).`,
+                    )
+                  )
+                    return;
                   try {
                     await remove.mutateAsync(cat.id);
                     toast(`Deleted "${cat.name}"`, "success");
@@ -5620,12 +5627,25 @@ export function VendorsPage() {
   const [contactFirst, setContactFirst] = useState("");
   const [contactLast, setContactLast] = useState("");
   const [email, setEmail] = useState("");
+  const [initialEmail, setInitialEmail] = useState("");
+  const [vendorNameError, setVendorNameError] = useState<string | null>(null);
+  const [vendorEmailError, setVendorEmailError] = useState<string | null>(null);
   const [phone, setPhone] = useState("");
   const [accountNumber, setAccountNumber] = useState("");
   const [website, setWebsite] = useState("");
   const [currency, setCurrency] = useState("");
   const [defaultTax1, setDefaultTax1] = useState("");
   const [defaultTax2, setDefaultTax2] = useState("");
+
+  useEffect(() => {
+    if (vendorName.trim()) setVendorNameError(null);
+  }, [vendorName]);
+
+  useEffect(() => {
+    const trimmed = email.trim();
+    if (!trimmed || isValidEmail(trimmed) || (editingVendorId !== null && trimmed === initialEmail))
+      setVendorEmailError(null);
+  }, [email, editingVendorId, initialEmail]);
 
   const vendorTaxOptions = useMemo(() => {
     return (taxesQuery.data ?? [])
@@ -5698,6 +5718,9 @@ export function VendorsPage() {
     setContactFirst("");
     setContactLast("");
     setEmail("");
+    setInitialEmail("");
+    setVendorNameError(null);
+    setVendorEmailError(null);
     setPhone("");
     setAccountNumber("");
     setWebsite("");
@@ -5712,11 +5735,17 @@ export function VendorsPage() {
     const raw = parseRaw(v);
     const rec = v as Record<string, unknown>;
     const [first = "", ...rest] = vendorContactName(v).split(/\s+/).filter(Boolean);
+    const storedEmail = String(
+      raw.primary_contact_email ?? (v as { email?: string | null }).email ?? "",
+    );
     setEditingVendorId(v.sourceId);
     setVendorName(String(v.title ?? raw.vendor_name ?? ""));
     setContactFirst(first);
     setContactLast(rest.join(" "));
-    setEmail(String(raw.primary_contact_email ?? (v as { email?: string | null }).email ?? ""));
+    setEmail(storedEmail);
+    setInitialEmail(storedEmail.trim());
+    setVendorNameError(null);
+    setVendorEmailError(null);
     setPhone(String(raw.phone ?? ""));
     setAccountNumber(String(raw.account_number ?? ""));
     setWebsite(String(raw.website ?? ""));
@@ -5728,8 +5757,14 @@ export function VendorsPage() {
   }
 
   async function handleCreateVendor() {
-    if (!vendorName.trim()) {
-      toast("Vendor name is required", "error");
+    const trimmedName = vendorName.trim();
+    const trimmedEmail = email.trim();
+    const emailUnchanged = editingVendorId !== null && trimmedEmail === initialEmail;
+    const emailBad = Boolean(trimmedEmail) && !emailUnchanged && !isValidEmail(trimmedEmail);
+    setVendorNameError(trimmedName ? null : "Enter the vendor name.");
+    setVendorEmailError(emailBad ? "Enter a valid email address, like jane@example.com." : null);
+    if (!trimmedName || emailBad) {
+      focusFirstInvalid();
       return;
     }
     const contactName = [contactFirst.trim(), contactLast.trim()].filter(Boolean).join(" ");
@@ -5738,9 +5773,9 @@ export function VendorsPage() {
         await updateVendor.mutateAsync({
           sourceId: editingVendorId,
           body: {
-            name: vendorName.trim(),
+            name: trimmedName,
             primary_contact_name: contactName,
-            email: email.trim(),
+            email: trimmedEmail,
             phone: phone.trim(),
             account_number: accountNumber.trim(),
             website: website.trim(),
@@ -5753,31 +5788,38 @@ export function VendorsPage() {
         toast(`Could not save the vendor: ${(err as Error).message}`, "error");
         return;
       }
-      toast(`Saved vendor ${vendorName.trim()}`, "success");
+      toast(`Saved vendor ${trimmedName}`, "success");
       setEditingVendorId(null);
       setShowNewVendorModal(false);
       return;
     }
-    await createVendor.mutateAsync({
-      title: vendorName.trim(),
-      vendor_name: vendorName.trim(),
-      primary_contact_name: contactName,
-      primary_contact_first_name: contactFirst.trim(),
-      primary_contact_last_name: contactLast.trim(),
-      primary_contact_email: email.trim(),
-      phone: phone.trim(),
-      account_number: accountNumber.trim(),
-      website: website.trim(),
-      defaultTax1: defaultTax1 || null,
-      defaultTax2: defaultTax2 || null,
-      currencyCode: currency || baseCurrency,
-      status: "active",
-    });
-    toast(`Created vendor ${vendorName}`, "success");
+    try {
+      await createVendor.mutateAsync({
+        title: trimmedName,
+        vendor_name: trimmedName,
+        primary_contact_name: contactName,
+        primary_contact_first_name: contactFirst.trim(),
+        primary_contact_last_name: contactLast.trim(),
+        email: trimmedEmail,
+        primary_contact_email: trimmedEmail,
+        phone: phone.trim(),
+        account_number: accountNumber.trim(),
+        website: website.trim(),
+        defaultTax1: defaultTax1 || null,
+        defaultTax2: defaultTax2 || null,
+        currencyCode: currency || baseCurrency,
+        status: "active",
+      });
+    } catch (err) {
+      toast(`Could not save the vendor: ${(err as Error).message}`, "error");
+      return;
+    }
+    toast(`Created vendor ${trimmedName}`, "success");
     setVendorName("");
     setContactFirst("");
     setContactLast("");
     setEmail("");
+    setInitialEmail("");
     setPhone("");
     setAccountNumber("");
     setWebsite("");
@@ -5965,7 +6007,7 @@ export function VendorsPage() {
             : async (v) => {
                 if (
                   !window.confirm(
-                    `Delete vendor ${String(v.title ?? "")}? Existing bills keep their vendor name.`,
+                    `Delete vendor ${String(v.title ?? "")}? Existing bills keep their vendor name. You can restore it from the deleted view.`,
                   )
                 )
                   return;
@@ -6019,14 +6061,15 @@ export function VendorsPage() {
           }
         >
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
-            <div className="field" style={{ gridColumn: "1 / -1" }}>
-              <label>Vendor Name *</label>
-              <input
-                className="input"
-                placeholder="e.g. Acme Supplies"
-                value={vendorName}
-                onChange={(e) => setVendorName(e.target.value)}
-              />
+            <div style={{ gridColumn: "1 / -1" }}>
+              <Field label="Vendor Name" required error={vendorNameError}>
+                <input
+                  className="input"
+                  placeholder="e.g. Acme Supplies"
+                  value={vendorName}
+                  onChange={(e) => setVendorName(e.target.value)}
+                />
+              </Field>
             </div>
             <div className="field">
               <label>Contact First Name</label>
@@ -6044,15 +6087,14 @@ export function VendorsPage() {
                 onChange={(e) => setContactLast(e.target.value)}
               />
             </div>
-            <div className="field">
-              <label>Email</label>
+            <Field label="Email" error={vendorEmailError}>
               <input
                 type="email"
                 className="input"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
               />
-            </div>
+            </Field>
             <div className="field">
               <label>Phone Number</label>
               <input className="input" value={phone} onChange={(e) => setPhone(e.target.value)} />

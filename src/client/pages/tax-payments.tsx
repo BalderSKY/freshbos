@@ -55,7 +55,11 @@ export function TaxPaymentsPage() {
   };
 
   const remove = async (p: TaxPayment) => {
-    if (!window.confirm(`Delete this ${p.taxName} payment of ${money(p.amount, p.currencyCode)}?`))
+    if (
+      !window.confirm(
+        `Delete this ${p.taxName} payment of ${money(p.amount, p.currencyCode)}? This cannot be undone.`,
+      )
+    )
       return;
     try {
       await apiSend(`/api/tax-payments/${encodeURIComponent(p.sourceId)}`, "DELETE");

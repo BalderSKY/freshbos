@@ -190,3 +190,70 @@ test("an agreement with no text can't be sent", async ({ page }) => {
   expect((await agreement(page, sourceId)).status).toBe("draft");
   await api(page, "POST", `/api/agreements/${sourceId}/send`, {}, { expectStatus: 400 });
 });
+
+test("blank template names and agreement titles are refused, and deleted items can be restored (#1074, #1089)", async ({
+  page,
+}) => {
+  // Blank template name shows inline error, clears on input, and deleted template can be restored.
+  const tplName = uniq("Standard NDA");
+  await page.goto("/agreements");
+  await page.getByRole("tab", { name: /Templates/ }).click();
+  await page.getByRole("button", { name: "New template" }).click();
+  await page.getByRole("button", { name: "Save template" }).click();
+  const tplInput = page.getByRole("textbox", { name: "Template name" });
+  await expect(tplInput).toHaveAttribute("aria-invalid", "true");
+  await expect(tplInput).toHaveAccessibleDescription(/Enter a template name/);
+  await tplInput.fill(tplName);
+  await expect(tplInput).not.toHaveAttribute("aria-invalid", "true");
+  await page.getByRole("button", { name: "Save template" }).click();
+  await expect(page.getByText(tplName)).toBeVisible();
+
+  await page.getByText(tplName).click();
+  let lastDialog = "";
+  page.once("dialog", (d) => {
+    lastDialog = d.message();
+    void d.accept();
+  });
+  await page.getByRole("button", { name: "Delete" }).click();
+  await expect.poll(() => lastDialog).toContain("You can restore it later from Deleted templates.");
+  await expect(page.getByText(tplName)).toHaveCount(0);
+  await page.getByRole("button", { name: "View deleted templates" }).click();
+  await expect(page.getByText(tplName)).toBeVisible();
+  await page
+    .getByRole("row", { name: new RegExp(tplName) })
+    .getByRole("button", { name: "Restore" })
+    .click();
+  await page.getByRole("button", { name: "Back to active templates" }).click();
+  await expect(page.getByText(tplName)).toBeVisible();
+
+  // Blank agreement title shows inline error, clears on input, and deleted agreement can be restored.
+  const agrTitle = uniq("Restorable draft agreement");
+  await page.goto("/agreements/new");
+  await page.getByRole("button", { name: "Save draft" }).click();
+  const titleInput = page.getByRole("textbox", { name: "Title" });
+  await expect(titleInput).toHaveAttribute("aria-invalid", "true");
+  await expect(titleInput).toHaveAccessibleDescription(/Enter an agreement title/);
+  await titleInput.fill(agrTitle);
+  await expect(titleInput).not.toHaveAttribute("aria-invalid", "true");
+  await page.getByRole("button", { name: "Save draft" }).click();
+  await expect(page).toHaveURL(/\/agreements\/[^/]+$/);
+
+  lastDialog = "";
+  page.once("dialog", (d) => {
+    lastDialog = d.message();
+    void d.accept();
+  });
+  await page.getByRole("button", { name: "Delete agreement" }).click();
+  await expect
+    .poll(() => lastDialog)
+    .toContain("You can restore it later from Deleted agreements.");
+  await expect(page).toHaveURL(/\/agreements$/);
+  await page.getByRole("button", { name: "View deleted agreements" }).click();
+  await expect(page.getByText(agrTitle)).toBeVisible();
+  await page
+    .getByRole("row", { name: new RegExp(agrTitle) })
+    .getByRole("button", { name: "Restore" })
+    .click();
+  await page.getByRole("button", { name: "Back to active agreements" }).click();
+  await expect(page.getByText(agrTitle)).toBeVisible();
+});

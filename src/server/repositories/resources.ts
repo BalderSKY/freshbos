@@ -11742,7 +11742,12 @@ function updateTypedResourceImpl(
         (body.name ?? body.vendor_name ?? body.organization) !== undefined
           ? str(body.name ?? body.vendor_name ?? body.organization)
           : (existing.name as string | null);
-      const email = body.email !== undefined ? str(body.email) : (existing.email as string | null);
+      const email =
+        body.email !== undefined
+          ? str(body.email)
+          : body.primary_contact_email !== undefined
+            ? str(body.primary_contact_email)
+            : (existing.email as string | null);
       const phone = body.phone !== undefined ? str(body.phone) : (existing.phone as string | null);
       if (!name || !name.trim()) throw httpError(400, "Enter the vendor name");
       const defaultTax1Key = ["defaultTax1", "default_tax1"].find((k) => body[k] !== undefined);

@@ -603,6 +603,39 @@ function assertClientEmail(body: Record<string, unknown>): void {
     });
 }
 
+/**
+ * A vendor's email, when set or changed, must be an address (#1091), matching clients (#691).
+ * Vendors already holding a malformed email (e.g. from an import) can still be edited when the
+ * email isn't being changed.
+ */
+function assertVendorEmail(
+  body: Record<string, unknown>,
+  existing?: Record<string, unknown>,
+): void {
+  const email =
+    body.email !== undefined && body.email !== null
+      ? body.email
+      : body.primary_contact_email !== undefined
+        ? body.primary_contact_email
+        : body.email;
+  if (email === undefined || email === null) return;
+  if (typeof email !== "string")
+    throw new OpError(400, "Enter a valid email address, like jane@example.com.", {
+      code: "invalid_email",
+    });
+  const trimmed = email.trim();
+  if (!trimmed) return;
+  if (existing) {
+    const raw = isRecord(existing.rawJson) ? existing.rawJson : {};
+    const stored = String(existing.email ?? raw.primary_contact_email ?? "").trim();
+    if (trimmed === stored) return;
+  }
+  if (!isValidEmail(trimmed))
+    throw new OpError(400, "Enter a valid email address, like jane@example.com.", {
+      code: "invalid_email",
+    });
+}
+
 /** The client a document body names, or null. */
 function clientIdOf(body: Record<string, unknown>): string | null {
   return stringOrNull(body.clientSourceId ?? body.customerid ?? body.clientid);
@@ -701,6 +734,7 @@ async function createResource(ctx: OpContext, input: z.infer<typeof CreateResour
   if (resource === "estimates") assertProposalImagesReadable(ctx, body);
   if (resource === "invoices" || resource === "estimates") assertClientBillable(ctx.db, body);
   if (resource === "clients") assertClientEmail(body);
+  if (resource === "billVendors") assertVendorEmail(body);
   if (resource === "projects") {
     assertProjectClientExists(ctx.db, body);
     checkProjectManager(ctx, body);
@@ -845,6 +879,7 @@ async function updateResource(ctx: OpContext, input: z.infer<typeof UpdateResour
   }
   const existingRecord = existing as Record<string, unknown>;
   if (resource === "clients") assertClientEmail(body);
+  if (resource === "billVendors") assertVendorEmail(body, existingRecord);
   if (
     (resource === "invoices" || resource === "estimates") &&
     clientIdOf(body) !== null &&
