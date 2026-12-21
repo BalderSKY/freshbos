@@ -79,6 +79,7 @@ import { businessToday, loadReportBusinessInfo } from "../repositories/business-
 import { syncInlineImageLinks } from "../repositories/files";
 import { assertTransactionUnlocked } from "../repositories/lock-date";
 import {
+  assertInvoiceNotArchived,
   executeResourceAction,
   inTransaction,
   updateTypedResource,
@@ -2021,6 +2022,7 @@ async function runOnSignedActions(deps: AgreementDeps, row: AgreementRow) {
     else {
       try {
         assertTransactionUnlocked(deps.db, "invoices", inv.sourceId);
+        assertInvoiceNotArchived(deps.db, inv.sourceId);
         await sendEmail(deps.db, {
           entityType: "invoice",
           entitySourceId: inv.sourceId,

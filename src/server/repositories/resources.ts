@@ -13960,7 +13960,7 @@ function retainerDeliveryRaw(body: Body): Record<string, unknown> {
  */
 const ARCHIVED_REFUSES = new Set(["send_by_email", "mark_sent", "share_link"]);
 
-function assertInvoiceNotArchived(db: DatabaseClient, sourceId: string): void {
+export function assertInvoiceNotArchived(db: DatabaseClient, sourceId: string): void {
   const inv = db
     .select({ v: invoices.visibilityState, n: invoices.invoiceNumber })
     .from(invoices)
