@@ -79,6 +79,59 @@ describe("push notifications in every business", () => {
     expect(endpoints(globex)).toEqual([`${LAPTOP}-of-sam`, PHONE]);
   });
 
+  it.each([
+    ["the other business", ({ globex }) => globex.businessId!],
+    [
+      "a business they aren't in",
+      async ({ acme }) => {
+        const initech = createSecondBusiness(acme, "Initech Inc.");
+        apps.push(initech);
+        const owner = { ...TEST_OWNER, email: "peter@initech.example.com" };
+        const res = await initech.request("POST", "/api/setup", { business: TEST_BUSINESS, owner });
+        expect(res.status).toBe(200);
+        return initech.businessId!;
+      },
+    ],
+    [
+      "a business they're suspended in",
+      async ({ globex, jane }) => {
+        const path = `/api/team-members/${jane}`;
+        expect((await globex.request("PUT", path, { status: "Suspended" })).status).toBe(200);
+        subscribe(globex, jane, LAPTOP);
+        subscribe(globex, jane, PHONE);
+        return globex.businessId!;
+      },
+    ],
+  ] satisfies Array<
+    [string, (i: Awaited<ReturnType<typeof install>>) => string | Promise<string>]
+  >)("signing out on a tab of %s stops it everywhere too", async (_name, tab) => {
+    const { acme, globex, jane } = await install();
+    const res = await acme.request(
+      "POST",
+      "/api/auth/logout",
+      { pushEndpoint: LAPTOP },
+      { "X-Freshbos-Business": await tab({ acme, globex, jane }) },
+    );
+    expect(res.status).toBe(200);
+    expect(endpoints(acme)).toEqual([PHONE]);
+    expect(endpoints(globex)).toEqual([`${LAPTOP}-of-sam`, PHONE]);
+    expect((await acme.request("GET", "/api/auth/session")).json.authenticated).toBe(false);
+  });
+
+  it("signing out with the session in a header, not a cookie, stops it everywhere", async () => {
+    const { acme, globex } = await install();
+    const session = decodeURIComponent(acme.getCookie().split("=").slice(1).join("="));
+    acme.setCookie("");
+    const logout = (headers: Record<string, string>) =>
+      acme.request("POST", "/api/auth/logout", { pushEndpoint: LAPTOP }, headers);
+    // Nothing says who it is: it answers, and stops nobody's.
+    expect((await logout({})).status).toBe(200);
+    expect(endpoints(acme)).toHaveLength(2);
+    expect((await logout({ Authorization: `Bearer ${session}` })).status).toBe(200);
+    expect(endpoints(acme)).toEqual([PHONE]);
+    expect(endpoints(globex)).toEqual([`${LAPTOP}-of-sam`, PHONE]);
+  });
+
   it("signing out without a subscription stops none", async () => {
     const { acme, globex } = await install();
     expect((await acme.request("POST", "/api/auth/logout", {})).status).toBe(200);

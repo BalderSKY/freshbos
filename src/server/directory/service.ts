@@ -1741,7 +1741,8 @@ export class DirectoryService {
    * passwords, two-factor secrets and access tokens of the backup. Someone who also belongs to
    * another business, or is only invited here, keeps all of their sign-in data as it is: password,
    * two-factor, sessions, and their access tokens here too. Whoever is suspended or archived in the
-   * backup (`inactiveIds`) has no access afterwards.
+   * backup (`inactiveIds`) has no access afterwards; a member brought back since keeps their
+   * password and two-factor, for when they're brought back again.
    */
   replaceMembers(
     businessId: string,
@@ -1775,9 +1776,11 @@ export class DirectoryService {
             .get(id, businessId) as { n: number }
         ).n,
       ) > 0;
-    // Backups leave out inactive members' passwords and two-factor rows, so keep their sign-in
-    // data as it is even if they were reactivated after the backup (cutAccess still ends access).
-    const own = memberIds.filter((id) => !shared(id) && !notJoined.has(id) && !inactive.has(id));
+    // Backups leave out inactive members' passwords and two-factor rows, so someone reactivated after
+    // the backup keeps their sign-in data as it is (cutAccess still ends access). On a new install
+    // there's nothing to keep: they get what the backup has.
+    const reactivated = (id: string) => inactive.has(id) && activeHere.has(id);
+    const own = memberIds.filter((id) => !shared(id) && !notJoined.has(id) && !reactivated(id));
     for (const id of own) {
       this.sqlite.prepare("DELETE FROM auth_session WHERE user_id = ?").run(id);
       for (const table of ["oauth_access_token", "oauth_refresh_token", "oauth_consent"])
@@ -1796,7 +1799,10 @@ export class DirectoryService {
     }
     const forOwn = (list: Array<Record<string, unknown>> | undefined, key: string) =>
       (list ?? []).filter((r) => ownSet.has(String(r[key])));
-    for (const user of forOwn(rows.auth_user, "id")) {
+    const withSecret = new Set((rows.auth_two_factor ?? []).map((r) => String(r.user_id)));
+    for (const row of forOwn(rows.auth_user, "id")) {
+      // Without its secret in the backup, two-factor would ask for a code nobody can give.
+      const user = withSecret.has(String(row.id)) ? row : { ...row, two_factor_enabled: 0 };
       const exists = this.sqlite.prepare("SELECT 1 AS x FROM auth_user WHERE id = ?").get(user.id);
       if (!exists) insertRow(this.sqlite, "auth_user", user);
       else

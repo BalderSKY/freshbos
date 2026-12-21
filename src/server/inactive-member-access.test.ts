@@ -448,6 +448,49 @@ describe("restoring a backup", () => {
         .get(casey),
     ).toEqual({ x: 1 });
   });
+
+  /** The backup on a new install, whose directory knows none of its people; signed in as the owner. */
+  async function onNewInstall(backup: Backup): Promise<App> {
+    const fresh = await setUp(createTestApp());
+    await restore(fresh, backup);
+    fresh.setCookie(fresh.sessionCookie(ownerId(fresh)));
+    return fresh;
+  }
+
+  it("onto a new install keeps the password it has for someone archived in it", async () => {
+    const { acme, casey } = await acmeWithCasey();
+    setOldStatus(acme, casey, "Archived");
+    const fresh = await onNewInstall(await backUp(acme));
+    const businessId = await fresh.services.identity.businessId();
+    expect(membership(fresh, casey, businessId)).toBe("inactive");
+    const owner = fresh.getCookie();
+    expect(await signIn(fresh)).toBe(403);
+
+    fresh.setCookie(owner);
+    await setStatus(fresh, casey, "Active");
+    expect(membership(fresh, casey, businessId)).toBe("active");
+    expect(await signIn(fresh)).toBe(200);
+  });
+
+  it("onto a new install without someone's two-factor secret doesn't ask them for a code", async () => {
+    const { acme, casey } = await acmeWithCasey();
+    acme.directory.sqlite
+      .prepare("UPDATE auth_user SET two_factor_enabled = 1 WHERE id = ?")
+      .run(casey);
+    // The backup has their login, but neither their password nor their two-factor secret.
+    await setStatus(acme, casey, "Archived");
+    const fresh = await onNewInstall(await backUp(acme));
+    await setStatus(fresh, casey, "Active");
+    const { token } = await fresh.services.identity.createUserToken(casey, "reset");
+    fresh.setCookie("");
+    const reset = await fresh.request("POST", "/api/auth/reset-password", {
+      token,
+      password: CASEY.password,
+    });
+    expect(reset.status).toBe(200);
+    expect(await signIn(fresh)).toBe(200);
+    expect((await fresh.request("GET", "/api/auth/session")).json.authenticated).toBe(true);
+  });
 });
 
 function ownerId(app: App): string {
