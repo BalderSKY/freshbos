@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
+import { updateChecksOff } from "../ops/system";
 import { loadRuntimeConfig } from "./env";
 import type { WorkerEnv } from "./env";
 
@@ -82,5 +83,18 @@ describe("APP_URL", () => {
     expect(appUrl("http://localhost:5173/")).toBe("http://localhost:5173");
     // An address that can't be read counts as not set: the Worker still starts.
     expect(appUrl("https://books.example.com:99999")).toBeNull();
+  });
+});
+
+describe("UPDATE_CHECK", () => {
+  it("keeps boolean false and number 0 from JSON Worker vars", () => {
+    for (const value of [false, 0]) {
+      const cfg = loadRuntimeConfig({ UPDATE_CHECK: value } as unknown as WorkerEnv);
+      expect(updateChecksOff(cfg.runtimeEnv.vars), String(value)).toBe(true);
+    }
+    for (const value of [true, 1]) {
+      const cfg = loadRuntimeConfig({ UPDATE_CHECK: value } as unknown as WorkerEnv);
+      expect(updateChecksOff(cfg.runtimeEnv.vars), String(value)).toBe(false);
+    }
   });
 });
