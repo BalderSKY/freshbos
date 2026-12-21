@@ -1550,61 +1550,137 @@ function ownerSql(
   return parts.length ? and(...parts) : undefined;
 }
 
-function matchesQuery(row: Record<string, unknown>, query?: string): boolean {
+const DOCUMENT_NUMBER_KEYS = new Set([
+  "invoiceNumber",
+  "estimateNumber",
+  "creditNumber",
+  "billNumber",
+  "profileNumber",
+  "sourceNumber",
+  "poNumber",
+  "accountNumber",
+  "subAccountNumber",
+]);
+
+const PRIMARY_NAME_KEYS = [
+  "organization",
+  "firstName",
+  "lastName",
+  "email",
+  "name",
+  "title",
+  "vendor",
+  "sourceName",
+  "accountName",
+];
+
+const SEARCHABLE_KEYS = [
+  "sourceId",
+  "organization",
+  "firstName",
+  "lastName",
+  "email",
+  "phone",
+  "busPhone",
+  "mobPhone",
+  "invoiceNumber",
+  "estimateNumber",
+  "creditNumber",
+  "billNumber",
+  "profileNumber",
+  "sourceNumber",
+  "description",
+  "notes",
+  "note",
+  "terms",
+  "poNumber",
+  "vendor",
+  "name",
+  "accountName",
+  "accountNumber",
+  "subAccountName",
+  "subAccountNumber",
+  "title",
+  "category",
+  "categoryName",
+  "sourceName",
+  "sku",
+  "type",
+  "status",
+  "displayStatus",
+  "v3Status",
+  "uiStatus",
+  "paymentStatus",
+  "amount",
+  "currencyCode",
+  "institutionName",
+  "merchant",
+  "originalFilename",
+  "toEmail",
+  "subject",
+];
+
+/** When a search starts with `#` (e.g. `#0000008`), return the trimmed text after `#` for document numbers (#1093). */
+export function stripLeadingHash(query: string): string {
+  const q = query.trim().toLowerCase();
+  if (!q.startsWith("#")) return "";
+  return q.slice(1).trim();
+}
+
+export function matchesQuery(row: Record<string, unknown>, query?: string): boolean {
   if (!query || !query.trim()) return true;
   const q = query.trim().toLowerCase();
-  const searchableKeys = [
-    "sourceId",
-    "organization",
-    "firstName",
-    "lastName",
-    "email",
-    "phone",
-    "busPhone",
-    "mobPhone",
-    "invoiceNumber",
-    "estimateNumber",
-    "creditNumber",
-    "billNumber",
-    "profileNumber",
-    "sourceNumber",
-    "description",
-    "notes",
-    "note",
-    "terms",
-    "poNumber",
-    "vendor",
-    "name",
-    "accountName",
-    "accountNumber",
-    "subAccountName",
-    "subAccountNumber",
-    "title",
-    "category",
-    "categoryName",
-    "sourceName",
-    "sku",
-    "type",
-    "status",
-    "displayStatus",
-    "v3Status",
-    "uiStatus",
-    "paymentStatus",
-    "amount",
-    "currencyCode",
-    "institutionName",
-    "merchant",
-    "originalFilename",
-    "toEmail",
-    "subject",
-  ];
-  for (const key of searchableKeys) {
+  const numQuery = stripLeadingHash(q);
+  for (const key of SEARCHABLE_KEYS) {
     const val = row[key];
-    if (val !== undefined && val !== null && String(val).toLowerCase().includes(q)) {
-      return true;
-    }
+    if (val === undefined || val === null) continue;
+    const text = String(val).toLowerCase();
+    if (text.includes(q)) return true;
+    if (numQuery && DOCUMENT_NUMBER_KEYS.has(key) && text.includes(numQuery)) return true;
   }
   return false;
+}
+
+/**
+ * Relevance tier for a search match (lower ranks first, preserving recency within each tier, #1093):
+ * 0 = exact document number or primary name/email match,
+ * 1 = prefix match on a document number or primary name/email,
+ * 2 = substring match elsewhere.
+ */
+export function rankSearchMatch(row: Record<string, unknown>, query: string): number {
+  const q = query.trim().toLowerCase();
+  if (!q) return 2;
+  const numQuery = stripLeadingHash(q);
+  const docTerms = numQuery ? [q, numQuery] : [q];
+  let best = 2;
+
+  const check = (val: unknown, terms: string[]) => {
+    if (val === undefined || val === null) return;
+    const text = String(val).trim().toLowerCase();
+    if (!text) return;
+    for (const t of terms) {
+      if (text === t) {
+        best = 0;
+        return;
+      }
+      if (best > 1 && text.startsWith(t)) best = 1;
+    }
+  };
+
+  for (const key of DOCUMENT_NUMBER_KEYS) {
+    check(row[key], docTerms);
+    if (best === 0) return 0;
+  }
+  for (const key of PRIMARY_NAME_KEYS) {
+    check(row[key], [q]);
+    if (best === 0) return 0;
+  }
+  const full = [row.firstName, row.lastName]
+    .filter((v): v is string => typeof v === "string" && v.trim().length > 0)
+    .map((v) => v.trim())
+    .join(" ");
+  if (full) check(full, [q]);
+  return best;
 }
 
 function applyCommonFilters<T extends Record<string, unknown>>(
@@ -1612,7 +1688,7 @@ function applyCommonFilters<T extends Record<string, unknown>>(
   query?: string,
   opts?: ListResourcesOptions,
 ): T[] {
-  return rows.filter((row) => {
+  const filtered = rows.filter((row) => {
     const vis = row.visibilityState as number | null | undefined;
     const active = row.active as boolean | null | undefined;
     if (!matchesVisibility(vis, opts, active)) return false;
@@ -1655,6 +1731,10 @@ function applyCommonFilters<T extends Record<string, unknown>>(
     }
     return matchesQuery(row, query);
   });
+  if (query && query.trim()) {
+    return [...filtered].sort((a, b) => rankSearchMatch(a, query) - rankSearchMatch(b, query));
+  }
+  return filtered;
 }
 
 function formatInvoiceRow(
@@ -2092,13 +2172,14 @@ export function listPageFromSql(
         status ? invoiceStatusSql(status) : null,
         scope?.clientAccess ? clientAccessSql(invoices.clientSourceId, scope.clientAccess) : null,
       ]);
+      const rank = invoiceSearchRankSql(q);
       return page(
         (n, skip) =>
           db
             .select()
             .from(invoices)
             .where(filter)
-            .orderBy(desc(invoices.createDate), desc(invoices.id))
+            .orderBy(...(rank ? [rank] : []), desc(invoices.createDate), desc(invoices.id))
             .limit(n)
             .offset(skip)
             .all(),
@@ -2280,10 +2361,47 @@ function invoiceStatusSql(status: string): SQL {
  * when the search could match a value the list works out (a default status or the base
  * currency) or isn't plain ASCII (SQLite's lower() only folds ASCII).
  */
+function invoiceSearchRankSql(query: string | undefined): SQL | null {
+  const q = query?.trim().toLowerCase();
+  if (!q || !/^[ -~]+$/.test(q)) return null;
+  const numQ = stripLeadingHash(q);
+  const docCols = [invoices.invoiceNumber, invoices.poNumber];
+  const nameCols = [
+    invoices.organization,
+    invoices.firstName,
+    invoices.lastName,
+    sql`trim(coalesce(${invoices.firstName}, '') || ' ' || coalesce(${invoices.lastName}, ''))`,
+  ];
+  const exactDoc = docCols.flatMap((c) =>
+    numQ
+      ? [
+          sql`lower(trim(coalesce(${c}, ''))) = ${q}`,
+          sql`lower(trim(coalesce(${c}, ''))) = ${numQ}`,
+        ]
+      : [sql`lower(trim(coalesce(${c}, ''))) = ${q}`],
+  );
+  const prefixDoc = docCols.flatMap((c) =>
+    numQ
+      ? [
+          sql`instr(lower(trim(coalesce(${c}, ''))), ${q}) = 1`,
+          sql`instr(lower(trim(coalesce(${c}, ''))), ${numQ}) = 1`,
+        ]
+      : [sql`instr(lower(trim(coalesce(${c}, ''))), ${q}) = 1`],
+  );
+  const exactName = nameCols.map((c) => sql`lower(trim(coalesce(${c}, ''))) = ${q}`);
+  const prefixName = nameCols.map((c) => sql`instr(lower(trim(coalesce(${c}, ''))), ${q}) = 1`);
+  return sql`case
+    when ${sql.join([...exactDoc, ...exactName], sql` or `)} then 0
+    when ${sql.join([...prefixDoc, ...prefixName], sql` or `)} then 1
+    else 2
+  end`;
+}
+
 function invoiceSearchSql(query: string | undefined, baseCurrency: string): SQL | null {
   const q = query?.trim().toLowerCase();
   if (!q) return null;
   if (!/^[ -~]+$/.test(q)) return null;
+  const numQ = stripLeadingHash(q);
   const derived = ["draft", "sent", "paid", "partial", "unpaid", baseCurrency.toLowerCase()];
   if (derived.some((v) => v.includes(q))) return null;
   const columns = [
@@ -2306,6 +2424,12 @@ function invoiceSearchSql(query: string | undefined, baseCurrency: string): SQL 
   const any = sql.join(
     [
       ...columns.map((c) => sql`instr(lower(coalesce(${c}, '')), ${q}) > 0`),
+      ...(numQ
+        ? [
+            sql`instr(lower(coalesce(${invoices.invoiceNumber}, '')), ${numQ}) > 0`,
+            sql`instr(lower(coalesce(${invoices.poNumber}, '')), ${numQ}) > 0`,
+          ]
+        : []),
       // The list shows the amount with two decimals.
       sql`instr(printf('%.2f', coalesce(${invoices.amount}, 0)), ${q}) > 0`,
     ],

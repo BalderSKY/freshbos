@@ -5373,16 +5373,13 @@ main.content:focus {
   grid-template-columns: repeat(2, minmax(0, 360px));
   gap: 14px;
 }
-/* Reports on a phone: the report list first, not a row of empty favourite placeholders. */
+/* Reports on a phone: the report list first when nothing is favorited. */
 @media (max-width: 640px) {
   .report-list-grid {
     grid-template-columns: minmax(0, 1fr);
   }
   .report-favs[data-empty] {
     display: none;
-  }
-  .report-fav-empty {
-    display: none !important;
   }
 }
 

@@ -2,7 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useEstimateWording } from "../lib/estimate-wording";
 import { LinkedAgreements } from "../components/linked-agreements";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, useNavigate, useParams } from "@tanstack/react-router";
+import { Link, useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import {
   Archive,
   ChevronLeft,
@@ -57,6 +57,7 @@ import {
   StackedCell,
 } from "../components/kit";
 import type { ListColumn, ListServerQuery, PaperDocumentData } from "../components/kit";
+import type { ListUrlState } from "../components/kit/list-url-state";
 import { exportCsv, parseCsv, readFileText } from "../lib/csv";
 import {
   STATEMENT_CSV_COLUMNS,
@@ -206,7 +207,10 @@ function useClientsPage(params: ClientListParams, table: ListServerQuery | null)
     enabled: table !== null,
     queryFn: () =>
       apiGet<{ data: ClientsPageData }>(clientsListUrl(params, table)).then((r) => r.data),
-    placeholderData: (previous) => previous,
+    placeholderData: (previous, previousQuery) => {
+      const prevTable = previousQuery?.queryKey?.[4] as ListServerQuery | null | undefined;
+      return prevTable?.view === table?.view ? previous : undefined;
+    },
   });
 }
 
@@ -302,6 +306,13 @@ type SentEmailItem = {
 export function ClientsPage() {
   const w = useEstimateWording();
   const navigate = useNavigate();
+  const urlSearch = useSearch({ from: "/clients" });
+  const setUrlSearch = (next: ListUrlState) =>
+    navigate({
+      to: "/clients",
+      search: next,
+      replace: true,
+    });
   const qc = useQueryClient();
   const toast = useToast();
   const baseCurrency = useBaseCurrency();
@@ -320,6 +331,9 @@ export function ClientsPage() {
   const [mergePair, setMergePair] = useState<[string, string] | null>(null);
 
   const [tab, setTab] = useState<"clients" | "emails">("clients");
+  useEffect(() => {
+    if (urlSearch.q) setTab("clients");
+  }, [urlSearch.q]);
   const [kpiCurrencyChoice, setKpiCurrency] = useState<CurrencyCode>("");
   const kpiCurrency = kpiCurrencyChoice || baseCurrency;
 
@@ -379,8 +393,9 @@ export function ClientsPage() {
     );
   }, [pageData?.balanceCurrencies, baseCurrency]);
 
-  // Currency-scoped KPI totals (never mixing currencies)
-  const kpiTotals = pageData?.kpis ?? { overdue: 0, outstanding: 0, draft: 0 };
+  // Currency-scoped KPI totals (never mixing currencies). Keep null until loaded so the strip
+  // shows a dash instead of $0 while loading or on error (#1076).
+  const kpiTotals = pageData?.kpis ?? null;
 
   // Recently active clients
   const recentClients = pageData?.recent ?? [];
@@ -711,11 +726,21 @@ export function ClientsPage() {
                       balanceStatus: prev.balanceStatus === "overdue" ? "" : "overdue",
                     }))
                   }
-                  title={`Filter overdue clients in ${kpiCurrency} (${money(kpiTotals.overdue, kpiCurrency)})`}
+                  title={
+                    kpiTotals
+                      ? `Filter overdue clients in ${kpiCurrency} (${money(kpiTotals.overdue, kpiCurrency)})`
+                      : `Filter overdue clients in ${kpiCurrency}`
+                  }
                 >
                   <span className="amt">
-                    {moneyWhole(kpiTotals.overdue, kpiCurrency)}
-                    <span className="cur-sub">{kpiCurrency}</span>
+                    {kpiTotals ? (
+                      <>
+                        {moneyWhole(kpiTotals.overdue, kpiCurrency)}
+                        <span className="cur-sub">{kpiCurrency}</span>
+                      </>
+                    ) : (
+                      "—"
+                    )}
                   </span>
                   <span className="cap">overdue</span>
                 </button>
@@ -731,11 +756,21 @@ export function ClientsPage() {
                       balanceStatus: prev.balanceStatus === "outstanding" ? "" : "outstanding",
                     }))
                   }
-                  title={`Filter total outstanding clients in ${kpiCurrency} (${money(kpiTotals.outstanding, kpiCurrency)})`}
+                  title={
+                    kpiTotals
+                      ? `Filter total outstanding clients in ${kpiCurrency} (${money(kpiTotals.outstanding, kpiCurrency)})`
+                      : `Filter total outstanding clients in ${kpiCurrency}`
+                  }
                 >
                   <span className="amt">
-                    {moneyWhole(kpiTotals.outstanding, kpiCurrency)}
-                    <span className="cur-sub">{kpiCurrency}</span>
+                    {kpiTotals ? (
+                      <>
+                        {moneyWhole(kpiTotals.outstanding, kpiCurrency)}
+                        <span className="cur-sub">{kpiCurrency}</span>
+                      </>
+                    ) : (
+                      "—"
+                    )}
                   </span>
                   <span className="cap">total outstanding</span>
                 </button>
@@ -754,8 +789,14 @@ export function ClientsPage() {
                   title={`Filter draft balances in ${kpiCurrency}`}
                 >
                   <span className="amt">
-                    {moneyWhole(kpiTotals.draft, kpiCurrency)}
-                    <span className="cur-sub">{kpiCurrency}</span>
+                    {kpiTotals ? (
+                      <>
+                        {moneyWhole(kpiTotals.draft, kpiCurrency)}
+                        <span className="cur-sub">{kpiCurrency}</span>
+                      </>
+                    ) : (
+                      "—"
+                    )}
                   </span>
                   <span className="cap">in draft</span>
                 </button>
@@ -848,7 +889,7 @@ export function ClientsPage() {
           rows={sentEmails}
           columns={emailColumns}
           rowKey={(e) => e.id}
-          loading={emailsPage.isLoading}
+          loading={emailQuery === null || emailsPage.isLoading}
           server={{ total: emailsPage.data?.total ?? 0, onQueryChange: setEmailQuery }}
           searchPlaceholder="Search sent emails..."
           selectable={false}
@@ -950,7 +991,7 @@ export function ClientsPage() {
             rows={pageData?.rows ?? []}
             columns={columns}
             rowKey={(c) => c.sourceId}
-            loading={clientsPage.isLoading}
+            loading={tableQuery === null || clientsPage.isLoading}
             loadError={clientsPage.data ? undefined : clientsPage.error}
             onRetry={() => void clientsPage.refetch()}
             server={{
@@ -958,6 +999,10 @@ export function ClientsPage() {
               onQueryChange: setTableQuery,
               selectAll: () => allMatching(),
               filters: appliedAdv,
+            }}
+            urlState={{
+              values: urlSearch,
+              onChange: (next) => void setUrlSearch(next),
             }}
             onQuickAdd={canAddClient ? () => navigate({ to: "/clients/new" }) : undefined}
             quickAddTitle="New Client"
@@ -1498,10 +1543,12 @@ export function ClientDetailPage() {
   const defaultCur = clientCurrency(client);
   const activeCurrency = revenueCurrency || defaultCur;
 
+  // Active and archived invoices (excluding deleted): archived invoices still count in the
+  // client's totals, so list them here with an Archived badge (#1075).
   const clientInvoices = (invoicesQuery.data ?? []).filter(
     (i) =>
       i.clientSourceId === effectiveClientId &&
-      (i.visibilityState ?? 0) === 0 &&
+      Number(i.visibilityState ?? 0) !== 1 &&
       (i.status ?? "") !== "deleted",
   );
   // Issued (not draft, not deleted) invoices, archived included: what the client was billed and owes.
@@ -1593,7 +1640,9 @@ export function ClientDetailPage() {
       .reduce((acc, i) => acc + invoiceOutstandingThousandths(i), 0),
   );
   const draftAmount = thousandthsToAmount(
-    inActive.filter(invoiceIsDraft).reduce((acc, i) => acc + toThousandths(i.amount), 0),
+    inActive
+      .filter((i) => Number(i.visibilityState ?? 0) === 0 && invoiceIsDraft(i))
+      .reduce((acc, i) => acc + toThousandths(i.amount), 0),
   );
   const lifetimeBilled = thousandthsToAmount(
     issuedInActive.reduce((acc, i) => acc + toThousandths(i.amount), 0),
@@ -1624,7 +1673,21 @@ export function ClientDetailPage() {
       subHeader: "Invoice Number",
       sortable: true,
       sortValue: (i) => i.invoiceNumber ?? i.sourceId,
-      render: (i) => <StackedCell primary={name} secondary={i.invoiceNumber ?? i.sourceId} />,
+      render: (i) => (
+        <StackedCell
+          primary={name}
+          secondary={
+            <>
+              {i.invoiceNumber ?? i.sourceId}
+              {Number(i.visibilityState ?? 0) === 2 && (
+                <span style={{ marginLeft: 6 }}>
+                  <StatusBadge status="Archived" />
+                </span>
+              )}
+            </>
+          }
+        />
+      ),
     },
     {
       key: "description",
@@ -2509,6 +2572,9 @@ export function ClientDetailPage() {
           rows={clientInvoices}
           columns={invoiceColumns}
           rowKey={(i) => i.sourceId}
+          loading={invoicesQuery.isLoading}
+          // List active and archived invoices together here (deleted are already excluded, #1075).
+          getVisibilityState={() => 0}
           onQuickAdd={() =>
             navigate({ to: "/invoices/new", search: { clientId: effectiveClientId } })
           }
@@ -2575,6 +2641,7 @@ export function ClientDetailPage() {
             },
           ]}
           rowKey={(r) => r.sourceId}
+          loading={recurringQuery.isLoading}
           onRowClick={(r) =>
             navigate({
               to: "/recurring-templates/$templateId/edit",
@@ -2803,6 +2870,7 @@ export function ClientDetailPage() {
             },
           ]}
           rowKey={(r) => r.sourceId}
+          loading={checkoutLinksQuery.isLoading}
           onQuickAdd={() => navigate({ to: "/checkout-links" })}
           showSearch={false}
           showArchivedToggle={false}
@@ -2842,6 +2910,7 @@ export function ClientDetailPage() {
             },
           ]}
           rowKey={(e) => e.sourceId}
+          loading={estimatesQuery.isLoading}
           onQuickAdd={() =>
             navigate({ to: "/estimates/new", search: { clientId: effectiveClientId } })
           }
@@ -2886,6 +2955,7 @@ export function ClientDetailPage() {
             },
           ]}
           rowKey={(e, idx) => e.source_id || e.sourceId || String(idx)}
+          loading={expensesQuery.isLoading}
           onQuickAdd={() =>
             navigate({ to: "/expenses/new", search: { clientId: effectiveClientId } })
           }
@@ -2919,6 +2989,7 @@ export function ClientDetailPage() {
             },
           ]}
           rowKey={(p) => p.sourceId}
+          loading={projectsQuery.isLoading}
           onQuickAdd={() =>
             navigate({ to: "/projects/new", search: { clientId: effectiveClientId } })
           }
@@ -3007,6 +3078,7 @@ export function ClientDetailPage() {
             },
           ]}
           rowKey={(t) => t.sourceId}
+          loading={timeEntriesQuery.isLoading}
           onQuickAdd={() =>
             navigate({ to: "/time-tracking", search: { clientId: effectiveClientId } })
           }

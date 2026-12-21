@@ -976,6 +976,7 @@ function TopBar({
   const navigate = useNavigate();
   const toast = useToast();
   const queryClient = useQueryClient();
+  const wording = useEstimateWording();
 
   // The server searches (a few matches of each kind, never every record of large books), once the
   // typing pauses, and only in modules the user can see.
@@ -1101,17 +1102,37 @@ function TopBar({
   }, [open]);
 
   // The server matched these (names, numbers, emails, notes, vendors, categories, statuses...).
+  // Each query fetches SEARCH_FETCH (5) rows so we know when more matches exist beyond the
+  // displayed slice (#1093).
   const searchResults = useMemo(() => {
     if (!typed || !search.trim()) return null;
     // While the debounce catches up, keep the popup open (it shows "Searching…") instead of closing
     // and reopening it on every keystroke.
-    if (search.trim() !== typed) return { clients: [], invoices: [], estimates: [], expenses: [] };
+    if (search.trim() !== typed) {
+      return {
+        clients: [],
+        invoices: [],
+        estimates: [],
+        expenses: [],
+        hasMore: { clients: false, invoices: false, estimates: false, expenses: false },
+      };
+    }
+    const allClients = clientsQuery.data ?? [];
+    const allInvoices = invoicesQuery.data ?? [];
+    const allEstimates = estimatesQuery.data ?? [];
+    // Archived expenses, not deleted ones (includeArchived returns both).
+    const allExpenses = (expensesQuery.data ?? []).filter((e) => searchVisibility(e) !== 1);
     return {
-      clients: (clientsQuery.data ?? []).slice(0, 4),
-      invoices: (invoicesQuery.data ?? []).slice(0, 4),
-      estimates: (estimatesQuery.data ?? []).slice(0, 3),
-      // Archived expenses, not deleted ones (includeArchived returns both).
-      expenses: (expensesQuery.data ?? []).filter((e) => searchVisibility(e) !== 1).slice(0, 4),
+      clients: allClients.slice(0, 4),
+      invoices: allInvoices.slice(0, 4),
+      estimates: allEstimates.slice(0, 3),
+      expenses: allExpenses.slice(0, 4),
+      hasMore: {
+        clients: allClients.length > 4,
+        invoices: allInvoices.length > 4,
+        estimates: allEstimates.length > 3,
+        expenses: allExpenses.length > 4,
+      },
     };
   }, [
     search,
@@ -1122,6 +1143,8 @@ function TopBar({
     expensesQuery.data,
   ]);
 
+  const moreSearchPath = (basePath: string) => `${basePath}?q=${encodeURIComponent(typed)}`;
+
   // Every result's page, in the order shown: Arrow keys move the highlight, Enter opens it (#523).
   const resultPaths = useMemo(
     () =>
@@ -1130,18 +1153,22 @@ function TopBar({
             ...searchResults.clients.map(
               (c) => `/clients/${encodeURIComponent(String(c.sourceId ?? c.id ?? ""))}`,
             ),
+            ...(searchResults.hasMore.clients ? [moreSearchPath("/clients")] : []),
             ...searchResults.invoices.map(
               (i) => `/invoices/${encodeURIComponent(String(i.sourceId ?? i.id ?? ""))}`,
             ),
+            ...(searchResults.hasMore.invoices ? [moreSearchPath("/invoices")] : []),
             ...searchResults.estimates.map(
               (e) => `/estimates/${encodeURIComponent(String(e.sourceId ?? e.id ?? ""))}`,
             ),
+            ...(searchResults.hasMore.estimates ? [moreSearchPath("/estimates")] : []),
             ...searchResults.expenses.map(
               (x) => `/expenses/${encodeURIComponent(String(x.sourceId ?? x.source_id ?? ""))}`,
             ),
+            ...(searchResults.hasMore.expenses ? [moreSearchPath("/expenses")] : []),
           ]
         : [],
-    [searchResults],
+    [searchResults, typed],
   );
   const [highlight, setActiveResult] = useState(0);
   const activeResult = highlight < resultPaths.length ? highlight : 0;
@@ -1174,7 +1201,8 @@ function TopBar({
   const go = (to: string) => {
     setOpen(null);
     setSearch("");
-    navigate({ to });
+    const { path, search: queryParams } = splitInternalLink(to);
+    navigate({ to: path, search: queryParams });
   };
 
   return (
@@ -1280,6 +1308,16 @@ function TopBar({
                           </button>
                         );
                       })}
+                      {searchResults.hasMore.clients ? (
+                        <button
+                          type="button"
+                          {...resultProps(moreSearchPath("/clients"))}
+                          style={{ color: "var(--accent)", fontSize: 12.5, fontWeight: 600 }}
+                        >
+                          <span>More matches — view all matching clients</span>
+                          <ChevronRight size={14} aria-hidden="true" />
+                        </button>
+                      ) : null}
                     </div>
                   ) : null}
 
@@ -1310,13 +1348,23 @@ function TopBar({
                           </button>
                         );
                       })}
+                      {searchResults.hasMore.invoices ? (
+                        <button
+                          type="button"
+                          {...resultProps(moreSearchPath("/invoices"))}
+                          style={{ color: "var(--accent)", fontSize: 12.5, fontWeight: 600 }}
+                        >
+                          <span>More matches — view all matching invoices</span>
+                          <ChevronRight size={14} aria-hidden="true" />
+                        </button>
+                      ) : null}
                     </div>
                   ) : null}
 
                   {searchResults.estimates.length > 0 ? (
-                    <div role="group" aria-label="Estimates">
+                    <div role="group" aria-label={wording("Estimates")}>
                       <div className="global-search-group-lbl" aria-hidden="true">
-                        Estimates
+                        {wording("Estimates")}
                       </div>
                       {searchResults.estimates.map((est) => {
                         const id = String(est.sourceId ?? est.id ?? "");
@@ -1340,6 +1388,16 @@ function TopBar({
                           </button>
                         );
                       })}
+                      {searchResults.hasMore.estimates ? (
+                        <button
+                          type="button"
+                          {...resultProps(moreSearchPath("/estimates"))}
+                          style={{ color: "var(--accent)", fontSize: 12.5, fontWeight: 600 }}
+                        >
+                          <span>More matches — view all matching {wording("estimates")}</span>
+                          <ChevronRight size={14} aria-hidden="true" />
+                        </button>
+                      ) : null}
                     </div>
                   ) : null}
 
@@ -1370,6 +1428,16 @@ function TopBar({
                           </button>
                         );
                       })}
+                      {searchResults.hasMore.expenses ? (
+                        <button
+                          type="button"
+                          {...resultProps(moreSearchPath("/expenses"))}
+                          style={{ color: "var(--accent)", fontSize: 12.5, fontWeight: 600 }}
+                        >
+                          <span>More matches — view all matching expenses</span>
+                          <ChevronRight size={14} aria-hidden="true" />
+                        </button>
+                      ) : null}
                     </div>
                   ) : null}
                 </div>

@@ -2,7 +2,8 @@ import { useEffect, useMemo, useState } from "react";
 import type { ListServerQuery } from "../components/kit";
 import { LinkedAgreements } from "../components/linked-agreements";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useNavigate, useParams } from "@tanstack/react-router";
+import { useNavigate, useParams, useSearch } from "@tanstack/react-router";
+import type { ListUrlState } from "../components/kit/list-url-state";
 import { useEmailRequest } from "../lib/email-request";
 import {
   Archive,
@@ -176,12 +177,22 @@ function useEstimatesPage(params: EstimateListParams, table: ListServerQuery | n
     enabled: table !== null,
     queryFn: () =>
       apiGet<{ data: EstimatesPageData }>(estimatesListUrl(params, table)).then((r) => r.data),
-    placeholderData: (previous) => previous,
+    placeholderData: (previous, previousQuery) => {
+      const prevParams = previousQuery?.queryKey?.[3] as EstimateListParams | undefined;
+      return prevParams?.view === params.view ? previous : undefined;
+    },
   });
 }
 
 export function EstimatesPage() {
   const navigate = useNavigate();
+  const urlSearch = useSearch({ from: "/estimates" });
+  const setUrlSearch = (next: ListUrlState) =>
+    navigate({
+      to: "/estimates",
+      search: next,
+      replace: true,
+    });
   // "Quotes" for an English (UK) account (#514).
   const w = useEstimateWording();
   const qc = useQueryClient();
@@ -603,7 +614,7 @@ export function EstimatesPage() {
             rows={pageData?.rows ?? []}
             columns={columns}
             rowKey={(e) => e.sourceId}
-            loading={estimatesPage.isLoading}
+            loading={tableQuery === null || estimatesPage.isLoading}
             loadError={estimatesPage.data ? undefined : estimatesPage.error}
             onRetry={() => void estimatesPage.refetch()}
             server={{
@@ -615,6 +626,10 @@ export function EstimatesPage() {
                 apiGet<{ data: { rows: EstimateRow[] } }>(
                   estimatesListUrl(listFilters, tableQuery, { all: true }),
                 ).then((r) => r.data.rows),
+            }}
+            urlState={{
+              values: urlSearch,
+              onChange: (next) => void setUrlSearch(next),
             }}
             emptyMessage={hiddenView ? w(`No ${hiddenView} estimates or proposals.`) : undefined}
             onRowClick={(e) =>

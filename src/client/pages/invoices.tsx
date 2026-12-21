@@ -344,7 +344,10 @@ function useInvoicesPage(params: InvoiceListParams, table: ListServerQuery | nul
     enabled: table !== null,
     queryFn: () =>
       apiGet<{ data: InvoicesPageData }>(invoicesListUrl(params, table)).then((r) => r.data),
-    placeholderData: (previous) => previous,
+    placeholderData: (previous, previousQuery) => {
+      const prevParams = previousQuery?.queryKey?.[3] as InvoiceListParams | undefined;
+      return prevParams?.view === params.view ? previous : undefined;
+    },
   });
 }
 
@@ -444,9 +447,9 @@ export function InvoicesPage() {
   // Currencies offered in the KPI/filters: the business currency plus every currency actually used.
   const usedCurrencies = pageData?.currencies ?? [business.currency.toUpperCase()];
   const kpiTotals = pageData?.totals ?? { overdue: 0, outstanding: 0, draft: 0 };
-  // A failed load shows a dash, never $0: zeros would read as "no invoices" (#523).
+  // Loading or a failed load shows a dash, never $0: zeros would read as "no invoices" (#523, #1076).
   const kpiMoney = (n: number) =>
-    !pageData && invoicesPage.isError ? "—" : formatMoneyWhole(n, kpiCurrency, business.locale);
+    !pageData ? "—" : formatMoneyWhole(n, kpiCurrency, business.locale);
   const recent = pageData?.recent ?? [];
   const pageRows = pageData?.rows ?? [];
   // The clients of the invoices on screen only (#492).
@@ -1208,7 +1211,7 @@ export function InvoicesPage() {
             rows={pageRows}
             columns={columns}
             rowKey={(i) => i.sourceId}
-            loading={invoicesPage.isLoading}
+            loading={tableQuery === null || invoicesPage.isLoading}
             loadError={pageData ? undefined : invoicesPage.error}
             onRetry={() => void invoicesPage.refetch()}
             server={{

@@ -604,7 +604,10 @@ function useExpensesPage(params: ExpenseListParams, table: ListServerQuery | nul
     enabled: table !== null,
     queryFn: () =>
       apiGet<{ data: ExpensesPageData }>(expensesPageUrl(params, table)).then((r) => r.data),
-    placeholderData: (previous) => previous,
+    placeholderData: (previous, previousQuery) => {
+      const prevTable = previousQuery?.queryKey?.[3] as ListServerQuery | null | undefined;
+      return prevTable?.view === table?.view ? previous : undefined;
+    },
   });
 }
 
@@ -2255,7 +2258,7 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
         getVisibilityState={expenseTableVisibility}
         showArchivedToggle
         pageSizeDefault={30}
-        loading={expensesQuery.isLoading}
+        loading={expensesTable === null || expensesQuery.isLoading}
         loadError={expensesQuery.data ? undefined : expensesQuery.error}
         onRetry={() => void expensesQuery.refetch()}
         emptyMessage="No matching expenses found."
@@ -4785,7 +4788,10 @@ export function BillsPage() {
     enabled: tableQuery !== null,
     queryFn: () =>
       apiGet<{ data: BillsPageData }>(billsListUrl(listParams, tableQuery)).then((r) => r.data),
-    placeholderData: (previous) => previous,
+    placeholderData: (previous, previousQuery) => {
+      const prevParams = previousQuery?.queryKey?.[3] as BillListParams | undefined;
+      return prevParams?.view === listParams.view ? previous : undefined;
+    },
   });
   const pageData = billsPage.data;
   const usedCurrencies = useMemo(() => {
@@ -5156,7 +5162,7 @@ export function BillsPage() {
         columns={columns}
         defaultSortKey="dates"
         rowKey={(b) => b.sourceId}
-        loading={billsPage.isLoading}
+        loading={tableQuery === null || billsPage.isLoading}
         loadError={billsPage.data ? undefined : billsPage.error}
         onRetry={() => void billsPage.refetch()}
         server={{

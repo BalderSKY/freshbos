@@ -982,8 +982,9 @@ export function ProjectDetailPage() {
   const timeEntries = useResourceList<GenericRow>("timeEntries", undefined, {
     list: { projectSourceId: projectId },
   });
+  // Archived invoices too: they still count in the project's billed totals (#1075).
   const invoices = useResourceList<InvoiceRow>("invoices", undefined, {
-    list: { projectSourceId: projectId },
+    list: { projectSourceId: projectId, includeArchived: true },
   });
   const expenses = useExpenses({ projectSourceId: projectId });
   const servicesList = useResourceList<GenericRow>("services");
@@ -1138,8 +1139,10 @@ export function ProjectDetailPage() {
   );
   const projInvoices = (invoices.data ?? []).filter(
     (inv) =>
-      projInvoiceIds.has(String(inv.sourceId)) ||
-      String((inv.rawJson as Raw)?.project_id ?? "") === effectiveProjectId,
+      Number(inv.visibilityState ?? 0) !== 1 &&
+      (inv.status ?? "") !== "deleted" &&
+      (projInvoiceIds.has(String(inv.sourceId)) ||
+        String((inv.rawJson as Raw)?.project_id ?? "") === effectiveProjectId),
   );
 
   // Estimates converted to (or assigned to) this project.
@@ -1603,14 +1606,36 @@ export function ProjectDetailPage() {
         value={activeTab}
         onChange={setActiveTab}
         tabs={[
-          { value: "time", label: "Time Entries", count: projTimes.length },
+          {
+            value: "time",
+            label: "Time Entries",
+            count: timeEntries.isLoading ? undefined : projTimes.length,
+          },
           { value: "services", label: "Services & Rates", count: projectServices.length },
-          { value: "invoices", label: "Invoices", count: projInvoices.length },
+          {
+            value: "invoices",
+            label: "Invoices",
+            count: invoices.isLoading ? undefined : projInvoices.length,
+          },
           ...(showEstimates
-            ? [{ value: "estimates" as const, label: w("Estimates"), count: projEstimates.length }]
+            ? [
+                {
+                  value: "estimates" as const,
+                  label: w("Estimates"),
+                  count: estimates.isLoading ? undefined : projEstimates.length,
+                },
+              ]
             : []),
-          { value: "expenses", label: "Expenses", count: projExpenses.length },
-          { value: "files", label: "Files", count: projectFiles.data?.length ?? 0 },
+          {
+            value: "expenses",
+            label: "Expenses",
+            count: expenses.isLoading ? undefined : projExpenses.length,
+          },
+          {
+            value: "files",
+            label: "Files",
+            count: projectFiles.isLoading ? undefined : (projectFiles.data?.length ?? 0),
+          },
           { value: "discussion", label: "Discussion" },
           { value: "reports", label: "Reports" },
         ]}
@@ -1620,7 +1645,7 @@ export function ProjectDetailPage() {
         <section className="card">
           <div className="card-head">
             <h2>
-              Time Entries ({shownTimes.length})
+              Time Entries{timeEntries.isLoading ? "" : ` (${shownTimes.length})`}
               {serviceFilter !== null ? ` · ${serviceFilterName}` : ""}
             </h2>
             {visibility === 0 ? (
@@ -1759,7 +1784,9 @@ export function ProjectDetailPage() {
             </div>
           ) : null}
 
-          {shownTimes.length ? (
+          {timeEntries.isLoading ? (
+            <Loading />
+          ) : shownTimes.length ? (
             <div className="table-wrap">
               <table className="tbl">
                 <thead>
@@ -1985,7 +2012,7 @@ export function ProjectDetailPage() {
       {activeTab === "invoices" && (
         <section className="card">
           <div className="card-head">
-            <h2>Project Invoices ({projInvoices.length})</h2>
+            <h2>Project Invoices{invoices.isLoading ? "" : ` (${projInvoices.length})`}</h2>
             <div className="actions">
               {canInvoice ? (
                 <button
@@ -1999,7 +2026,9 @@ export function ProjectDetailPage() {
               ) : null}
             </div>
           </div>
-          {projInvoices.length ? (
+          {invoices.isLoading ? (
+            <Loading />
+          ) : projInvoices.length ? (
             <div className="table-wrap">
               <table className="tbl">
                 <thead>
@@ -2021,7 +2050,14 @@ export function ProjectDetailPage() {
                         })
                       }
                     >
-                      <td className="cell-main">{inv.invoiceNumber ?? inv.sourceId}</td>
+                      <td className="cell-main">
+                        {inv.invoiceNumber ?? inv.sourceId}
+                        {Number(inv.visibilityState ?? 0) === 2 && (
+                          <span style={{ marginLeft: 6 }}>
+                            <StatusBadge status="Archived" />
+                          </span>
+                        )}
+                      </td>
                       <td>{formatDate(inv.createDate)}</td>
                       <td>
                         {/* As on the Invoices list: Draft, Sent, Viewed, Overdue, Paid (#684). */}
@@ -2045,10 +2081,13 @@ export function ProjectDetailPage() {
         <section className="card">
           <div className="card-head">
             <h2>
-              {w("Estimates")} ({projEstimates.length})
+              {w("Estimates")}
+              {estimates.isLoading ? "" : ` (${projEstimates.length})`}
             </h2>
           </div>
-          {projEstimates.length ? (
+          {estimates.isLoading ? (
+            <Loading />
+          ) : projEstimates.length ? (
             <div className="table-wrap">
               <table className="tbl">
                 <thead>
@@ -2127,7 +2166,7 @@ export function ProjectDetailPage() {
       {activeTab === "expenses" && (
         <section className="card">
           <div className="card-head">
-            <h2>Project Expenses ({projExpenses.length})</h2>
+            <h2>Project Expenses{expenses.isLoading ? "" : ` (${projExpenses.length})`}</h2>
             <div className="actions">
               <button
                 type="button"
@@ -2146,7 +2185,9 @@ export function ProjectDetailPage() {
               </button>
             </div>
           </div>
-          {projExpenses.length ? (
+          {expenses.isLoading ? (
+            <Loading />
+          ) : projExpenses.length ? (
             <div className="table-wrap">
               <table className="tbl">
                 <thead>
