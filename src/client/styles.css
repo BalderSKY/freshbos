@@ -3731,6 +3731,25 @@ table.report tr.indent td:first-child {
     padding: 0;
     max-width: none;
   }
+  /* A document in a dialog (.print-sheet on its backdrop) prints alone, not the dialog and the page
+     behind it, and in full: a fixed or scrolling box would cut it off at the first page. */
+  body:has(.print-sheet) *:not(:has(.ui-paper-sheet), .ui-paper-sheet, .ui-paper-sheet *) {
+    display: none !important;
+  }
+  .print-sheet,
+  .print-sheet :has(.ui-paper-sheet) {
+    display: block !important;
+    /* Centred, the dialog would shrink to its narrowest. */
+    place-items: normal;
+    position: static !important;
+    width: auto !important;
+    max-height: none !important;
+    padding: 0 !important;
+    overflow: visible !important;
+    border: 0;
+    background: none !important;
+    box-shadow: none;
+  }
   .card,
   .ui-paper-sheet {
     box-shadow: none;

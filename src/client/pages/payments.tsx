@@ -1983,7 +1983,7 @@ function CreditNotePreviewModal({
   };
 
   return (
-    <ModalBackdrop className="modal-overlay" onClose={onClose}>
+    <ModalBackdrop className="modal-overlay print-sheet" onClose={onClose}>
       <DialogBox
         onClose={onClose}
 
