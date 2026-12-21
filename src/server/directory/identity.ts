@@ -456,6 +456,24 @@ export function createIdentity(deps: Deps) {
     async afterRestore() {
       return pushRestoredIdentity({ ...deps, businessId: await businessId() });
     },
+    getOidcConfig: () => dir.getOidcConfig(),
+    getOidcPublicStatus: () => dir.getOidcPublicStatus(),
+    saveOidcConfig: (input: Parameters<DirectoryClient["saveOidcConfig"]>[0]) =>
+      dir.saveOidcConfig(input),
+    testOidcConnection: (input: Parameters<DirectoryClient["testOidcConnection"]>[0]) =>
+      dir.testOidcConnection(input),
+    startOidcAuth: (input: Parameters<DirectoryClient["startOidcAuth"]>[0]) =>
+      dir.startOidcAuth(input),
+    consumeOidcFinalize: (token: string) => dir.consumeOidcFinalize(token),
+    async finishOidcProvision(
+      userId: string,
+      link: { issuer: string; subject: string; email: string },
+      userAgent: string | null,
+    ) {
+      return dir.finishOidcProvision(await businessId(), userId, profile(userId), link, userAgent);
+    },
+    getOidcLinkForUser: (userId: string) => dir.getOidcLinkForUser(userId),
+    unlinkOidcForUser: (userId: string) => dir.unlinkOidcForUser(userId),
   };
 }
 

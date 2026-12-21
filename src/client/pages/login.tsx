@@ -117,6 +117,32 @@ function LoginForm({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [needsSecondFactor, setNeedsSecondFactor] = useState(false);
+  const [oidc, setOidc] = useState<{ enabled: boolean; providerName: string | null }>({
+    enabled: false,
+    providerName: null,
+  });
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const oidcError = params.get("oidcError");
+    if (oidcError) {
+      setError(oidcError);
+      params.delete("oidcError");
+      const next = params.toString();
+      window.history.replaceState(null, "", next ? `/login?${next}` : "/login");
+    }
+    let live = true;
+    apiGet<{ enabled?: boolean; providerName?: string | null }>("/api/auth/oidc/status")
+      .then((res) => {
+        if (live && res?.enabled) {
+          setOidc({ enabled: true, providerName: res.providerName ?? "SSO" });
+        }
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, []);
 
   if (needsSecondFactor) {
     return (
@@ -163,6 +189,30 @@ function LoginForm({
     <form onSubmit={handleSubmit} className="auth-form" noValidate>
       <h1 className="auth-title">Sign in</h1>
       <FormError message={error} id="login-error" />
+      {oidc.enabled ? (
+        <>
+          <a
+            href="/api/auth/oidc/start"
+            className="btn auth-submit"
+            style={{ textAlign: "center" }}
+          >
+            Sign in with {oidc.providerName || "SSO"}
+          </a>
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: 10,
+              color: "var(--text-muted)",
+              fontSize: 12.5,
+            }}
+          >
+            <span style={{ flex: 1, height: 1, background: "var(--border)" }} />
+            <span>or</span>
+            <span style={{ flex: 1, height: 1, background: "var(--border)" }} />
+          </div>
+        </>
+      ) : null}
       <div className="field">
         <label htmlFor="login-identifier">Email or username</label>
         <input

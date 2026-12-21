@@ -74,6 +74,7 @@ import {
   timeZoneOptions,
 } from "./settings/options";
 import { RemindersSettings } from "./settings/reminders";
+import { OidcSettingsSection } from "./settings/oidc";
 import { ErrorTrackingTest } from "./settings/error-tracking-test";
 import { ExpenseSettings } from "./settings/expenses";
 import { EmailTemplatesEditor } from "./settings/email-templates";
@@ -577,6 +578,29 @@ const SECTIONS: SettingsSectionMeta[] = [
     ),
   },
   {
+    id: "oidc",
+    title: "Single Sign-On (OIDC)",
+    desc: "Sign in with Pocket ID or any OpenID Connect provider, with optional user provisioning",
+    icon: (
+      <svg width="36" height="36" viewBox="0 0 36 36" fill="none" aria-hidden="true">
+        <path
+          d="M18 5L7 10v8c0 6.8 4.7 12.2 11 14 6.3-1.8 11-7.2 11-14v-8L18 5z"
+          fill="var(--accent-soft)"
+          stroke="var(--accent)"
+          strokeWidth="1.8"
+          strokeLinejoin="round"
+        />
+        <circle cx="18" cy="16" r="3" fill="var(--accent)" />
+        <path
+          d="M13.5 23c1-2 2.5-3 4.5-3s3.5 1 4.5 3"
+          stroke="var(--accent)"
+          strokeWidth="1.6"
+          strokeLinecap="round"
+        />
+      </svg>
+    ),
+  },
+  {
     // Its own page (/settings/backups, src/client/pages/backups-settings.tsx). Owner only.
     id: "backups",
     title: "Backups",
@@ -611,13 +635,13 @@ const SECTIONS: SettingsSectionMeta[] = [
   },
 ];
 
-/** Sections this member sees: Backups is for the owner only, Webhooks for owners and admins. */
+/** Sections this member sees: Backups and Single Sign-On are for the owner only, Webhooks for owners and admins. */
 function useVisibleSections(): SettingsSectionMeta[] {
   const session = useSession();
   const isOwner = session.state?.permissions.role === "owner";
   const isAdmin = (session.state?.permissions.level ?? 0) >= ROLE_DEFINITIONS.admin.level;
   return SECTIONS.filter(
-    (s) => (s.id !== "backups" || isOwner) && (s.id !== "webhooks" || isAdmin),
+    (s) => ((s.id !== "backups" && s.id !== "oidc") || isOwner) && (s.id !== "webhooks" || isAdmin),
   );
 }
 
@@ -3030,6 +3054,9 @@ export function SettingsDetailPage() {
 
       case "reminders":
         return <RemindersSettings />;
+
+      case "oidc":
+        return <OidcSettingsSection />;
 
       case "expenses":
         return <ExpenseSettings />;

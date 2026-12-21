@@ -319,6 +319,7 @@ export function checkApiEndpointPermission(
     pathname === "/api/auth/connected-apps" ||
     pathname === "/api/auth/access-review" ||
     pathname.startsWith("/api/auth/connected-apps/") ||
+    pathname === "/api/auth/oidc/link" ||
     pathname === "/api/oauth/authorize" ||
     pathname === "/api/mcp" ||
     // Another business's MCP endpoint (#290); the Worker only routes real business ids here.
@@ -346,6 +347,8 @@ export function checkApiEndpointPermission(
   if (
     pathname.startsWith("/api/admin/") ||
     pathname.startsWith("/api/backups") ||
+    pathname === "/api/settings/oidc" ||
+    pathname.startsWith("/api/settings/oidc/") ||
     pathname === "/api/system/error-tracking-test" ||
     pathname === "/api/system/run-alarm"
   ) {
