@@ -78,6 +78,13 @@ test("a long note wraps and keeps its line breaks in Day, Month, All and Time En
     startedAt: `${today()}T12:00:00`,
   });
   const fits = async (row: Locator, last: Locator) => {
+    await expect(last).toBeVisible();
+    // Scroll vertically to the row (keeping scrollX at 0) so rows added by sibling specs cannot
+    // push it below the fold, while horizontal overflow still fails toBeInViewport.
+    await row.evaluate((el) => {
+      const rect = el.getBoundingClientRect();
+      window.scrollTo(0, Math.max(0, window.scrollY + rect.top - 200));
+    });
     await expect(last).toBeInViewport({ ratio: 1 });
     expect(await row.getByText(tag).innerText()).toContain("\nSecond line");
   };
