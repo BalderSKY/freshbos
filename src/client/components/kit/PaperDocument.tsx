@@ -12,12 +12,17 @@ import { addressLines } from "../../../shared/address";
 import { defaultInvoiceDueDate, normalizePaymentTermsDays } from "../../../shared/invoice-terms";
 import {
   DEFAULT_DOCUMENT_BRAND,
+  DOCUMENT_ACCENT_SWATCHES,
+  DOCUMENT_FONT_OPTIONS,
+  DOCUMENT_HEX_COLOR_ERROR,
+  DOCUMENT_TEMPLATE_OPTIONS,
   documentFontStack,
   resolveDocumentStyle,
 } from "../../../shared/document-style";
-import type { DocumentBrand, DocumentFont } from "../../../shared/document-style";
+import type { DocumentBrand, DocumentFont, DocumentTemplate } from "../../../shared/document-style";
 import { taxRegistrationNumbers } from "../../../shared/document-style";
 import { computeDocumentTotals } from "../../pages/documents/totals";
+import { isValidHex } from "../../pages/settings/options";
 import { compoundTaxLookup } from "../../../shared/document-math";
 import { currencyOptions } from "../../pages/documents/locale";
 import { appendLines } from "../../pages/documents/unbilled-lines";
@@ -585,8 +590,13 @@ export function PaperDocumentSheet({
   const currency = data.currencyCode || defaultCurrency();
   const company = useDocumentCompany(data.company);
   const client = data.client;
-  // The document's own style over Settings → Brand Appearance (the portal sends it already resolved).
-  const brand = useDocumentBrand(!data.styleOverride);
+  // The document's own style over Settings → Brand Appearance (the portal sends all three already resolved).
+  const hasCompleteStyle =
+    data.styleOverride === true &&
+    Boolean(data.accentColor) &&
+    Boolean(data.fontFamily) &&
+    Boolean(data.templateStyle);
+  const brand = useDocumentBrand(!hasCompleteStyle);
   const style = resolveDocumentStyle(data, brand);
   const accentColor = style.accentColor;
   const appT = useAppTranslator(!documentLocale);
@@ -1194,16 +1204,6 @@ export function moveItem<T>(list: T[], from: number, to: number): T[] {
 /** The tax picker's "+ Create Tax" choice (not a tax). */
 const CREATE_TAX = "__create_tax__";
 
-const ACCENT_SWATCHES = [
-  "#1e293b", // Charcoal
-  "#0075dd", // Blue
-  "#002c6a", // Navy
-  "#5b21b6", // Violet
-  "#36a803", // Green
-  "#0f766e", // Teal
-  "#b91c1c", // Crimson
-];
-
 export function PaperDocumentEditor({
   type = "invoice",
   initialData,
@@ -1460,22 +1460,29 @@ export function PaperDocumentEditor({
   );
 
   // Settings Panel State
-  // The document's saved style, else Settings → Brand Appearance. Only a style picked here is saved
-  // on the document (styleOverride); otherwise it keeps following the business default.
+  // The document's saved style, else Settings → Brand Appearance. Only fields picked here (or
+  // already saved as explicit overrides) are sent with `styleOverride`, so untouched fields keep
+  // following the business default.
   const brand = useDocumentBrand();
   const initialStyle = resolveDocumentStyle(initialData ?? {}, brand);
   const [accentSel, setAccentColor] = useState<string | null>(null);
+  const [accentInput, setAccentInput] = useState<string | null>(null);
   const [fontSel, setFontFamily] = useState<DocumentFont | null>(null);
+  const [templateSel, setTemplateStyle] = useState<DocumentTemplate | null>(null);
   const accentColor = accentSel ?? initialStyle.accentColor;
+  const rawAccent = accentInput ?? accentColor;
+  const accentValid = isValidHex(rawAccent);
   const fontFamily = fontSel ?? initialStyle.fontFamily;
+  const templateStyle = templateSel ?? initialStyle.templateStyle;
   const styleOverride =
-    Boolean(initialData?.styleOverride) || accentSel !== null || fontSel !== null;
-  // The template (Modern / Classic / Simple) comes from Settings → Brand Appearance and is applied to
-  // the sheet, the portal, the printable HTML and the PDF. Online payments and language per document have no effect anywhere
-  // yet, so the editor doesn't offer them (reminders and late fees are in the settings panel). Saved values
-  // are kept as-is on save. `attachments` is the list of names saved on imported documents; real
-  // attachments come through `attachmentsSlot`.
-  const templateStyle = initialStyle.templateStyle;
+    Boolean(initialData?.styleOverride) ||
+    accentSel !== null ||
+    fontSel !== null ||
+    templateSel !== null;
+  // Online payments and language per document have no effect anywhere yet, so the editor doesn't
+  // offer them (reminders and late fees are in the settings panel). Saved values are kept as-is on
+  // save. `attachments` is the list of names saved on imported documents; real attachments come
+  // through `attachmentsSlot`.
   const paymentRemindersEnabled = initialData?.paymentRemindersEnabled ?? true;
   const lateFeesEnabled = initialData?.lateFeesEnabled ?? false;
   const [openSettingAccordion, setOpenSettingAccordion] = useState<string | null>("style");
@@ -1598,7 +1605,8 @@ export function PaperDocumentEditor({
           totals.lineTotals.some((t) => Math.abs(t) * 100 > MAX_MONEY_MINOR)
         ? `This total is too large: amounts can be at most ${MAX_MONEY_TEXT}`
         : null;
-  const saveProblem = scheduleError ?? dueProblem ?? totalProblem;
+  const accentProblem = accentValid ? null : DOCUMENT_HEX_COLOR_ERROR;
+  const saveProblem = accentProblem ?? scheduleError ?? dueProblem ?? totalProblem;
   const lastInstallmentDate = schedule?.installments.at(-1)?.dueDate ?? "";
   function updateInstallment(index: number, patch: Partial<{ dueDate: string; value: string }>) {
     setSchedule((prev) =>
@@ -1670,9 +1678,10 @@ export function PaperDocumentEditor({
       notes,
       terms,
       proposalSections: docType === "proposal" ? proposalSections : undefined,
-      accentColor,
-      fontFamily,
-      templateStyle,
+      accentColor: accentSel ?? (initialData?.styleOverride ? initialData.accentColor : undefined),
+      fontFamily: fontSel ?? (initialData?.styleOverride ? initialData.fontFamily : undefined),
+      templateStyle:
+        templateSel ?? (initialData?.styleOverride ? initialData.templateStyle : undefined),
       styleOverride,
       onlinePaymentsEnabled,
       paymentRemindersEnabled,
@@ -3287,7 +3296,7 @@ export function PaperDocumentEditor({
           </div>
           {settingsSlot}
 
-          {/* Customize Style (Accent Color, Font) */}
+          {/* Customize Style (Template Style, Accent Color, Font) */}
           <div>
             <div
               className="ui-settings-item"
@@ -3295,7 +3304,7 @@ export function PaperDocumentEditor({
             >
               <div>
                 <div className="ui-settings-item-title">Customize {labels.title} Style</div>
-                <div className="ui-settings-item-sub">Change Color and Font</div>
+                <div className="ui-settings-item-sub">Change Template, Color and Font</div>
               </div>
               <span
                 style={{
@@ -3303,8 +3312,8 @@ export function PaperDocumentEditor({
                   height: 18,
                   borderRadius: "50%",
                   background: accentColor,
-                  border: "2px solid #ffffff",
-                  boxShadow: "0 0 0 1px #cbd5e1",
+                  border: "2px solid var(--surface)",
+                  boxShadow: "0 0 0 1px var(--border-strong)",
                 }}
               />
             </div>
@@ -3312,59 +3321,187 @@ export function PaperDocumentEditor({
               <div
                 style={{
                   padding: "12px 18px 16px",
-                  background: "#f8fafc",
-                  borderBottom: "1px solid #f1f5f9",
+                  background: "var(--surface-subtle)",
+                  borderBottom: "1px solid var(--border)",
                   display: "grid",
                   gap: 12,
                 }}
               >
                 <div>
                   <div
-                    style={{ fontSize: 11.5, fontWeight: 600, color: "#475569", marginBottom: 6 }}
+                    style={{
+                      fontSize: 11.5,
+                      fontWeight: 600,
+                      color: "var(--text-secondary)",
+                      marginBottom: 6,
+                    }}
+                  >
+                    Template Style
+                  </div>
+                  <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 6 }}>
+                    {DOCUMENT_TEMPLATE_OPTIONS.map((tpl) => {
+                      const active = templateStyle === tpl.value;
+                      return (
+                        <button
+                          key={tpl.value}
+                          type="button"
+                          aria-pressed={active}
+                          onClick={() => setTemplateStyle(tpl.value)}
+                          style={{
+                            padding: "8px 6px",
+                            borderRadius: 6,
+                            border: active ? "2px solid var(--text)" : "1px solid var(--border)",
+                            background: active ? "var(--surface-subtle)" : "var(--surface)",
+                            cursor: "pointer",
+                            fontWeight: active ? 700 : 500,
+                            fontSize: 12,
+                            color: "var(--text)",
+                            display: "flex",
+                            flexDirection: "column",
+                            alignItems: "center",
+                            gap: 5,
+                          }}
+                        >
+                          <div
+                            style={{
+                              width: "100%",
+                              height: 20,
+                              borderRadius: 3,
+                              background: "var(--surface-muted)",
+                              borderTop:
+                                tpl.value === "modern"
+                                  ? `4px solid ${accentColor}`
+                                  : tpl.value === "classic"
+                                    ? `2px solid ${accentColor}`
+                                    : "1px solid var(--border-strong)",
+                            }}
+                          />
+                          {tpl.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+                <div>
+                  <div
+                    style={{
+                      fontSize: 11.5,
+                      fontWeight: 600,
+                      color: "var(--text-secondary)",
+                      marginBottom: 6,
+                    }}
                   >
                     Accent Color
                   </div>
-                  <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-                    {ACCENT_SWATCHES.map((swatch) => (
+                  <div
+                    style={{
+                      display: "flex",
+                      gap: 5,
+                      alignItems: "center",
+                      flexWrap: "wrap",
+                      marginBottom: 8,
+                    }}
+                  >
+                    {DOCUMENT_ACCENT_SWATCHES.map((swatch) => (
                       <button
                         key={swatch}
                         type="button"
-                        onClick={() => setAccentColor(swatch)}
+                        aria-label={`Use accent color ${swatch}`}
+                        onClick={() => {
+                          setAccentColor(swatch);
+                          setAccentInput(swatch);
+                        }}
                         style={{
                           width: 24,
                           height: 24,
                           borderRadius: "50%",
                           background: swatch,
                           border:
-                            accentColor === swatch ? "2.5px solid #0f172a" : "2px solid #ffffff",
-                          boxShadow: "0 1px 3px rgba(0,0,0,0.2)",
+                            accentColor.toLowerCase() === swatch.toLowerCase()
+                              ? "2.5px solid var(--text)"
+                              : "2px solid var(--surface)",
+                          boxShadow: "0 0 0 1px var(--border-strong)",
                           cursor: "pointer",
                         }}
                         title={swatch}
                       />
                     ))}
                   </div>
+                  <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                    <input
+                      type="color"
+                      aria-label="Custom accent color"
+                      value={accentColor}
+                      onChange={(e) => {
+                        setAccentColor(e.target.value);
+                        setAccentInput(e.target.value);
+                      }}
+                      style={{
+                        width: 40,
+                        height: 32,
+                        border: "1px solid var(--border)",
+                        borderRadius: 6,
+                        padding: 2,
+                        background: "var(--surface)",
+                        cursor: "pointer",
+                      }}
+                    />
+                    <input
+                      type="text"
+                      className="input"
+                      value={rawAccent}
+                      onChange={(e) => {
+                        const v = e.target.value.trim();
+                        setAccentInput(v);
+                        if (isValidHex(v)) setAccentColor(v);
+                      }}
+                      style={{
+                        fontFamily: "monospace",
+                        width: 112,
+                        height: 32,
+                        fontSize: 12.5,
+                        borderColor: accentValid ? undefined : "var(--danger)",
+                      }}
+                      placeholder={DOCUMENT_ACCENT_SWATCHES[0]}
+                      aria-label="Accent color hex value"
+                      aria-invalid={!accentValid}
+                      aria-describedby={accentValid ? undefined : "doc-accent-hex-error"}
+                    />
+                  </div>
+                  {!accentValid ? (
+                    <div
+                      id="doc-accent-hex-error"
+                      role="alert"
+                      style={{ fontSize: 12, color: "var(--danger-text)", marginTop: 6 }}
+                    >
+                      {DOCUMENT_HEX_COLOR_ERROR}
+                    </div>
+                  ) : null}
                 </div>
                 <div>
-                  <div>
-                    <div
-                      style={{ fontSize: 11.5, fontWeight: 600, color: "#475569", marginBottom: 4 }}
-                    >
-                      Font
-                    </div>
-                    <select
-                      className="select"
-                      aria-label="Font"
-                      style={{ height: 32, fontSize: 12.5 }}
-                      value={fontFamily}
-                      onChange={(e) => setFontFamily(e.target.value as DocumentFont)}
-                    >
-                      <option value="sans">Helvetica / Sans</option>
-                      <option value="serif">Georgia / Serif</option>
-                      <option value="classic">Classic</option>
-                      <option value="mono">Monospace</option>
-                    </select>
+                  <div
+                    style={{
+                      fontSize: 11.5,
+                      fontWeight: 600,
+                      color: "var(--text-secondary)",
+                      marginBottom: 4,
+                    }}
+                  >
+                    Font
                   </div>
+                  <select
+                    className="select"
+                    aria-label="Font"
+                    style={{ width: "100%", height: 32, fontSize: 12.5 }}
+                    value={fontFamily}
+                    onChange={(e) => setFontFamily(e.target.value as DocumentFont)}
+                  >
+                    {DOCUMENT_FONT_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
                 </div>
               </div>
             ) : null}
