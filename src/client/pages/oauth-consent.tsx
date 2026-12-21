@@ -17,7 +17,10 @@ import { useMyBusinesses } from "../lib/businesses";
 import type { MyBusiness } from "../lib/businesses";
 import { AuthLayout, FormError } from "./login";
 
+const READ = "mcp:read";
 const WRITE = "mcp:write";
+/** OpenID scopes that let the app read the member's name and email from userinfo. */
+const IDENTITY_SCOPES = ["openid", "profile", "email"];
 
 /**
  * Only scopes originally requested at /oauth2/authorize can be approved on /oauth2/consent
@@ -75,6 +78,8 @@ export function OAuthConsentPage() {
   // Only offer Read & write when the client actually requested mcp:write (Better Auth rejects
   // unrequested scopes at consent, and fills default scopes when the client omits scope altogether).
   const writeRequested = requested.includes(WRITE);
+  const booksRequested = writeRequested || requested.includes(READ);
+  const identityRequested = requested.some((s) => IDENTITY_SCOPES.includes(s));
   const { state: session } = useSession();
   const businesses = useMyBusinesses(Boolean(session?.user));
   const business = consentBusiness(query.get("resource"), businesses.data?.data ?? []);
@@ -239,8 +244,11 @@ export function OAuthConsentPage() {
 
       <p style={{ margin: "0 0 6px", fontSize: 13.5 }}>It will be able to:</p>
       <ul style={{ margin: "0 0 14px", paddingLeft: 20, fontSize: 13.5, display: "grid", gap: 4 }}>
-        <li>Read clients, invoices, estimates, expenses, payments, time and reports</li>
+        {booksRequested ? (
+          <li>Read clients, invoices, estimates, expenses, payments, time and reports</li>
+        ) : null}
         {writeAllowed ? <li>Create and change records</li> : null}
+        {identityRequested ? <li>See your name and email address</li> : null}
         <li>Only what your role allows; you can disconnect it any time in Settings</li>
       </ul>
 

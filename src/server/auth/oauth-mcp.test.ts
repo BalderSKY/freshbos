@@ -498,7 +498,8 @@ describe("OAuth authorization code flow", () => {
       ]),
     );
 
-    // Fresh client asking only for OIDC + offline_access (no mcp:* scope): consent keeps requested scopes and /api/mcp treats the token as read-only.
+    // Fresh client asking only for OIDC + offline_access (no mcp:* scope): consent keeps the requested
+    // scopes, and /api/mcp refuses the token because it has no MCP scope.
     const registeredOidcOnly = await register(app, {
       client_name: "ChatGPT Default",
       redirect_uris: ["https://chatgpt.com/connector_platform_oauth_redirect"],
@@ -532,8 +533,7 @@ describe("OAuth authorization code flow", () => {
       expect.arrayContaining(["openid", "email", "offline_access"]),
     );
     const oidcMcp = await mcp(app, oidcTokens.json.access_token, toolsList);
-    expect(oidcMcp.status).toBe(200);
-    expect(toolNames(oidcMcp)).not.toContain("create_client");
+    expect(oidcMcp.status).toBe(401);
   });
 
   it("issues Bearer tokens even when a client offers DPoP, so /api/mcp accepts them (#510)", async () => {
