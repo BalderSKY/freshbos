@@ -3827,6 +3827,10 @@ table.report tr.indent td:first-child {
   .doc-view > :not(:has(.ui-paper-sheet)) {
     display: none !important;
   }
+  /* The gap below the sheet on screen would print a blank last page when the sheet ends near the bottom of a page. */
+  .doc-view > :has(.ui-paper-sheet) {
+    margin-bottom: 0 !important;
+  }
 }
 
 /* ---------- Compatibility aliases ----------

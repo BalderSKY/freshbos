@@ -73,6 +73,11 @@ for (const kind of ["invoice", "estimate"] as const) {
     expect(printStyles.totalsBreakInside).toBe("avoid");
     expect(printStyles.sheetPaddingTop).toBeLessThan(48);
     expect(printStyles.sheetPaddingLeft).toBeLessThan(56);
+    // The gap below the sheet on screen would print a blank last page.
+    await expect(page.locator(".doc-view > :has(.ui-paper-sheet)")).toHaveCSS(
+      "margin-bottom",
+      "0px",
+    );
     // Every text that would print is the document's own (the skip link waits above the page).
     const outside = await page.evaluate(() => {
       const sheet = document.querySelector(".ui-paper-sheet")!;
