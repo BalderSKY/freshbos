@@ -1674,7 +1674,10 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
                   // In the currency's minor units: fils for KWD (#601).
                   const divisor = newTaxInclusive ? 100 + t.percent : 100;
                   return formatCurrencyMinor(
-                    Math.round((currencyMinor(amt, taxCurrency) * t.percent) / divisor),
+                    roundMinorToCurrency(
+                      Math.round((currencyMinor(amt, taxCurrency) * t.percent) / divisor),
+                      taxCurrency,
+                    ),
                     taxCurrency,
                   );
                 })()}
