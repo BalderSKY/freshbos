@@ -145,6 +145,38 @@ export function formatHMS(totalSeconds: number): string {
   return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
 }
 
+/** The timer opened: filled from a logged entry when there's a preset, and started when asked. */
+function openedState(
+  prev: StoredTimerState,
+  autoStart = false,
+  preset?: TimerPreset,
+): StoredTimerState {
+  const base = preset
+    ? {
+        ...prev,
+        clientSourceId: preset.clientSourceId ?? "",
+        projectSourceId: preset.projectSourceId ?? "",
+        serviceSourceId: preset.serviceSourceId ?? "",
+        note: preset.note ?? "",
+        billable: preset.billable ?? prev.billable,
+        applyToRetainer: true,
+        resumeEntryId: preset.resumeEntryId ?? null,
+        resumeLabel: preset.resumeLabel ?? "",
+        elapsedSec: preset.elapsedSec ?? 0,
+        running: false,
+        startedAtMs: null,
+      }
+    : prev;
+  const shouldStart = autoStart && !base.running;
+  return {
+    ...base,
+    open: true,
+    minimized: false,
+    running: shouldStart ? true : base.running,
+    startedAtMs: shouldStart ? Date.now() : base.startedAtMs,
+  };
+}
+
 /**
  * Trigger opening and optionally starting the persistent bottom-right timer from anywhere. A preset
  * fills it from a logged entry ("Start Timer Today" / "Resume Timer on [Day]").
@@ -236,49 +268,62 @@ export function FloatingTimer({ popout = false }: { popout?: boolean } = {}) {
     return () => window.removeEventListener("storage", onStorage);
   }, []);
 
+  /** ▶ on a logged entry while the timer holds time that isn't logged: waits for Log or Discard. */
+  const [pending, setPending] = useState<{ autoStart?: boolean; preset: TimerPreset } | null>(null);
+  const pendingAlertRef = useRef<HTMLDivElement>(null);
+  const openerRef = useRef<HTMLElement | null>(null);
+
+  // Move focus into the prompt when it opens (the panel sits after <main> in the DOM).
+  useEffect(() => {
+    if (pending) pendingAlertRef.current?.focus();
+  }, [pending]);
+
+  const cancelPending = () => {
+    setPending(null);
+    const opener = openerRef.current;
+    openerRef.current = null;
+    if (opener?.isConnected) opener.focus();
+  };
+
   // Listen for the global open-timer event
   useEffect(() => {
     const handler = (e: Event) => {
       const detail = (e as CustomEvent<{ autoStart?: boolean; preset?: TimerPreset }>).detail;
-      const preset = detail?.preset;
-      if (preset) {
-        const busy = loadTimerState();
-        if (busy.running || busy.elapsedSec > 0) {
-          toast("The timer already has time on it. Log or reset it first.", "error");
-          setState((prev) => ({ ...prev, open: true, minimized: false }));
-          return;
-        }
+      const held = loadTimerState();
+      // ▶ again on the entry the timer is resuming carries on with it.
+      const preset =
+        detail?.preset?.resumeEntryId && detail.preset.resumeEntryId === held.resumeEntryId
+          ? undefined
+          : detail?.preset;
+      if (preset && (held.running || held.elapsedSec > 0)) {
+        // Never drop that time unasked: load held from storage so stale React state can't wipe it.
+        openerRef.current =
+          document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        setPending({ autoStart: detail?.autoStart, preset });
+        setState({ ...held, open: true, minimized: false });
+        return;
       }
-      setState((prev) => {
-        const base = preset
-          ? {
-              ...prev,
-              clientSourceId: preset.clientSourceId ?? "",
-              projectSourceId: preset.projectSourceId ?? "",
-              serviceSourceId: preset.serviceSourceId ?? "",
-              note: preset.note ?? "",
-              billable: preset.billable ?? prev.billable,
-              applyToRetainer: true,
-              resumeEntryId: preset.resumeEntryId ?? null,
-              resumeLabel: preset.resumeLabel ?? "",
-              elapsedSec: preset.elapsedSec ?? 0,
-              running: false,
-              startedAtMs: null,
-            }
-          : prev;
-        const shouldStart = detail?.autoStart && !base.running;
-        return {
-          ...base,
-          open: true,
-          minimized: false,
-          running: shouldStart ? true : base.running,
-          startedAtMs: shouldStart ? Date.now() : base.startedAtMs,
-        };
-      });
+      setPending(null);
+      setState((prev) => openedState(prev, detail?.autoStart, preset));
     };
     window.addEventListener(OPEN_EVENT, handler);
     return () => window.removeEventListener(OPEN_EVENT, handler);
-  }, [toast]);
+  }, []);
+
+  // Once the held time is logged or discarded (here or in another tab), the entry whose ▶ was
+  // pressed starts.
+  useEffect(() => {
+    if (!pending || state.running || state.elapsedSec > 0) return;
+    // Focus on Log it first or Discard it (or on the page, as Log it first was disabled while
+    // logging) would be lost with the prompt: back to the ▶ that was pressed, as on Cancel.
+    const focused = document.activeElement;
+    if (!focused || focused === document.body || pendingAlertRef.current?.contains(focused)) {
+      if (openerRef.current?.isConnected) openerRef.current.focus();
+    }
+    openerRef.current = null;
+    setPending(null);
+    setState((prev) => openedState(prev, pending.autoStart, pending.preset));
+  }, [pending, state.running, state.elapsedSec]);
 
   // Tick every second while running
   useEffect(() => {
@@ -290,6 +335,8 @@ export function FloatingTimer({ popout = false }: { popout?: boolean } = {}) {
   const liveSeconds = state.elapsedSec + runningDelta(state, nowMs);
 
   const toggleRun = () => {
+    // Resuming carries on with the held time, answering the question. Pausing leaves it open.
+    if (!state.running) setPending(null);
     setState((prev) =>
       prev.running ? pauseState(prev) : { ...prev, running: true, startedAtMs: Date.now() },
     );
@@ -545,7 +592,10 @@ export function FloatingTimer({ popout = false }: { popout?: boolean } = {}) {
               padding: 2,
             }}
             title="Close timer (tracked time is kept)"
-            onClick={() => setState((prev) => ({ ...pauseState(prev), open: false }))}
+            onClick={() => {
+              setPending(null);
+              setState((prev) => ({ ...pauseState(prev), open: false }));
+            }}
           >
             <X size={15} />
           </button>
@@ -615,6 +665,43 @@ export function FloatingTimer({ popout = false }: { popout?: boolean } = {}) {
             )}
           </div>
         </div>
+
+        {pending ? (
+          <div
+            ref={pendingAlertRef}
+            tabIndex={-1}
+            className="notice warn"
+            role="alert"
+            style={{ padding: "10px 12px", fontSize: 13 }}
+          >
+            {/* No ticking clock in here: an alert is read out again each time its text changes. */}
+            {state.running
+              ? "The timer is still running, and that time isn't logged."
+              : state.resumeEntryId
+                ? `The timer is still resuming the entry on ${state.resumeLabel || "its day"}, and that time isn't logged.`
+                : `The timer still has ${formatHMS(state.elapsedSec)} from earlier that isn't logged.`}{" "}
+            Log it first, or discard it and start timing this entry.
+            <div style={{ display: "flex", gap: 6, marginTop: 8 }}>
+              <button
+                type="button"
+                className="btn primary sm"
+                onClick={handleLogTime}
+                disabled={
+                  createTimeEntry.isPending || updateTimeEntry.isPending || liveSeconds <= 0
+                }
+                title={liveSeconds <= 0 ? "Wait a second for time to record" : undefined}
+              >
+                Log it first
+              </button>
+              <button type="button" className="btn sm" onClick={resetTimer}>
+                Discard it
+              </button>
+              <button type="button" className="btn ghost sm" onClick={cancelPending}>
+                Cancel
+              </button>
+            </div>
+          </div>
+        ) : null}
 
         {state.resumeEntryId ? (
           <p className="muted" style={{ margin: 0, fontSize: 12.5 }}>
