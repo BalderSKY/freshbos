@@ -57,6 +57,8 @@ describe("extractInclusiveTax", () => {
     expect(extractInclusiveTax(113, 13)).toBe(13);
     expect(extractInclusiveTax("120.00", 20)).toBe(20);
     expect(extractInclusiveTax(50, 0)).toBe(0);
+    expect(extractInclusiveTax(1000, 10, "JPY")).toBe(91);
+    expect(extractInclusiveTax("10.100", 10, "KWD")).toBe(0.918);
   });
 });
 
