@@ -1006,7 +1006,7 @@ const TOOLS: ToolDef[] = [
         data: {
           type: "object",
           description:
-            "Time entry fields (e.g. projectSourceId, clientSourceId, duration in seconds, startedAt ISO string, note, billable). Or give date (YYYY-MM-DD), startTime and endTime (e.g. 09:00 and 17:30) instead of startedAt and duration.",
+            "Time entry fields (e.g. projectSourceId, clientSourceId, duration in seconds (saved to the nearest minute), startedAt ISO string, note, billable). Or give date (YYYY-MM-DD), startTime and endTime (e.g. 09:00 and 17:30) instead of startedAt and duration.",
         },
       },
       required: ["data"],

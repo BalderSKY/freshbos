@@ -210,6 +210,7 @@ import {
   isInstant,
   startEndToEntry,
   timeInvoiceFormat,
+  timerMinuteSeconds,
 } from "../../shared/time-entry-times";
 import { timeInvoiceLines } from "../../shared/time-invoice-lines";
 import { formatBusinessDate } from "../../shared/field-date-format";
@@ -8525,7 +8526,9 @@ function createTypedResourceImpl(
         projectClientOf(db, projectSourceId) ?? str(body.clientSourceId ?? body.client_id);
       const serviceSourceId = str(body.serviceSourceId ?? body.service_id);
       const taskSourceId = str(body.taskSourceId ?? body.task_id);
-      const duration = Math.round(num(body.duration ?? (body.hours ? num(body.hours) * 3600 : 0)));
+      const duration = savedDuration(
+        num(body.duration ?? (body.hours ? num(body.hours) * 3600 : 0)),
+      );
       const isLogged =
         body.isLogged !== undefined
           ? Boolean(body.isLogged)
@@ -10988,7 +10991,7 @@ function updateTypedResourceImpl(
       );
       const duration =
         body.duration !== undefined
-          ? Math.round(num(body.duration))
+          ? savedDuration(num(body.duration), existing.duration as number | null)
           : (existing.duration as number | null);
       if (body.duration !== undefined && (!Number.isFinite(duration) || (duration ?? 0) < 0))
         throw httpError(400, "Duration can't be negative");
@@ -12576,6 +12579,15 @@ function withStartEndTimes(body: Body, fallbackDate: string): Body {
     ...rest
   } = body;
   return { ...rest, startedAt: out.startedAt, duration: out.duration };
+}
+
+/**
+ * A time entry's seconds as they're saved: whole minutes, so entries add up to their totals and
+ * invoices. Seconds already stored (an import, or older time) stay until the time changes.
+ */
+function savedDuration(seconds: number, stored: number | null = null): number {
+  const s = Math.round(seconds);
+  return s > 0 && s !== stored ? timerMinuteSeconds(s) : s;
 }
 
 // ----------------------------------------------------------------------------
@@ -14547,7 +14559,10 @@ function executeSyncResourceAction(
         body.duration !== undefined
           ? Math.round(num(body.duration))
           : Math.max(60, Math.round((Date.now() - startedMs) / 1000));
-      const nextDuration = (te.duration && te.duration > 0 ? te.duration : 0) + elapsed;
+      const nextDuration = savedDuration(
+        (te.duration && te.duration > 0 ? te.duration : 0) + elapsed,
+        te.duration,
+      );
 
       raw.is_logged = true;
       raw.duration = nextDuration;
