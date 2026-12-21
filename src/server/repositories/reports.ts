@@ -43,6 +43,8 @@ import {
   payments,
   projects,
   recurringProfiles,
+  recurringRuns,
+  retainerPeriods,
   retainers,
   serviceRates,
   services,
@@ -8222,8 +8224,100 @@ function buildReport(
       // Earlier months keep their MRR history.
       const thisMonth = today.slice(0, 7);
       const scheduledMonth = (m: string) => isDetails && m.slice(0, 7) >= thisMonth;
+      // Non-recurring ("Other") revenue (#994): pre-tax amount of issued (non-draft) invoices
+      // dated in elapsed/current months of the period that didn't come from a recurring template
+      // or retainer. Future projected months include no Other revenue.
+      const otherMonthTotals = months.map(() => 0);
+      const otherByClient = new Map<
+        string,
+        {
+          clientId: string | null;
+          fallbackName?: string;
+          count: number;
+          totalMinor: number;
+          months: number[];
+        }
+      >();
+      if (!isDetails && months.some((m) => m.slice(0, 7) <= thisMonth)) {
+        const monthIdx = new Map(months.map((m, i) => [m.slice(0, 7), i]));
+        const candidates = ofChosenClients(getInvoiceData().invoices).filter(
+          (inv) =>
+            isReceivableInvoice(inv) &&
+            inv.currencyCode === currency &&
+            inRange(inv.createDate, period.start, period.end) &&
+            inv.createDate!.slice(0, 7) <= thisMonth &&
+            monthIdx.has(inv.createDate!.slice(0, 7)),
+        );
+        if (candidates.length > 0) {
+          const recurringInvoiceIds = new Set<string>();
+          for (const r of db
+            .select({ invoiceSourceId: recurringRuns.invoiceSourceId })
+            .from(recurringRuns)
+            .where(sql`${recurringRuns.invoiceSourceId} IS NOT NULL`)
+            .all()) {
+            if (r.invoiceSourceId) recurringInvoiceIds.add(r.invoiceSourceId);
+          }
+          for (const r of db
+            .select({ invoiceSourceId: retainerPeriods.invoiceSourceId })
+            .from(retainerPeriods)
+            .where(sql`${retainerPeriods.invoiceSourceId} IS NOT NULL`)
+            .all()) {
+            if (r.invoiceSourceId) recurringInvoiceIds.add(r.invoiceSourceId);
+          }
+          const rawLink = (path: string) =>
+            sql`(coalesce(trim(cast(json_extract(${invoices.rawJson}, ${path}) as text)), '') NOT IN ('', '0'))`;
+          for (const r of db
+            .select({ sourceId: invoices.sourceId })
+            .from(invoices)
+            .where(
+              sql`(${invoices.parentId} IS NOT NULL AND trim(${invoices.parentId}) NOT IN ('', '0'))
+                OR (json_valid(${invoices.rawJson}) AND (
+                  ${rawLink("$.recurring_profile_source_id")}
+                  OR ${rawLink("$.retainer_id")}
+                  OR ${rawLink("$.retainer_source_id")}
+                ))`,
+            )
+            .all()) {
+            recurringInvoiceIds.add(r.sourceId);
+          }
+          for (const inv of candidates) {
+            if (recurringInvoiceIds.has(inv.sourceId)) continue;
+            const netMinor = toMinor(invoiceIncome(inv));
+            if (netMinor === 0) continue;
+            const idx = monthIdx.get(inv.createDate!.slice(0, 7))!;
+            const key =
+              inv.clientSourceId ??
+              `name:${clientName(inv.clientSourceId, inv.clientFallbackName)}`;
+            const cur = otherByClient.get(key) ?? {
+              clientId: inv.clientSourceId,
+              fallbackName: inv.clientFallbackName,
+              count: 0,
+              totalMinor: 0,
+              months: months.map(() => 0),
+            };
+            cur.count += 1;
+            cur.totalMinor += netMinor;
+            cur.months[idx] += netMinor;
+            otherByClient.set(key, cur);
+            otherMonthTotals[idx] += netMinor;
+          }
+        }
+      }
+      const otherClients = Array.from(otherByClient.values())
+        .filter((c) => c.months.some((v) => v !== 0))
+        .sort(
+          (a, b) =>
+            b.totalMinor - a.totalMinor ||
+            clientName(a.clientId, a.fallbackName).localeCompare(
+              clientName(b.clientId, b.fallbackName),
+            ),
+        );
+      const hasOther = otherClients.length > 0;
       // Details shows its month even for one month from today (This Month (From Today)).
-      const showMonths = months.length > 1 || months.some(scheduledMonth);
+      // Annual shows its month column when there are multiple months or Other revenue in the month.
+      const showMonths =
+        months.length > 1 || months.some(scheduledMonth) || (!isDetails && hasOther);
+      const showOtherSection = !isDetails && showMonths;
       const scheduleFrom = period.start > today ? period.start : today;
       const scheduledByProfile = new Map<string, Map<string, number>>();
       if (showMonths && months.some(scheduledMonth))
@@ -8247,7 +8341,9 @@ function buildReport(
                 : fromMinor(Math.round((annual?.[i] ?? 0) / 12)),
             )
           : [];
+      const otherMonthCells = (vals: number[]) => (showMonths ? vals.map(fromMinor) : []);
       const emptyMonths = showMonths ? months.map(() => "") : [];
+      const blanks = (count: number) => Array.from({ length: count }, () => "");
 
       const rows: ReportRow[] = [];
       let annualMinor = 0;
@@ -8286,6 +8382,13 @@ function buildReport(
           });
         }
       } else {
+        if (showOtherSection) {
+          rows.push({
+            label: "Recurring Revenue",
+            cells: [...blanks(3), ...emptyMonths],
+            kind: "section",
+          });
+        }
         // Annual: one row per client, its templates' and retainers' revenue.
         const byClient = new Map<
           string,
@@ -8335,8 +8438,8 @@ function buildReport(
       }
       // Details: Client, Profile, Frequency, Next Issue, Amount per Invoice, Monthly, Annualized,
       // Status. Annual: Client, Profiles, Monthly, Annualized. Then the months.
-      const blanks = (count: number) => Array.from({ length: count }, () => "");
-      if (rows.length === 0)
+      const hasRecurringRows = rows.some((r) => r.kind === "line");
+      if (!hasRecurringRows)
         rows.push({
           label: "No active recurring invoice profiles in this currency",
           cells: [...blanks(isDetails ? 7 : 3), ...emptyMonths],
@@ -8344,15 +8447,60 @@ function buildReport(
           pinned: true,
         });
       const totals = [fromMinor(Math.round(annualMinor / 12)), fromMinor(annualMinor)];
-      rows.push({
-        label: `Total Recurring Revenue (${currency})`,
-        cells: isDetails
-          ? [...blanks(4), ...totals, "", ...monthCells(monthTotals, scheduledTotals)]
-          : ["", ...totals, ...monthCells(monthTotals)],
-        kind: "total",
-        currencySuffix: true,
-        pinned: true,
-      });
+      if (showOtherSection) {
+        rows.push({
+          label: "Total Recurring Revenue",
+          cells: ["", ...totals, ...monthCells(monthTotals)],
+          kind: "subtotal",
+        });
+        rows.push({
+          label: "Other",
+          cells: [...blanks(3), ...emptyMonths],
+          kind: "section",
+        });
+        for (const c of otherClients) {
+          const deleted = c.clientId ? deletedClients.has(c.clientId) : true;
+          rows.push({
+            label: clientName(c.clientId, c.fallbackName),
+            cells: [
+              `${c.count} invoice${c.count === 1 ? "" : "s"}`,
+              "",
+              "",
+              ...otherMonthCells(c.months),
+            ],
+            kind: "line",
+            ...(deleted ? {} : { clickable: true, href: `/clients/${c.clientId}` }),
+          });
+        }
+        rows.push({
+          label: "Total Other",
+          cells: ["", "", "", ...otherMonthCells(otherMonthTotals)],
+          kind: "subtotal",
+        });
+        rows.push({
+          label: `Total Revenue (${currency})`,
+          cells: [
+            "",
+            ...totals,
+            ...months.map((_, i) =>
+              fromMinor(Math.round((monthTotals[i] ?? 0) / 12) + otherMonthTotals[i]),
+            ),
+          ],
+          kind: "total",
+          currencySuffix: true,
+          pinned: true,
+        });
+      } else {
+        rows.push({
+          label: `Total Recurring Revenue (${currency})`,
+          cells: isDetails
+            ? [...blanks(4), ...totals, "", ...monthCells(monthTotals, scheduledTotals)]
+            : ["", ...totals, ...monthCells(monthTotals)],
+          kind: "total",
+          currencySuffix: true,
+          pinned: true,
+        });
+      }
       const monthColumns: ReportColumn[] = showMonths
         ? months.map((m) =>
             scheduledMonth(m)
@@ -8401,6 +8549,11 @@ function buildReport(
                       "Months after this one are projected from the templates and retainers running today, at their current amounts.",
                     ]
                   : []),
+              ]
+            : []),
+          ...(showOtherSection
+            ? [
+                "Other revenue is issued (non-draft) invoices before sales tax that were not created by a recurring template or retainer, grouped by issue month through the current month. Future projected months include no other revenue.",
               ]
             : []),
           ...(isDetails && showMonths && months.some(scheduledMonth)

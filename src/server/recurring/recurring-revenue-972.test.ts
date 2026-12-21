@@ -1,9 +1,13 @@
 // #972: Recurring Revenue counts revenue without sales tax (as FreshBooks does), includes active
 // retainers, projects months after today, and keeps a stopped template's status out of Next Issue.
 import { afterEach, beforeEach, expect, it } from "vite-plus/test";
+import { reportCsvRows } from "../../shared/report-export";
+import { businessToday, loadReportBusinessInfo } from "../repositories/business-info";
 import { runReport } from "../repositories/reports";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
 import { rangePreset } from "../../shared/report-presets";
+import { generateNow } from "./recurring";
+import { generateRetainerInvoice } from "./retainers";
 
 let t: ReturnType<typeof createTestApp>;
 let client = "";
@@ -273,4 +277,262 @@ it("stops projecting a retainer once its Number of invoices runs out", async () 
   const due = details.columns.filter((c) => c.key.startsWith("due-"));
   expect(due.map((c) => cell(details, line, c.key))).toEqual([0, 500, 500, ...Array(9).fill(0)]);
   expect(String(cell(details, line, "status"))).toMatch(/\(2 left\)$/);
+});
+
+// ---------------------------------------------------------------------------
+// Other (non-recurring) revenue stream (#994)
+// ---------------------------------------------------------------------------
+
+async function invoice(body: Record<string, unknown>) {
+  const res = await t.request("POST", "/api/resources/invoices", {
+    clientSourceId: client,
+    currencyCode: "USD",
+    status: "sent",
+    createDate: monthStart(0),
+    lines: [{ name: "Consulting", qty: 1, unitCost: 250 }],
+    ...body,
+  });
+  expect(res.status, JSON.stringify(res.json)).toBe(201);
+  return res.json.data as { sourceId: string; amount: string };
+}
+
+/** Line rows belonging to the named section ("Recurring Revenue" or "Other"). */
+function sectionLines(r: ReturnType<typeof report>, name: string) {
+  const start = r.rows.findIndex((x) => x.kind === "section" && x.label === name);
+  if (start < 0) return [];
+  const out = [];
+  for (let i = start + 1; i < r.rows.length; i++) {
+    const row = r.rows[i];
+    if (row.kind === "section" || row.kind === "subtotal" || row.kind === "total") break;
+    if (row.kind === "line" && !row.pinned) out.push(row);
+  }
+  return out;
+}
+
+const subtotal = (r: ReturnType<typeof report>, label: string) =>
+  r.rows.find((x) => x.kind === "subtotal" && x.label === label)!;
+
+it("shows both Recurring and Other streams and accurate Total Revenue for a client", async () => {
+  const mPrev = monthStart(-1);
+  const mCurr = monthStart(0);
+  const mPrevKey = `mrr-${mPrev.slice(0, 7)}`;
+  const mCurrKey = `mrr-${mCurr.slice(0, 7)}`;
+
+  const tpl = await template({ lines: [{ name: "Hosting", qty: 1, unitCost: 100 }] });
+  t.sqlite
+    .prepare("UPDATE recurring_profiles SET create_date = ? WHERE source_id = ?")
+    .run(mPrev, tpl.sourceId);
+  t.sqlite
+    .prepare("UPDATE recurring_profile_events SET event_date = ? WHERE profile_source_id = ?")
+    .run(mPrev, tpl.sourceId);
+
+  // One-off (non-recurring) invoice in the previous month, and a draft (ignored) in this month.
+  await invoice({ createDate: mPrev, lines: [{ name: "Setup", qty: 1, unitCost: 250 }] });
+  await invoice({
+    createDate: mCurr,
+    status: "draft",
+    lines: [{ name: "Draft work", qty: 1, unitCost: 999 }],
+  });
+
+  const end = rangePreset("thisMonth", mCurr)!.end;
+  const r = report("recurring-revenue", mPrev, end);
+
+  expect(r.rows.filter((x) => x.kind === "section").map((x) => x.label)).toEqual([
+    "Recurring Revenue",
+    "Other",
+  ]);
+  const recLines = sectionLines(r, "Recurring Revenue");
+  const otherLines = sectionLines(r, "Other");
+  expect(recLines.map((x) => x.label)).toEqual(["Acme Inc."]);
+  expect(otherLines.map((x) => x.label)).toEqual(["Acme Inc."]);
+  expect(otherLines[0].href).toBe(`/clients/${client}`);
+  expect(cell(r, otherLines[0], "mrr")).toBe("");
+  expect(cell(r, otherLines[0], "arr")).toBe("");
+  expect(cell(r, otherLines[0], mPrevKey)).toBe(250);
+  expect(cell(r, otherLines[0], mCurrKey)).toBe(0);
+
+  const recSub = subtotal(r, "Total Recurring Revenue");
+  const otherSub = subtotal(r, "Total Other");
+  const grand = total(r);
+  expect(grand.label).toBe("Total Revenue (USD)");
+  expect(grand.pinned).toBe(true);
+
+  expect(cell(r, recSub, mPrevKey)).toBe(100);
+  expect(cell(r, recSub, mCurrKey)).toBe(100);
+  expect(cell(r, otherSub, mPrevKey)).toBe(250);
+  expect(cell(r, otherSub, mCurrKey)).toBe(0);
+  expect(cell(r, grand, mPrevKey)).toBe(350);
+  expect(cell(r, grand, mCurrKey)).toBe(100);
+
+  // Monthly / Annualized and mrrByMonth stay pure recurring MRR for the dashboard.
+  expect(cell(r, grand, "mrr")).toBe(100);
+  expect(cell(r, grand, "arr")).toBe(1200);
+  expect(r.mrrByMonth?.map((m) => m.mrr)).toEqual([100, 100]);
+
+  // CSV export carries each section into Group, leaving the pinned Total Revenue ungrouped.
+  const csv = reportCsvRows(r);
+  expect(csv.find((row) => row.Client === "Total Recurring Revenue")?.Group).toBe(
+    "Recurring Revenue",
+  );
+  expect(csv.find((row) => row.Client === "Total Other")?.Group).toBe("Other");
+  expect(csv.find((row) => row.Client === "Total Revenue (USD)")?.Group).toBe("");
+});
+
+it("excludes template-generated and retainer-linked invoices from Other so they are not double-counted", async () => {
+  // 1. Recurring template generates a sent invoice (dated businessToday).
+  const bizToday = businessToday(loadReportBusinessInfo(t.db));
+  const bizMonthStart = `${bizToday.slice(0, 7)}-01`;
+  const bizPrevStart = monthStart(-1);
+  const bizMonthKey = `mrr-${bizToday.slice(0, 7)}`;
+  const bizEnd = rangePreset("thisMonth", bizToday)!.end;
+
+  const tpl = await template({
+    lines: [{ name: "Hosting", qty: 1, unitCost: 100 }],
+  });
+  const issuedTpl = await generateNow({ db: t.db, sqlite: t.sqlite }, tpl.sourceId);
+  expect(issuedTpl.invoiceSourceId).toBeTruthy();
+  await t.request("POST", `/api/resources/invoices/${issuedTpl.invoiceSourceId}/action`, {
+    action: "mark_sent",
+  });
+
+  // 2. Retainer generates a sent invoice.
+  const retRes = await t.request("POST", "/api/resources/retainers", {
+    clientSourceId: client,
+    title: "Monthly Retainer",
+    amount: "500",
+    frequency: "monthly",
+    currencyCode: "USD",
+    startDate: bizMonthStart,
+    nextIssueDate: bizMonthStart,
+    status: "active",
+  });
+  expect(retRes.status, JSON.stringify(retRes.json)).toBe(201);
+  const issuedRet = await generateRetainerInvoice(
+    { db: t.db, sqlite: t.sqlite },
+    retRes.json.data.sourceId,
+    { early: true },
+    bizToday,
+  );
+  expect(issuedRet.ok).toBe(true);
+  await t.request("POST", `/api/resources/invoices/${issuedRet.invoiceSourceId}/action`, {
+    action: "mark_sent",
+  });
+
+  // 3. One genuine non-recurring invoice for the same client.
+  await invoice({ createDate: bizToday, lines: [{ name: "Audit", qty: 1, unitCost: 300 }] });
+
+  const r = report("recurring-revenue", bizPrevStart, bizEnd);
+  expect(cell(r, subtotal(r, "Total Recurring Revenue"), bizMonthKey)).toBe(600);
+  expect(cell(r, subtotal(r, "Total Other"), bizMonthKey)).toBe(300);
+  expect(cell(r, total(r), bizMonthKey)).toBe(900);
+  expect(r.mrrByMonth?.at(-1)?.mrr).toBe(600);
+});
+
+it("excludes sales tax from Other revenue, consistent with #980", async () => {
+  await t.request("POST", "/api/resources/taxes", { name: "Sales Tax", amount: "10" });
+  const mCurr = monthStart(0);
+  const mCurrKey = `mrr-${mCurr.slice(0, 7)}`;
+  const end = rangePreset("thisMonth", mCurr)!.end;
+
+  const inv = await invoice({
+    createDate: mCurr,
+    lines: [{ name: "Advisory", qty: 2, unitCost: 100, taxName1: "Sales Tax", taxPercent1: 10 }],
+    discountValue: 10,
+  });
+  // Subtotal 200 - 10% discount = 180 pre-tax; + 10% tax = 198 total.
+  expect(Number(inv.amount)).toBe(198);
+
+  const r = report("recurring-revenue", mCurr, end);
+  expect(cell(r, subtotal(r, "Total Other"), mCurrKey)).toBe(180);
+  expect(cell(r, total(r), mCurrKey)).toBe(180);
+});
+
+it("shows no Other revenue in future projected months", async () => {
+  await template({ lines: [{ name: "Hosting", qty: 1, unitCost: 100 }] });
+  const bizToday = businessToday(loadReportBusinessInfo(t.db));
+  const { start, end } = rangePreset("next12Months", bizToday)!;
+  const d = new Date(`${bizToday.slice(0, 7)}-01T00:00:00Z`);
+  const nextMonthStart = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1))
+    .toISOString()
+    .slice(0, 10);
+  // One invoice dated today (in the current month) and one post-dated into next month.
+  await invoice({ createDate: bizToday, lines: [{ name: "Current Work", qty: 1, unitCost: 400 }] });
+  await invoice({
+    createDate: nextMonthStart,
+    lines: [{ name: "Future Work", qty: 1, unitCost: 750 }],
+  });
+
+  const r = report("recurring-revenue", start, end);
+  const otherSub = subtotal(r, "Total Other");
+  const grand = total(r);
+  expect(cell(r, otherSub, `mrr-${bizToday.slice(0, 7)}`)).toBe(400);
+  expect(cell(r, otherSub, `mrr-${nextMonthStart.slice(0, 7)}`)).toBe(0);
+  expect(otherSub.cells.slice(-11)).toEqual(Array(11).fill(0));
+  expect(cell(r, grand, `mrr-${bizToday.slice(0, 7)}`)).toBe(500);
+  expect(grand.cells.slice(-11)).toEqual(Array(11).fill(100));
+  expect(r.mrrByMonth?.map((m) => m.mrr)).toEqual(Array(12).fill(100));
+});
+
+it("applies the Clients filter and Client Access scope to Other revenue", async () => {
+  const globex = (
+    await t.request("POST", "/api/resources/clients", {
+      organization: "Globex Ltd.",
+      currencyCode: "USD",
+    })
+  ).json.data.sourceId as string;
+
+  const mCurr = monthStart(0);
+  const mCurrKey = `mrr-${mCurr.slice(0, 7)}`;
+  const end = rangePreset("thisMonth", mCurr)!.end;
+
+  await template({ clientSourceId: client, lines: [{ name: "Hosting", qty: 1, unitCost: 100 }] });
+  await invoice({
+    clientSourceId: client,
+    createDate: mCurr,
+    lines: [{ name: "Acme One-Off", qty: 1, unitCost: 200 }],
+  });
+  await invoice({
+    clientSourceId: globex,
+    createDate: mCurr,
+    lines: [{ name: "Globex One-Off", qty: 1, unitCost: 350 }],
+  });
+
+  const all = report("recurring-revenue", monthStart(-1), end);
+  expect(cell(all, subtotal(all, "Total Other"), mCurrKey)).toBe(550);
+  expect(sectionLines(all, "Other").map((x) => x.label)).toEqual(["Globex Ltd.", "Acme Inc."]);
+
+  // Clients filter narrows Other to Globex only.
+  const onlyGlobex = runReport(t.db, "recurring-revenue", {
+    start: monthStart(-1),
+    end,
+    currency: "USD",
+    clients: globex,
+  });
+  expect(cell(onlyGlobex, subtotal(onlyGlobex, "Total Recurring Revenue"), mCurrKey)).toBe(0);
+  expect(cell(onlyGlobex, subtotal(onlyGlobex, "Total Other"), mCurrKey)).toBe(350);
+  expect(cell(onlyGlobex, total(onlyGlobex), mCurrKey)).toBe(350);
+  expect(sectionLines(onlyGlobex, "Other").map((x) => x.label)).toEqual(["Globex Ltd."]);
+
+  // Client Access hides Globex even when requested in the Clients filter.
+  const acmeOnly = (id: string | null) => id === client;
+  const scoped = runReport(
+    t.db,
+    "recurring-revenue",
+    { start: monthStart(-1), end, currency: "USD", clients: `${client},${globex}` },
+    { allowClient: acmeOnly },
+  );
+  expect(cell(scoped, subtotal(scoped, "Total Recurring Revenue"), mCurrKey)).toBe(100);
+  expect(cell(scoped, subtotal(scoped, "Total Other"), mCurrKey)).toBe(200);
+  expect(cell(scoped, total(scoped), mCurrKey)).toBe(300);
+  expect(sectionLines(scoped, "Other").map((x) => x.label)).toEqual(["Acme Inc."]);
+
+  // Requesting only a hidden client shows zero Other revenue too.
+  const hidden = runReport(
+    t.db,
+    "recurring-revenue",
+    { start: monthStart(-1), end, currency: "USD", clients: globex },
+    { allowClient: acmeOnly },
+  );
+  expect(cell(hidden, subtotal(hidden, "Total Other"), mCurrKey)).toBe(0);
+  expect(sectionLines(hidden, "Other")).toEqual([]);
 });
