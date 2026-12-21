@@ -3376,7 +3376,8 @@ body:has(.ui-floating-timer:not(.ui-floating-timer-popout)) main.content {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 10px;
-  width: 580px;
+  /* In the width too: a dialog with a max-width of its own still fits a phone. */
+  width: min(580px, calc(100vw - 32px));
   max-width: calc(100vw - 32px);
   box-shadow: var(--shadow-pop);
 }
@@ -4130,6 +4131,13 @@ table.report tr.indent td:first-child {
   .grid-3,
   .form-grid {
     grid-template-columns: minmax(0, 1fr);
+  }
+  /* A form with its columns in an inline style: one field under the other. */
+  .phone-stack {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+  .phone-stack.pad {
+    padding: 16px;
   }
 }
 
@@ -5621,7 +5629,17 @@ main.content:focus {
 .list-narrow-summary {
   display: none;
 }
+/* A form or notice above a list's rows. */
+.list-notice {
+  margin: 2px 0 6px;
+}
 @media (max-width: 640px) {
+  /* As wide as the page (14px on each side), not as the table, and in place while it scrolls. */
+  .list-notice {
+    position: sticky;
+    left: 0;
+    width: calc(100vw - 28px);
+  }
   .list-narrow-summary {
     display: flex;
     align-items: center;

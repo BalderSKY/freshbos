@@ -946,7 +946,7 @@ function EditAccountModal({
       title={isSub ? "Edit Sub-Account" : "Edit Account"}
       onClose={onClose}
       footer={
-        <div style={{ display: "flex", width: "100%", gap: 8 }}>
+        <div style={{ display: "flex", flexWrap: "wrap", width: "100%", gap: 8 }}>
           <button type="button" className="btn danger" disabled={busy} onClick={del}>
             Delete
           </button>

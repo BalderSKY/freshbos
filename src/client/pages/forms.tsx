@@ -2242,6 +2242,7 @@ function ClientForm({
                 <div style={{ display: "grid", gap: 10 }}>
                   {f.contacts.map((ct, idx) => (
                     <div
+                      className="phone-stack"
                       key={ct.id}
                       style={{
                         display: "grid",

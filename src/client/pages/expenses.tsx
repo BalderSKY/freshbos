@@ -8,6 +8,7 @@ import { useNavigate, useSearch } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Archive,
+  Replace,
   Trash2,
   Check,
   CheckCircle2,
@@ -3133,16 +3134,26 @@ function ExpenseDetailReceiptDrawer({
                 alignItems: "center",
                 justifyContent: "space-between",
                 flexWrap: "wrap",
-                rowGap: 8,
+                gap: "8px 12px",
                 padding: "10px 16px",
                 background: "#0f172a",
                 color: "#f8fafc",
                 fontSize: 13,
               }}
             >
-              <div style={{ flex: 1, display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
-                <Paperclip size={15} style={{ color: "#38bdf8" }} />
+              <div
+                style={{
+                  // Beside the buttons, cut to the room there is; on a phone, on a line of its own.
+                  flex: 1,
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 8,
+                  minWidth: "min(160px, 100%)",
+                }}
+              >
+                <Paperclip size={15} style={{ color: "#38bdf8", flexShrink: 0 }} />
                 <span
+                  title={previewUrl ? originalFilename : undefined}
                   style={{
                     fontWeight: 600,
                     overflow: "hidden",
@@ -3155,6 +3166,7 @@ function ExpenseDetailReceiptDrawer({
                 {mediaType && (
                   <span
                     style={{
+                      flexShrink: 0,
                       background: "#334155",
                       color: "#e2e8f0",
                       padding: "2px 8px",
@@ -3168,7 +3180,7 @@ function ExpenseDetailReceiptDrawer({
                 )}
               </div>
 
-              <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
                 {!isPdf && previewUrl && (
                   <>
                     <button
@@ -3207,12 +3219,24 @@ function ExpenseDetailReceiptDrawer({
                   type="button"
                   className="btn sm"
                   onClick={() => fileInputRef.current?.click()}
+                  title={previewUrl ? "Replace Receipt" : undefined}
                 >
-                  <Upload size={13} /> {previewUrl ? "Replace Receipt" : "Upload Receipt"}
+                  {previewUrl ? (
+                    <Replace size={14} />
+                  ) : (
+                    <>
+                      <Upload size={14} /> Upload Receipt
+                    </>
+                  )}
                 </button>
                 {previewUrl && (
-                  <button type="button" className="btn sm" onClick={handleRemoveReceipt}>
-                    <Trash2 size={13} /> Remove
+                  <button
+                    type="button"
+                    className="btn sm"
+                    onClick={handleRemoveReceipt}
+                    title="Remove"
+                  >
+                    <Trash2 size={14} />
                   </button>
                 )}
 
@@ -3221,9 +3245,9 @@ function ExpenseDetailReceiptDrawer({
                     href={previewUrl}
                     download={originalFilename || `receipt-${sourceId}`}
                     className="btn sm primary"
-                    style={{ textDecoration: "none" }}
+                    title="Download Original"
                   >
-                    <Download size={13} /> Download Original
+                    <Download size={14} />
                   </a>
                 )}
               </div>
@@ -3234,8 +3258,8 @@ function ExpenseDetailReceiptDrawer({
                 flex: 1,
                 overflow: "auto",
                 display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
+                alignItems: "safe center",
+                justifyContent: "safe center",
                 padding: isPdf ? 0 : 24,
               }}
             >
@@ -3252,25 +3276,20 @@ function ExpenseDetailReceiptDrawer({
                     }}
                   />
                 ) : (
-                  <div
+                  /* zoom, not a transform, in a safely centered box: every part can be scrolled to. */
+                  <img
+                    src={previewUrl}
+                    alt={originalFilename || "Receipt image"}
                     style={{
-                      transform: `scale(${zoom})`,
-                      transformOrigin: "top center",
-                      transition: "transform 0.15s ease",
+                      zoom,
+                      flexShrink: 0,
+                      maxWidth: `${zoom * 100}%`,
+                      maxHeight: "82vh",
+                      borderRadius: 6,
+                      boxShadow: "0 12px 32px rgba(0,0,0,0.45)",
+                      background: "var(--surface)",
                     }}
-                  >
-                    <img
-                      src={previewUrl}
-                      alt={originalFilename || "Receipt image"}
-                      style={{
-                        maxWidth: "100%",
-                        maxHeight: "82vh",
-                        borderRadius: 6,
-                        boxShadow: "0 12px 32px rgba(0,0,0,0.45)",
-                        background: "var(--surface)",
-                      }}
-                    />
-                  </div>
+                  />
                 )
               ) : (
                 <div
