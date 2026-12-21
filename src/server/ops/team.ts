@@ -432,7 +432,8 @@ export const create = defineOp({
     }
     // Re-inviting a deleted member resets Client Access to the new invite's access (explicit value
     // or the team's current Default Client Access, capped at the inviter's scope) rather than
-    // carrying forward the deleted record's previous Client Access.
+    // carrying forward the deleted record's previous Client Access. The default is read again when
+    // they accept (pendingClientAccess), as on a new invite.
     const revivedClientAccess = deleted
       ? body.clientAccess !== undefined
         ? normalizeClientAccess(body.clientAccess)
@@ -459,7 +460,12 @@ export const create = defineOp({
               customPermissions: fields.customPermissions ?? fields.permissions ?? null,
               clientAccess: revivedClientAccess,
             },
-            { ceiling: ceilingFor(auth) },
+            {
+              ceiling: ceilingFor(auth),
+              ...(body.clientAccess === undefined
+                ? { pendingClientAccess: { cap: clientLimit } }
+                : {}),
+            },
           ),
         )
       : asBadRequest(() =>
