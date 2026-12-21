@@ -13,6 +13,7 @@ import {
   ApiError,
   apiGet,
   apiSend,
+  invalidateFinancialViews,
   useCreateResource,
   useOpenedVersion,
   useResourceList,
@@ -544,6 +545,7 @@ export function useBillForm({
         }
       }
       await qc.invalidateQueries({ queryKey: ["resources", "billPayments"] });
+      await invalidateFinancialViews(qc);
       toast(
         bill
           ? `Saved bill${billNumber.trim() ? ` ${billNumber.trim()}` : ""}`

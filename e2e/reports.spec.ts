@@ -702,3 +702,85 @@ test("Audit Log: filter to one invoice's creation by type and number, then open 
   await rows.first().getByRole("link", { name: invoice.invoiceNumber }).click();
   await expect(page).toHaveURL(new RegExp(`/invoices/${invoice.sourceId}`));
 });
+
+// #1078: Collapse and Expand work both ways on wide reports, and reset when switching reports.
+test("wide reports collapse and expand, and reset width on navigation", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto("/reports/revenue-by-client");
+
+  const sheet = page.locator(".report-print-area");
+  await expect(sheet).toHaveAttribute("data-expanded", "true");
+  const collapseBtn = page.getByRole("button", { name: "Collapse", exact: true });
+  await expect(collapseBtn).toBeVisible();
+
+  await collapseBtn.click();
+  await expect(sheet).toHaveAttribute("data-expanded", "false");
+  await expect(sheet).toHaveCSS("max-width", "880px");
+  const expandBtn = page.getByRole("button", { name: "Expand", exact: true });
+  await expect(expandBtn).toBeVisible();
+
+  await expandBtn.click();
+  await expect(sheet).toHaveAttribute("data-expanded", "true");
+  await expect(page.getByRole("button", { name: "Collapse", exact: true })).toBeVisible();
+
+  // Collapse again, then navigate to another wide report via Reports hub: it opens expanded.
+  await page.getByRole("button", { name: "Collapse", exact: true }).click();
+  await expect(sheet).toHaveAttribute("data-expanded", "false");
+  await page.getByRole("button", { name: "Reports", exact: true }).click();
+  await page.getByRole("button", { name: "Recurring Revenue Annual", exact: true }).click();
+  await expect(page).toHaveURL(/\/reports\/recurring-revenue/);
+  await expect(page.locator(".report-print-area")).toHaveAttribute("data-expanded", "true");
+});
+
+// #1083: deleting an expense invalidates an already-opened Expense Report without a reload.
+test("Expense Report refreshes after deleting an expense without reloading", async ({ page }) => {
+  const shop = uniq("Stale Cache Shop");
+  await create(page, "expenses", {
+    vendor: shop,
+    amount: 12.34,
+    date: today(),
+  });
+
+  await page.goto("/reports/expense-report?preset=thisMonth&groupBy=merchant");
+  const main = page.getByRole("main");
+  await expect(main).toContainText(shop);
+
+  // Navigate to Expenses via the sidebar (SPA navigation, no full reload) and delete the expense.
+  await page.getByRole("link", { name: "Expenses", exact: true }).click();
+  await expect(page).toHaveURL(/\/expenses/);
+  const row = page.getByRole("row").filter({ hasText: shop });
+  await expect(row).toBeVisible();
+  await row.hover();
+  await row.getByRole("button", { name: "More Actions" }).click();
+  await page.getByRole("menuitem", { name: "Delete" }).click();
+  await expect(row).toHaveCount(0);
+
+  // Return to the previously opened Expense Report via history back (within 30s staleTime).
+  await page.goBack();
+  await expect(page).toHaveURL(/\/reports\/expense-report/);
+  await expect(main).not.toContainText(shop);
+});
+
+// #1085: Journal Entry defaults to manual entries only, with an opt-in setting for automatic postings.
+test("Journal Entry shows manual entries only by default and can opt in to automatic postings", async ({
+  page,
+}) => {
+  const client = await createClient(page, uniq("JE Client"));
+  const inv = await createInvoice(page, client.sourceId, 111, {
+    createDate: today(),
+    dueDate: today(),
+  });
+
+  await page.goto("/reports/journal-entry?preset=thisMonth");
+  const main = page.getByRole("main");
+  await expect(main).toContainText("Manual Journal Entries & Adjustments");
+  await expect(main).not.toContainText(inv.invoiceNumber);
+
+  await page.getByRole("button", { name: "Report Settings" }).click();
+  const drawer = page.getByRole("dialog", { name: "Report Settings" });
+  await drawer.getByLabel("Include automatic ledger postings").check();
+  await drawer.getByRole("button", { name: "Apply" }).click();
+  await expect(page).toHaveURL(/includeAutomatic=(%22)?1(%22)?/);
+  await expect(main).toContainText("All Ledger Postings");
+  await expect(main).toContainText(inv.invoiceNumber);
+});

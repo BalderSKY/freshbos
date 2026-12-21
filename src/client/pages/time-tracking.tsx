@@ -21,6 +21,7 @@ import {
 import {
   apiGet,
   apiSend,
+  invalidateFinancialViews,
   useCreateResource,
   useDeleteResource,
   useResourceList,
@@ -1462,6 +1463,7 @@ export function TimeTrackingPage() {
         { weekStart: weekDays[0].iso, ...(who ? { identitySourceId: who } : {}) },
       );
       await qc.invalidateQueries({ queryKey: ["resources"] });
+      await invalidateFinancialViews(qc);
       const n = res.copied ?? 0;
       toast(
         `Copied ${n} time ${n === 1 ? "entry" : "entries"} from the previous week` +
@@ -3074,6 +3076,7 @@ export function TimeTrackingPage() {
                   toast(err instanceof Error ? err.message : String(err), "error");
                 } finally {
                   await qc.invalidateQueries({ queryKey: ["resources"] });
+                  await invalidateFinancialViews(qc);
                   clear();
                 }
               },
@@ -3104,6 +3107,7 @@ export function TimeTrackingPage() {
                   toast(err instanceof Error ? err.message : String(err), "error");
                 } finally {
                   await qc.invalidateQueries({ queryKey: ["resources"] });
+                  await invalidateFinancialViews(qc);
                   clear();
                 }
               },

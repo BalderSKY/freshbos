@@ -73,6 +73,8 @@ export type ReportSearch = {
   limitTo?: string;
   /** Expense Report: "1" omits personal expenses (#1008). */
   excludePersonal?: string;
+  /** Journal Entry: "1" includes automatic ledger postings (default: manual entries only, #1085). */
+  includeAutomatic?: string;
   /** Time Entry Details: Hours / Statuses (billed, unbilled, non-billable). */
   timeStatus?: string;
   /** Customize Report: the extra columns shown, comma-separated. */
@@ -125,6 +127,7 @@ export const REPORT_FILTER_PARAMS = {
   view: /^details$/,
   limitTo: /^(internal|clients)$/,
   excludePersonal: /^(1|true)$/,
+  includeAutomatic: /^(1|true)$/,
   project: /^[\w.-]{1,100}$/,
   timeStatus: /^(billed|unbilled|non-billable)$/,
   columns: /^[\w-]+(,[\w-]+){0,19}$/,
@@ -228,6 +231,8 @@ export function validateReportSearch(search: Record<string, unknown>): ReportSea
   }
   const excludePersonal = search.excludePersonal === true ? "1" : str(search.excludePersonal);
   if (excludePersonal === "1" || excludePersonal === "true") out.excludePersonal = "1";
+  const includeAutomatic = search.includeAutomatic === true ? "1" : str(search.includeAutomatic);
+  if (includeAutomatic === "1" || includeAutomatic === "true") out.includeAutomatic = "1";
   const timeStatus = str(search.timeStatus);
   if (timeStatus && REPORT_FILTER_PARAMS.timeStatus.test(timeStatus)) out.timeStatus = timeStatus;
   const columns = str(search.columns, 400);

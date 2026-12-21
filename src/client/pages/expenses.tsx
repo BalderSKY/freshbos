@@ -35,6 +35,8 @@ import {
   ensureOk,
   apiGet,
   apiSend,
+  invalidateFinancialViews,
+  invalidateResource,
   useCreateResource,
   useDeleteResource,
   useExpenses,
@@ -203,7 +205,7 @@ function useUpdateExpenseItem() {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["expenses"] });
       qc.invalidateQueries({ queryKey: ["expense-detail"] });
-      qc.invalidateQueries({ queryKey: ["dashboard"] });
+      void invalidateFinancialViews(qc);
     },
   });
 }
@@ -216,7 +218,7 @@ function useDeleteExpenseItem() {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["expenses"] });
       qc.invalidateQueries({ queryKey: ["expense-detail"] });
-      qc.invalidateQueries({ queryKey: ["dashboard"] });
+      void invalidateFinancialViews(qc);
     },
   });
 }
@@ -986,6 +988,7 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
       }
     }
     await qc.invalidateQueries({ queryKey: ["expenses"] });
+    await invalidateFinancialViews(qc);
     if (receiptError) {
       toast(
         `Saved expense for ${newVendor.trim()}, but the receipt upload failed: ${receiptError}`,
@@ -1100,6 +1103,7 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
       }>(`/api/expenses/${encodeURIComponent(expId(e))}`);
       await createExpense.mutateAsync(duplicateExpenseBody(data.expense, data.taxes ?? [], today));
       await qc.invalidateQueries({ queryKey: ["expenses"] });
+      await invalidateFinancialViews(qc);
       toast("Duplicated expense", "success");
     } catch (err) {
       toast(`Could not duplicate expense: ${(err as Error).message}`, "error");
@@ -1117,6 +1121,7 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
     const failed = results.filter((r) => r.status === "rejected");
     clear();
     await qc.invalidateQueries({ queryKey: ["expenses"] });
+    await invalidateFinancialViews(qc);
     if (failed.length)
       toast(
         `${verb} ${rows.length - failed.length} expense(s); ${failed.length} failed: ${((failed[0] as PromiseRejectedResult).reason as Error)?.message ?? ""}`,
@@ -1201,7 +1206,7 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
         { ...plan.body, createDate: today },
       );
       clear();
-      await qc.invalidateQueries({ queryKey: ["expenses"] });
+      invalidateResource(qc, "invoices");
       const invoiceId = res.data?.sourceId;
       toast(`Invoice created for ${rows.length} expense(s)`, "success");
       if (invoiceId)
@@ -1216,6 +1221,7 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
       const n = await bulkUpdateExpenses(rows, { billable });
       clear();
       await qc.invalidateQueries({ queryKey: ["expenses"] });
+      await invalidateFinancialViews(qc);
       toast(`Marked ${n} expense(s) ${billable ? "billable" : "not billable"}`, "success");
     } catch (err) {
       toast((err as Error).message, "error");
@@ -2476,6 +2482,7 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
           onClose={() => setShowImportModal(false)}
           onImported={async (count) => {
             await qc.invalidateQueries({ queryKey: ["expenses"] });
+            await invalidateFinancialViews(qc);
             toast(`Imported ${count} expense(s) from CSV`, "success");
             setShowImportModal(false);
           }}
@@ -4292,6 +4299,7 @@ function UploadReceiptToExpenseModal({
       });
       toast(`Saved expense for ${vendor}`, "success");
       await qc.invalidateQueries({ queryKey: ["expenses"] });
+      await invalidateFinancialViews(qc);
       onCreated();
     } catch (err) {
       toast(`Could not save expense: ${(err as Error).message}`, "error");
@@ -4427,6 +4435,7 @@ function UploadReceiptToExpenseModal({
       }
       await qc.invalidateQueries({ queryKey: ["expenses"] });
       await qc.invalidateQueries({ queryKey: ["files"] });
+      await invalidateFinancialViews(qc);
       onCreated();
     } finally {
       setBusy(false);
@@ -4863,6 +4872,8 @@ export function BillsPage() {
       return;
     }
     await qc.invalidateQueries({ queryKey: ["resources", "bills"] });
+    await qc.invalidateQueries({ queryKey: ["resources", "billPayments"] });
+    await invalidateFinancialViews(qc);
     toast(
       `Recorded ${money(fromMinor(payMills, 3), billCurrency(bill))} payment on bill`,
       "success",

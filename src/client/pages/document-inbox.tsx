@@ -5,7 +5,7 @@ import { Modal } from "../components/form-bits";
 import { DecimalInput, parseDecimalText } from "../components/decimal-input";
 import { DatePicker } from "../components/date-input";
 import { useToast } from "../components/toast";
-import { apiGet, useCreateResource, useResourceList } from "../lib/api";
+import { apiGet, invalidateFinancialViews, useCreateResource, useResourceList } from "../lib/api";
 import type { GenericRow } from "../lib/api";
 import { useCanRequest } from "../lib/can";
 import { useBusinessProfile, useToday } from "../lib/business";
@@ -327,6 +327,7 @@ export function InboxPayment({
       await Promise.all([
         qc.invalidateQueries({ queryKey: ["resources", "bills"] }),
         qc.invalidateQueries({ queryKey: ["bill-files", bill.id] }),
+        invalidateFinancialViews(qc),
       ]);
       toast("Payment recorded and receipt attached to the bill", "success");
       onSaved();

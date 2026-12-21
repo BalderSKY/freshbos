@@ -6,7 +6,13 @@ import { useState } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, Landmark, Printer, RotateCcw } from "lucide-react";
-import { apiGet, apiSend, errorMessage, useResourceList } from "../../lib/api";
+import {
+  apiGet,
+  apiSend,
+  errorMessage,
+  invalidateFinancialViews,
+  useResourceList,
+} from "../../lib/api";
 import type { GenericRow } from "../../lib/api";
 import { isUncategorizedName, UNCATEGORIZED_LABEL } from "../../../shared/uncategorized";
 import { PageHeader, StatusBadge } from "../../components/ui";
@@ -425,6 +431,7 @@ export function ReconciliationDetailPage({ reconciliationId }: { reconciliationI
       if (res && typeof res === "object" && "reconciliation" in res) qc.setQueryData(key, res);
       else await qc.invalidateQueries({ queryKey: key });
       await qc.invalidateQueries({ queryKey: ["reconciliations"] });
+      await invalidateFinancialViews(qc);
       if (success) toast(success, "success");
       return true;
     } catch (err) {
@@ -706,6 +713,7 @@ export function ReconciliationDetailPage({ reconciliationId }: { reconciliationI
             await qc.invalidateQueries({ queryKey: ["resources", "bankTransactions"] });
             await qc.invalidateQueries({ queryKey: ["expenses"] });
             await qc.invalidateQueries({ queryKey: ["bank-tx-candidates"] });
+            await invalidateFinancialViews(qc);
             toast(message, "success");
           }}
         />

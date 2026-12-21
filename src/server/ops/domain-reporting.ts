@@ -188,6 +188,8 @@ export const ReportInput = z.object({
   limitTo: reportParam,
   /** Expense Report: "1" (or "true") omits personal expenses (#1008). */
   excludePersonal: reportParam,
+  /** Journal Entry: "1" (or "true") includes automatic ledger postings (default: manual entries only, #1085). */
+  includeAutomatic: reportParam,
   /** Time Entry Details: Hours / Statuses, "billed", "unbilled" or "non-billable" (#975). */
   timeStatus: reportParam,
   /** Customize Report: extra columns, comma-separated (Time Entry Details: rate, cost-rate, cost). */

@@ -7,7 +7,7 @@
  */
 import { useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { apiGet, apiSend, useResourceList } from "../lib/api";
+import { apiGet, apiSend, invalidateFinancialViews, useResourceList } from "../lib/api";
 import type { ExpenseRow, GenericRow } from "../lib/api";
 import { money } from "../lib/format";
 import { toMinor } from "../../shared/business";
@@ -128,6 +128,7 @@ export function MarkAsBillPaymentModal({
       });
       for (const key of ["expenses", "bills", "billPayments", "resources"])
         await qc.invalidateQueries({ queryKey: [key] });
+      await invalidateFinancialViews(qc);
       toast(
         `Recorded ${res.paid} bill payment${res.paid === 1 ? "" : "s"}. The expense${res.paid === 1 ? " was" : "s were"} moved to the bill.`,
         "success",

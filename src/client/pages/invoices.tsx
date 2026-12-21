@@ -47,6 +47,7 @@ import {
   apiSend,
   clientNameMap,
   emailGreetingName,
+  invalidateFinancialViews,
   useCreateResource,
   useDeleteResource,
   useResource,
@@ -182,7 +183,6 @@ import {
   daysBetween,
   daysPastDue,
   formatMoneyWhole,
-  sumByCurrency,
   totalsByCurrency,
 } from "./documents/locale";
 import { exportCsv, parseCsv, readFileText } from "../lib/csv";
@@ -202,6 +202,7 @@ import {
   templateFilterLabel,
 } from "../lib/invoice-search";
 import { daysOverdue, receivableBalance, summarizeReceivables } from "../../shared/receivables";
+import { recurringMonthlyByCurrency } from "../../shared/recurring-revenue";
 import type { InvoiceBucket, InvoiceListSearch } from "../lib/invoice-search";
 import { DecimalInput } from "../components/decimal-input";
 import { DialogBox, ModalBackdrop } from "../components/form-bits";
@@ -648,6 +649,7 @@ export function InvoicesPage() {
         if (done) clearSelection();
         qc.invalidateQueries({ queryKey: ["resources", "invoices"] });
         qc.invalidateQueries({ queryKey: ["resources", "sentEmails"] });
+        void invalidateFinancialViews(qc);
       },
     },
     {
@@ -1477,6 +1479,7 @@ export function InvoicesPage() {
             setBulkPaid(null);
             qc.invalidateQueries({ queryKey: ["resources", "invoices"] });
             qc.invalidateQueries({ queryKey: ["resources", "payments"] });
+            void invalidateFinancialViews(qc);
           }}
         />
       )}
@@ -1535,6 +1538,7 @@ export function InvoicesPage() {
             qc.invalidateQueries({ queryKey: ["resources", "invoices"] });
             qc.invalidateQueries({ queryKey: ["resources", "payments"] });
             qc.invalidateQueries({ queryKey: ["resources", "creditNotes"] });
+            void invalidateFinancialViews(qc);
           }}
         />
       )}
@@ -1629,6 +1633,7 @@ export function InvoicesPage() {
               },
             );
             qc.invalidateQueries({ queryKey: ["resources", "invoices"] });
+            void invalidateFinancialViews(qc);
             return sendRes;
           }}
         />
@@ -1641,6 +1646,7 @@ export function InvoicesPage() {
           onImported={() => {
             setShowImportModal(false);
             qc.invalidateQueries({ queryKey: ["resources", "invoices"] });
+            void invalidateFinancialViews(qc);
           }}
         />
       )}
@@ -2208,6 +2214,7 @@ export function InvoiceDetailPage() {
     // Payments can create, resize or use the client's credit.
     qc.invalidateQueries({ queryKey: ["resources", "creditNotes"] });
     qc.invalidateQueries({ queryKey: ["resources", "clients"] });
+    void invalidateFinancialViews(qc);
   };
 
   const setStatus = async (status: string, label: string) => {
@@ -3612,20 +3619,14 @@ export function RecurringTemplatesPage() {
     [view, rows, archivedTemplates.data],
   );
 
-  // Recurring revenue per currency; currencies are never merged or converted.
+  // Monthly before-tax recurring revenue per currency, matching Recurring Revenue reports (#1084).
   const totalsByCurrency = useMemo(
     () =>
-      [
-        ...sumByCurrency(
-          billing.filter(
-            (r) => String(r.status ?? "Active").toLowerCase() === "active" && !clientDeleted(r),
-          ),
-          (r) =>
-            r.currencyCode ?? ((r.rawJson as Raw)?.currency_code as string) ?? business.currency,
-          (r) => Number(r.amount ?? 0),
+      recurringMonthlyByCurrency(
+        billing.filter(
+          (r) => String(r.status ?? "Active").toLowerCase() === "active" && !clientDeleted(r),
         ),
-      ].sort((a, b) =>
-        a[0] === business.currency ? -1 : b[0] === business.currency ? 1 : a[0].localeCompare(b[0]),
+        business.currency,
       ),
     [billing, business.currency, deletedClients],
   );
@@ -3659,6 +3660,7 @@ export function RecurringTemplatesPage() {
       );
       qc.invalidateQueries({ queryKey: ["resources", "invoices"] });
       qc.invalidateQueries({ queryKey: ["resources", "recurringProfiles"] });
+      void invalidateFinancialViews(qc);
       const { message, tone } = generateNowMessage(res);
       toast(message, tone);
       if (res.invoiceSourceId) {
@@ -3843,7 +3845,7 @@ export function RecurringTemplatesPage() {
                 {formatMoneyWhole(total, cur, business.locale)} {cur}
               </div>
               <div style={{ fontSize: 13, color: "var(--text-muted)", marginTop: 4 }}>
-                active recurring revenue per cycle
+                active monthly recurring revenue (before tax)
               </div>
             </div>
           ))}
@@ -4383,6 +4385,7 @@ export function RetainersPage() {
                 }
                 if (!res.ok) throw new Error(res.error || "Couldn't generate the retainer invoice");
                 qc.invalidateQueries({ queryKey: ["resources"] });
+                void invalidateFinancialViews(qc);
                 toast(
                   `Retainer invoice generated${res.nextIssueDate ? `; next period starts ${formatDate(res.nextIssueDate)}` : ""}`,
                   "success",
@@ -4456,6 +4459,7 @@ function RetainerUsageModal({
       if (!res.ok) throw new Error(res.error || "Couldn't invoice the excess hours");
       qc.invalidateQueries({ queryKey: ["resources"] });
       qc.invalidateQueries({ queryKey: ["resource", "retainers", sourceId] });
+      void invalidateFinancialViews(qc);
       toast("Excess hours invoice created", "success");
       const invId = res.invoiceSourceId;
       if (invId)

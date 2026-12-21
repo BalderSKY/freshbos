@@ -30,6 +30,7 @@ import {
   apiSend,
   clientNameMap,
   emailGreetingName,
+  invalidateFinancialViews,
   useCreateResource,
   useResource,
   useResourceList,
@@ -277,6 +278,7 @@ export function EstimatesPage() {
       );
       qc.invalidateQueries({ queryKey: ["resources", "estimates"] });
       qc.invalidateQueries({ queryKey: ["resources", "invoices"] });
+      void invalidateFinancialViews(qc);
       toast(w(`Converted Estimate ${e.estimateNumber ?? e.sourceId} to Invoice`), "success");
       const newInvId = res?.data?.sourceId;
       if (newInvId) {
@@ -288,6 +290,7 @@ export function EstimatesPage() {
     run(async () => {
       await postResourceAction("estimates", e.sourceId, "accept", staffAcceptBody);
       qc.invalidateQueries({ queryKey: ["resources", "estimates"] });
+      void invalidateFinancialViews(qc);
       toast(w(`Estimate ${e.estimateNumber ?? e.sourceId} marked as Accepted`), "success");
     }, w("Couldn't mark the estimate as accepted"));
 
@@ -959,6 +962,7 @@ export function EstimateDetailPage() {
     qc.invalidateQueries({ queryKey: ["resource", "estimates", estimateId] });
     qc.invalidateQueries({ queryKey: ["resources", "estimates"] });
     qc.invalidateQueries({ queryKey: ["resources", "auditLogs"] });
+    void invalidateFinancialViews(qc);
   };
 
   const setStatus = (status: string, label: string) =>
@@ -1020,6 +1024,7 @@ export function EstimateDetailPage() {
       );
       qc.invalidateQueries({ queryKey: ["resources", "estimates"] });
       qc.invalidateQueries({ queryKey: ["resources", "invoices"] });
+      void invalidateFinancialViews(qc);
       toast(w("Estimate converted to invoice"), "success");
       const id = res?.data?.sourceId;
       if (id) {

@@ -163,3 +163,13 @@ it("keeps excludePersonal=1/true and drops other values (#1008)", () => {
   expect(validateReportSearch({ excludePersonal: false })).toEqual({});
   expect(validateReportSearch({ excludePersonal: "no" })).toEqual({});
 });
+
+it("keeps includeAutomatic=1/true and drops other values (#1085)", () => {
+  expect(validateReportSearch({ includeAutomatic: "1" })).toEqual({ includeAutomatic: "1" });
+  expect(validateReportSearch({ includeAutomatic: 1 })).toEqual({ includeAutomatic: "1" });
+  expect(validateReportSearch({ includeAutomatic: "true" })).toEqual({ includeAutomatic: "1" });
+  expect(validateReportSearch({ includeAutomatic: true })).toEqual({ includeAutomatic: "1" });
+  expect(validateReportSearch({ includeAutomatic: "0" })).toEqual({});
+  expect(validateReportSearch({ includeAutomatic: false })).toEqual({});
+  expect(validateReportSearch({ includeAutomatic: "no" })).toEqual({});
+});

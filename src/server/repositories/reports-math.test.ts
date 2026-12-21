@@ -421,7 +421,11 @@ describe("negative ledger amounts", () => {
 
   it("journal entry shows a negative credit as a debit, so the lines add up to the totals", () => {
     const db = writeOff();
-    const je = runReport(db, "journal-entry", { start: "2024-05-01", end: "2024-05-31" });
+    const je = runReport(db, "journal-entry", {
+      start: "2024-05-01",
+      end: "2024-05-31",
+      includeAutomatic: "1",
+    });
     const lines = je.rows.filter((r) => r.kind === "line");
     const sales = lines.find((r) => String(r.cells[1]).includes("Sales"))!;
     expect(sales.cells.slice(3)).toEqual([10, ""]);
