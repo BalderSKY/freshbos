@@ -1,4 +1,4 @@
-import { create, createClient, expect, test, today, uniq } from "./helpers";
+import { api, create, createClient, expect, test, today, uniq } from "./helpers";
 
 // ▶ on a logged entry while the timer still holds time that isn't logged: the timer says so and asks
 // whether to log that time first or discard it, then times the entry. The held time is never
@@ -283,4 +283,284 @@ test("held time with a client, same-entry resume, and cross-tab logging work tog
   await expect(timer.getByRole("alert")).toHaveCount(0);
   await expect(timer.getByLabel("Note")).toHaveValue(note);
   expect(entry.sourceId).toBeTruthy();
+});
+
+// Resuming an entry saves every change made to it in the panel, not only its time and note.
+test("logging a resumed entry saves the client, project, service and Billable set in the timer", async ({
+  page,
+}) => {
+  const from = await createClient(page);
+  const to = await createClient(page);
+  const project = await create(page, "projects", {
+    title: uniq("Resume project"),
+    clientSourceId: to.sourceId,
+    projectType: "hourly_rate",
+  });
+  const service = await create(page, "services", { name: uniq("Resume service") });
+  const note = uniq("Resume edits");
+  const entry = await create(page, "timeEntries", {
+    clientSourceId: from.sourceId,
+    duration: 3600,
+    billable: true,
+    isLogged: true,
+    note,
+    startedAt: `${today()}T12:00:00`,
+  });
+  const saved = async () =>
+    (await api(page, "GET", `/api/resources/timeEntries/${entry.sourceId}`)).data;
+  const timer = page.getByRole("complementary", { name: "Time Tracking Timer" });
+  const resume = async () => {
+    await page.goto("/time-tracking");
+    await page
+      .getByRole("row")
+      .filter({ hasText: note })
+      .getByRole("button", { name: "Start or resume a timer for this entry" })
+      .click();
+    await expect(timer).toContainText("Resuming the entry on");
+    await expect(timer).toContainText(/01:\d\d:0[1-9]/);
+  };
+  const log = async () => {
+    await timer.getByRole("button", { name: "Log Time" }).click();
+    await expect(page.getByText("Updated the entry to")).toBeVisible();
+    // The open panel can sit over the row.
+    await timer.getByTitle("Minimize").click();
+  };
+
+  const pickClient = async (name: string) => {
+    await timer.getByRole("combobox", { name: "Client", exact: true }).click();
+    await timer.getByRole("combobox", { name: "Search clients" }).fill(name);
+    await timer.getByRole("option", { name }).click();
+  };
+
+  await resume();
+  await pickClient(to.organization);
+  await timer.getByLabel("Project").selectOption(project.sourceId);
+  await timer.getByLabel("Service").selectOption(service.sourceId);
+  await timer.getByLabel("Billable").uncheck();
+  await log();
+  expect(await saved()).toMatchObject({
+    clientSourceId: to.sourceId,
+    projectSourceId: project.sourceId,
+    serviceSourceId: service.sourceId,
+    billable: false,
+    note,
+  });
+
+  // Taking the project and service off again is saved too.
+  await resume();
+  await timer.getByLabel("Project").selectOption("");
+  await timer.getByLabel("Service").selectOption("");
+  await log();
+  expect(await saved()).toMatchObject({
+    clientSourceId: to.sourceId,
+    projectSourceId: null,
+    serviceSourceId: null,
+  });
+
+  // Only what's changed in the timer is saved: an edit made elsewhere while it ran is kept.
+  await resume();
+  await api(page, "PUT", `/api/resources/timeEntries/${entry.sourceId}`, {
+    serviceSourceId: service.sourceId,
+  });
+  await timer.getByLabel("Billable").check();
+  await log();
+  expect(await saved()).toMatchObject({ serviceSourceId: service.sourceId, billable: true });
+
+  // But a new client takes the entry off a project of the old one that was put on it meanwhile.
+  await resume();
+  await api(page, "PUT", `/api/resources/timeEntries/${entry.sourceId}`, {
+    projectSourceId: project.sourceId,
+  });
+  await pickClient(from.organization);
+  await log();
+  expect(await saved()).toMatchObject({ clientSourceId: from.sourceId, projectSourceId: null });
+});
+
+// "Apply to retainer" follows the entry when it's resumed, and a change to it is saved.
+test("a resumed entry keeps its retainer setting, and the timer can change it", async ({
+  page,
+}) => {
+  const client = await createClient(page);
+  await create(page, "retainers", {
+    clientSourceId: client.sourceId,
+    title: uniq("Retainer"),
+    amount: 1000,
+    hoursBudget: 10,
+    startDate: today(-1),
+  });
+  const note = uniq("Off the retainer");
+  const entry = await create(page, "timeEntries", {
+    clientSourceId: client.sourceId,
+    duration: 3600,
+    billable: true,
+    applyToRetainer: false,
+    isLogged: true,
+    note,
+    startedAt: `${today()}T12:00:00`,
+  });
+  const onRetainer = async () =>
+    Boolean(
+      (await api(page, "GET", `/api/resources/timeEntries/${entry.sourceId}`)).data.rawJson
+        .retainer_id,
+    );
+  expect(await onRetainer()).toBe(false);
+  const timer = page.getByRole("complementary", { name: "Time Tracking Timer" });
+  const apply = timer.getByLabel("Apply to retainer");
+  for (const on of [false, true]) {
+    await page.goto("/time-tracking");
+    await page
+      .getByRole("row")
+      .filter({ hasText: note })
+      .getByRole("button", { name: "Start or resume a timer for this entry" })
+      .click();
+    await expect(timer).toContainText(/01:\d\d:0[1-9]/);
+    await expect(apply).not.toBeChecked();
+    if (on) await apply.check();
+    await timer.getByRole("button", { name: "Log Time" }).click();
+    await expect(page.getByText("Updated the entry to")).toBeVisible();
+    expect(await onRetainer()).toBe(on);
+    // The open panel can sit over the row.
+    await timer.getByTitle("Minimize").click();
+  }
+});
+
+// An entry billed while its timer ran is refused with the reason, and the time stays in the timer.
+test("logging a resumed entry that was billed meanwhile says why it can't change", async ({
+  page,
+}) => {
+  const client = await createClient(page);
+  const note = uniq("Billed meanwhile");
+  const entry = await create(page, "timeEntries", {
+    clientSourceId: client.sourceId,
+    duration: 3600,
+    billable: true,
+    isLogged: true,
+    note,
+    startedAt: `${today()}T12:00:00`,
+  });
+  await page.goto("/time-tracking");
+  await page
+    .getByRole("row")
+    .filter({ hasText: note })
+    .getByRole("button", { name: "Start or resume a timer for this entry" })
+    .click();
+  const timer = page.getByRole("complementary", { name: "Time Tracking Timer" });
+  await expect(timer).toContainText(/01:00:0[1-9]/);
+  await api(page, "PUT", `/api/resources/timeEntries/${entry.sourceId}`, { billed: true });
+  await timer.getByLabel("Billable").uncheck();
+  await timer.getByRole("button", { name: "Log Time" }).click();
+  await expect(
+    page.getByText(/This time is marked billed, so its billable flag can't change\./),
+  ).toBeVisible();
+  await expect(timer).toContainText("Resuming the entry on");
+  await expect(timer).toContainText(/01:00:\d\d/);
+});
+
+// The entry was deleted while its timer ran: the time stays, and Log Time saves it as a new entry.
+test("a resumed entry deleted meanwhile: the timer says so and logs its time as a new entry", async ({
+  page,
+}) => {
+  const client = await createClient(page);
+  const note = uniq("Deleted meanwhile");
+  const entry = await create(page, "timeEntries", {
+    clientSourceId: client.sourceId,
+    duration: 3600,
+    billable: true,
+    isLogged: true,
+    note,
+    startedAt: `${today()}T12:00:00`,
+  });
+  await page.goto("/time-tracking");
+  await page
+    .getByRole("row")
+    .filter({ hasText: note })
+    .getByRole("button", { name: "Start or resume a timer for this entry" })
+    .click();
+  const timer = page.getByRole("complementary", { name: "Time Tracking Timer" });
+  await expect(timer).toContainText(/01:00:0[1-9]/);
+  await api(page, "DELETE", `/api/resources/timeEntries/${entry.sourceId}`);
+
+  await timer.getByRole("button", { name: "Log Time" }).click();
+  await expect(timer).toContainText(
+    /The entry on .+ is gone\. Log Time saves this time as a new entry\./,
+  );
+  await expect(page.getByRole("row").filter({ hasText: note })).toHaveCount(0);
+  await expect(timer).toContainText(/01:00:\d\d/);
+  await expect(timer.getByLabel("Note")).toHaveValue(note);
+
+  const logged = page.waitForResponse(
+    (r) => r.request().method() === "POST" && r.url().endsWith("/api/resources/timeEntries"),
+  );
+  await timer.getByRole("button", { name: "Log Time" }).click();
+  expect((await (await logged).json()).data).toMatchObject({
+    clientSourceId: client.sourceId,
+    duration: 3600,
+    billable: true,
+    note,
+  });
+  await expect(timer).toContainText("00:00:00");
+  await expect(timer).not.toContainText("is gone");
+});
+
+// Time logged from the timer in one tab shows in the other open tabs without a reload.
+test("an entry logged in one tab shows in another open tab", async ({ page, context }) => {
+  const note = uniq("Other tab");
+  await page.goto("/time-tracking");
+  await expect(page.getByRole("button", { name: "New Entry" }).first()).toBeVisible();
+  const other = await context.newPage();
+  await other.goto("/timer");
+  await other.getByLabel("Note").fill(note);
+  await other.getByRole("button", { name: "Start", exact: true }).click();
+  await expect(other.getByRole("button", { name: "Log Time" })).toBeEnabled();
+  await other.getByRole("button", { name: "Log Time" }).click();
+  await expect(other.getByText(/^Logged /)).toBeVisible();
+  await expect(page.getByRole("row").filter({ hasText: note })).toBeVisible();
+});
+
+// Billable follows the client and project in the timer until set by hand; then it stays as set.
+test("Billable set by hand in the timer stays when the client or project changes", async ({
+  page,
+}) => {
+  const [first, second] = [await createClient(page), await createClient(page)];
+  const flat = await create(page, "projects", {
+    title: uniq("Timer flat"),
+    clientSourceId: first.sourceId,
+    projectType: "fixed_price",
+  });
+  const timer = page.getByRole("complementary", { name: "Time Tracking Timer" });
+  const billable = timer.getByLabel("Billable");
+  const pick = async (name: string) => {
+    await timer.getByRole("combobox", { name: "Client", exact: true }).click();
+    await timer.getByRole("combobox", { name: "Search clients" }).fill(name);
+    await timer.getByRole("option", { name }).click();
+  };
+
+  await page.goto("/timer");
+  await expect(billable).not.toBeChecked();
+  await pick(first.organization);
+  await expect(billable).toBeChecked();
+  await timer.getByLabel("Project").selectOption(flat.sourceId);
+  await expect(billable).not.toBeChecked();
+  await timer.getByLabel("Project").selectOption("");
+  await expect(billable).toBeChecked();
+
+  // Unchecked by hand, it stays unchecked when the client changes.
+  await billable.uncheck();
+  await pick(second.organization);
+  await expect(billable).not.toBeChecked();
+  await pick(first.organization);
+  await expect(billable).not.toBeChecked();
+
+  // Checked by hand, it stays checked when choosing a flat-rate project.
+  await billable.check();
+  await timer.getByLabel("Project").selectOption(flat.sourceId);
+  await expect(billable).toBeChecked();
+
+  // Resetting starts over: Billable follows the client again.
+  await billable.uncheck();
+  await timer.getByRole("button", { name: "Start", exact: true }).click();
+  await expect(timer.getByRole("button", { name: "Pause" })).toBeVisible();
+  await timer.getByTitle("Reset Timer").click();
+  await pick(second.organization);
+  await expect(billable).toBeChecked();
 });

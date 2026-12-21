@@ -272,6 +272,19 @@ describe("REST", () => {
         })
       ).status,
     ).toBe(404);
+    // Moving a visible time entry to a hidden client's project says the project wasn't found,
+    // not plain "Not found" (which the timer treats as the entry itself being deleted).
+    const acmeTime = await as("admin").request("POST", "/api/resources/timeEntries", {
+      clientSourceId: acme,
+      duration: 60,
+    });
+    const hiddenProjectMove = await as("admin").request(
+      "PUT",
+      `/api/resources/timeEntries/${acmeTime.json.data.sourceId}`,
+      { duration: 120, projectSourceId: globexProject },
+    );
+    expect(hiddenProjectMove.status).toBe(404);
+    expect(hiddenProjectMove.json.error).toBe("Project not found");
     // Invoicing a visible project with a hidden client's time picked by id (an id no project has).
     const hiddenTime = await as("owner").request("POST", "/api/resources/timeEntries", {
       clientSourceId: globex,

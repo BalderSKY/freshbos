@@ -915,6 +915,7 @@ export function TimeTrackingPage() {
       resume && canResume(e)
         ? {
             ...preset,
+            applyToRetainer: entryAppliesToRetainer(e),
             resumeEntryId: e.sourceId,
             resumeLabel: formatDayLabel(entryDateISO(e)),
             elapsedSec: entryDurationSec(e),

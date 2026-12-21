@@ -425,7 +425,8 @@ export function resourcesChangedBy(resource: string): string[] {
   return [resource, ...(LINKED_RESOURCES[resource] ?? [])];
 }
 
-function invalidateResource(qc: ReturnType<typeof useQueryClient>, resource: string) {
+/** Refreshes everything on screen that a write to `resource` changes. */
+export function invalidateResource(qc: ReturnType<typeof useQueryClient>, resource: string) {
   for (const r of resourcesChangedBy(resource)) {
     qc.invalidateQueries({ queryKey: ["resources", r] });
     qc.invalidateQueries({ queryKey: ["resource", r] });
