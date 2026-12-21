@@ -1444,6 +1444,9 @@ export function TimeTrackingPage() {
         });
         toast(`Logged ${formatHMM(newSec)} on ${formatDayLabel(dayISO)}`, "success");
       }
+      // Keep the draft visible until the timeEntries window finishes refetching,
+      // so the cell transitions cleanly to the saved value instead of flashing blank/stale.
+      await qc.invalidateQueries({ queryKey: ["resources", "timeEntries"] });
       clearDraft();
     } catch (err) {
       toast(`Could not save time: ${err instanceof Error ? err.message : String(err)}`, "error");
