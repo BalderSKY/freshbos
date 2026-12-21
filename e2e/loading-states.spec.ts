@@ -329,6 +329,55 @@ test.describe("other settings pages", () => {
   });
 });
 
+test.describe("two-factor in Your account", () => {
+  const status = (on: boolean): Answer => ({ json: { user: { twoFactorEnabled: on } } });
+  const buttons = /^(Set up|Turn off|New backup codes)$/;
+
+  /** Opens Your account with the status held, and gives its two-factor section. */
+  async function openAccount(page: Page) {
+    const session = await holdGet(page, "/api/auth/get-session");
+    await page.goto("/settings");
+    await page.getByRole("button", { name: "Account menu" }).click();
+    await page.getByRole("button", { name: "Your account" }).click();
+    const section = page.locator(".modal-body").filter({
+      has: page.getByRole("heading", { name: "Two-factor authentication" }),
+    });
+    return { session, section };
+  }
+
+  test("says on or off, and offers to change it, only once that's known", async ({ page }) => {
+    const { session, section } = await openAccount(page);
+    await expect(section.getByText("Loading…")).toBeVisible();
+    await expect(section.getByText(/^(On|Off)\b/)).toHaveCount(0);
+    await expect(section.getByRole("button", { name: buttons })).toHaveCount(0);
+
+    await session.answer(FAILED);
+    await expect(section.getByText("Couldn't load your two-factor status.")).toBeVisible();
+    await expect(section.getByText(/^(On|Off)\b/)).toHaveCount(0);
+    await expect(section.getByRole("button", { name: buttons })).toHaveCount(0);
+
+    await session.answer(status(false));
+    await section.getByRole("button", { name: "Retry" }).click();
+    await expect(section.getByText(/^Off\./)).toBeVisible();
+    await expect(section.getByRole("button", { name: "Set up" })).toBeEnabled();
+  });
+
+  test("doesn't go back to the old status when it can't load the new one", async ({ page }) => {
+    const { session, section } = await openAccount(page);
+    await session.answer(status(true));
+    await expect(section.getByText(/^On:/)).toBeVisible();
+
+    await page.route("**/api/auth/two-factor/disable", (route) =>
+      route.fulfill({ json: { status: true } }),
+    );
+    await session.answer(FAILED);
+    await section.getByLabel("Password").fill("not-checked-here");
+    await section.getByRole("button", { name: "Turn off" }).click();
+    await expect(section.getByText("Couldn't load your two-factor status.")).toBeVisible();
+    await expect(section.getByText(/^On:/)).toHaveCount(0);
+  });
+});
+
 test.describe("a default tax while the taxes load or after they failed to", () => {
   const TAXES = "/api/resources/taxes";
 
