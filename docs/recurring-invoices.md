@@ -44,7 +44,7 @@ Bank accounts work like FreshBooks' bank transfer AutoPay: ACH in the US, pre-au
 **What happens on the issue date.**
 
 1. The invoice is created and the saved card or bank account is charged for it right away.
-2. The invoice is emailed (or, for templates that make drafts, marked sent, because it has been charged).
+2. The invoice is emailed. For templates that make drafts, or when it can't be emailed, it's marked sent, because it has been charged.
 3. Stripe confirms the charge through the webhook, and the payment is recorded on the invoice.
 
 Until Stripe confirms, the client's invoice page says their card is being charged (or their bank account debited) and has no Pay button, so they can't pay twice. A bank debit takes a few business days to clear: the invoice stays pending until Stripe says it succeeded or failed, and the invoice page shows **AutoPay: … is being debited**.
