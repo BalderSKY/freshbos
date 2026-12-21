@@ -97,6 +97,34 @@ for (const kind of ["invoice", "estimate"] as const) {
   });
 }
 
+test("a printed line item starts on the page where a long description fits only in part", async ({
+  page,
+}) => {
+  const client = await createClient(page);
+  const doc = await createInvoice(page, client.sourceId, 10, {
+    lines: [{ name: "Long", description: "Work\n".repeat(30), qty: 1, unitCost: 10 }],
+  });
+  await page.goto(`/invoices/${doc.sourceId}`);
+  await expect(page.locator(".ui-paper-line-desc")).toBeVisible();
+  await page.emulateMedia({ media: "print" });
+  // Columns break content where pages do, and can be measured: end the first halfway down the
+  // description, then between its first two lines, which stay together.
+  const nameColumns = await page.locator(".doc-view").evaluate((view) => {
+    const name = view.querySelector(".ui-paper-line-title")!;
+    const { left, top, width } = view.getBoundingClientRect();
+    const desc = view.querySelector(".ui-paper-line-desc")!.getBoundingClientRect();
+    view.style.columns = `${width}px`;
+    view.style.columnGap = "0";
+    view.style.columnFill = "auto";
+    return [15, 1.5].map((lines) => {
+      view.style.height = `${desc.top - top + (desc.height / 30) * lines}px`;
+      return Math.round((name.getBoundingClientRect().left - left) / width);
+    });
+  });
+  // The item starts in the first column, but never with its name alone.
+  expect(nameColumns).toEqual([0, 1]);
+});
+
 test("a long link wraps inside the printable HTML used by row and bulk Print", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const client = await createClient(page);
