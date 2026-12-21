@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
+  editorDepositAmount,
   moveItem,
   PaperDocumentEditor,
   PaperDocumentSheet,
@@ -389,5 +390,55 @@ describe("PaperDocumentSheet statement payment links (#968)", () => {
     expect(html).toContain("$45.00");
     expect(html).toContain("Balance Due (USD)");
     expect(html).toContain("$55.00");
+  });
+});
+
+describe("editorDepositAmount", () => {
+  it("matches saving and Checkout for percentage and flat deposits", () => {
+    expect(
+      editorDepositAmount({
+        mode: "percent",
+        percent: 50,
+        flat: 0,
+        depositBase: 2.01,
+        currencyCode: "USD",
+      }),
+    ).toBe(1.01);
+    expect(
+      editorDepositAmount({
+        mode: "percent",
+        percent: 50,
+        flat: 0,
+        depositBase: 131,
+        currencyCode: "JPY",
+      }),
+    ).toBe(66);
+    expect(
+      editorDepositAmount({
+        mode: "percent",
+        percent: 50,
+        flat: 0,
+        depositBase: 10.005,
+        currencyCode: "KWD",
+      }),
+    ).toBe(5.003);
+    expect(
+      editorDepositAmount({
+        mode: "amount",
+        percent: 0,
+        flat: 1.005,
+        depositBase: 100,
+        currencyCode: "USD",
+      }),
+    ).toBe(1.01);
+    expect(
+      editorDepositAmount({
+        mode: "amount",
+        percent: 0,
+        flat: 50.55,
+        depositBase: 200,
+        currencyCode: "JPY",
+      }),
+    ).toBe(51);
   });
 });

@@ -65,7 +65,9 @@ import {
   statementRowLabel,
 } from "../../../shared/client-statement";
 import type { ClientStatement } from "../../../shared/client-statement";
+import { requestedDepositMinor } from "../../../shared/deposit";
 import {
+  currencyMinor,
   formatCurrencyMinor,
   formatMinor,
   moneyScale,
@@ -394,6 +396,25 @@ function CompanySender({
  * becomes the new flat amount, or the flat amount becomes a percent of the total (2 decimals). A value
  * already typed in for the new type is kept.
  */
+/**
+ * The deposit the editor previews and sends, worked out with the same rule as saving and Checkout
+ * (requestedDepositMinor in shared/deposit.ts).
+ */
+export function editorDepositAmount(input: {
+  mode: "percent" | "amount";
+  percent: number;
+  flat: number;
+  depositBase: number;
+  currencyCode?: string | null;
+}): number {
+  const { amountMinor } = requestedDepositMinor(
+    input.mode === "percent" ? { depositPercent: input.percent } : { depositAmount: input.flat },
+    currencyMinor(input.depositBase, input.currencyCode),
+    { currencyCode: input.currencyCode },
+  );
+  return Number(formatCurrencyMinor(amountMinor, input.currencyCode));
+}
+
 export function switchDepositMode(
   current: {
     mode: "percent" | "amount";
@@ -1590,13 +1611,13 @@ export function PaperDocumentEditor({
   // Amounts round to the currency's scale: thousandths for KWD (#460), else cents.
   const scaleFactor = 10 ** moneyScale(currencyCode);
   const amountDue = Math.max(0, Math.round((total - amountPaid) * scaleFactor) / scaleFactor);
-  const depositAmount =
-    depositMode === "percent"
-      ? depositPercent > 0
-        ? // Of the total without late fees: a late fee never raises the deposit.
-          Math.round((totals.depositBase * depositPercent * scaleFactor) / 100) / scaleFactor
-        : 0
-      : Math.min(Math.max(0, Math.round(depositFlat * scaleFactor) / scaleFactor), total);
+  const depositAmount = editorDepositAmount({
+    mode: depositMode,
+    percent: depositPercent,
+    flat: depositFlat,
+    depositBase: totals.depositBase,
+    currencyCode,
+  });
   const hasDeposit = depositMode === "percent" ? depositPercent > 0 : depositFlat > 0;
   // The schedule covers the total without late fees, like a percentage deposit.
   const scheduleBaseMinor = Math.round(totals.depositBase * scaleFactor);
