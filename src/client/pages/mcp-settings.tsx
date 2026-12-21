@@ -161,13 +161,12 @@ export function McpSettingsPage() {
   const handleDisconnect = async (app: ConnectedApp) => {
     if (!window.confirm(`Disconnect "${app.clientName}"? It loses access right away.`)) return;
     setRevokingId(app.id);
-    setError(null);
     try {
       await apiSend(`/api/auth/connected-apps/${encodeURIComponent(app.id)}`, "DELETE");
       await qc.invalidateQueries({ queryKey: APPS_KEY });
       toast(`Disconnected "${app.clientName}"`, "success");
     } catch (err) {
-      setError(errorMessage(err));
+      toast(errorMessage(err), "error");
     } finally {
       setRevokingId(null);
     }
@@ -237,13 +236,12 @@ export function McpSettingsPage() {
     )
       return;
     setRevokingId(token.id);
-    setError(null);
     try {
       await apiSend(`/api/auth/tokens/${encodeURIComponent(token.id)}`, "DELETE");
       await qc.invalidateQueries({ queryKey: TOKENS_KEY });
       toast(`Revoked "${token.name}"`, "success");
     } catch (err) {
-      setError(errorMessage(err));
+      toast(errorMessage(err), "error");
     } finally {
       setRevokingId(null);
     }
@@ -283,12 +281,6 @@ export function McpSettingsPage() {
           </p>
         </div>
       </div>
-
-      {error ? (
-        <div className="notice warn" role="alert">
-          {error}
-        </div>
-      ) : null}
 
       <section
         className="card"
@@ -497,6 +489,11 @@ export function McpSettingsPage() {
                 : accessLevel === "write"
                   ? "A read & write token can create, edit, or delete any records your role allows until it expires or is revoked."
                   : "A token with no expiry stays active until you revoke it here."}
+            </div>
+          ) : null}
+          {error ? (
+            <div className="notice warn" role="alert">
+              {error}
             </div>
           ) : null}
           <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
