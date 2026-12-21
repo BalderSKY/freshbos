@@ -115,14 +115,10 @@ self.addEventListener("notificationclick", (event) => {
   }
   event.waitUntil(
     self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((windows) => {
+      // A window already on that page comes forward. Any other one is left as it is (an unsaved
+      // form, the timer window, another business): the page opens in a new window.
       for (const client of windows) {
-        if (new URL(client.url).origin === self.location.origin && "focus" in client) {
-          return client
-            .focus()
-            .then((focused) =>
-              focused && "navigate" in focused ? focused.navigate(target.href) : focused,
-            );
-        }
+        if (client.url === target.href && "focus" in client) return client.focus();
       }
       return self.clients.openWindow(target.href);
     }),
