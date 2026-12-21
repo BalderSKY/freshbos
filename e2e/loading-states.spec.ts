@@ -163,6 +163,30 @@ test.describe("off-site backups", () => {
     await expect(section.getByText("Connected to Google Drive")).toBeVisible();
     await expect(section.getByText("aren't set up")).toHaveCount(0);
   });
+
+  test("Google Drive: the first save turns automatic backups on; a reconnect keeps them off", async ({
+    page,
+  }) => {
+    await page.route("**/api/backups/offsite/list", (route) =>
+      route.fulfill({ json: { backups: [] } }),
+    );
+    const settings = await holdGet(page, OFFSITE);
+    const auto = sectionOf(page).getByRole("checkbox", { name: "Back up automatically" });
+    // Connecting saves it as off (google-drive.test.ts).
+    const off = { ...DRIVE.config, enabled: false };
+    await settings.answer({
+      json: { ...DRIVE, configured: false, config: { ...off, passphraseSet: false } },
+    });
+    await page.goto("/settings/backups?google=connected");
+    // The empty form is checked too: wait until it's filled from the settings.
+    await expect(sectionOf(page).getByRole("radio", { name: "Google Drive" })).toBeChecked();
+    await expect(auto).toBeChecked();
+
+    await settings.answer({ json: { ...DRIVE, config: off } });
+    await page.goto("/settings/backups?google=connected");
+    await expect(sectionOf(page).getByText("Off-site backups are off.")).toBeVisible();
+    await expect(auto).not.toBeChecked();
+  });
 });
 
 test.describe("AI Assistants & MCP", () => {

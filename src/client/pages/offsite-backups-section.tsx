@@ -212,7 +212,9 @@ export function OffsiteBackupsSection({ twoFactorRequired }: { twoFactorRequired
     setForm({
       ...EMPTY,
       provider: c.provider,
-      enabled: c.enabled,
+      // Connecting Drive saves it as off until there's a passphrase: the first save turns it on.
+      enabled:
+        c.enabled || (c.provider === "google_drive" && c.googleConnected && !c.passphraseSet),
       endpoint: c.endpoint,
       region: c.region,
       bucket: c.bucket,
