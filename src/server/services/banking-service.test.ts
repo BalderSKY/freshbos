@@ -358,6 +358,65 @@ describe("statement import", () => {
     parseAndImportBankStatement(db, { content, amountSign: "positive-in", importFrom });
     expect(importedOtherWayAround(preview("positive-in"), importFrom)).toBe(false);
     expect(importedOtherWayAround(preview("positive-out"), importFrom)).toBe(true);
+    // Leaving only one row in range doesn't warn.
+    expect(importedOtherWayAround(preview("positive-out"), "2026-12-11")).toBe(false);
+    // All rows imported without a start date also warns when flipped.
+    parseAndImportBankStatement(db, { content, amountSign: "positive-in" });
+    expect(importedOtherWayAround(preview("positive-out"), null)).toBe(true);
+  });
+
+  it("doesn't warn on a mixed file, and still warns on a file of two or more same-day refunds", () => {
+    const conn = "conn-1";
+    const rows = (...items: string[]) => ["Date,Description,Amount", ...items].join("\n");
+    parseAndImportBankStatement(db, {
+      bankConnectionSourceId: conn,
+      content: rows(
+        "2026-12-10,Acme Cloud,-49.99",
+        "2026-12-11,Office Supply,-19.50",
+        "2026-12-12,Coffee Shop,-4.50",
+      ),
+    });
+    // Two same-day refunds only (CSV and OFX): both match their charges with direction reversed.
+    const refundsCsv = rows("2026-12-10,Acme Cloud,49.99", "2026-12-11,Office Supply,19.50");
+    expect(
+      importedOtherWayAround(
+        parseStatementRaw(db, {
+          bankConnectionSourceId: conn,
+          content: refundsCsv,
+          amountSign: "positive-in",
+        }).transactions,
+        null,
+      ),
+    ).toBe(true);
+    const refundsOfx = ofx("1111", [
+      ["r1", "20261210", "49.99", "Acme Cloud"],
+      ["r2", "20261211", "19.50", "Office Supply"],
+    ]).replaceAll("<TRNTYPE>DEBIT", "<TRNTYPE>CREDIT");
+    expect(
+      importedOtherWayAround(
+        parseStatementRaw(db, { bankConnectionSourceId: conn, content: refundsOfx }).transactions,
+        null,
+      ),
+    ).toBe(true);
+    // Mixed: one swapped refund, one already-imported charge, one brand-new row.
+    const mixed = rows(
+      "2026-12-10,Acme Cloud,49.99",
+      "2026-12-12,Coffee Shop,-4.50",
+      "2026-12-13,New Vendor,-20.00",
+    );
+    const mixedPreview = parseStatementRaw(db, {
+      bankConnectionSourceId: conn,
+      content: mixed,
+      amountSign: "positive-in",
+    });
+    expect(importedOtherWayAround(mixedPreview.transactions, null)).toBe(false);
+    expect(
+      parseAndImportBankStatement(db, {
+        bankConnectionSourceId: conn,
+        content: mixed,
+        amountSign: "positive-in",
+      }),
+    ).toMatchObject({ importedTransactionsCount: 2, skippedDuplicatesCount: 1 });
   });
 
   it("doesn't take a refund, alone or beside other rows, for the other plus/minus choice", () => {

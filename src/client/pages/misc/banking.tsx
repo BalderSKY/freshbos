@@ -2092,8 +2092,9 @@ function ImportBankStatementModal({
             ) : null}
             {importedOtherWayAround(preview, importFrom) ? (
               <div className="notice warn" role="status" style={{ marginBottom: 8, fontSize: 13 }}>
-                These transactions are already imported with money in and money out the other way
-                around. Importing them again adds them a second time.
+                Every row to import matches a transaction already on this account with money in and
+                money out the other way around. If you imported this file already, importing adds
+                duplicates; if these are same-day refunds, continue.
               </div>
             ) : null}
             <div
