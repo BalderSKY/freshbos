@@ -104,6 +104,20 @@ describe("PaperDocumentEditor late-payment settings", () => {
     expect(html).toContain("Client&#x27;s settings: ");
     expect(html).not.toContain(">Off<");
   });
+
+  it("offers the template, a custom color and the font in the style panel", () => {
+    const html = renderEditor({ organization: "Client Co" });
+    expect(html).toContain("Template Style");
+    expect(html).toContain(">Modern<");
+    expect(html).toContain(">Classic<");
+    expect(html).toContain(">Simple<");
+    expect(html).toContain('aria-label="Custom accent color"');
+    expect(html).toContain('aria-label="Accent color hex value"');
+    expect(html).toContain("Sans (Helvetica / System)");
+    expect(html).toContain("Serif (Georgia / Times)");
+    expect(html).toContain("Trebuchet MS (Sans)");
+    expect(html).toContain("Monospace (Courier / System)");
+  });
 });
 
 describe("PaperDocumentEditor lines", () => {

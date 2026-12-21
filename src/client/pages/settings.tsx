@@ -54,6 +54,12 @@ import { MIN_PASSWORD_LENGTH } from "../../shared/password-policy";
 import { timeWeekStart } from "../../shared/time-entry-times";
 import { ROLE_DEFINITIONS } from "../../shared/roles";
 import {
+  DOCUMENT_ACCENT_SWATCHES,
+  DOCUMENT_FONT_OPTIONS,
+  DOCUMENT_HEX_COLOR_ERROR,
+  documentFontFrom,
+} from "../../shared/document-style";
+import {
   browserTimeZone,
   countryOptions,
   DEFAULT_ACCENT,
@@ -773,7 +779,7 @@ function useNormalizedSettings() {
         brand: {
           accentColor: isValidHex(s(br.accentColor)) ? s(br.accentColor) : DEFAULT_ACCENT,
           template: s(br.template, "Modern"),
-          font: s(br.font, "Modern"),
+          font: documentFontFrom(br.font) ?? documentFontFrom(br.themeFontName) ?? "sans",
           // The logo lives on the business (business.logoFileSourceId), which PDFs and the portal read.
           logoId: s(b.logoFileSourceId),
           logoUrl: s(b.logoFileSourceId)
@@ -1437,7 +1443,7 @@ export function SettingsDetailPage() {
       if ("error" in checked) return at("defaultHourlyRate", checked.error);
     }
     if (section === "brand" && !isValidHex(str("accentColor")))
-      return at("accentColor", "Accent color must be a hex value like #0075dd");
+      return at("accentColor", DOCUMENT_HEX_COLOR_ERROR);
     if (section === "payments") {
       const key = str("stripeSecretKey").trim();
       if (key && !/^(sk|rk)_(live|test)_[A-Za-z0-9_]{4,}$/.test(key)) {
@@ -2093,21 +2099,10 @@ export function SettingsDetailPage() {
         const rawAccent = str("accentColor");
         const accentColor = isValidHex(rawAccent) ? rawAccent : DEFAULT_ACCENT;
         const template = str("template") || "Modern";
-        const fontChoice = str("font") || "Modern";
+        const fontChoice = documentFontFrom(form.font) ?? "sans";
         const showLogo = form.showLogo !== false;
         const logoUrl = str("logoUrl");
 
-        const SWATCHES = [
-          DEFAULT_ACCENT,
-          "#0075dd",
-          "#592888",
-          "#18294a",
-          "#36a902",
-          "#0d9488",
-          "#e11d48",
-          "#d97706",
-          "#111827",
-        ];
         const biz = allSettings?.business;
         const firstTax = taxes[0];
 
@@ -2272,7 +2267,7 @@ export function SettingsDetailPage() {
                     marginBottom: 10,
                   }}
                 >
-                  {SWATCHES.map((hex) => (
+                  {DOCUMENT_ACCENT_SWATCHES.map((hex) => (
                     <button
                       key={hex}
                       type="button"
@@ -2331,21 +2326,24 @@ export function SettingsDetailPage() {
                     role="alert"
                     style={{ fontSize: 12, color: "var(--danger-text)", marginTop: 6 }}
                   >
-                    Use a 6-digit hex color, e.g. #0075dd
+                    {DOCUMENT_HEX_COLOR_ERROR}
                   </div>
                 ) : null}
               </div>
 
               <Field label="Heading & Body Font">
-                <Select
+                <select
+                  className="select"
+                  style={{ width: "100%" }}
                   value={fontChoice}
-                  options={[
-                    { value: "Modern", label: "Modern (Helvetica / Inter)" },
-                    { value: "Classic", label: "Classic (Georgia Serif)" },
-                    { value: "Mono", label: "Monospace (JetBrains Mono)" },
-                  ]}
-                  onChange={set("font")}
-                />
+                  onChange={(e) => set("font")(e.target.value)}
+                >
+                  {DOCUMENT_FONT_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
               </Field>
             </div>
 
@@ -2378,8 +2376,7 @@ export function SettingsDetailPage() {
                     accentColor,
                     templateStyle:
                       (template.toLowerCase() as "modern" | "classic" | "simple") || "modern",
-                    fontFamily:
-                      fontChoice === "Classic" ? "serif" : fontChoice === "Mono" ? "mono" : "sans",
+                    fontFamily: fontChoice,
                     styleOverride: true,
                     company: {
                       ...companyFromProfile(business),

@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { documentStyleForUpdate } from "../../shared/document-style";
 import { invalidDateMessage, isRealIsoDate, isRealIsoDay } from "../../shared/iso-date";
 import { lineTimeEntryIds } from "../../shared/line-time-entries";
 import {
@@ -8995,6 +8996,7 @@ function createTypedResourceImpl(
                 Math.max(0, Math.round(num(body.dueOffsetDays ?? body.due_offset_days))),
               )
             : paymentTermsDaysFor(db, clientSourceId),
+        ...documentStyleFields(body),
         // Invoices from this template take online payments unless this is false (recurring.ts).
         ...onlinePaymentsRaw(body),
         ...templateOptionsRaw(body),
@@ -9615,7 +9617,7 @@ function updateTypedResourceImpl(
       const nextReminders = remindersFromBody(body);
       const nextLateFee = lateFeeFromBody(body, writingStoredAmounts() ? false : currency);
       const nextRaw: Record<string, unknown> = {
-        ...prevRaw,
+        ...documentStyleForUpdate(prevRaw, style),
         ...depositRaw(deposit),
         ...(nextReminders !== undefined ? { late_reminders: nextReminders } : {}),
         ...(nextLateFee !== undefined ? { late_fee: nextLateFee } : {}),
@@ -9651,7 +9653,6 @@ function updateTypedResourceImpl(
         display_status: displayStatus,
         vis_state: visibilityState,
         updated: nowFb,
-        ...style,
         ...(hasStyle ? { presentation } : {}),
         // When a draft is marked as sent (not emailed), so the invoice history can show it.
         ...(existing.displayStatus === "draft" && displayStatus !== "draft"
@@ -9957,7 +9958,7 @@ function updateTypedResourceImpl(
         depositFromBody(body, totalAmount, prevRaw, currency) ??
         depositKept(prevRaw, totalAmount, currency);
       const nextRaw: Record<string, unknown> = {
-        ...prevRaw,
+        ...documentStyleForUpdate(prevRaw, style),
         ...depositRaw(deposit),
         estimate_number: estimateNumber,
         customerid: clientSourceId ? Number(clientSourceId) || clientSourceId : prevRaw.customerid,
@@ -9978,7 +9979,6 @@ function updateTypedResourceImpl(
           body.description !== undefined ? (str(body.description) ?? "") : prevRaw.description,
         vis_state: visibilityState,
         updated: nowFb,
-        ...style,
         ...(hasStyle ? { presentation } : {}),
       };
       if (validUntil !== undefined) {
@@ -11767,7 +11767,7 @@ function updateTypedResourceImpl(
       const amount = math ? math.amount : (existing.amount as string | null);
 
       const nextRaw: Record<string, unknown> = {
-        ...prevRaw,
+        ...documentStyleForUpdate(prevRaw, documentStyleFields(body)),
         customerid: clientSourceId,
         create_date: createDate,
         next_date: nextDate,
@@ -14082,6 +14082,7 @@ function executeSyncResourceAction(
           poNumber: orig.poNumber,
           ...discountCopied(orig),
           ...depositCopied(orig.rawJson),
+          ...documentStyleFields(isRecord(orig.rawJson) ? orig.rawJson : {}),
           // The payment schedule, its dates moved as far as the issue date moved.
           ...scheduleCopied(orig.rawJson, orig.createDate, today),
           createDate: today,
@@ -14103,6 +14104,7 @@ function executeSyncResourceAction(
           poNumber: orig.poNumber,
           ...discountCopied(orig),
           ...depositCopied(orig.rawJson),
+          ...documentStyleFields(isRecord(orig.rawJson) ? orig.rawJson : {}),
           createDate: today,
           status: "draft",
           uiStatus: "draft",
