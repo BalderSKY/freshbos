@@ -2920,7 +2920,12 @@ export function ClientDetailPage() {
                 const memberId = String(cols.identitySourceId ?? tr.identity_id ?? "");
                 const member = memberDisplayName(userNames, currentUser, memberId, t.memberName);
                 return (
-                  <StackedCell primary={member} secondary={cols.note || tr.note || "Time entry"} />
+                  <StackedCell
+                    primary={member}
+                    secondary={
+                      <span className="tt-note">{cols.note || tr.note || "Time entry"}</span>
+                    }
+                  />
                 );
               },
             },

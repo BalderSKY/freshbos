@@ -29,6 +29,7 @@ import {
 import type { GenericRow, InvoiceRow, Raw } from "../lib/api";
 import { useClientNames } from "../lib/client-picker";
 import { ClientPicker } from "../components/client-picker";
+import { NoteField } from "../components/form-bits";
 import {
   ListTable as DataTable,
   OnboardingBanner,
@@ -985,7 +986,8 @@ export function TimeTrackingPage() {
         display: "grid",
         gridTemplateColumns: `repeat(${timeLog.canPick ? 4 : 3}, minmax(0, 1fr)) minmax(0, 1.4fr) ${editingEntryId ? "140px " : ""}${startEndMode ? "110px 110px" : "90px"} auto auto`,
         gap: 10,
-        alignItems: "end",
+        // Top-aligned, so the fields stay put as the note grows a line.
+        alignItems: "start",
         ...opts.style,
       }}
     >
@@ -1078,9 +1080,8 @@ export function TimeTrackingPage() {
       </div>
       <div className="field">
         <label htmlFor="time-entry-note">Note</label>
-        <input
+        <NoteField
           id="time-entry-note"
-          className="input"
           placeholder="Add a note…"
           value={newNote}
           onChange={(e) => setNewNote(e.target.value)}
@@ -1136,7 +1137,16 @@ export function TimeTrackingPage() {
           />
         </div>
       )}
-      <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", columnGap: 10 }}>
+      {/* These have no label: 20px (a label and its gap) sets them level with the fields. */}
+      <div
+        style={{
+          display: "flex",
+          flexWrap: "wrap",
+          alignItems: "center",
+          columnGap: 10,
+          marginTop: 20,
+        }}
+      >
         <label
           style={{
             display: "inline-flex",
@@ -1182,7 +1192,7 @@ export function TimeTrackingPage() {
             </label>
           )}
       </div>
-      <div style={{ display: "flex", gap: 6 }}>
+      <div style={{ display: "flex", gap: 6, marginTop: 20 }}>
         <button
           type="button"
           className="btn primary sm"
@@ -1518,7 +1528,10 @@ export function TimeTrackingPage() {
       sortable: true,
       sortValue: (e) => resolveServiceName(e).toLowerCase(),
       render: (e) => (
-        <StackedCell primary={resolveServiceName(e)} secondary={entryNote(e) || "—"} />
+        <StackedCell
+          primary={resolveServiceName(e)}
+          secondary={<span className="tt-note">{entryNote(e) || "—"}</span>}
+        />
       ),
     },
     {
@@ -2018,7 +2031,7 @@ export function TimeTrackingPage() {
                         <div style={{ fontWeight: 600, color: "var(--ui-navy)" }}>
                           {resolveClientName(e)} — {resolveProjectName(e)}
                         </div>
-                        <div className="cell-sub">
+                        <div className="cell-sub tt-note">
                           <strong>{resolveServiceName(e)}</strong>
                           {note ? ` · ${note}` : ""}
                         </div>
@@ -2678,7 +2691,7 @@ export function TimeTrackingPage() {
                         </td>
                         <td>
                           {resolveServiceName(e)} ·{" "}
-                          <span className="muted">{entryNote(e) || "—"}</span>
+                          <span className="muted tt-note">{entryNote(e) || "—"}</span>
                         </td>
                         <td className="num" style={{ fontWeight: 700 }}>
                           {formatHMM(entryDurationSec(e))}

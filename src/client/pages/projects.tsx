@@ -1810,7 +1810,10 @@ export function ProjectDetailPage() {
                           <StackedCell primary={member} secondary={formatDate(entryDate(t))} />
                         </td>
                         <td>
-                          <StackedCell primary={svcName} secondary={entryNote(t) || "No note"} />
+                          <StackedCell
+                            primary={svcName}
+                            secondary={<span className="tt-note">{entryNote(t) || "No note"}</span>}
+                          />
                         </td>
                         <td className="num" style={{ fontWeight: 600 }}>
                           {formatDuration(dur)}
