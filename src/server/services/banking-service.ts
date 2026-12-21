@@ -1272,6 +1272,34 @@ export function parseStatementRaw(
   amountSign?: CsvStatementParse["amountSign"];
   transactions: ParsedStatementTransaction[];
 } {
+  return parseStatement(db, payload);
+}
+
+function parseStatement(
+  db: DatabaseClient,
+  payload: {
+    content: string;
+    filename?: string;
+    format?: string;
+    defaultCurrency?: string;
+    bankConnectionSourceId?: string;
+    institutionName?: string;
+    accountName?: string;
+    amountSign?: AmountSign;
+  },
+  madeUpFitIds?: Set<number>,
+): {
+  formatDetected: "ofx" | "csv";
+  /** The account the statement is (or will be) imported into; duplicates are checked against it. */
+  bankConnectionSourceId: string;
+  currencyCode: string;
+  accountId: string | null;
+  bankId: string | null;
+  ledgerBalance: number | null;
+  /** CSV only: how a single Amount column was read (see parseCsvStatement). */
+  amountSign?: CsvStatementParse["amountSign"];
+  transactions: ParsedStatementTransaction[];
+} {
   const content = (payload.content || "").trim();
   const ext = (payload.filename || "").toLowerCase();
   const isOfx =
@@ -1409,6 +1437,7 @@ export function parseStatementRaw(
           : (byMadeUpId(fitId, isCharge) ?? byMadeUpId(legacyFitId, isCharge))) ??
         existingBySig.get(sig);
 
+      if (!bankFitId) madeUpFitIds?.add(transactions.length);
       transactions.push({
         fitId,
         date: dtPosted,
@@ -1468,6 +1497,7 @@ export function parseStatementRaw(
     const dupMatch =
       byMadeUpId(fitId, isCharge) ?? byMadeUpId(legacyFitId, isCharge) ?? existingBySig.get(sig);
 
+    madeUpFitIds?.add(transactions.length);
     transactions.push({
       fitId,
       date,
@@ -1511,7 +1541,8 @@ export function parseAndImportBankStatement(
     importFrom?: string | null;
   },
 ) {
-  const parsed = parseStatementRaw(db, payload);
+  const madeUpFitIds = new Set<number>();
+  const parsed = parseStatement(db, payload, madeUpFitIds);
   const autoConvertExpenses = payload.autoConvertExpenses !== false;
   const instName = payload.institutionName || parsed.bankId || "Bank statement";
   const connectionSourceId = parsed.bankConnectionSourceId;
@@ -1571,7 +1602,16 @@ export function parseAndImportBankStatement(
   let lockedPeriodCount = 0;
   const importedRows: Array<Record<string, unknown>> = [];
 
-  for (const row of parsed.transactions) {
+  const sourceIdTaken = (id: string) =>
+    Boolean(
+      db
+        .select({ id: bankTransactions.id })
+        .from(bankTransactions)
+        .where(eq(bankTransactions.sourceId, id))
+        .get(),
+    );
+
+  for (const [idx, row] of parsed.transactions.entries()) {
     if (isBeforeImportFrom(row.date, importFrom)) {
       skippedBeforeStartCount++;
       continue;
@@ -1582,24 +1622,19 @@ export function parseAndImportBankStatement(
     }
     // The FITID is the row's ID unless another account already uses it; then it is scoped to this account.
     let txSourceId = row.fitId;
-    if (
-      db
-        .select({ id: bankTransactions.id })
-        .from(bankTransactions)
-        .where(eq(bankTransactions.sourceId, txSourceId))
-        .get()
-    ) {
+    if (sourceIdTaken(txSourceId)) {
       txSourceId = `${connectionSourceId}:${row.fitId}`;
-      if (
-        db
-          .select({ id: bankTransactions.id })
-          .from(bankTransactions)
-          .where(eq(bankTransactions.sourceId, txSourceId))
-          .get()
-      ) {
-        // Already imported into this account (e.g. the same FITID twice in one file).
-        skippedDuplicatesCount++;
-        continue;
+      if (sourceIdTaken(txSourceId)) {
+        if (!madeUpFitIds.has(idx)) {
+          // Already imported into this account (e.g. the same bank FITID twice in one file).
+          skippedDuplicatesCount++;
+          continue;
+        }
+        // A made-up id leaves out the sign, so a refund and its charge can share it in one account
+        // after another account took the bare id.
+        let n = 2;
+        while (sourceIdTaken(`${connectionSourceId}:${row.fitId}:${n}`)) n++;
+        txSourceId = `${connectionSourceId}:${row.fitId}:${n}`;
       }
     }
 

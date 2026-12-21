@@ -391,6 +391,34 @@ describe("statement import", () => {
     ).toBe(true);
   });
 
+  it("imports a second account's same-day refund when both accounts share a made-up id", () => {
+    const csvCharge = "Date,Description,Debit,Credit\n2026-12-10,Acme Cloud,49.99,";
+    const csvRefund = "Date,Description,Debit,Credit\n2026-12-10,Acme Cloud,,49.99";
+    parseAndImportBankStatement(db, { content: csvCharge, bankConnectionSourceId: "conn-a" });
+    parseAndImportBankStatement(db, { content: csvCharge, bankConnectionSourceId: "conn-b" });
+    expect(
+      parseStatementRaw(db, { content: csvRefund, bankConnectionSourceId: "conn-b" })
+        .transactions[0].isDuplicate,
+    ).toBe(false);
+    expect(
+      parseAndImportBankStatement(db, { content: csvRefund, bankConnectionSourceId: "conn-b" }),
+    ).toMatchObject({ importedTransactionsCount: 1, skippedDuplicatesCount: 0 });
+    expect(
+      parseAndImportBankStatement(db, { content: csvRefund, bankConnectionSourceId: "conn-b" }),
+    ).toMatchObject({ importedTransactionsCount: 0, skippedDuplicatesCount: 1 });
+    expect(
+      parseAndImportBankStatement(db, { content: csvCharge, bankConnectionSourceId: "conn-b" }),
+    ).toMatchObject({ importedTransactionsCount: 0, skippedDuplicatesCount: 1 });
+    expect(
+      sqlite
+        .prepare(
+          "SELECT amount FROM bank_transactions WHERE bank_connection_source_id = 'conn-b' ORDER BY id",
+        )
+        .pluck()
+        .all(),
+    ).toEqual(["49.99", "-49.99"]);
+  });
+
   // Was a bug (critical): bank_transactions.source_id was the bare FITID, which is only unique per
   // account. A second account's statement reusing a FITID was "matched" to the first account's
   // expense, the insert hit onConflictDoNothing, and the summary still counted it as imported.
