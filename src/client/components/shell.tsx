@@ -63,6 +63,7 @@ import type { NotificationItem, NotificationsResponse } from "../lib/notificatio
 import { timezoneOptions } from "../lib/locale-options";
 import { MIN_PASSWORD_LENGTH, passwordProblem, useSession } from "../lib/session";
 import type { SessionHandle, SessionPermissions, SessionUser } from "../lib/session";
+import { isPublicPath } from "../lib/public-path";
 import { LoginScreen } from "../pages/login";
 import { OnboardingWizard } from "../pages/onboarding";
 import { FeedbackModal } from "./feedback-modal";
@@ -169,19 +170,6 @@ function canUse(permissions: SessionPermissions, moduleKey: string | undefined):
 function firstAllowedPath(permissions: SessionPermissions): string | null {
   const entry = PRIMARY_NAV.find((item) => canUse(permissions, item.moduleKey));
   return entry ? entry.to : null;
-}
-
-function isPublicPath(pathname: string): boolean {
-  return (
-    pathname === "/portal" ||
-    pathname.startsWith("/portal/") ||
-    pathname === "/recovery" ||
-    pathname.startsWith("/checkout/") ||
-    pathname.startsWith("/c/") ||
-    pathname.startsWith("/view/invoice/") ||
-    pathname.startsWith("/view/estimate/") ||
-    pathname.startsWith("/sign/")
-  );
 }
 
 /** Matches of each kind the search box asks the server for. */
