@@ -7553,11 +7553,24 @@ function buildReport(
       const byClient = !isDetails && params.groupBy === "client";
       const clientTotals = new Map<string, { figures: Figures; projects: number }>();
 
+      // Grouped once: filtering every entry and expense per project took seconds at 200 projects.
+      const entriesByProject = new Map<string, typeof allEntries>();
+      for (const t of allEntries) {
+        if (!t.projectSourceId || !upTo(t.localStartedAt || t.startedAt)) continue;
+        const list = entriesByProject.get(t.projectSourceId);
+        if (list) list.push(t);
+        else entriesByProject.set(t.projectSourceId, [t]);
+      }
+      const expensesByProject = new Map<string, typeof periodExps>();
+      for (const e of periodExps) {
+        if (!e.projectSourceId) continue;
+        const list = expensesByProject.get(e.projectSourceId);
+        if (list) list.push(e);
+        else expensesByProject.set(e.projectSourceId, [e]);
+      }
       for (const p of allProjects) {
-        const pEntries = allEntries.filter(
-          (t) => t.projectSourceId === p.sourceId && upTo(t.localStartedAt || t.startedAt),
-        );
-        const pExps = periodExps.filter((e) => e.projectSourceId === p.sourceId);
+        const pEntries = entriesByProject.get(p.sourceId) ?? [];
+        const pExps = expensesByProject.get(p.sourceId) ?? [];
         const revenue = revenueByProject.get(p.sourceId) ?? [];
         // A deleted project (#378): its revenue and expenses are real, so it stays while it has
         // either, marked "(deleted)" and without a link; time alone doesn't keep it, and its time
