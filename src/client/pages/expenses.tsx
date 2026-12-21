@@ -78,6 +78,7 @@ import { fromMinor, toMinor } from "../../shared/business";
 import {
   currencyMinor,
   formatCurrencyMinor,
+  moneyText,
   roundMinorToCurrency,
   storedMoney,
 } from "../../shared/money";
@@ -1673,9 +1674,12 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
                   // Tax-inclusive: tax = amount * rate / (100 + rate). Pre-tax: tax = amount * rate / 100.
                   // In the currency's minor units: fils for KWD (#601).
                   const divisor = newTaxInclusive ? 100 + t.percent : 100;
-                  return formatCurrencyMinor(
-                    roundMinorToCurrency(
-                      Math.round((currencyMinor(amt, taxCurrency) * t.percent) / divisor),
+                  return moneyText(
+                    formatCurrencyMinor(
+                      roundMinorToCurrency(
+                        Math.round((currencyMinor(amt, taxCurrency) * t.percent) / divisor),
+                        taxCurrency,
+                      ),
                       taxCurrency,
                     ),
                     taxCurrency,

@@ -163,14 +163,14 @@ test("JPY expense with 10% included tax rounds to whole yen and saves after swit
   await create(page, "taxes", { name: tax, amount: "10" });
   const vendor = uniq("Tokyo Paper Co");
 
-  // Inline New Expense panel: placeholder rounds to whole yen (91.00, not 90.91).
+  // Inline New Expense panel: placeholder rounds to whole yen (91, not 90.91 or 91.00).
   await page.goto("/expenses");
   await page.getByRole("button", { name: "New Expense", exact: true }).first().click();
-  await page.getByRole("button", { name: "Single Expense (Inline)" }).click();
+  await page.getByRole("menuitem", { name: "Single Expense (Inline)" }).click();
   await page.locator("#inline-expense-currency").selectOption("JPY");
   await page.locator("#inline-expense-amount").fill("1000");
   await page.locator("#inline-expense-tax").selectOption({ label: `${tax} (10%)` });
-  await expect(page.locator("#inline-expense-tax-amount")).toHaveAttribute("placeholder", "91.00");
+  await expect(page.locator("#inline-expense-tax-amount")).toHaveAttribute("placeholder", "91");
 
   // Full Expense Form: enter 1000 in USD with 10% included, switch to JPY, and save.
   await page.goto("/expenses/new");
@@ -196,4 +196,14 @@ test("JPY expense with 10% included tax rounds to whole yen and saves after swit
   expect(expense.amount).toBe("1000.00");
   expect(expense.rawJson.subtotalAmount).toBe("909.00");
   expect(expense.rawJson.taxAmount1.amount).toBe("91.00");
+
+  // Reopen the saved JPY expense in the full edit form, change only the note, and save.
+  await page.goto(`/expenses/${expense.sourceId}/edit`);
+  await page.getByLabel("Description / Notes").fill("Edited note");
+  await page.getByRole("button", { name: "Save Expense" }).click();
+  await expect(page).not.toHaveURL(/\/edit$/);
+  const { data: updated } = await api(page, "GET", `/api/resources/expenses/${expense.sourceId}`);
+  expect(updated.notes).toBe("Edited note");
+  expect(updated.amount).toBe("1000.00");
+  expect(updated.rawJson.taxAmount1.amount).toBe("91.00");
 });
