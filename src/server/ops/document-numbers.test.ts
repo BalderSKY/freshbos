@@ -48,4 +48,27 @@ describe("next document number", () => {
     // Estimates and invoices are numbered separately.
     expect(await next("invoices")).toBe("INV-0101");
   });
+
+  it("continues the last credit's number, prefix and all", async () => {
+    t = createTestApp();
+    const app = t;
+    await app.request("POST", "/api/setup", { business: TEST_BUSINESS, owner: TEST_OWNER });
+    const acme = (
+      await app.request("POST", "/api/resources/clients", { organization: "Acme Inc." })
+    ).json.data;
+    const credit = async (creditNumber?: string) =>
+      (
+        await app.request("POST", "/api/resources/creditNotes", {
+          clientSourceId: acme.sourceId,
+          amount: "10",
+          creditNumber,
+        })
+      ).json.data.creditNumber as string;
+
+    expect(await credit()).toBe("0000001");
+    expect(await credit()).toBe("0000002");
+    await credit("CN-0100");
+    expect(await credit()).toBe("CN-0101");
+    expect(await credit()).toBe("CN-0102");
+  });
 });
