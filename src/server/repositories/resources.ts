@@ -5759,11 +5759,14 @@ const DOCUMENT_NAMES: Partial<Record<ResourceName, string>> = {
 const DELETED_REFUSES: Record<string, string> = {
   send_by_email: "emailed",
   mark_sent: "marked as sent",
+  mark_viewed: "marked as viewed",
+  mark_draft: "marked as a draft",
   share_link: "shared",
   accept: "accepted",
   decline: "declined",
   convert_to_invoice: "converted to an invoice",
   archive: "archived",
+  change_status: "given a new status",
 };
 
 /**
@@ -10062,14 +10065,36 @@ function updateTypedResourceImpl(
           : (existing.displayStatus as string | null);
       // An import can leave it empty: then v3Status says whether it was a draft, as formatInvoiceRow reads it.
       let displayStatus = storedDisplayStatus || (existing.v3Status === "draft" ? "draft" : "sent");
-      if (reqStatus === "draft" || reqStatus === "1") displayStatus = "draft";
-      else if (reqStatus === "sent" || reqStatus === "2") displayStatus = "sent";
-      else if (reqStatus === "viewed" || reqStatus === "3") displayStatus = "viewed";
-
       const visibilityState =
         requestedVis !== undefined
           ? requestedVis
           : ((existing.visibilityState as number | null) ?? 0);
+      const staysDeleted = Number(existing.visibilityState ?? 0) === 1 && visibilityState === 1;
+      if (staysDeleted && reqStatus) {
+        const lower = reqStatus.toLowerCase();
+        const target =
+          lower === "draft" || lower === "1"
+            ? "draft"
+            : lower === "sent" || lower === "2"
+              ? "sent"
+              : lower === "viewed" || lower === "3"
+                ? "viewed"
+                : lower;
+        if (target !== "deleted" && target !== displayStatus.toLowerCase()) {
+          const refusedAction =
+            target === "sent"
+              ? "mark_sent"
+              : target === "viewed"
+                ? "mark_viewed"
+                : target === "draft"
+                  ? "mark_draft"
+                  : "change_status";
+          assertDocumentNotDeleted(db, "invoices", sourceId, refusedAction);
+        }
+      }
+      if (reqStatus === "draft" || reqStatus === "1") displayStatus = "draft";
+      else if (reqStatus === "sent" || reqStatus === "2") displayStatus = "sent";
+      else if (reqStatus === "viewed" || reqStatus === "3") displayStatus = "viewed";
 
       const style = documentStyleFields(body);
       const hasStyle = Object.keys(style).length > 0;
@@ -10342,7 +10367,9 @@ function updateTypedResourceImpl(
           amount: fmt2(totalAmount, currency),
           ...depositColumns(deposit, currency),
           displayStatus,
-          status: reqStatus ?? (existing.status as string | null),
+          status: staysDeleted
+            ? (existing.status as string | null)
+            : (reqStatus ?? (existing.status as string | null)),
           ...(hasStyle ? { presentationJson: presentation } : {}),
           ...(nextReminders !== undefined ? { lateRemindersJson: nextReminders } : {}),
           ...(nextLateFee !== undefined ? { lateFeeJson: nextLateFee } : {}),
@@ -10413,7 +10440,36 @@ function updateTypedResourceImpl(
       const discountRate = math ? math.discountRate : num(existing.discountValue);
       const discountAmount = math ? math.discountAmount : Math.abs(num(existing.discountTotal));
       const currentStatus = (existing.uiStatus as string | null) ?? "draft";
-      const requestedStatus = str(body.uiStatus ?? body.ui_status ?? body.status);
+      const requestedStatusRaw = str(body.uiStatus ?? body.ui_status ?? body.status);
+      const visibilityState =
+        requestedVis !== undefined
+          ? requestedVis
+          : ((existing.visibilityState as number | null) ?? 0);
+      const staysDeleted = Number(existing.visibilityState ?? 0) === 1 && visibilityState === 1;
+      const requestedStatus =
+        staysDeleted && requestedStatusRaw?.toLowerCase() === "deleted"
+          ? undefined
+          : requestedStatusRaw;
+      if (staysDeleted && requestedStatus) {
+        const target = requestedStatus.toLowerCase();
+        if (target !== currentStatus.toLowerCase()) {
+          const refusedAction =
+            target === "sent"
+              ? "mark_sent"
+              : target === "accepted"
+                ? "accept"
+                : target === "declined"
+                  ? "decline"
+                  : target === "invoiced"
+                    ? "convert_to_invoice"
+                    : target === "viewed"
+                      ? "mark_viewed"
+                      : target === "draft"
+                        ? "mark_draft"
+                        : "change_status";
+          assertDocumentNotDeleted(db, "estimates", sourceId, refusedAction);
+        }
+      }
       const wasAccepted = Boolean(existing.accepted);
       const wasInvoiced = Boolean(existing.invoiced);
       // An accepted or converted estimate keeps its status (#509): FreshBooks has no unaccept, and a
@@ -10461,10 +10517,6 @@ function updateTypedResourceImpl(
             : {},
         style,
       );
-      const visibilityState =
-        requestedVis !== undefined
-          ? requestedVis
-          : ((existing.visibilityState as number | null) ?? 0);
 
       const deposit =
         depositFromBody(body, totalAmount, prevRaw, currency) ??
@@ -10591,7 +10643,7 @@ function updateTypedResourceImpl(
           estimateNumber,
           createDate,
           currencyCode: currency,
-          status: uiStatus,
+          status: staysDeleted ? (existing.status as string | null) : uiStatus,
           uiStatus,
           v3Status: uiStatus,
           displayStatus,

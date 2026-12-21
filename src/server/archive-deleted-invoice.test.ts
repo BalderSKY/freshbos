@@ -212,8 +212,52 @@ describe("a deleted document", () => {
     refused(await t.request("POST", "/api/emails/send", email), "emails/send");
     const archived = { visibilityState: 2 };
     refused(await t.request("PUT", `/api/resources/${d.resource}/${id}`, archived), "update");
+    if (d.resource === "invoices") {
+      refused(
+        await t.request("PUT", `/api/resources/invoices/${id}`, { status: "sent" }),
+        "put status=sent",
+      );
+      refused(
+        await t.request("PUT", `/api/resources/invoices/${id}`, { displayStatus: "sent" }),
+        "put displayStatus=sent",
+      );
+      refused(
+        await t.request("PUT", `/api/resources/invoices/${id}`, { v3Status: "viewed" }),
+        "put v3Status=viewed",
+      );
+    } else if (d.resource === "estimates") {
+      for (const body of [
+        { status: "sent" },
+        { uiStatus: "accepted" },
+        { uiStatus: "declined" },
+        { uiStatus: "invoiced" },
+      ]) {
+        refused(
+          await t.request("PUT", `/api/resources/estimates/${id}`, body),
+          `put ${JSON.stringify(body)}`,
+        );
+      }
+    }
     expect(sent).toEqual([]);
     expect(await record(d.resource, id)).toEqual(deleted);
+
+    // Sending the stored status back (or "deleted") keeps it allowed rather than failing.
+    if (d.resource === "invoices") {
+      expect(
+        (await t.request("PUT", `/api/resources/invoices/${id}`, { status: "deleted" })).status,
+      ).toBe(200);
+      expect(
+        (await t.request("PUT", `/api/resources/invoices/${id}`, { status: "draft" })).status,
+      ).toBe(200);
+    } else if (d.resource === "estimates") {
+      expect(
+        (await t.request("PUT", `/api/resources/estimates/${id}`, { status: "deleted" })).status,
+      ).toBe(200);
+      expect((await record("estimates", id)).uiStatus).toBe("draft");
+      expect(
+        (await t.request("PUT", `/api/resources/estimates/${id}`, { uiStatus: "draft" })).status,
+      ).toBe(200);
+    }
 
     expect((await act(d.resource, id, "restore")).status).toBe(200);
     expect((await act(d.resource, id, "send_by_email", to)).status).toBe(200);
