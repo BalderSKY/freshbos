@@ -2137,7 +2137,7 @@ function ImportBankStatementModal({
                 <tbody>
                   {preview.map((r, i) => (
                     <tr key={`${r.fitId}-${i}`} style={{ opacity: leftOut(r) ? 0.5 : 1 }}>
-                      <td>{r.date}</td>
+                      <td style={{ whiteSpace: "nowrap" }}>{r.date}</td>
                       <td>{r.merchant || r.description}</td>
                       <td className="muted">{r.categoryName || "—"}</td>
                       <td
@@ -2150,15 +2150,20 @@ function ImportBankStatementModal({
                         {money(Math.abs(r.amount), r.currencyCode || currencyForImport)}
                       </td>
                       <td className="muted">
-                        {r.isDuplicate
-                          ? "Duplicate"
-                          : beforeStart(r)
-                            ? "Before start date"
-                            : r.possibleDuplicateOf
-                              ? `Possible duplicate of ${r.possibleDuplicateOf}`
-                              : r.amount < 0
-                                ? "Money in"
-                                : "Money out"}
+                        {r.isDuplicate ? (
+                          "Duplicate"
+                        ) : beforeStart(r) ? (
+                          "Before start date"
+                        ) : r.possibleDuplicateOf ? (
+                          <>
+                            Possible duplicate of{" "}
+                            <span style={{ whiteSpace: "nowrap" }}>{r.possibleDuplicateOf}</span>
+                          </>
+                        ) : r.amount < 0 ? (
+                          "Money in"
+                        ) : (
+                          "Money out"
+                        )}
                       </td>
                     </tr>
                   ))}

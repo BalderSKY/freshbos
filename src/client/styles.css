@@ -3683,6 +3683,7 @@ body:has(.ui-floating-timer:not(.ui-floating-timer-popout)) main.content {
   display: inline-flex;
   align-items: center;
   gap: 10px;
+  text-align: start;
   cursor: pointer;
   border: 0;
   background: transparent;
