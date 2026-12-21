@@ -298,6 +298,10 @@ export function BankingPage() {
     return map;
   }, [transferQuery.data]);
   const invalidateBankingQueries = async () => {
+    // Drop inactive reconciliation caches so navigating back to Bank Reconciliation shows a
+    // loading state until fresh accounts arrive instead of flashing removed/changed accounts (#1076).
+    qc.removeQueries({ queryKey: ["reconciliations"], type: "inactive" });
+    qc.removeQueries({ queryKey: ["reconciliation"], type: "inactive" });
     await Promise.all([
       qc.invalidateQueries({ queryKey: ["resources", "bankConnections"] }),
       qc.invalidateQueries({ queryKey: ["resources", "bankTransactions"] }),
@@ -595,6 +599,8 @@ export function BankingPage() {
           conn={removing}
           onClose={() => setRemoving(null)}
           onDone={async (message) => {
+            qc.removeQueries({ queryKey: ["reconciliations"] });
+            qc.removeQueries({ queryKey: ["reconciliation"] });
             await invalidateBankingQueries();
             toast(message, "success");
             setRemoving(null);

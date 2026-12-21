@@ -3193,7 +3193,7 @@ export function TimeTrackingPage() {
                 }
               : undefined
           }
-          loading={listQuery.isLoading}
+          loading={allTable === null || listQuery.isLoading}
           loadError={listQuery.data ? undefined : listQuery.error}
           onRetry={() => void listQuery.refetch()}
           emptyMessage="No time entries yet. Log time from Day view or start the timer."

@@ -173,7 +173,13 @@ export function filterBillList(rows: BillListRow[], f: BillListFilters): BillLis
     const issued = (b.issueDate ?? "").slice(0, 10);
     if (f.from && (!issued || issued < f.from)) return false;
     if (f.to && (!issued || issued > f.to)) return false;
-    if (q && !`${b.vendorName} ${b.billNumber} ${b.notes}`.toLowerCase().includes(q)) return false;
+    if (q) {
+      const numQ = q.startsWith("#") ? q.slice(1).trim() : "";
+      const matches =
+        `${b.vendorName} ${b.billNumber} ${b.notes}`.toLowerCase().includes(q) ||
+        (Boolean(numQ) && b.billNumber.toLowerCase().includes(numQ));
+      if (!matches) return false;
+    }
     return true;
   });
 }

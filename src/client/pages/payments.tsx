@@ -206,6 +206,34 @@ function paymentsListUrl(
   return `/api/payments/list?${qs.toString()}`;
 }
 
+/**
+ * Empty message for Payments → Checkout Link Payments (#1079): only suggest creating a link when
+ * none exist yet.
+ */
+export function checkoutLinkPaymentsEmptyMessage(
+  checkoutLinkCount: number,
+  linksLoading = false,
+): string {
+  if (linksLoading) return "No checkout link payments recorded yet.";
+  if (checkoutLinkCount > 0) {
+    return "No checkout link payments recorded yet. Share your checkout link to start collecting payments.";
+  }
+  return "No checkout link payments recorded yet. Create a Checkout Link to start collecting payments.";
+}
+
+/**
+ * Copyable URL shown inside CheckoutLinkModal (#1090): only an already-saved link with a stored
+ * slug can be copied, so users can't copy a dead URL before saving or one that breaks if the name
+ * changes before creation.
+ */
+export function checkoutModalShareUrl(
+  initial: { urlSlug?: string | null } | null,
+  checkoutUrl: (slug: string) => string,
+): string {
+  if (!initial?.urlSlug) return "";
+  return checkoutUrl(initial.urlSlug);
+}
+
 function usePaymentsPage(table: ListServerQuery | null, checkout: boolean) {
   return useQuery({
     // Under ["resources", "payments"], so every payment change refreshes it.
@@ -213,7 +241,10 @@ function usePaymentsPage(table: ListServerQuery | null, checkout: boolean) {
     enabled: table !== null,
     queryFn: () =>
       apiGet<{ data: PaymentsPageData }>(paymentsListUrl(table, checkout)).then((r) => r.data),
-    placeholderData: (previous) => previous,
+    placeholderData: (previous, previousQuery) => {
+      const prevTable = previousQuery?.queryKey?.[4] as ListServerQuery | null | undefined;
+      return prevTable?.view === table?.view ? previous : undefined;
+    },
   });
 }
 
@@ -1489,7 +1520,7 @@ export function PaymentsPage() {
               },
             },
           ]}
-          loading={paymentsQuery.isLoading}
+          loading={paymentsTable === null || paymentsQuery.isLoading}
           loadError={paymentsQuery.data ? undefined : paymentsQuery.error}
           onRetry={() => void paymentsQuery.refetch()}
           resourceLabel="Invoice Payments"
@@ -1537,7 +1568,7 @@ export function PaymentsPage() {
             rowKey={(p) => p.sourceId}
             onQuickAdd={() => navigate({ to: "/checkout-links" })}
             quickAddTitle="Create a Checkout Link"
-            loading={checkoutPaymentsQuery.isLoading}
+            loading={checkoutTable === null || checkoutPaymentsQuery.isLoading}
             loadError={checkoutPaymentsQuery.data ? undefined : checkoutPaymentsQuery.error}
             onRetry={() => void checkoutPaymentsQuery.refetch()}
             server={{
@@ -1545,7 +1576,10 @@ export function PaymentsPage() {
               onQueryChange: setCheckoutTable,
               selectAll: () => allPayments(checkoutTable, true),
             }}
-            emptyMessage="No checkout link payments recorded yet. Create a Checkout Link to start collecting payments."
+            emptyMessage={checkoutLinkPaymentsEmptyMessage(
+              checkoutLinkRows.length,
+              checkoutLinksQuery.isLoading,
+            )}
             resourceLabel="Checkout Link Payments"
           />
         </div>
@@ -1668,7 +1702,7 @@ export function PaymentsPage() {
                   else toast(`Deleted ${rows.length} entries`, "success");
                 }
           }
-          loading={otherIncomesQuery.isLoading}
+          loading={otherTable === null || otherIncomesQuery.isLoading}
           loadError={otherIncomesQuery.data ? undefined : otherIncomesQuery.error}
           onRetry={() => void otherIncomesQuery.refetch()}
           emptyMessage="No other income recorded yet. Click [+] above to log non-invoice income."
@@ -1782,7 +1816,7 @@ export function PaymentsPage() {
               },
             },
           ]}
-          loading={creditNotesQuery.isLoading}
+          loading={creditTable === null || creditNotesQuery.isLoading}
           loadError={creditNotesQuery.data ? undefined : creditNotesQuery.error}
           onRetry={() => void creditNotesQuery.refetch()}
           emptyMessage="No credit notes found."
@@ -3915,8 +3949,10 @@ function CheckoutLinkModal({
   }, [name, initial?.urlSlug, randomSuffix]);
 
   // Older/imported links can have short slugs that the public route ignores; those get a share token instead.
+  // A new (unsaved) link cannot be copied yet (#1090): copying before creation gives a 404 URL,
+  // and editing the item name before saving would invalidate any pre-copied slug.
   const checkoutUrl = useCheckoutUrl();
-  const shareUrl = checkoutUrl(slug);
+  const shareUrl = checkoutModalShareUrl(initial, checkoutUrl);
 
   return (
     <Modal
@@ -3994,7 +4030,10 @@ function CheckoutLinkModal({
               className="input"
               readOnly
               value={
-                shareUrl || "Save, then use Copy Checkout Link in the list to get this link's URL"
+                shareUrl ||
+                (initial
+                  ? "Save, then use Copy Checkout Link in the list to get this link's URL"
+                  : "Save to create this checkout link, then use Copy Checkout Link in the list to get its URL")
               }
               style={{ flex: 1, background: "var(--surface-subtle)" }}
             />

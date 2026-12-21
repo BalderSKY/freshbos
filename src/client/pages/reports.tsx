@@ -627,16 +627,9 @@ export function ReportsPage() {
     reports: c.reports.filter((r) => canRun(r.id)),
   })).filter((c) => c.reports.length > 0);
 
-  // Build 4 clipboard slots for Favorite Reports
   const favReports = favorites
     .map((id) => ALL_REPORTS.find((r) => r.id === id))
     .filter((r): r is ReportDef => Boolean(r) && canRun(r!.id));
-  const clipboardSlots: Array<ReportDef | null> = [
-    favReports[0] ?? null,
-    favReports[1] ?? null,
-    favReports[2] ?? null,
-    favReports[3] ?? null,
-  ];
 
   return (
     <div style={{ maxWidth: 920, paddingBottom: 48 }}>
@@ -677,15 +670,19 @@ export function ReportsPage() {
         >
           Favorite Reports
         </h2>
-        <div
-          style={{
-            display: "flex",
-            gap: 14,
-            flexWrap: "wrap",
-          }}
-        >
-          {clipboardSlots.map((slot, idx) =>
-            slot ? (
+        {favReports.length === 0 ? (
+          <p className="muted" style={{ margin: 0, fontSize: 13.5 }}>
+            Star a report to keep it here.
+          </p>
+        ) : (
+          <div
+            style={{
+              display: "flex",
+              gap: 14,
+              flexWrap: "wrap",
+            }}
+          >
+            {favReports.map((slot) => (
               <div
                 key={slot.id}
                 onClick={() => go(slot.id)}
@@ -818,107 +815,9 @@ export function ReportsPage() {
                   />
                 </div>
               </div>
-            ) : (
-              <div
-                key={`empty-slot-${idx}`}
-                className="report-fav-empty"
-                style={{
-                  width: 170,
-                  height: 210,
-                  background: "var(--surface)",
-                  border: "1px solid var(--border)",
-                  borderRadius: 6,
-                  position: "relative",
-                  padding: "22px 18px 18px",
-                  display: "flex",
-                  flexDirection: "column",
-                  alignItems: "center",
-                }}
-              >
-                {/* Top gray clipboard clip */}
-                <div
-                  style={{
-                    position: "absolute",
-                    top: -6,
-                    left: "50%",
-                    transform: "translateX(-50%)",
-                    width: 68,
-                    height: 10,
-                    background: "var(--border)",
-                    borderRadius: "4px 4px 2px 2px",
-                  }}
-                />
-
-                {/* Empty circle ring */}
-                <div
-                  style={{
-                    width: 44,
-                    height: 44,
-                    borderRadius: "50%",
-                    border: "2.5px solid var(--accent-border)",
-                    marginTop: 6,
-                  }}
-                />
-
-                {/* Horizontal divider bar */}
-                <div
-                  style={{
-                    width: "92%",
-                    height: 2,
-                    background: "var(--border-strong)",
-                    marginTop: 14,
-                    marginBottom: 14,
-                  }}
-                />
-
-                {/* 3 gray skeleton lines + secondary block */}
-                <div
-                  style={{
-                    width: "92%",
-                    display: "flex",
-                    flexDirection: "column",
-                    gap: 8,
-                    alignItems: "center",
-                  }}
-                >
-                  <div
-                    style={{
-                      width: "68%",
-                      height: 7,
-                      background: "var(--surface-muted)",
-                      borderRadius: 2,
-                    }}
-                  />
-                  <div
-                    style={{
-                      width: "100%",
-                      height: 7,
-                      background: "var(--border)",
-                      borderRadius: 2,
-                      marginTop: 4,
-                    }}
-                  />
-                  <div
-                    style={{
-                      width: "92%",
-                      height: 7,
-                      background: "var(--surface-muted)",
-                      borderRadius: 2,
-                    }}
-                  />
-                  <div
-                    style={{
-                      width: "78%",
-                      height: 7,
-                      background: "var(--surface-muted)",
-                      borderRadius: 2,
-                    }}
-                  />
-                </div>
-              </div>
-            ),
-          )}
-        </div>
+            ))}
+          </div>
+        )}
       </section>
 
       {/* All 5 Report Categories in a 2-Column Card Grid */}

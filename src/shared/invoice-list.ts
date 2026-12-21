@@ -175,15 +175,20 @@ export function filterInvoiceList(
     // The template filter applies to the archived and deleted lists too.
     if (f.template && inv.recurringProfileSourceId !== f.template) return false;
     if (q) {
+      const numQ = q.startsWith("#") ? q.slice(1).trim() : "";
+      const invoiceNum = (inv.invoiceNumber ?? inv.sourceId ?? "").toLowerCase();
       const fields = [
         inv.clientName,
-        inv.invoiceNumber ?? inv.sourceId ?? "",
+        invoiceNum,
         inv.description,
         st,
         inv.currencyCode ?? f.defaultCurrency,
         String(inv.amount ?? ""),
       ];
-      if (!fields.some((v) => v.toLowerCase().includes(q))) return false;
+      const matches =
+        fields.some((v) => v.toLowerCase().includes(q)) ||
+        (Boolean(numQ) && invoiceNum.includes(numQ));
+      if (!matches) return false;
     }
     return true;
   });

@@ -195,6 +195,15 @@ export function tableVisibility(stored: unknown): number {
   return v === 1 ? 2 : v === 2 ? 1 : v;
 }
 
+/** Display label for an applied filter value: the matching option's label, or the raw value. */
+export function filterOptionLabel(field: FilterField | undefined, value: string): string {
+  const match = field?.options?.find((opt) =>
+    typeof opt === "string" ? opt === value : opt.value === value,
+  );
+  if (!match) return value;
+  return typeof match === "string" ? match : match.label;
+}
+
 /** "Currency" → "Currencies", "Status" → "Statuses", "Type" → "Types" (the All option of a filter). */
 export function pluralLabel(label: string): string {
   if (/[^aeiou]y$/i.test(label)) return `${label.slice(0, -1)}ies`;
@@ -965,9 +974,10 @@ export function ListTable<T>({
                   fontWeight: 600,
                 }}
               >
-                {fDef?.label ?? k}: {v}
+                {fDef?.label ?? k}: {filterOptionLabel(fDef, v)}
                 <button
                   type="button"
+                  aria-label={`Remove ${fDef?.label ?? k} filter`}
                   style={{
                     border: 0,
                     background: "transparent",

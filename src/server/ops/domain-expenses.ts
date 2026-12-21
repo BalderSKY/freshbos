@@ -292,18 +292,28 @@ export const list = defineOp({
     }
     if (receipt === "true") clauses.push("e.has_receipt = 1");
     if (receipt === "false") clauses.push("(e.has_receipt IS NULL OR e.has_receipt = 0)");
-    if (q) {
+    const orderParams: unknown[] = [];
+    let orderPrefix = "";
+    const trimmedQ = q?.trim();
+    if (trimmedQ) {
       clauses.push("(e.vendor LIKE ? OR e.notes LIKE ? OR c.category LIKE ? OR e.amount LIKE ?)");
-      params.push(`%${q}%`, `%${q}%`, `%${q}%`, `%${q}%`);
+      params.push(`%${trimmedQ}%`, `%${trimmedQ}%`, `%${trimmedQ}%`, `%${trimmedQ}%`);
+      const lowerQ = trimmedQ.toLowerCase();
+      orderPrefix = `CASE
+        WHEN LOWER(COALESCE(e.vendor, '')) = ? OR LOWER(COALESCE(c.category, '')) = ? THEN 0
+        WHEN INSTR(LOWER(COALESCE(e.vendor, '')), ?) = 1 OR INSTR(LOWER(COALESCE(c.category, '')), ?) = 1 THEN 1
+        ELSE 2
+      END ASC, `;
+      orderParams.push(lowerQ, lowerQ, lowerQ, lowerQ);
     }
     const rows = sqlite
       .prepare(
         `${EXPENSE_LIST_SELECT}
         ${clauses.length ? `WHERE ${clauses.join(" AND ")}` : ""}
-        ORDER BY e.date DESC, e.updated_at DESC, e.id DESC
+        ORDER BY ${orderPrefix}e.date DESC, e.updated_at DESC, e.id DESC
         ${limit !== undefined ? "LIMIT ? OFFSET ?" : ""}`,
       )
-      .all(...params, ...(limit !== undefined ? [limit, offset ?? 0] : []));
+      .all(...params, ...orderParams, ...(limit !== undefined ? [limit, offset ?? 0] : []));
     return { data: rows };
   },
 });
