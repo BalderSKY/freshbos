@@ -172,6 +172,14 @@ export const ReportInput = z.object({
   changes: reportParam,
   /** Revenue by Client: "outstanding" for Total Outstanding (#964). */
   revenueType: reportParam,
+  /** Item Sales: one item, by its name (#966). */
+  item: z.string().max(200).optional(),
+  /** Invoice Details and Item Sales: one invoice status, e.g. "paid" (#966). */
+  invoiceStatus: reportParam,
+  /** Invoice Details: "paid" to apply the range to the paid date (#966). */
+  dateField: reportParam,
+  /** Reports with a Detail view: "details" (#966). */
+  view: reportParam,
   /** Audit Log: the previous page's `nextCursor`, for older events. */
   cursor: z.string().max(300).optional(),
 });

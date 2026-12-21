@@ -57,6 +57,8 @@ export type ReportFilterData = {
   /** Payments Collected: the payment methods in its data (#969). */
   paymentMethods?: Array<{ value: string; label: string }>;
   taxes?: Array<{ value: string; label: string }>;
+  /** Choices that come from the report's data, by URL param (Item Sales' items). */
+  filterOptions?: Record<string, FilterOption[]>;
 };
 
 /** The drawer's filter values as being edited (before Apply). */
@@ -185,6 +187,14 @@ const INCOME_QUICK_FILTERS: QuickFilter[] = [
   { label: "This Year vs Last Year", search: { preset: "thisYear", compare: "previous-year" } },
   { label: "% of Income", toggle: "percentOfIncome", value: "show" },
 ];
+/** Summary rows, or the records behind them (FreshBooks' Detail view): ?view=details. */
+const DETAIL_VIEW: ReportFilterField = {
+  kind: "select",
+  param: "view",
+  label: "View",
+  allLabel: "Summary",
+  options: [{ value: "details", label: "Details" }],
+};
 
 export const REPORT_FILTERS: Record<string, ReportFilterDecl> = {
   "profit-loss": {
@@ -257,6 +267,58 @@ export const REPORT_FILTERS: Record<string, ReportFilterDecl> = {
         allLabel: "All Taxes",
         options: (report) => report?.taxes ?? [],
       },
+    ],
+  },
+  // FreshBooks' Item Sales and Invoice Details filters (#966).
+  "item-sales": {
+    fields: [
+      { kind: "clients" },
+      {
+        kind: "select",
+        param: "item",
+        label: "Items",
+        allLabel: "All Items",
+        options: (report) => report?.filterOptions?.item ?? [],
+      },
+      {
+        kind: "select",
+        param: "invoiceStatus",
+        label: "Invoice Status",
+        allLabel: "All Statuses",
+        options: [
+          { value: "paid", label: "Paid" },
+          { value: "auto-paid", label: "Auto-Paid" },
+        ],
+      },
+      DETAIL_VIEW,
+    ],
+  },
+  "invoice-details": {
+    fields: [
+      {
+        kind: "select",
+        param: "dateField",
+        label: "Date",
+        allLabel: "Issue Date",
+        options: [{ value: "paid", label: "Paid Date" }],
+      },
+      { kind: "clients" },
+      {
+        kind: "select",
+        param: "invoiceStatus",
+        label: "Invoice Status",
+        allLabel: "All Statuses (except Draft)",
+        options: [
+          { value: "draft", label: "Draft" },
+          { value: "sent", label: "Sent" },
+          { value: "viewed", label: "Viewed" },
+          { value: "partial", label: "Partially Paid" },
+          { value: "overdue", label: "Overdue" },
+          { value: "paid", label: "Paid" },
+          { value: "auto-paid", label: "Auto-Paid" },
+        ],
+      },
+      DETAIL_VIEW,
     ],
   },
   // FreshBooks' Recurring Revenue Annual and Details (#972): rolling months, and from today.

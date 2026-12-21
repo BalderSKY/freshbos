@@ -274,7 +274,7 @@ describe("discounts", () => {
       lines: [{ name: "Consulting", qty: 1, unitCost: 1000, taxName1: "GST", taxPercent1: 8.5 }],
     });
     const items = runReport(db, "item-sales", YEAR);
-    expect(items.rows.find((r) => r.label === "Consulting")?.cells[3]).toBe(900);
+    expect(items.rows.find((r) => r.label === "Consulting")?.cells[4]).toBe(900);
     expect(card(items, "Total Revenue")).toBe(
       card(runReport(db, "profit-loss", YEAR), "Total Income"),
     );
@@ -296,7 +296,7 @@ describe("item sales", () => {
     expect(card(items, "Distinct Items")).toBe(206);
     expect(card(items, "Total Units Sold")).toBe(206);
     expect(card(items, "Total Revenue")).toBe(2150);
-    expect(items.rows.at(-1)?.cells).toEqual([206, "", 0, 2150]);
+    expect(items.rows.at(-1)?.cells).toEqual([206, "", 0, 0, 2150]);
     expect(items.rows.some((r) => r.label === "Showing the top 200 of 206 items")).toBe(true);
   });
 

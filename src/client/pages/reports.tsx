@@ -109,6 +109,8 @@ type Report = {
   retainerPeriods?: Array<{ value: string; label: string; client: string }>;
   /** Tax Payments: the taxes it can be filtered to (#970). */
   taxes?: Array<{ value: string; label: string }>;
+  /** Choices for the report's own filters that come from its data (Item Sales' items, #966). */
+  filterOptions?: Record<string, Array<{ value: string; label: string }>>;
   generatedAt: string;
 };
 

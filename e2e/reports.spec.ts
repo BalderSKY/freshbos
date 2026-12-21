@@ -77,6 +77,45 @@ test("Accounts Aging groups by Outstanding, and its amounts open the client's in
   await expect(page.getByRole("main")).toContainText(client.organization);
 });
 
+// #966: Invoice Details' Clients and Invoice Status filters, and its Detail view.
+test("Invoice Details filters by client and status, and shows line items in Details", async ({
+  page,
+}) => {
+  const client = await createClient(page);
+  const other = await createClient(page);
+  const item = uniq("Logo Design");
+  const draft = await createInvoice(page, client.sourceId, 120, {
+    status: "draft",
+    createDate: today(),
+    lines: [{ name: item, qty: 1, unitCost: 120 }],
+  });
+  await createInvoice(page, other.sourceId, 70, { createDate: today() });
+
+  await page.goto("/reports/invoice-details?preset=thisMonth");
+  const main = page.getByRole("main");
+  await expect(main).toContainText(other.organization);
+  // Drafts stay out until Draft is chosen.
+  await expect(main).not.toContainText(client.organization);
+
+  await page.getByRole("button", { name: "Report Settings" }).click();
+  const drawer = page.getByRole("dialog", { name: "Report Settings" });
+  await drawer.getByRole("combobox", { name: "Choose clients" }).click();
+  await drawer.getByRole("combobox", { name: /Search/ }).fill(client.organization);
+  await page.getByRole("option", { name: new RegExp(client.organization) }).click();
+  await drawer.getByLabel("Invoice Status").selectOption({ label: "Draft" });
+  await drawer.getByLabel("View").selectOption({ label: "Details" });
+  await drawer.getByRole("button", { name: "Apply" }).click();
+  await expect(page).toHaveURL(/invoiceStatus=draft/);
+  await expect(page).toHaveURL(/view=details/);
+  await expect(main).toContainText(client.organization);
+  await expect(main).not.toContainText(other.organization);
+  await expect(main.getByRole("columnheader", { name: "Line Total" })).toBeVisible();
+  await expect(main.getByRole("row").filter({ hasText: item })).toBeVisible();
+  // The invoice number opens the invoice (#1001 review).
+  await main.getByRole("link", { name: `#${draft.invoiceNumber}` }).click();
+  await expect(page).toHaveURL(new RegExp(`/invoices/${draft.sourceId}`));
+});
+
 // #962: FreshBooks' date presets, kept by name in the URL, on range and As Of reports.
 test("report date presets: Last Month and End of Last Month", async ({ page }) => {
   const lastMonth = rangePreset("lastMonth", today())!;

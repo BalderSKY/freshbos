@@ -59,6 +59,14 @@ export type ReportSearch = {
   changes?: string;
   /** Revenue by Client: "outstanding" for FreshBooks' Total Outstanding (#964). */
   revenueType?: string;
+  /** Item Sales: one item, by the name its rows show. */
+  item?: string;
+  /** Invoice Details and Item Sales: one invoice status (draft, sent, viewed, partial, overdue, paid, auto-paid). */
+  invoiceStatus?: string;
+  /** Invoice Details: the date the range applies to, the issue date (default) or "paid". */
+  dateField?: string;
+  /** Reports with a Detail view: "details" lists the records behind each summary row. */
+  view?: string;
   /** Sortable headers: the column key the rows are sorted by, and which way. */
   sort?: string;
   order?: "asc" | "desc";
@@ -83,6 +91,11 @@ export const REPORT_FILTER_PARAMS = {
   percentOfIncome: /^show$/,
   changes: /^(amount|percent|none)$/,
   revenueType: /^outstanding$/,
+  // An item's name, as Item Sales shows it: any text but line breaks.
+  item: /^[^\r\n]{1,200}$/,
+  invoiceStatus: /^(draft|sent|viewed|partial|overdue|paid|auto-paid)$/,
+  dateField: /^paid$/,
+  view: /^details$/,
 } as const satisfies Partial<Record<keyof ReportSearch, RegExp>>;
 export type ReportFilterParam = keyof typeof REPORT_FILTER_PARAMS;
 
@@ -162,6 +175,12 @@ export function validateReportSearch(search: Record<string, unknown>): ReportSea
   for (const param of ["percentOfIncome", "changes", "revenueType"] as const) {
     const value = str(search[param]);
     if (value && REPORT_FILTER_PARAMS[param].test(value)) out[param] = value;
+  }
+  const item = str(search.item, 200);
+  if (item && REPORT_FILTER_PARAMS.item.test(item)) out.item = item;
+  for (const key of ["invoiceStatus", "dateField", "view"] as const) {
+    const value = str(search[key]);
+    if (value && REPORT_FILTER_PARAMS[key].test(value)) out[key] = value;
   }
   const sort = str(search.sort, 60);
   if (sort && /^[\w-]+$/.test(sort)) {
