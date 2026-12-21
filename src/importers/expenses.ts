@@ -543,8 +543,9 @@ function importExpenseAttachment(ctx: ImportContext, expenseSourceId: string, ra
  * never changes the status, schedule or count of a template the owner has set running.
  *
  * `keepExisting`: one that is already here stays as the owner has it. Only while it is Paused here and
- * still runs in FreshBooks do its next date and count move forward, so that turning it on later
- * doesn't create expenses FreshBooks already made.
+ * isn't deleted in FreshBooks do its next date and count move forward, so that turning it on later
+ * doesn't create expenses FreshBooks already made. After the last one FreshBooks may send no next
+ * date: the count still moves, and the date here stays.
  */
 export function importExpenseProfile(ctx: ImportContext, raw: JsonRecord, keepExisting = false) {
   const id = stringOrNull(raw.profileid ?? raw.id);
@@ -562,11 +563,11 @@ export function importExpenseProfile(ctx: ImportContext, raw: JsonRecord, keepEx
     keepExisting &&
     ctx.sqlite.prepare("SELECT 1 FROM recurring_expenses WHERE source_id = ?").get(id)
   ) {
-    if (nextDate && !deleted)
+    if (!deleted)
       ctx.sqlite
         .prepare(
           `UPDATE recurring_expenses SET
-            next_date = MAX(COALESCE(next_date, @nextDate), @nextDate),
+            next_date = MAX(COALESCE(next_date, @nextDate), COALESCE(@nextDate, next_date)),
             occurrences = MAX(occurrences, @occurrences)
           WHERE source_id = @id AND imported = 1 AND status = 'paused'`,
         )

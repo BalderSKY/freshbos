@@ -1,6 +1,9 @@
 import Database from "better-sqlite3";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 import { migrateDatabase } from "../db/migrations";
+import { recurringExpenses } from "../db/schema";
+import { runRecurringExpense } from "../server/recurring/recurring-expenses";
+import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../server/test-utils";
 import { freshBooksEndpoints } from "../shared/freshbooks-endpoints";
 import type { ImportContext } from "./context";
 import { importDomainRecord } from "./index";
@@ -13,7 +16,7 @@ afterEach(() => {
   sqlite = undefined;
 });
 
-function makeContext(db: Database.Database): ImportContext {
+function makeContext(db: ImportContext["sqlite"]): ImportContext {
   return {
     sqlite: db,
     importedAt: new Date().toISOString(),
@@ -209,6 +212,39 @@ describe("a new expense from a recurring expense that was imported before", () =
     expect(
       reimport("merge", { status: "paused", nextDate: "2027-02-13" }, { vis_state: 1 }),
     ).toMatchObject(own);
+  });
+
+  it("counts the last one FreshBooks made, though there is no next date then", async () => {
+    const t = createTestApp();
+    try {
+      await t.request("POST", "/api/setup", { business: TEST_BUSINESS, owner: TEST_OWNER });
+      const importExpense = (run: string, id: number, extra: object) => {
+        recordSourceExport(t.sqlite, { id: run, createdAt: "2025-12-01T00:00:00.000Z" });
+        const expense = {
+          expenseid: id,
+          vendor: profile.vendor,
+          date: "2025-10-13",
+          amount: profile.amount,
+          expense_profile: { ...profile, categoryid: null, number_recurring: 3, ...extra },
+        };
+        const ctx = makeContext(t.sqlite);
+        importRecordBatch(ctx, { exportId: run, mode: "merge" }, "expenses", [expense]);
+      };
+      importExpense("run-1", 9001, { occurrences_to_date: 2, next_issue_date: "2025-11-13" });
+      importExpense("run-2", 9002, { occurrences_to_date: 3, next_issue_date: null });
+      const template = () => t.db.select().from(recurringExpenses).get()!;
+      expect(template()).toMatchObject({ occurrences: 3, nextDate: "2025-11-13" });
+
+      // Turned on long after: all 3 are made, so nothing is created on its next date.
+      const on = await t.request("PUT", "/api/expenses/recurring/3101", { status: "active" });
+      expect(on.status, JSON.stringify(on.json)).toBe(200);
+      const today = template().nextDate!;
+      expect(runRecurringExpense({ db: t.db, sqlite: t.sqlite }, template(), { today })).toEqual(
+        [],
+      );
+    } finally {
+      t.close();
+    }
   });
 
   it("is replaced by FreshBooks' copy with overwrite", () => {
