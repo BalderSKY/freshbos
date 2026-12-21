@@ -479,6 +479,74 @@ const sumMoney = (values: Iterable<number>): number => {
   return minorToAmount(minor, 3);
 };
 
+type CategoryTreeChild = { id: string; name: string; monthly: number[]; total: number };
+type CategoryTreeNode = {
+  id: string;
+  name: string;
+  monthly: number[];
+  total: number;
+  children: Map<string, CategoryTreeChild>;
+};
+
+/**
+ * Accumulates monthly and total amounts by parent expense category and sub-category (or by
+ * ledger account for lines without a category). Shared by Profit and Loss and Expense Report
+ * (#964, #1009) so both roll sub-categories under their parent and merge Uncategorized rows.
+ */
+function createCategoryTree(colCount: number) {
+  const makeSeries = (): number[] => new Array(colCount).fill(0);
+  const groups = new Map<string, CategoryTreeNode>();
+  const nodeFor = (id: string, name: string): CategoryTreeNode => {
+    let group = groups.get(id);
+    if (!group) {
+      group = { id, name, monthly: makeSeries(), total: 0, children: new Map() };
+      groups.set(id, group);
+    }
+    return group;
+  };
+  const addTo = (node: { monthly: number[]; total: number }, amt: number, idx: number): void => {
+    node.total = addMoney(node.total, amt);
+    if (idx >= 0) node.monthly[idx] = addMoney(node.monthly[idx], amt);
+  };
+  const childOf = (group: CategoryTreeNode, id: string, name: string): CategoryTreeChild => {
+    let child = group.children.get(id);
+    if (!child) {
+      child = { id, name, monthly: makeSeries(), total: 0 };
+      group.children.set(id, child);
+    }
+    return child;
+  };
+  /** Adds an amount to an expense category's row (under its parent category). */
+  const addCategory = (
+    cat: CategorySetting | undefined,
+    catById: Map<string, CategorySetting>,
+    amt: number,
+    idx: number,
+  ) => {
+    const parentCat =
+      cat?.parentSourceId && catById.has(cat.parentSourceId)
+        ? catById.get(cat.parentSourceId)!
+        : cat;
+    // An expense with no category and one in a category named "Uncategorized Expenses"
+    // (FreshBooks has one, so imports bring it in) share one row (#315). The "Uncategorized"
+    // category bank imports create and a Reconcile expense refund with no category join it too.
+    const uncategorized = !parentCat || isUncategorizedName(parentCat.category);
+    const group = uncategorized
+      ? nodeFor("uncategorized", UNCATEGORIZED_LABEL)
+      : nodeFor(parentCat.sourceId, parentCat.category ?? UNCATEGORIZED_LABEL);
+    addTo(group, amt, idx);
+    if (cat && parentCat && cat.sourceId !== parentCat.sourceId)
+      addTo(childOf(group, cat.sourceId, cat.category ?? "Subcategory"), amt, idx);
+  };
+  /** A ledger line with no category: its account's row (and sub-account's). */
+  const addAccount = (name: string, child: string | undefined, amt: number, idx: number) => {
+    const group = nodeFor(`ledger:${name}`, name);
+    addTo(group, amt, idx);
+    if (child) addTo(childOf(group, child, child), amt, idx);
+  };
+  return { groups, addCategory, addAccount };
+}
+
 /**
  * Cash basis (#859): one payment's share of the taxable sales on a document's taxed lines, per line.
  * The cumulative taxable amount at each position (the taxed lines' share of what is paid, rounded
@@ -2570,80 +2638,20 @@ function buildReport(
 
       // Rows by expense category (under its parent category), or by ledger account for lines with
       // no category. Expenses use one; Cost of Goods Sold another, for its breakdown (#964).
-      type CatNode = {
-        id: string;
-        name: string;
-        monthly: number[];
-        total: number;
-        children: Map<string, { id: string; name: string; monthly: number[]; total: number }>;
-      };
       const categoryTree = () => {
-        const groups = new Map<string, CatNode>();
-        const nodeFor = (id: string, name: string): CatNode => {
-          let group = groups.get(id);
-          if (!group) {
-            group = { id, name, monthly: makeSeries(), total: 0, children: new Map() };
-            groups.set(id, group);
-          }
-          return group;
-        };
-        const addTo = (
-          node: { monthly: number[]; total: number },
-          amt: number,
-          idx: number,
-        ): void => {
-          node.total = addMoney(node.total, amt);
-          if (idx >= 0) node.monthly[idx] = addMoney(node.monthly[idx], amt);
-        };
-        const childOf = (group: CatNode, id: string, name: string) => {
-          let child = group.children.get(id);
-          if (!child) {
-            child = { id, name, monthly: makeSeries(), total: 0 };
-            group.children.set(id, child);
-          }
-          return child;
-        };
-        /** Adds an amount to an expense category's row (under its parent category). */
-        const addCategory = (
-          cat: CategorySetting | undefined,
-          catById: Map<string, CategorySetting>,
-          amt: number,
-          idx: number,
-        ) => {
-          const parentCat =
-            cat?.parentSourceId && catById.has(cat.parentSourceId)
-              ? catById.get(cat.parentSourceId)!
-              : cat;
-          // An expense with no category and one in a category named "Uncategorized Expenses"
-          // (FreshBooks has one, so imports bring it in) share one row, like the Expense Report
-          // (#315). The "Uncategorized" category bank imports create and a Reconcile expense refund
-          // with no category join that row too: one Uncategorized line.
-          const uncategorized = !parentCat || isUncategorizedName(parentCat.category);
-          const group = uncategorized
-            ? nodeFor("uncategorized", UNCATEGORIZED_LABEL)
-            : nodeFor(parentCat.sourceId, parentCat.category ?? UNCATEGORIZED_LABEL);
-          addTo(group, amt, idx);
-          if (cat && parentCat && cat.sourceId !== parentCat.sourceId)
-            addTo(childOf(group, cat.sourceId, cat.category ?? "Subcategory"), amt, idx);
-        };
-        /** A ledger line with no category: its account's row (and sub-account's). */
-        const addAccount = (name: string, child: string | undefined, amt: number, idx: number) => {
-          const group = nodeFor(`ledger:${name}`, name);
-          addTo(group, amt, idx);
-          if (child) addTo(childOf(group, child, child), amt, idx);
-        };
+        const tree = createCategoryTree(colCount);
         /** A cost line: its category's row, else its account's. */
         const addLine = (x: ExtraLine, idx: number) => {
           // A bill line in an expense category shows with that category's expenses (#204).
           const catById = x.categorySourceId ? categoriesAt(x.date) : null;
           const cat = catById && x.categorySourceId ? catById.get(x.categorySourceId) : undefined;
-          if (catById && cat) addCategory(cat, catById, x.amount, idx);
-          else if (x.expenseRefund) addCategory(undefined, new Map(), x.amount, idx);
-          else addAccount(x.group, x.child, x.amount, idx);
+          if (catById && cat) tree.addCategory(cat, catById, x.amount, idx);
+          else if (x.expenseRefund) tree.addCategory(undefined, new Map(), x.amount, idx);
+          else tree.addAccount(x.group, x.child, x.amount, idx);
         };
         /** The rows, parents at `level` sorted by name, each followed by its children (or not). */
         const rows = (level: 1 | 2, withChildren: boolean): ReportRow[] =>
-          Array.from(groups.values())
+          Array.from(tree.groups.values())
             .sort((x, y) => x.name.localeCompare(y.name))
             .flatMap((g) => [
               {
@@ -2665,7 +2673,7 @@ function buildReport(
                     }))
                 : []),
             ]);
-        return { groups, addCategory, addLine, rows };
+        return { groups: tree.groups, addCategory: tree.addCategory, addLine, rows };
       };
 
       // Cost of Goods Sold, and its breakdown by category (or account) under it (#964).
@@ -4220,6 +4228,7 @@ function buildReport(
       const exps = projectId
         ? periodExps.filter((e) => e.projectSourceId === projectId)
         : periodExps;
+      const isCategorySummary = !groupBy && !details;
       const categoriesAt = loadCategoriesAt(db);
       const categoryOf = (sourceId: string | null | undefined, date: string | null): string => {
         const c = sourceId ? categoriesAt(date).get(sourceId) : undefined;
@@ -4227,14 +4236,32 @@ function buildReport(
           ? UNCATEGORIZED_LABEL
           : (c.category ?? UNCATEGORIZED_LABEL);
       };
+      // Match Profit and Loss's COGS check: COGS category, expense marked COGS, or category
+      // mapped to a COGS account (#1009).
+      const accountFor = isCategorySummary
+        ? createAccountMapper(db, loadTaxRules(db, business.expenseTaxRecoverable))
+        : null;
+      const isExpenseCogs = (
+        e: (typeof exps)[number],
+        cat: CategorySetting | undefined,
+      ): boolean => {
+        const date = (e.date ?? "").slice(0, 10);
+        return isCogsLine(accountFor!.expense(cat, Boolean(e.isCogs || cat?.isCogs), date));
+      };
 
       // Expense list links (src/client/lib/expense-search.ts), archived expenses included as here,
-      // the category or merchant exactly, and the one client chosen. The list has no Limit To,
-      // Project or several clients, so with those the rows don't link (#1010 review).
+      // and the one client chosen. Parent categories omit exact=1 so the list includes their
+      // sub-categories too (#1009); sub-categories and merchants match exactly (#1010 review).
+      // The list has no Limit To, Project or several clients, so with those the rows don't link.
       const chosen = chosenClients();
       const oneClient = chosen?.size === 1 ? [...chosen][0] : null;
       const listLinks = !limitTo && !projectId && (!chosen || oneClient !== null);
-      const listHref = (filter: Record<string, string>, from = period.start, to = period.end) =>
+      const listHref = (
+        filter: Record<string, string>,
+        from = period.start,
+        to = period.end,
+        exact = true,
+      ) =>
         `/expenses?${new URLSearchParams({
           ...(oneClient ? { client: oneClient } : {}),
           ...filter,
@@ -4242,8 +4269,25 @@ function buildReport(
           to,
           currency,
           archived: "include",
-          exact: "1",
+          ...(exact ? { exact: "1" } : {}),
         })}`;
+      const attachLinks = (row: ReportRow, filter: Record<string, string>, exact = true) => {
+        if (!listLinks) return;
+        row.clickable = true;
+        row.href = listHref(filter, period.start, period.end, exact);
+        if (monthBuckets)
+          row.cellHrefs = [
+            ...monthBuckets.map((b) =>
+              listHref(
+                filter,
+                b.start < period.start ? period.start : b.start,
+                b.end > period.end ? period.end : b.end,
+                exact,
+              ),
+            ),
+            row.href,
+          ];
+      };
       type Group = { label: string; filter: Record<string, string> | null; href?: string };
       const groupOf = (e: (typeof exps)[number]): Group & { key: string } => {
         switch (groupBy) {
@@ -4319,6 +4363,12 @@ function buildReport(
         items: typeof exps;
       };
       const groups = new Map<string, GroupTotals>();
+      const cogsTree = createCategoryTree(colCount);
+      const opTree = createCategoryTree(colCount);
+      const cogsMonthly = makeSeries();
+      const opMonthly = makeSeries();
+      let cogsTotal = 0;
+      let opTotal = 0;
       const monthlyTotals = makeSeries();
       let grandTotal = 0;
 
@@ -4339,6 +4389,19 @@ function buildReport(
         entry.tax1 = addMoney(entry.tax1, t1);
         entry.tax2 = addMoney(entry.tax2, t2);
         entry.items.push(e);
+        if (isCategorySummary) {
+          const catById = categoriesAt(e.date);
+          const cat = e.categorySourceId ? catById.get(e.categorySourceId) : undefined;
+          if (isExpenseCogs(e, cat)) {
+            cogsTotal = addMoney(cogsTotal, amt);
+            if (idx >= 0) cogsMonthly[idx] = addMoney(cogsMonthly[idx], amt);
+            cogsTree.addCategory(cat, catById, amt, idx);
+          } else {
+            opTotal = addMoney(opTotal, amt);
+            if (idx >= 0) opMonthly[idx] = addMoney(opMonthly[idx], amt);
+            opTree.addCategory(cat, catById, amt, idx);
+          }
+        }
       }
 
       // Money back from a vendor, marked "Expense refund" in Reconcile (#315): Profit and Loss
@@ -4348,6 +4411,7 @@ function buildReport(
         id: string;
         date: string;
         merchant: string;
+        categorySourceId: string | null;
         category: string;
         amount: number;
       };
@@ -4370,6 +4434,7 @@ function buildReport(
             id: tx.sourceId,
             date: tx.date.slice(0, 10),
             merchant: (tx.merchant ?? "").trim(),
+            categorySourceId: m.matchSourceId || null,
             category: categoryOf(m.matchSourceId, tx.date),
             amount: -amount,
           });
@@ -4382,62 +4447,113 @@ function buildReport(
       const blank = (count: number) => new Array<string>(count).fill("");
 
       const rows: ReportRow[] = [];
-      const sortedGroups = Array.from(groups.values()).sort((x, y) => y.total - x.total);
-      for (const g of sortedGroups) {
-        if (!details) {
-          const row: ReportRow = {
-            label: g.label,
+      const sortTree = <T extends { name: string; total: number }>(
+        nodes: Iterable<T>,
+        byMagnitude = false,
+      ): T[] =>
+        Array.from(nodes).sort((x, y) => {
+          const diff = byMagnitude ? Math.abs(y.total) - Math.abs(x.total) : y.total - x.total;
+          return diff || x.name.localeCompare(y.name);
+        });
+      const pushCategoryRows = (
+        tree: ReturnType<typeof createCategoryTree>,
+        opts: { link: boolean; byMagnitude?: boolean },
+      ) => {
+        for (const g of sortTree(tree.groups.values(), opts.byMagnitude)) {
+          const parentRow: ReportRow = {
+            label: g.name,
             cells: cellsFor(g.monthly, g.total),
             kind: "line",
+            indentLevel: 0,
           };
-          if (g.filter && listLinks) {
-            const filter = g.filter;
-            row.clickable = true;
-            row.href = listHref(filter);
-            if (monthBuckets)
-              row.cellHrefs = [
-                ...monthBuckets.map((b) =>
-                  listHref(
-                    filter,
-                    b.start < period.start ? period.start : b.start,
-                    b.end > period.end ? period.end : b.end,
-                  ),
-                ),
-                row.href,
-              ];
-          } else if (g.href) {
-            row.clickable = true;
-            row.href = g.href;
+          if (opts.link) attachLinks(parentRow, { category: g.name }, false);
+          rows.push(parentRow);
+          for (const ch of sortTree(g.children.values(), opts.byMagnitude)) {
+            const childRow: ReportRow = {
+              label: ch.name,
+              cells: cellsFor(ch.monthly, ch.total),
+              kind: "line",
+              indent: true,
+              indentLevel: 1,
+            };
+            if (opts.link) attachLinks(childRow, { category: ch.name }, true);
+            rows.push(childRow);
           }
-          rows.push(row);
-          continue;
         }
-        // Detail: each expense in the group, then the group's total.
-        rows.push({ label: g.label, cells: blank(5), kind: "section" });
-        for (const e of [...g.items].sort((x, y) => (x.date ?? "").localeCompare(y.date ?? ""))) {
-          const [t1, t2] = taxes.get(e.sourceId) ?? [0, 0];
+      };
+
+      const sortedGroups = Array.from(groups.values()).sort((x, y) => y.total - x.total);
+      if (isCategorySummary) {
+        if (cogsTree.groups.size > 0) {
           rows.push({
-            label:
-              (groupBy === "merchant" ? categoryOf(e.categorySourceId, e.date) : e.vendor) || "—",
-            cells: [(e.date ?? "").slice(0, 10), e.notes ?? "", t1, t2, n(e.amount)],
-            kind: "line",
-            indent: true,
-            indentLevel: 1,
-            clickable: true,
-            href: `/expenses/${e.sourceId}`,
+            label: "Cost of Goods Sold",
+            cells: blank(colCount + 1),
+            kind: "section",
+          });
+          pushCategoryRows(cogsTree, { link: true });
+          rows.push({
+            label: "Total Cost of Goods Sold",
+            cells: cellsFor(cogsMonthly, cogsTotal),
+            kind: "subtotal",
           });
         }
-        rows.push({
-          label: `Total ${g.label}`,
-          cells: [
-            "",
-            `${g.items.length} expense${g.items.length === 1 ? "" : "s"}`,
-            g.tax1,
-            g.tax2,
-            g.total,
-          ],
-          kind: "subtotal",
-        });
+        if (opTree.groups.size > 0) {
+          rows.push({
+            label: "Operating Expenses",
+            cells: blank(colCount + 1),
+            kind: "section",
+          });
+          pushCategoryRows(opTree, { link: true });
+          rows.push({
+            label: "Total Operating Expenses",
+            cells: cellsFor(opMonthly, opTotal),
+            kind: "subtotal",
+          });
+        }
+      } else {
+        for (const g of sortedGroups) {
+          if (!details) {
+            const row: ReportRow = {
+              label: g.label,
+              cells: cellsFor(g.monthly, g.total),
+              kind: "line",
+            };
+            if (g.filter && listLinks) {
+              attachLinks(row, g.filter, true);
+            } else if (g.href) {
+              row.clickable = true;
+              row.href = g.href;
+            }
+            rows.push(row);
+            continue;
+          }
+          // Detail: each expense in the group, then the group's total.
+          rows.push({ label: g.label, cells: blank(5), kind: "section" });
+          for (const e of [...g.items].sort((x, y) => (x.date ?? "").localeCompare(y.date ?? ""))) {
+            const [t1, t2] = taxes.get(e.sourceId) ?? [0, 0];
+            rows.push({
+              label:
+                (groupBy === "merchant" ? categoryOf(e.categorySourceId, e.date) : e.vendor) || "—",
+              cells: [(e.date ?? "").slice(0, 10), e.notes ?? "", t1, t2, n(e.amount)],
+              kind: "line",
+              indent: true,
+              indentLevel: 1,
+              clickable: true,
+              href: `/expenses/${e.sourceId}`,
+            });
+          }
+          rows.push({
+            label: `Total ${g.label}`,
+            cells: [
+              "",
+              `${g.items.length} expense${g.items.length === 1 ? "" : "s"}`,
+              g.tax1,
+              g.tax2,
+              g.total,
+            ],
+            kind: "subtotal",
+          });
+        }
       }
 
       if (rows.length === 0 && refunds.length === 0) {
@@ -4456,7 +4572,7 @@ function buildReport(
           cells: details ? blank(5) : blank(colCount + 1),
           kind: "section",
         });
-        const byCategory = new Map<string, { monthly: number[]; total: number }>();
+        const refundTree = createCategoryTree(colCount);
         const refundMonthly = makeSeries();
         for (const r of refunds) {
           refundTotal = addMoney(refundTotal, r.amount);
@@ -4476,13 +4592,11 @@ function buildReport(
             });
             continue;
           }
-          const entry = byCategory.get(r.category) ?? { monthly: makeSeries(), total: 0 };
-          entry.total = addMoney(entry.total, r.amount);
-          if (idx >= 0) entry.monthly[idx] = addMoney(entry.monthly[idx], r.amount);
-          byCategory.set(r.category, entry);
+          const catById = categoriesAt(r.date);
+          const cat = r.categorySourceId ? catById.get(r.categorySourceId) : undefined;
+          refundTree.addCategory(cat, catById, r.amount, idx);
         }
-        for (const [label, v] of byCategory)
-          rows.push({ label, cells: cellsFor(v.monthly, v.total), kind: "line", indent: true });
+        if (!details) pushCategoryRows(refundTree, { link: false, byMagnitude: true });
         rows.push({
           label: "Total Expense Refunds",
           cells: details ? ["", "", 0, 0, refundTotal] : cellsFor(refundMonthly, refundTotal),
@@ -4499,6 +4613,8 @@ function buildReport(
           : cellsFor(monthlyTotals, grandTotal),
         kind: "total",
         currencySuffix: true,
+        // The whole report's total, in no group (a CSV's Group column).
+        pinned: true,
       });
 
       const groupLabel = {
