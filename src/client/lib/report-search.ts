@@ -117,7 +117,8 @@ export const REPORT_FILTER_PARAMS = {
   user: /^[\w.@:-]{1,200}$/,
   changeType: /^(create|delete|edit|settings|status|undelete)$/,
   entryType: /^[a-z-]{1,40}$/,
-  entryNumber: /^[\w.#/ -]{1,100}$/,
+  // Any document number an invoice accepts ("INV:2026+01"): any text but line breaks.
+  entryNumber: /^[^\r\n]{1,100}$/,
 } as const satisfies Partial<Record<keyof ReportSearch, RegExp>>;
 export type ReportFilterParam = keyof typeof REPORT_FILTER_PARAMS;
 

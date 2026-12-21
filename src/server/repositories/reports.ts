@@ -1,4 +1,5 @@
 import { and, desc, eq, sql } from "drizzle-orm";
+import { inJsonArray } from "../../db/sql-lists";
 import { formatBusinessDate } from "../../shared/field-date-format";
 import { lineTimeEntryIds } from "../../shared/line-time-entries";
 import type { DatabaseClient } from "../../db/client";
@@ -19,10 +20,13 @@ import {
   bankTransactionMatches,
   bankTransactions,
   billPayments,
+  billLines,
   bills,
   billVendors,
   clients,
+  creditNoteLines,
   creditNotes,
+  estimateLines,
   estimates,
   expenses,
   expenseTaxes,
@@ -165,6 +169,8 @@ import {
   auditChangeType,
   auditEntryOptions,
   auditEntryType,
+  auditPrefixesOf,
+  auditVisibleEntryTypes,
 } from "../../shared/audit-filters";
 import type { AuditChangeType, AuditEntryType } from "../../shared/audit-filters";
 import type { ModuleKey } from "../../shared/roles";
@@ -8062,20 +8068,13 @@ function buildReport(
         AUDIT_CHANGE_TYPES.find((c) => c.value === params.changeType)?.value ?? null;
       const onlyEntry = AUDIT_ENTRY_TYPES.find((e) => e.value === params.entryType)?.value ?? null;
       const entryNumber = (params.entryNumber ?? "").trim().toLowerCase();
-      const hiddenModules = options.modules
-        ? new Set(
-            AUDIT_ENTRY_TYPES.filter((e) => e.module && !options.modules![e.module]).map(
-              (e) => e.value as string,
-            ),
-          )
-        : null;
+      // The entry types the member may see (their modules); an unmapped event is hidden from a
+      // limited role (#1012 review). Left out in SQL below, so paging stays fast.
+      const visibleTypes = options.modules ? auditVisibleEntryTypes(options.modules) : null;
+      const limitedTypes =
+        visibleTypes && visibleTypes.size < AUDIT_ENTRY_TYPES.length ? visibleTypes : null;
       const filtered = Boolean(
-        onlyUser ||
-        onlyClients.size ||
-        onlyChange ||
-        onlyEntry ||
-        entryNumber ||
-        hiddenModules?.size,
+        onlyUser || onlyClients.size || onlyChange || onlyEntry || entryNumber,
       );
       const records = auditRecordLookup(db);
       // A later page (cursor paging): only events older than where the last page ended.
@@ -8089,6 +8088,14 @@ function buildReport(
         // One record: its own changes and actions on it (a superset; matched exactly below).
         recordFilterEarly
           ? sql`(cast(json_extract(${appEvents.payloadJson}, '$.audit.sourceId') as text) = ${recordFilterEarly.sourceId} or cast(json_extract(${appEvents.payloadJson}, '$.sourceId') as text) = ${recordFilterEarly.sourceId})`
+          : undefined,
+        // Only the event types of entry types the member may see: the first part of the type,
+        // after an automatic audit's "audit." (each is matched exactly again below).
+        limitedTypes
+          ? inJsonArray(
+              sql`substr(lower(case when ${appEvents.type} like 'audit.%' then substr(${appEvents.type}, 7) else ${appEvents.type} end), 1, instr(lower(case when ${appEvents.type} like 'audit.%' then substr(${appEvents.type}, 7) else ${appEvents.type} end) || '.', '.') - 1)`,
+              auditPrefixesOf(limitedTypes),
+            )
           : undefined,
       );
       /** Events from `offset` on in the period (by the business's calendar), without parsing them. */
@@ -8161,7 +8168,7 @@ function buildReport(
         clientId: string;
         userId: string | null;
       }) => {
-        if (hiddenModules?.has(item.entryType)) return false;
+        if (visibleTypes && !visibleTypes.has(item.entryType)) return false;
         if (onlyEntry && item.entryType !== onlyEntry) return false;
         if (onlyChange && item.changeType !== onlyChange) return false;
         if (onlyClients.size && !onlyClients.has(item.clientId)) return false;
@@ -8241,16 +8248,30 @@ function buildReport(
           }
           const entryType = auditEntryType(ev.type);
           const changeType = auditChangeType(ev.type);
+          // The record's id under its own key (invoice.paid's invoiceSourceId…), else `sourceId`;
+          // a bank transaction event's `sourceId` is the matched record's, not a bank account's.
+          const idText = (v: unknown) =>
+            typeof v === "string" || typeof v === "number" ? String(v) : "";
+          const ownKey = AUDIT_ID_KEYS[entryType];
           const sourceId =
-            payload.sourceId !== undefined && payload.sourceId !== null
-              ? String(payload.sourceId)
-              : "";
+            (ownKey ? idText(payload[ownKey]) : "") ||
+            (ev.type.startsWith("banking.transaction.") ? "" : idText(payload.sourceId));
           const entry = describeEntry(entryType, sourceId);
-          // An event about a client's record says which client (a payment's clientSourceId…).
+          // An event about a client's record says which client: the record's, else the client,
+          // invoice, estimate or project it names (#1012 review).
           const clientId =
             entry.clientId ||
-            (typeof payload.clientSourceId === "string" ? payload.clientSourceId : "");
-          if (!keep({ entryType, changeType, ...entry, clientId, userId })) continue;
+            idText(payload.clientSourceId) ||
+            records.find("invoice", idText(payload.invoiceSourceId)).clientId ||
+            records.find("estimate", idText(payload.estimateSourceId)).clientId ||
+            records.find("project", idText(payload.projectSourceId)).clientId;
+          // A merge is the deleted duplicate's event too.
+          const mergedId = idText(payload.mergedClientSourceId);
+          if (
+            !keep({ entryType, changeType, ...entry, clientId, userId }) &&
+            !(mergedId && keep({ entryType, changeType, ...entry, clientId: mergedId, userId }))
+          )
+            continue;
           // Readable "Field: before → after" (or "Label: value") instead of the raw payload.
           const details = describeEventPayload(ev.payloadJson);
           push(ev.receivedAt ?? "", eventKey(ev.id), {
@@ -8561,6 +8582,71 @@ function auditRecordLookup(db: DatabaseClient) {
     cache.set(entryType, map);
     return map;
   };
+  /** Each line's document, by the line's id and source id, read once per line table. */
+  const lineParents = new Map<string, Map<string, string>>();
+  const lineParent = (resource: string): Map<string, string> => {
+    const hit = lineParents.get(resource);
+    if (hit) return hit;
+    const rows: Array<{ id: number; sourceId: string | null; parent: string | null }> = (() => {
+      switch (resource) {
+        case "invoiceLines":
+          return db
+            .select({
+              id: invoiceLines.id,
+              sourceId: invoiceLines.sourceId,
+              parent: invoiceLines.invoiceSourceId,
+            })
+            .from(invoiceLines)
+            .all();
+        case "estimateLines":
+          return db
+            .select({
+              id: estimateLines.id,
+              sourceId: estimateLines.sourceId,
+              parent: estimateLines.estimateSourceId,
+            })
+            .from(estimateLines)
+            .all();
+        case "creditNoteLines":
+          return db
+            .select({
+              id: creditNoteLines.id,
+              sourceId: creditNoteLines.sourceId,
+              parent: creditNoteLines.creditNoteSourceId,
+            })
+            .from(creditNoteLines)
+            .all();
+        case "billLines":
+          return db
+            .select({
+              id: billLines.id,
+              sourceId: billLines.sourceId,
+              parent: billLines.billSourceId,
+            })
+            .from(billLines)
+            .all();
+        case "expenseTaxes":
+          return db
+            .select({
+              id: expenseTaxes.id,
+              sourceId: sql<null>`null`,
+              parent: expenseTaxes.expenseSourceId,
+            })
+            .from(expenseTaxes)
+            .all();
+        default:
+          return [];
+      }
+    })();
+    const map = new Map<string, string>();
+    for (const r of rows) {
+      if (!r.parent) continue;
+      map.set(String(r.id), r.parent);
+      if (r.sourceId) map.set(r.sourceId, r.parent);
+    }
+    lineParents.set(resource, map);
+    return map;
+  };
   /** A line's document: the parent id field its audit carries. */
   const LINE_PARENT: Record<string, string> = {
     invoiceLines: "invoiceSourceId",
@@ -8589,6 +8675,8 @@ function auditRecordLookup(db: DatabaseClient) {
         const c = changes.find((x) => x.field === parentField);
         const parent = c ? (c.to ?? c.from) : null;
         if (parent !== null && parent !== undefined && parent !== "") sourceId = String(parent);
+        // An edit that didn't change the parent doesn't name it: ask the line (#1012 review).
+        else sourceId = lineParent(resource).get(rawId) ?? rawId;
       }
       if (!sourceId) return { entryNumber: "", clientId: "", sourceId: "" };
       const info = load(entryType).get(sourceId);
@@ -8602,6 +8690,17 @@ function auditRecordLookup(db: DatabaseClient) {
     },
   };
 }
+
+/** Where an event names its record when it isn't `sourceId` (#1012 review). */
+const AUDIT_ID_KEYS: Partial<Record<AuditEntryType, string>> = {
+  invoice: "invoiceSourceId",
+  estimate: "estimateSourceId",
+  payment: "paymentSourceId",
+  "bank-account": "connectionSourceId",
+  project: "projectSourceId",
+  "team-member": "memberSourceId",
+  client: "clientSourceId",
+};
 
 /** A value worked out the first time it's asked for. */
 function lazyValue<T>(make: () => T): () => T {

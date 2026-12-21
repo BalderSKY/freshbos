@@ -95,7 +95,7 @@ export type ReportFilterField =
    * Any number of clients (FreshBooks' Clients filter): ?clients=id1,id2. None = all clients.
    * `internal` also offers Internal: work for no client, as the id "internal".
    */
-  | { kind: "clients"; label?: string; internal?: boolean }
+  | { kind: "clients"; label?: string; internal?: boolean; deleted?: boolean }
   /** Free text (the Audit Log's Entry Number): ?param=text. */
   | { kind: "text"; param: ReportFilterParam; label: string; placeholder?: string }
   /** Checkboxes (Customize Report's columns): ?param=a,b. None ticked = left out of the URL. */
@@ -498,7 +498,8 @@ export const REPORT_FILTERS: Record<string, ReportFilterDecl> = {
           ...(report?.teamMembers ?? []),
         ],
       },
-      { kind: "clients", label: "Client" },
+      // Deleted clients too: their records' events are still here (#1012 review).
+      { kind: "clients", label: "Client", deleted: true },
       {
         kind: "select",
         param: "changeType",
@@ -748,11 +749,14 @@ export function ClientsFilter({
   onChange,
   label = "Clients",
   internal = false,
+  deleted = false,
 }: {
   value: string;
   onChange: (value: string) => void;
   label?: string;
   internal?: boolean;
+  /** Deleted clients too (the Audit Log: their records' history stays). */
+  deleted?: boolean;
 }) {
   const ids = splitIds(value);
   const picked = useClientsByIds(ids.filter((id) => id !== INTERNAL_CLIENT));
@@ -812,6 +816,7 @@ export function ClientsFilter({
         id="report-clients"
         value=""
         includeArchived
+        includeDeleted={deleted}
         placeholder={ids.length ? "Add another client…" : "All Clients"}
         ariaLabel={ids.length ? "Add another client" : "Choose clients"}
         onChange={(id) => {
@@ -909,6 +914,7 @@ export function ReportFilterFieldView({
           onChange={onChange}
           label={field.label}
           internal={field.internal}
+          deleted={field.deleted}
         />
       );
     case "text":

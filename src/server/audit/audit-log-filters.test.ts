@@ -7,7 +7,10 @@
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 import { runReport } from "../repositories/reports";
 import type { Report, ReportOptions } from "../repositories/reports";
-import { auditChangeType, auditEntryType } from "../../shared/audit-filters";
+import { AUDIT_ENTRY_TYPES, auditChangeType, auditEntryType } from "../../shared/audit-filters";
+import { eq } from "drizzle-orm";
+import { appEvents, invoiceLines } from "../../db/schema";
+import { validateReportSearch } from "../../client/lib/report-search";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
 
 let t: ReturnType<typeof createTestApp>;
@@ -199,9 +202,135 @@ describe("change and entry types of plain events", () => {
     ["settings.emails.update", "settings", "setting"],
     ["team_members.update", "edit", "team-member"],
     ["expenses.create", "create", "expense"],
-    ["auth.login", "other", "other"],
+    ["auth.login", "other", "team-member"],
+    // #1012 review: a business created is created, a saved card an edit, a sync a status change.
+    ["business.created", "create", "setting"],
+    ["clients.card_saved", "edit", "client"],
+    ["banking.sync", "status", "bank-account"],
+    ["backups.offsite_configured", "settings", "setting"],
+    ["billVendors.create", "create", "vendor"],
+    ["brandNew.thing", "other", "other"],
   ])("%s is %s on %s", (type, change, entry) => {
     expect(auditChangeType(type)).toBe(change);
     expect(auditEntryType(type)).toBe(entry);
+  });
+});
+
+describe("Audit Log review (#1012)", () => {
+  const event = (type: string, payload: Record<string, unknown> = {}) =>
+    t.db
+      .insert(appEvents)
+      .values({ type, source: "test", payloadJson: payload, receivedAt: new Date().toISOString() })
+      .run();
+  const all = Object.fromEntries(
+    AUDIT_ENTRY_TYPES.filter((e) => e.module).map((e) => [e.module, true]),
+  ) as Record<string, boolean>;
+  const only = (...modules: string[]) =>
+    Object.fromEntries(Object.keys(all).map((m) => [m, modules.includes(m)]));
+
+  it("hides events no entry type names from a limited role, and maps the rest to their modules", () => {
+    for (const type of [
+      "backups.offsite_configured",
+      "webhooks.subscription_created",
+      "auth.token.create",
+      "auth.admin_set_password",
+      "agreements.sent",
+      "clientContacts.create",
+      "services.create",
+      "invoiceProfiles.create",
+      "checkoutLinks.create",
+      "taxes.create",
+      "billVendors.create",
+      "brandNew.thing",
+    ])
+      event(type);
+    // An accountant: the books, but no Settings, Apps, Team Members, Clients or Estimates.
+    const accountant = only("invoices", "payments", "expenses", "bills", "accounting", "reports");
+    const seen = events(run({}, { modules: accountant }));
+    for (const hidden of [
+      "backups.offsite_configured",
+      "webhooks.subscription_created",
+      "auth.token.create",
+      "auth.admin_set_password",
+      "agreements.sent",
+      "clientContacts.create",
+      "services.create",
+      "brandNew.thing",
+    ])
+      expect(seen, hidden).not.toContain(hidden);
+    expect(seen).toContain("invoiceProfiles.create");
+    // Reports and Expenses only.
+    const narrow = events(run({}, { modules: only("reports", "expenses") }));
+    for (const hidden of ["invoiceProfiles.create", "checkoutLinks.create", "taxes.create"])
+      expect(narrow, hidden).not.toContain(hidden);
+    // Vendors without Bills sees vendors.
+    expect(events(run({}, { modules: only("reports", "vendors") }))).toContain(
+      "billVendors.create",
+    );
+    // Other: offered and shown only with every module.
+    const limited = run({}, { modules: accountant });
+    expect(limited.auditEntryTypes?.map((e) => e.value)).not.toContain("other");
+    expect(events(run({ entryType: "other" }, { modules: accountant }))).toEqual([]);
+    const full = run({}, { modules: all });
+    expect(full.auditEntryTypes?.map((e) => e.value)).toContain("other");
+    expect(events(full)).toContain("brandNew.thing");
+    // The count in the subtitle is of the events shown.
+    expect(limited.subtitle).toContain(`${limited.rows.length} events recorded`);
+  });
+
+  it("reads the record from each event's own key", () => {
+    event("invoice.paid", { invoiceSourceId: invoice.sourceId });
+    event("banking.transaction.match", { transactionId: "77", sourceId: invoice.sourceId });
+    event("clients.merged", { clientSourceId: acmeId, mergedClientSourceId: globexId });
+    const r = run();
+    const paid = r.rows.find((x) => x.cells[5] === "invoice.paid")!;
+    expect(paid.cells[2]).toBe(invoice.invoiceNumber);
+    expect(events(run({ clients: acmeId }))).toContain("invoice.paid");
+    expect(events(run({ entryNumber: invoice.invoiceNumber }))).toContain("invoice.paid");
+    const matched = r.rows.find((x) => x.cells[5] === "banking.transaction.match")!;
+    expect(matched.cells[2]).toBe("—");
+    // A merge is in both clients' history.
+    expect(events(run({ clients: globexId }))).toContain("clients.merged");
+  });
+
+  it("finds a line edit's invoice when the change doesn't name it", () => {
+    const line = t.db
+      .select()
+      .from(invoiceLines)
+      .where(eq(invoiceLines.invoiceSourceId, invoice.sourceId))
+      .get()!;
+    event("invoiceLines.update", {
+      audit: {
+        action: "update",
+        resource: "invoiceLines",
+        sourceId: line.sourceId ?? String(line.id),
+        changes: [{ field: "quantity", from: 1, to: 2 }],
+      },
+    });
+    const r = run({ entryNumber: invoice.invoiceNumber });
+    const edit = r.rows.find((x) => x.cells[5] === "invoiceLines.update")!;
+    expect(edit.cells.slice(1, 3)).toEqual(["Invoice", invoice.invoiceNumber]);
+    expect(events(run({ clients: acmeId }))).toContain("invoiceLines.update");
+  });
+
+  it("finds deleted clients in the Client filter's picker", async () => {
+    const gone = (
+      await as(ownerCookie, "POST", "/api/resources/clients", { organization: "Vanished Example" })
+    ).json.data.sourceId;
+    expect((await as(ownerCookie, "DELETE", `/api/resources/clients/${gone}`)).status).toBeLessThan(
+      300,
+    );
+    const names = async (qs: string) =>
+      (
+        (await as(ownerCookie, "GET", `/api/clients/pick?q=Vanished${qs}`)).json.data as Array<{
+          sourceId: string;
+        }>
+      ).map((c) => c.sourceId);
+    expect(await names("&includeArchived=1")).not.toContain(gone);
+    expect(await names("&includeArchived=1&includeDeleted=1")).toContain(gone);
+  });
+
+  it("keeps any document number in the URL", () => {
+    expect(validateReportSearch({ entryNumber: "INV:2026+01" }).entryNumber).toBe("INV:2026+01");
   });
 });
