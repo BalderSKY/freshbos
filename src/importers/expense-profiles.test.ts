@@ -4,6 +4,8 @@ import { migrateDatabase } from "../db/migrations";
 import { freshBooksEndpoints } from "../shared/freshbooks-endpoints";
 import type { ImportContext } from "./context";
 import { importDomainRecord } from "./index";
+import { importRecordBatch, recordSourceExport } from "./records";
+import type { ImportMode } from "./records";
 
 let sqlite: Database.Database | undefined;
 afterEach(() => {
@@ -132,5 +134,93 @@ describe("recurring expenses from FreshBooks", () => {
       .get() as { profile_source_id: string };
     expect(expense.profile_source_id).toBe("3101");
     expect(row(sqlite, "3101")).toMatchObject({ status: "paused", frequency: "m" });
+  });
+});
+
+describe("a new expense from a recurring expense that was imported before", () => {
+  /** The first import, then the owner's own changes, then an import with one more expense. */
+  function reimport(
+    mode: ImportMode,
+    here: { status: string; nextDate: string },
+    freshBooks: Record<string, unknown> = {},
+  ) {
+    const db = new Database(":memory:");
+    sqlite = db;
+    migrateDatabase(db);
+    const ctx = makeContext(db);
+    const run = (exportId: string, runMode: ImportMode, id: number, extra: object = {}) => {
+      recordSourceExport(db, { id: exportId, createdAt: ctx.importedAt });
+      const now = { ...profile, occurrences_to_date: 2, ...extra };
+      const expense = {
+        expenseid: id,
+        profileid: 3101,
+        vendor: now.vendor,
+        date: "2027-01-13",
+        amount: now.amount,
+        expense_profile: now,
+      };
+      const options = { exportId, mode: runMode };
+      expect(importRecordBatch(ctx, options, "expenses", [expense]).imported).toBe(1);
+      importRecordBatch(ctx, options, "expenseProfiles", [now]);
+    };
+    run("run-1", "merge", 9001);
+    db.prepare(
+      `UPDATE recurring_expenses SET status = ?, next_date = ?, frequency = '3m', end_date = '2028-12-31',
+        total_occurrences = 9, vendor = 'Edited Here', amount = '75.00', category_source_id = '7',
+        template_json = '{"vendor":"Edited Here","amount":"75.00"}'`,
+    ).run(here.status, here.nextDate);
+    run("run-2", mode, 9002, {
+      occurrences_to_date: 3,
+      next_issue_date: "2027-03-13",
+      ...freshBooks,
+    });
+    return row(db, "3101");
+  }
+
+  const edited = {
+    frequency: "3m",
+    end_date: "2028-12-31",
+    total_occurrences: 9,
+    vendor: "Edited Here",
+    amount: "75.00",
+    category_source_id: "7",
+    template_json: '{"vendor":"Edited Here","amount":"75.00"}',
+  };
+
+  it("keeps what the owner changed, and moves a paused one past what FreshBooks made", () => {
+    expect(reimport("merge", { status: "paused", nextDate: "2027-02-13" })).toMatchObject({
+      ...edited,
+      status: "paused",
+      next_date: "2027-03-13",
+      occurrences: 3,
+    });
+  });
+
+  it("never moves a paused one back", () => {
+    expect(reimport("merge", { status: "paused", nextDate: "2027-06-01" })).toMatchObject({
+      ...edited,
+      next_date: "2027-06-01",
+    });
+  });
+
+  it("leaves one that runs here, or was stopped in FreshBooks, on its own schedule", () => {
+    const own = { ...edited, next_date: "2027-02-13", occurrences: 2 };
+    expect(reimport("merge", { status: "active", nextDate: "2027-02-13" })).toMatchObject(own);
+    expect(
+      reimport("merge", { status: "paused", nextDate: "2027-02-13" }, { vis_state: 1 }),
+    ).toMatchObject(own);
+  });
+
+  it("is replaced by FreshBooks' copy with overwrite", () => {
+    expect(reimport("refresh", { status: "paused", nextDate: "2027-06-01" })).toMatchObject({
+      frequency: "m",
+      end_date: null,
+      total_occurrences: 0,
+      next_date: "2027-03-13",
+      occurrences: 3,
+      vendor: "Recurring Expenses Inc.",
+      amount: "113.00",
+      category_source_id: "4723650",
+    });
   });
 });

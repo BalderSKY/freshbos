@@ -131,10 +131,14 @@ export function importExpense(ctx: ImportContext, raw: JsonRecord) {
   if (isRecord(raw.category)) importExpenseCategory(ctx, raw.category);
   // include[]=expense_profile: the recurring expense this one was created from.
   if (isRecord(raw.expense_profile))
-    importExpenseProfile(ctx, {
-      ...raw.expense_profile,
-      profileid: raw.expense_profile.profileid ?? raw.expense_profile.id ?? raw.profileid,
-    });
+    importExpenseProfile(
+      ctx,
+      {
+        ...raw.expense_profile,
+        profileid: raw.expense_profile.profileid ?? raw.expense_profile.id ?? raw.profileid,
+      },
+      !ctx.overwrites,
+    );
   importExpenseTax(ctx, expenseSourceId, 1, raw.taxName1, raw.taxPercent1, raw.taxAmount1);
   importExpenseTax(ctx, expenseSourceId, 2, raw.taxName2, raw.taxPercent2, raw.taxAmount2);
   if (isRecord(raw.attachment)) importExpenseAttachment(ctx, expenseSourceId, raw.attachment);
@@ -537,8 +541,12 @@ function importExpenseAttachment(ctx: ImportContext, expenseSourceId: string, ra
  * Imports Paused, like recurring invoice templates: Freshbos creates expenses on its own schedule, so
  * a profile only runs here once the owner turns it on, after stopping it in FreshBooks. A re-import
  * never changes the status, schedule or count of a template the owner has set running.
+ *
+ * `keepExisting`: one that is already here stays as the owner has it. Only while it is Paused here and
+ * still runs in FreshBooks do its next date and count move forward, so that turning it on later
+ * doesn't create expenses FreshBooks already made.
  */
-export function importExpenseProfile(ctx: ImportContext, raw: JsonRecord) {
+export function importExpenseProfile(ctx: ImportContext, raw: JsonRecord, keepExisting = false) {
   const id = stringOrNull(raw.profileid ?? raw.id);
   if (!id) return;
   const amount = money(raw.amount);
@@ -549,6 +557,22 @@ export function importExpenseProfile(ctx: ImportContext, raw: JsonRecord) {
   // create again every expense FreshBooks already made.
   const nextDate = stringOrNull(raw.next_issue_date ?? raw.next_date);
   const deleted = numberOrNull(raw.vis_state) === 1;
+  const occurrences = numberOrNull(raw.occurrences_to_date) ?? 0;
+  if (
+    keepExisting &&
+    ctx.sqlite.prepare("SELECT 1 FROM recurring_expenses WHERE source_id = ?").get(id)
+  ) {
+    if (nextDate && !deleted)
+      ctx.sqlite
+        .prepare(
+          `UPDATE recurring_expenses SET
+            next_date = MAX(COALESCE(next_date, @nextDate), @nextDate),
+            occurrences = MAX(occurrences, @occurrences)
+          WHERE source_id = @id AND imported = 1 AND status = 'paused'`,
+        )
+        .run({ id, nextDate, occurrences });
+    return;
+  }
   const template = {
     vendor: stringOrNull(raw.vendor),
     notes: stringOrNull(raw.notes),
@@ -605,7 +629,7 @@ export function importExpenseProfile(ctx: ImportContext, raw: JsonRecord) {
       startDate: stringOrNull(raw.start_date),
       nextDate: deleted ? null : nextDate,
       endDate: stringOrNull(raw.end_date),
-      occurrences: numberOrNull(raw.occurrences_to_date) ?? 0,
+      occurrences,
       totalOccurrences: numberOrNull(raw.number_recurring ?? raw.numberRecurring) ?? 0,
       staffSourceId: stringOrNull(raw.staffid),
       vendor: template.vendor,
