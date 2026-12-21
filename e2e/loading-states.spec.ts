@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import type { Locator, Page, Route } from "@playwright/test";
-import { create, expect, test, uniq } from "./helpers";
+import { api, create, expect, test, uniq } from "./helpers";
 
 /**
  * "Nothing here" is only said once the answer is in: while a list loads, or after it failed to, the
@@ -326,6 +326,63 @@ test.describe("other settings pages", () => {
       empty: "Nothing to review.",
       answer: { json: { items: [] } },
     });
+  });
+});
+
+test.describe("a default tax while the taxes load or after they failed to", () => {
+  const TAXES = "/api/resources/taxes";
+
+  test("a new bill keeps the vendor's", async ({ page }) => {
+    const tax = uniq("Vendor Tax");
+    const vendor = uniq("Bolt Supply");
+    await create(page, "taxes", { name: tax, amount: "10" });
+    await create(page, "billVendors", { title: vendor, defaultTax1: tax });
+
+    const taxes = await holdGet(page, TAXES);
+    await page.goto("/bills/new");
+    await taxes.answer(FAILED);
+    // The toast: the form has nothing else to say that the taxes failed.
+    await expect(page.getByText("Unavailable").first()).toBeVisible();
+    await page.getByRole("combobox", { name: /^Vendor/ }).fill(vendor);
+    await expect(
+      page.getByRole("combobox", { name: "Tax", exact: true }).locator("option:checked"),
+    ).toHaveText(tax);
+
+    // The tax isn't known, so neither is the total: it isn't $0.00 and $40.00.
+    const lines = page.getByRole("group", { name: "Bill lines" });
+    await lines.getByRole("textbox", { name: "Rate" }).fill("40");
+    await expect(lines).toContainText(/Subtotal\s*\$40\.00\s*Tax\s*—\s*Total\s*—/);
+    const note = lines.getByText("Couldn't load the tax rates.");
+    await expect(note).toBeVisible();
+    await lines.getByRole("textbox", { name: "Tax amount", exact: true }).fill("4");
+    await expect(lines).toContainText(/Tax\s*\$4\.00\s*Total\s*\$44\.00/);
+    await expect(note).toHaveCount(0);
+  });
+
+  test("Items & Services doesn't show a taxed service or item as untaxed", async ({ page }) => {
+    const tax = await create(page, "taxes", { name: uniq("Default Tax"), amount: "10" });
+    const name = uniq("Taxed");
+    await create(page, "services", { name: `${name} service`, tax1: tax.sourceId });
+    await create(page, "items", { name: `${name} item`, unit_cost: "10", tax1: tax.sourceId });
+
+    const real = await api(page, "GET", TAXES);
+    const taxes = await holdGet(page, TAXES);
+    await page.goto("/items");
+    const item = page.getByRole("row").filter({ hasText: `${name} item` });
+    await expect(item.getByText("…", { exact: true })).toBeVisible();
+    await taxes.answer(FAILED);
+    await expect(page.getByText("Unavailable").first()).toBeVisible();
+    await expect(item.getByText("…", { exact: true })).toBeVisible();
+
+    const services = page.getByRole("tab", { name: /^Services/ });
+    const service = page.getByRole("row").filter({ hasText: `${name} service` });
+    await services.click();
+    await expect(service.getByText("…", { exact: true })).toBeVisible();
+
+    await taxes.answer({ json: real });
+    await page.reload();
+    await services.click();
+    await expect(service).toContainText(`${tax.name} (10%)`);
   });
 });
 
