@@ -104,6 +104,20 @@ describe("PaperDocumentEditor late-payment settings", () => {
     expect(html).toContain("Client&#x27;s settings: ");
     expect(html).not.toContain(">Off<");
   });
+
+  it("offers the template, a custom color and the font in the style panel", () => {
+    const html = renderEditor({ organization: "Client Co" });
+    expect(html).toContain("Template Style");
+    expect(html).toContain(">Modern<");
+    expect(html).toContain(">Classic<");
+    expect(html).toContain(">Simple<");
+    expect(html).toContain('aria-label="Custom accent color"');
+    expect(html).toContain('aria-label="Accent color hex value"');
+    expect(html).toContain("Sans (Helvetica / System)");
+    expect(html).toContain("Serif (Georgia / Times)");
+    expect(html).toContain("Trebuchet MS (Sans)");
+    expect(html).toContain("Monospace (Courier / System)");
+  });
 });
 
 describe("PaperDocumentEditor lines", () => {
@@ -268,6 +282,7 @@ describe("PaperDocumentSheet statement payment links (#968)", () => {
               paidMinor: 10000,
               creditedMinor: 0,
               closingMinor: 0,
+              creditBalanceMinor: 0,
               rows: [
                 {
                   date: "2026-03-01",
@@ -338,5 +353,41 @@ describe("PaperDocumentSheet statement payment links (#968)", () => {
     // Payment without a live invoiceSourceId is not linked.
     expect(html).toContain('<div class="ui-paper-line-title">Payment (Cash)</div>');
     expect(html).toContain('<div class="ui-paper-line-desc">Deleted invoice payment</div>');
+    // Zero credit balance is omitted from the summary.
+    expect(html).not.toContain("Credit Balance");
+  });
+
+  it("shows Credits Issued (Net) and standalone Credit Balance in the statement summary (#1022)", () => {
+    const html = renderToStaticMarkup(
+      <QueryClientProvider client={new QueryClient()}>
+        <PaperDocumentSheet
+          data={{
+            type: "statement",
+            documentNumber: "Acme Inc.",
+            issueDate: "2026-03-31",
+            currencyCode: "USD",
+            company: { name: "Acme Inc.", street: "", cityProvincePostal: "", country: "" },
+            lines: [],
+            statement: {
+              currency: "USD",
+              start: "2026-01-01",
+              end: "2026-03-31",
+              openingMinor: 0,
+              invoicedMinor: 20000,
+              paidMinor: 10000,
+              creditedMinor: 4500,
+              closingMinor: 5500,
+              creditBalanceMinor: 4500,
+              rows: [],
+            },
+          }}
+        />
+      </QueryClientProvider>,
+    );
+    expect(html).toContain("Credits Issued (Net)");
+    expect(html).toContain("Credit Balance (USD)");
+    expect(html).toContain("$45.00");
+    expect(html).toContain("Balance Due (USD)");
+    expect(html).toContain("$55.00");
   });
 });

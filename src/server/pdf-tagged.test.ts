@@ -535,7 +535,11 @@ describe("tagged PDFs (#413)", () => {
     ]);
     expect(rows[1][1]).toBe("TD Invoice #0044");
     expect(rows[1][3]).toBe("TD €10.00");
-    expect(tableRows(st, balance)).toEqual([["TH Balance Due (EUR)", "TD €10.00"]]);
+    expect(tableRows(st, balance)).toEqual([
+      ["TH Total Invoiced", "TD €10.00"],
+      ["TH Total Payments Received", "TD €0.00"],
+      ["TH Balance Due (EUR)", "TD €10.00"],
+    ]);
   });
 
   it("tags a signed agreement: the drawn signature is a Figure with alt text, the audit trail a table", async () => {

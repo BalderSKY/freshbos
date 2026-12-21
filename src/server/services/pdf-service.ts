@@ -51,6 +51,7 @@ import {
   formatCurrencyMinor,
   formatMinor,
   moneyFractionDigits,
+  shownQty,
 } from "../../shared/money";
 import { agreementTranslator } from "../../shared/agreement-i18n";
 import {
@@ -966,7 +967,7 @@ function invoicePaperParts(db: DatabaseClient, sourceId: string): PaperParts | n
               ${l.description ? `<div class="line-desc">${esc(l.description)}</div>` : ""}
             </td>
             <td class="num">${esc(fmtRate(l.unitCost, currency))}</td>
-            <td class="num">${esc(l.qty)}</td>
+            <td class="num">${esc(shownQty(l.qty))}</td>
             <td class="num">${esc(fmtMoney(l.amount, currency))}</td>
           </tr>`,
           )
@@ -1235,7 +1236,7 @@ export function renderEstimatePdfHtml(
               ${l.description ? `<div class="line-desc">${esc(l.description)}</div>` : ""}
             </td>
             <td class="num">${esc(fmtRate(l.unitCost, currency))}</td>
-            <td class="num">${esc(l.qty)}</td>
+            <td class="num">${esc(shownQty(l.qty))}</td>
             <td class="num">${esc(fmtMoney(l.amount, currency))}</td>
           </tr>`,
           )
@@ -1493,7 +1494,7 @@ export function renderClientStatementHtml(
         ${
           x.creditedMinor !== 0
             ? `<tr>
-          <td class="label">${esc(R.t("creditNote"))}</td>
+          <td class="label">${esc(R.t("creditsIssued"))}</td>
           <td class="val">${esc(fmtMoney(fromMinorNum(x.creditedMinor, x.currency), x.currency))}</td>
         </tr>`
             : ""
@@ -1502,6 +1503,14 @@ export function renderClientStatementHtml(
           <td class="label">${esc(R.t("balanceDue"))} (${esc(x.currency)})</td>
           <td class="val">${esc(fmtMoney(fromMinorNum(x.closingMinor, x.currency), x.currency))}</td>
         </tr>
+        ${
+          x.creditBalanceMinor !== 0
+            ? `<tr>
+          <td class="label">${esc(R.t("creditBalance"))} (${esc(x.currency)})</td>
+          <td class="val">${esc(fmtMoney(fromMinorNum(x.creditBalanceMinor, x.currency), x.currency))}</td>
+        </tr>`
+            : ""
+        }
       </table>
     </div>
   `;
@@ -2794,7 +2803,7 @@ function drawLineItemRow(
       maxWidth: LINE_COLUMNS.rate[1],
       tag: "TD",
     });
-    pdf.drawText(String(line.qty), LINE_COLUMNS.qty[0], rowTop, {
+    pdf.drawText(String(shownQty(line.qty)), LINE_COLUMNS.qty[0], rowTop, {
       fontSize: 9.5,
       color: INK_RGB,
       align: "right",
@@ -3840,11 +3849,36 @@ function renderClientStatementPdfBuffer(
 
     pdf.end();
 
-    pdf.ensureSpace(80);
+    pdf.ensureSpace(140);
     pdf.y -= 6;
     const labelX = 450;
     const valX = 564;
+    const drawSummaryRow = (label: string, minor: number) => {
+      pdf.begin("TR");
+      pdf.drawText(label, labelX, pdf.y, {
+        fontSize: 9.5,
+        color: MUTED_RGB,
+        align: "right",
+        maxWidth: labelX - 48,
+        tag: "TH",
+        attrs: ROW_HEADER,
+      });
+      pdf.drawText(pdfMoney(fromMinorNum(minor, x.currency), x.currency), valX, pdf.y, {
+        fontSize: 9.5,
+        bold: true,
+        color: INK_RGB,
+        align: "right",
+        maxWidth: valX - labelX - 8,
+        tag: "TD",
+      });
+      pdf.end();
+      pdf.y -= 15;
+    };
     pdf.begin("Table");
+    if (x.start) drawSummaryRow(R.t("openingBalance"), x.openingMinor);
+    drawSummaryRow(R.t("totalInvoiced"), x.invoicedMinor);
+    drawSummaryRow(R.t("totalPaymentsReceived"), x.paidMinor);
+    if (x.creditedMinor !== 0) drawSummaryRow(R.t("creditsIssued"), x.creditedMinor);
     pdf.drawLine(320, pdf.y, 564, pdf.y, 1.0, INK_RGB);
     pdf.y -= 15;
     pdf.begin("TR");
@@ -3869,7 +3903,13 @@ function renderClientStatementPdfBuffer(
     pdf.y -= 6;
     pdf.drawLine(320, pdf.y, 564, pdf.y, 1.0, INK_RGB);
     pdf.drawLine(320, pdf.y - 2.5, 564, pdf.y - 2.5, 1.0, INK_RGB);
-    pdf.y -= 24;
+    if (x.creditBalanceMinor !== 0) {
+      pdf.y -= 18;
+      drawSummaryRow(`${R.t("creditBalance")} (${x.currency})`, x.creditBalanceMinor);
+      pdf.y -= 9;
+    } else {
+      pdf.y -= 24;
+    }
     pdf.end();
   };
   drawSection(st);

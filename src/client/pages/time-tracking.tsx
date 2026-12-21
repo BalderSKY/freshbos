@@ -95,6 +95,7 @@ type TimeEntryCols = {
   billed?: boolean | number | null;
   billable?: boolean | number | null;
   note?: string | null;
+  invoiceNumber?: string | null;
 };
 
 function entryCols(e: GenericRow): TimeEntryCols {
@@ -1659,7 +1660,7 @@ export function TimeTrackingPage() {
                     });
                   }}
                 >
-                  #{e.invoiceSourceId}
+                  #{entryCols(e).invoiceNumber ?? e.invoiceSourceId}
                 </button>
               )}
             </div>

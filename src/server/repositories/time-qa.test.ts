@@ -114,20 +114,20 @@ describe("one rate rule everywhere", () => {
       duration: 1200,
       ...who,
     });
-    // team_member_rate: 28 s = 0.0078 h × 90 = 0.70
-    entry(db, { projectSourceId: byMember.sourceId, duration: 28, ...who });
+    // team_member_rate: 1 min = 0.0167 h × 90 = 1.50
+    entry(db, { projectSourceId: byMember.sourceId, duration: 60, ...who });
     // no project, no service: team member 90 before the business default: 2 h × 90 = 180.00
     entry(db, { clientSourceId: c.sourceId, duration: 7200, ...who });
     // flat rate: covered by the 2,500.00 fixed price
     entry(db, { projectSourceId: flat.sourceId, duration: 10800 });
     return { db, c, projects: [byProject, byService, byMember, flat], flat };
   }
-  const hourlyTotal = 409.03; // 195.00 + 33.33 + 0.70 + 180.00
+  const hourlyTotal = 409.83; // 195.00 + 33.33 + 1.50 + 180.00
 
   it("the dashboard, reports, modal, project page and invoice agree", async () => {
     const { db, c, projects, flat } = seed();
     const dashboard = summarizeDashboard(db, "USD", { year: 2024 }).unbilledTime.billableAmount;
-    expect(dashboard).toBe(2909.03);
+    expect(dashboard).toBe(2909.83);
 
     const report = runReport(db, "time-entry-details", YEAR);
     // The report values time, not flat prices: flat-rate time shows "Flat rate".
@@ -181,8 +181,8 @@ describe("one rate rule everywhere", () => {
       rate: 10,
       preview: true,
     });
-    // 15.00 + 3.33 + 0.08 + 20.00 = 38.41 at 10/h, plus the 2,500.00 flat price
-    expect(res.preview.total).toBe(2538.41);
+    // 15.00 + 3.33 + 0.17 + 20.00 = 38.50 at 10/h, plus the 2,500.00 flat price
+    expect(res.preview.total).toBe(2538.5);
   });
 });
 

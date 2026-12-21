@@ -695,7 +695,8 @@ export function paperDocToApiBody(
         : (doc.type ?? "invoice"),
     rich_proposal: isProposal,
     proposalSections: isProposal ? (doc.proposalSections ?? []) : [],
-    // Only a style chosen in the editor is saved on the document; otherwise it follows Settings → Brand Appearance.
+    // Only fields chosen in the editor (or already saved as overrides) are sent, so untouched
+    // fields keep following Settings → Brand Appearance.
     ...(doc.styleOverride
       ? {
           accentColor: doc.accentColor,
@@ -1339,6 +1340,7 @@ export function templateEditorData(
     discountAmount: Math.abs(amt(tpl.discountTotal ?? 0)) || undefined,
     notes: tpl.notes ?? String(raw.notes ?? ""),
     terms: tpl.terms ?? String(raw.terms ?? ""),
+    ...documentStyle(raw),
     onlinePaymentsEnabled: raw.onlinePaymentsEnabled !== false,
   };
 }
@@ -1423,6 +1425,7 @@ function RecurringTemplateEditor({ templateId }: { templateId?: string }) {
       discountAmount: Math.abs(amt(inv.discountTotal ?? 0)) || undefined,
       notes: String(raw.notes ?? ""),
       terms: String(raw.terms ?? ""),
+      ...documentStyle(raw),
       onlinePaymentsEnabled: raw.onlinePaymentsEnabled !== false,
     };
   } else {

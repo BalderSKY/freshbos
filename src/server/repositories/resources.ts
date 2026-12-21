@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { documentStyleForUpdate } from "../../shared/document-style";
 import { invalidDateMessage, isRealIsoDate, isRealIsoDay } from "../../shared/iso-date";
 import { lineTimeEntryIds } from "../../shared/line-time-entries";
 import {
@@ -211,6 +212,7 @@ import {
   isInstant,
   startEndToEntry,
   timeInvoiceFormat,
+  timerMinuteSeconds,
 } from "../../shared/time-entry-times";
 import { timeInvoiceLines } from "../../shared/time-invoice-lines";
 import { formatBusinessDate } from "../../shared/field-date-format";
@@ -2296,18 +2298,33 @@ function formatInvoicesForList(
   });
 }
 
-/** These time entries as the time entry list shows them, in the order of `ids`. */
+/**
+ * These time entries as the time entry list shows them, in the order of `ids`. Their invoices'
+ * numbers are only for members who can open Invoices.
+ */
 export function timeEntryListRowsByIds(
   db: DatabaseClient,
   ids: string[],
+  showInvoiceNumbers: boolean,
 ): Array<Record<string, unknown>> {
   if (ids.length === 0) return [];
   const found = db.select().from(timeEntries).where(inJsonArray(timeEntries.sourceId, ids)).all();
   const byId = new Map(found.map((r) => [r.sourceId, r]));
   const names = timeEntryNames(db);
+  const invoiceIds = showInvoiceNumbers ? found.flatMap((r) => r.invoiceSourceId ?? []) : [];
+  const invoiceNumbers = new Map(
+    db
+      .select({ sourceId: invoices.sourceId, number: invoices.invoiceNumber })
+      .from(invoices)
+      .where(inJsonArray(invoices.sourceId, invoiceIds))
+      .all()
+      .map((i) => [i.sourceId, i.number]),
+  );
   return ids.flatMap((id) => {
     const r = byId.get(id);
-    return r ? [formatTimeEntryRow(r, names)] : [];
+    if (!r) return [];
+    const invoiceNumber = invoiceNumbers.get(r.invoiceSourceId ?? "") ?? null;
+    return [{ ...formatTimeEntryRow(r, names), invoiceNumber }];
   });
 }
 
@@ -8624,7 +8641,9 @@ function createTypedResourceImpl(
         projectClientOf(db, projectSourceId) ?? str(body.clientSourceId ?? body.client_id);
       const serviceSourceId = str(body.serviceSourceId ?? body.service_id);
       const taskSourceId = str(body.taskSourceId ?? body.task_id);
-      const duration = Math.round(num(body.duration ?? (body.hours ? num(body.hours) * 3600 : 0)));
+      const duration = savedDuration(
+        num(body.duration ?? (body.hours ? num(body.hours) * 3600 : 0)),
+      );
       const isLogged =
         body.isLogged !== undefined
           ? Boolean(body.isLogged)
@@ -9178,6 +9197,7 @@ function createTypedResourceImpl(
                 Math.max(0, Math.round(num(body.dueOffsetDays ?? body.due_offset_days))),
               )
             : paymentTermsDaysFor(db, clientSourceId),
+        ...documentStyleFields(body),
         // Invoices from this template take online payments unless this is false (recurring.ts).
         ...onlinePaymentsRaw(body),
         ...templateOptionsRaw(body),
@@ -9798,7 +9818,7 @@ function updateTypedResourceImpl(
       const nextReminders = remindersFromBody(body);
       const nextLateFee = lateFeeFromBody(body, writingStoredAmounts() ? false : currency);
       const nextRaw: Record<string, unknown> = {
-        ...prevRaw,
+        ...documentStyleForUpdate(prevRaw, style),
         ...depositRaw(deposit),
         ...(nextReminders !== undefined ? { late_reminders: nextReminders } : {}),
         ...(nextLateFee !== undefined ? { late_fee: nextLateFee } : {}),
@@ -9834,7 +9854,6 @@ function updateTypedResourceImpl(
         display_status: displayStatus,
         vis_state: visibilityState,
         updated: nowFb,
-        ...style,
         ...(hasStyle ? { presentation } : {}),
         // When a draft is marked as sent (not emailed), so the invoice history can show it.
         ...(existing.displayStatus === "draft" && displayStatus !== "draft"
@@ -10140,7 +10159,7 @@ function updateTypedResourceImpl(
         depositFromBody(body, totalAmount, prevRaw, currency) ??
         depositKept(prevRaw, totalAmount, currency);
       const nextRaw: Record<string, unknown> = {
-        ...prevRaw,
+        ...documentStyleForUpdate(prevRaw, style),
         ...depositRaw(deposit),
         estimate_number: estimateNumber,
         customerid: clientSourceId ? Number(clientSourceId) || clientSourceId : prevRaw.customerid,
@@ -10161,7 +10180,6 @@ function updateTypedResourceImpl(
           body.description !== undefined ? (str(body.description) ?? "") : prevRaw.description,
         vis_state: visibilityState,
         updated: nowFb,
-        ...style,
         ...(hasStyle ? { presentation } : {}),
       };
       if (validUntil !== undefined) {
@@ -11166,7 +11184,7 @@ function updateTypedResourceImpl(
       );
       const duration =
         body.duration !== undefined
-          ? Math.round(num(body.duration))
+          ? savedDuration(num(body.duration), existing.duration as number | null)
           : (existing.duration as number | null);
       if (body.duration !== undefined && (!Number.isFinite(duration) || (duration ?? 0) < 0))
         throw httpError(400, "Duration can't be negative");
@@ -11972,7 +11990,7 @@ function updateTypedResourceImpl(
       const amount = math ? math.amount : (existing.amount as string | null);
 
       const nextRaw: Record<string, unknown> = {
-        ...prevRaw,
+        ...documentStyleForUpdate(prevRaw, documentStyleFields(body)),
         customerid: clientSourceId,
         create_date: createDate,
         next_date: nextDate,
@@ -12772,6 +12790,15 @@ function withStartEndTimes(body: Body, fallbackDate: string): Body {
     ...rest
   } = body;
   return { ...rest, startedAt: out.startedAt, duration: out.duration };
+}
+
+/**
+ * A time entry's seconds as they're saved: whole minutes, so entries add up to their totals and
+ * invoices. Seconds already stored (an import, or older time) stay until the time changes.
+ */
+function savedDuration(seconds: number, stored: number | null = null): number {
+  const s = Math.round(seconds);
+  return s > 0 && s !== stored ? timerMinuteSeconds(s) : s;
 }
 
 // ----------------------------------------------------------------------------
@@ -14286,6 +14313,7 @@ function executeSyncResourceAction(
           poNumber: orig.poNumber,
           ...discountCopied(orig),
           ...depositCopied(orig.rawJson),
+          ...documentStyleFields(isRecord(orig.rawJson) ? orig.rawJson : {}),
           // The payment schedule, its dates moved as far as the issue date moved.
           ...scheduleCopied(orig.rawJson, orig.createDate, today),
           createDate: today,
@@ -14307,6 +14335,7 @@ function executeSyncResourceAction(
           poNumber: orig.poNumber,
           ...discountCopied(orig),
           ...depositCopied(orig.rawJson),
+          ...documentStyleFields(isRecord(orig.rawJson) ? orig.rawJson : {}),
           createDate: today,
           status: "draft",
           uiStatus: "draft",
@@ -14758,7 +14787,10 @@ function executeSyncResourceAction(
         body.duration !== undefined
           ? Math.round(num(body.duration))
           : Math.max(60, Math.round((Date.now() - startedMs) / 1000));
-      const nextDuration = (te.duration && te.duration > 0 ? te.duration : 0) + elapsed;
+      const nextDuration = savedDuration(
+        (te.duration && te.duration > 0 ? te.duration : 0) + elapsed,
+        te.duration,
+      );
 
       raw.is_logged = true;
       raw.duration = nextDuration;

@@ -42,6 +42,7 @@ import type { LockedSkip } from "./locked-skips";
 import {
   createTypedResource,
   discountCopied,
+  documentStyleFields,
   executeResourceAction,
   getResource,
   unbilledTimeLinesForClient,
@@ -676,6 +677,7 @@ function createIssuedInvoice(
       poNumber: fill(profile.poNumber),
       description: fill(profile.description),
       presentation: profile.presentationJson ?? undefined,
+      ...documentStyleFields(isRecord(profile.rawJson) ? profile.rawJson : {}),
       recurringProfileSourceId: profile.sourceId,
       // A template with online payments turned off makes invoices without them (and without AutoPay).
       ...(isRecord(profile.rawJson) && profile.rawJson.onlinePaymentsEnabled === false

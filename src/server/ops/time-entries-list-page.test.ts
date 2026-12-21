@@ -70,4 +70,99 @@ describe("Time entries list on the server", () => {
     await app.request("POST", `/api/resources/timeEntries/${firstId}/actions/mark_billed`, {});
     expect((await list("limit=1")).unbilledSeconds).toBe(64800 - 1800);
   });
+
+  it("gives a billed entry its invoice's number, which isn't the invoice's id", async () => {
+    t = createTestApp();
+    await t.request("POST", "/api/setup", { business: TEST_BUSINESS, owner: TEST_OWNER });
+    const app = t;
+    const post = async (path: string, body: unknown) =>
+      (await app.request("POST", `/api/resources/${path}`, body)).json.data;
+    const client = await post("clients", { organization: "Acme Inc." });
+    const log = (note: string) =>
+      post("timeEntries", {
+        clientSourceId: client.sourceId,
+        note,
+        duration: 3600,
+        startedAt: "2025-04-10T10:00:00",
+      });
+    const billed = await log("Billed");
+    await log("Unbilled");
+    const invoice = await post(`timeEntries/${billed.sourceId}/actions/generate_invoice`, {
+      rate: 100,
+    });
+    expect(invoice.invoiceNumber).not.toBe(invoice.sourceId);
+    const { rows } = (await app.request("GET", "/api/time-entries/list?limit=30")).json.data;
+    const numbers = rows.map((r: Record<string, unknown>) => [r.note, r.invoiceNumber]);
+    expect(Object.fromEntries(numbers)).toEqual({
+      Billed: invoice.invoiceNumber,
+      Unbilled: null,
+    });
+  });
+
+  it("hides invoice numbers from a team member who can't view invoices", async () => {
+    t = createTestApp();
+    await t.request("POST", "/api/setup", { business: TEST_BUSINESS, owner: TEST_OWNER });
+    const app = t;
+    const ownerCookie = app.getCookie();
+    const post = async (path: string, body: unknown) =>
+      (await app.request("POST", `/api/resources/${path}`, body)).json.data;
+    const client = await post("clients", { organization: "Acme Inc." });
+    const project = await post("projects", {
+      title: "Client Project",
+      clientSourceId: client.sourceId,
+    });
+    const invite = await app.request("POST", "/api/team-members", {
+      firstName: "Casey",
+      email: "casey@example.com",
+      role: "employee",
+      assignedProjectIds: [project.sourceId],
+    });
+    expect(invite.status).toBe(201);
+    const token = new URL(invite.json.inviteUrl).searchParams.get("reset");
+    app.setCookie("");
+    expect(
+      (
+        await app.request("POST", "/api/auth/reset-password", {
+          token,
+          password: `pw-${crypto.randomUUID()}`,
+        })
+      ).status,
+    ).toBe(200);
+    const employeeCookie = app.getCookie();
+    const entry = await post("timeEntries", {
+      projectSourceId: project.sourceId,
+      note: "Employee work",
+      duration: 3600,
+      startedAt: "2025-04-10T10:00:00",
+    });
+    expect(entry?.sourceId).toBeTruthy();
+
+    app.setCookie(ownerCookie);
+    const invoice = await post(`timeEntries/${entry.sourceId}/actions/generate_invoice`, {
+      rate: 100,
+    });
+    expect(invoice.invoiceNumber).not.toBe(invoice.sourceId);
+    const ownerRows = (await app.request("GET", "/api/time-entries/list?limit=30")).json.data.rows;
+    expect(ownerRows[0]).toMatchObject({
+      sourceId: entry.sourceId,
+      invoiceNumber: invoice.invoiceNumber,
+    });
+
+    app.setCookie(employeeCookie);
+    const employeeRows = (await app.request("GET", "/api/time-entries/list?limit=30")).json.data
+      .rows;
+    expect(employeeRows).toHaveLength(1);
+    expect(employeeRows[0]).toMatchObject({
+      sourceId: entry.sourceId,
+      invoiceNumber: null,
+    });
+    const windowRows = (
+      await app.request("GET", "/api/time-entries/list?window=1&from=2025-04-01&to=2025-04-30")
+    ).json.data.rows;
+    expect(windowRows).toHaveLength(1);
+    expect(windowRows[0]).toMatchObject({
+      sourceId: entry.sourceId,
+      invoiceNumber: null,
+    });
+  });
 });

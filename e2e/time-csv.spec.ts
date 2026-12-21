@@ -18,7 +18,7 @@ test("the CSV export holds what the All view's filters match, on every page", as
       clientSourceId: client.sourceId,
       projectSourceId: project.sourceId,
       note: `${tag} ${label}`,
-      duration: 4486,
+      duration: 4560,
       billable: true,
       isLogged: true,
       startedAt: `${today()}T12:00:00`,
@@ -54,13 +54,13 @@ test("the CSV export holds what the All view's filters match, on every page", as
   await page.getByLabel("Billing Status").selectOption("Unbilled");
   await page.getByLabel("Project", { exact: true }).selectOption(project.sourceId);
   await page.getByRole("button", { name: "Apply" }).click();
-  // 31 × 1:14:46.
-  await expect(page.getByText("Total Unbilled: 38:38")).toBeVisible();
+  // 31 × 1:16 (76 whole minutes, saved as 4560s).
+  await expect(page.getByText("Total Unbilled: 39:16")).toBeVisible();
   const csv = await exported();
   expect(notesIn(csv)).toEqual([...matching].sort());
   expect(csv.trim().split("\n")).toHaveLength(32);
   // Hours to 4 decimals, as in the Time Entry Details CSV.
-  expect(csv).toContain(",1.2461,");
+  expect(csv).toContain(",1.2667,");
   await expect(page.getByText("Exported 31 time entries to CSV")).toBeVisible();
 
   // The other views have no filters of their own: they export everything, as before.

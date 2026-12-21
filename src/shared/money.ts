@@ -246,6 +246,15 @@ export const UNIT_COST_DECIMALS = 4;
 export const QTY_DECIMALS = 6;
 
 /**
+ * A quantity as shown, to at most four decimals like FreshBooks: a minute's 0.016667 h is 0.0167.
+ * Only for display: a line priced from it would be off (0.0167 h × $150 is $2.51, not $2.50). One
+ * too small for four decimals is shown whole rather than as 0.
+ */
+export function shownQty(qty: number): number {
+  return parseMinor(qty, 4) / 10_000 || qty;
+}
+
+/**
  * Hourly billable rates (team members, projects, services and the Generate Invoice override) are
  * whole cents, as in FreshBooks, so "1.5 h × $75.56" always multiplies out to the line amount.
  * Invoice and bill line unit prices are separate and keep up to UNIT_COST_DECIMALS.
