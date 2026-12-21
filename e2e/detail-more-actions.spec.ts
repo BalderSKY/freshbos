@@ -1,10 +1,10 @@
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { create, expect, test, uniq } from "./helpers";
 
 /** Opens More Actions and reads its items. */
-async function openMenu(page: Page) {
-  await page.getByRole("button", { name: "More Actions", exact: true }).click();
-  const menu = page.getByRole("menu");
+async function openMenu(within: Page | Locator) {
+  await within.getByRole("button", { name: "More Actions", exact: true }).click();
+  const menu = within.getByRole("menu");
   await expect(menu).toBeVisible();
   const items = (await menu.getByRole("menuitem").allInnerTexts()).map((t) => t.trim());
   return { menu, items };
@@ -13,12 +13,13 @@ async function openMenu(page: Page) {
 test("a project's More Actions: FreshBooks' items and order, and Delete until it is deleted", async ({
   page,
 }) => {
-  page.on("dialog", (d) => void d.accept());
   const project = await create(page, "projects", { title: uniq("Menu project") });
   const url = `/projects/${project.sourceId}`;
 
   await page.goto(url);
-  await expect(page.getByRole("main").getByRole("button", { name: "Edit" })).toBeVisible();
+  await expect(
+    page.getByRole("main").getByRole("button", { name: "Edit", exact: true }),
+  ).toBeVisible();
   const active = await openMenu(page);
   expect(active.items).toEqual(["Generate Invoice", "Duplicate", "Archive", "Delete"]);
   await active.menu.getByRole("menuitem", { name: "Archive" }).click();
@@ -37,7 +38,6 @@ test("a project's More Actions: FreshBooks' items and order, and Delete until it
 });
 
 test("an open expense's More Actions: Archive and Delete, also on a phone", async ({ page }) => {
-  page.on("dialog", (d) => void d.accept());
   const expense = await create(page, "expenses", { vendor: uniq("Menu Cafe"), amount: 12 });
 
   for (const width of [390, 320]) {
@@ -50,7 +50,7 @@ test("an open expense's More Actions: Archive and Delete, also on a phone", asyn
     const x = await close.boundingBox();
     expect(x!.y + x!.height, `Close at ${width} px`).toBeLessThanOrEqual(save!.y);
     expect(save!.x + save!.width, `Save Changes at ${width} px`).toBeLessThanOrEqual(width);
-    const { menu, items } = await openMenu(page);
+    const { menu, items } = await openMenu(drawer);
     expect(items).toEqual(["Archive", "Delete"]);
     const box = await menu.boundingBox();
     expect(box!.x, `the menu at ${width} px`).toBeGreaterThanOrEqual(0);
@@ -61,7 +61,7 @@ test("an open expense's More Actions: Archive and Delete, also on a phone", asyn
     await expect(close).toBeVisible();
   }
 
-  const { menu } = await openMenu(page);
+  const { menu } = await openMenu(page.getByRole("dialog"));
   await menu.getByRole("menuitem", { name: "Delete" }).click();
   await expect(page.getByText("Expense deleted")).toBeVisible();
 });
