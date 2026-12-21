@@ -917,12 +917,20 @@ export const timeEntriesPage = defineOp({
   access: "session",
   input: TimeEntriesPageInput,
   run: (ctx, input) => {
+    // Only members with the Invoices module see invoice numbers (as client balances, #681).
+    const showInvoiceNumbers =
+      !ctx.session || ctx.session.member.permissions.modules.invoices === true;
     if (input.window) {
       // A calendar's days: whole entries, the member's only.
       const ids = filterTimeEntryList(timeEntryListRows(ctx, { from: input.from, to: input.to }), {
         member: input.member,
       }).map((r) => r.sourceId);
-      return { data: { rows: timeEntryListRowsByIds(ctx.db, ids), total: ids.length } };
+      return {
+        data: {
+          rows: timeEntryListRowsByIds(ctx.db, ids, showInvoiceNumbers),
+          total: ids.length,
+        },
+      };
     }
     const every = timeEntryListRows(ctx);
     const mine = filterTimeEntryList(every, { member: input.member });
@@ -947,7 +955,7 @@ export const timeEntriesPage = defineOp({
     }
     return {
       data: {
-        rows: timeEntryListRowsByIds(ctx.db, page),
+        rows: timeEntryListRowsByIds(ctx.db, page, showInvoiceNumbers),
         total: matching.length,
         unbilledSeconds,
         latestDate: latest || null,

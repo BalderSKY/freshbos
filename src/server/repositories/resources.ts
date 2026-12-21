@@ -2205,18 +2205,33 @@ function formatInvoicesForList(
   });
 }
 
-/** These time entries as the time entry list shows them, in the order of `ids`. */
+/**
+ * These time entries as the time entry list shows them, in the order of `ids`. Their invoices'
+ * numbers are only for members who can open Invoices.
+ */
 export function timeEntryListRowsByIds(
   db: DatabaseClient,
   ids: string[],
+  showInvoiceNumbers: boolean,
 ): Array<Record<string, unknown>> {
   if (ids.length === 0) return [];
   const found = db.select().from(timeEntries).where(inJsonArray(timeEntries.sourceId, ids)).all();
   const byId = new Map(found.map((r) => [r.sourceId, r]));
   const names = timeEntryNames(db);
+  const invoiceIds = showInvoiceNumbers ? found.flatMap((r) => r.invoiceSourceId ?? []) : [];
+  const invoiceNumbers = new Map(
+    db
+      .select({ sourceId: invoices.sourceId, number: invoices.invoiceNumber })
+      .from(invoices)
+      .where(inJsonArray(invoices.sourceId, invoiceIds))
+      .all()
+      .map((i) => [i.sourceId, i.number]),
+  );
   return ids.flatMap((id) => {
     const r = byId.get(id);
-    return r ? [formatTimeEntryRow(r, names)] : [];
+    if (!r) return [];
+    const invoiceNumber = invoiceNumbers.get(r.invoiceSourceId ?? "") ?? null;
+    return [{ ...formatTimeEntryRow(r, names), invoiceNumber }];
   });
 }
 
