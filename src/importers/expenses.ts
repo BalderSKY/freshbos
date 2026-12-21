@@ -336,6 +336,23 @@ export function foldSeededExpenseCategory(ctx: ImportContext, raw: JsonRecord): 
     ? seeded.find((row) => normalizeCategoryName(row.category!) === normalizeCategoryName(name))
     : undefined;
   if (sameName?.sourceId === categorySourceId) return; // the upsert turns it into the import
+  // A category created or renamed here sits on this id: don't fold another starter row into it.
+  if (
+    !sameId &&
+    ctx.sqlite
+      .prepare(
+        `SELECT 1 FROM expense_categories c
+         WHERE c.source_id = ?
+           AND NOT EXISTS (
+             SELECT 1 FROM source_records r
+             WHERE r.endpoint_id = 'expenseCategories' AND r.source_id = c.source_id
+           )
+         LIMIT 1`,
+      )
+      .get(categorySourceId)
+  ) {
+    return;
+  }
 
   if (sameId) {
     // Another starter category sits on the FreshBooks id: give it the next free id.

@@ -194,6 +194,33 @@ describe("the category that comes with an expense", () => {
       expect(importInto(c, mode, "expenseCategories", rent)).toMatchObject({ conflicts: ["4"] });
     },
   );
+
+  it.each(["merge", "refresh"] as const)(
+    "doesn't fold a starter category into a clashing category made here (%s)",
+    (mode) => {
+      const c = ctx();
+      const insert = c.sqlite.prepare(
+        "INSERT INTO expense_categories (source_id, category, is_cogs, raw_json) VALUES (?, ?, 0, '{}')",
+      );
+      insert.run("4", "My own category");
+      insert.run("9", "Rent");
+      c.sqlite
+        .prepare(
+          "INSERT INTO expenses (source_id, category_source_id, vendor, amount, currency_code, date, raw_json) VALUES ('local-1', '9', 'Owner Landlord', '500.00', 'USD', '2025-12-01', '{}')",
+        )
+        .run();
+      expect(importInto(c, mode, "expenses", expense(77))).toMatchObject({ imported: 1 });
+      expect(categories()).toEqual([
+        { id: "4", category: "My own category" },
+        { id: "9", category: "Rent" },
+      ]);
+      expect(
+        sqlite!
+          .prepare("SELECT category_source_id AS c FROM expenses WHERE source_id = 'local-1'")
+          .get(),
+      ).toEqual({ c: "9" });
+    },
+  );
 });
 
 describe("a record that can't be saved", () => {
