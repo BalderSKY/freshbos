@@ -271,8 +271,13 @@ function revalueLaterTrips(
       trip.expense_currency !== trip.currency_code
     )
       continue;
+    const sameRate = (a: string, b: string | null) => b !== null && Number(a) === Number(b);
     const savedRates = [...(trip.rate_breakdown ?? "").matchAll(/× ([\d.]+)/g)].map((m) => m[1]);
-    if (!savedRates.every((rate) => rate === period.rate || rate === period.rateAfter)) continue;
+    if (
+      !savedRates.length ||
+      !savedRates.every((rate) => sameRate(rate, period.rate) || sameRate(rate, period.rateAfter))
+    )
+      continue;
     const valued = mileageAmount(period, Number(trip.distance), prior, table.unit);
     if (valued.amount === trip.amount) continue;
     const expTaxes = ctx.sqlite

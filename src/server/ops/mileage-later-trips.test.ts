@@ -251,4 +251,52 @@ describe("a driver's later trips in the year", () => {
     expect(await s.amounts(fixedTax)).toEqual(["73.00", "73.00"]);
     expect(await s.amounts(pctTax)).toEqual(["67.00", "67.00"]);
   });
+
+  it("matches rates written with trailing zeros and skips trips with no breakdown", async () => {
+    const s = await setup();
+    const { periods } = (await s.send("GET", "/mileage/rates")).data.rates.find(
+      (r: any) => r.id === "CA",
+    );
+    const setRate = (rate: string) =>
+      s.send("PUT", "/mileage/rates", {
+        rates: [{ id: "CA", periods: [periods[0], { ...periods[1], rate }] }],
+      });
+
+    await s.add("2026-02-01", 4800);
+    const june = (await s.add("2026-06-01", 100)).data;
+    const noBreakdown = (await s.add("2026-06-02", 100)).data;
+    expect(await s.amounts(june)).toEqual(["73.00", "73.00"]);
+    expect(await s.amounts(noBreakdown)).toEqual(["73.00", "73.00"]);
+    s.app.sqlite
+      .prepare("UPDATE mileage_trips SET rate_breakdown = NULL WHERE source_id = ?")
+      .run(noBreakdown.source_id);
+
+    await setRate("0.730");
+    // Same numeric rate (0.730 == 0.73), so June is valued again; the row with no breakdown stays put.
+    const march = await s.add("2026-03-01", 1000);
+    expect(march).toMatchObject({ laterTripsChanged: 1 });
+    expect(await s.amounts(june)).toEqual(["67.00", "67.00"]);
+    expect(await s.amounts(noBreakdown)).toEqual(["73.00", "73.00"]);
+
+    // Restore 0.73: June (now saved with 0.67) moves back to 73.00, noBreakdown still stays put.
+    await setRate("0.73");
+    expect(await s.send("DELETE", `/mileage/${march.data.source_id}`)).toMatchObject({
+      laterTripsChanged: 1,
+    });
+    expect(await s.amounts(june)).toEqual(["73.00", "73.00"]);
+    expect(await s.amounts(noBreakdown)).toEqual(["73.00", "73.00"]);
+  });
+
+  it("keeps the UK tax year boundary at 6 April", async () => {
+    const s = await setup();
+    await s.add("2025-05-01", 9900, "UK");
+    const apr5 = (await s.add("2026-04-05", 100, "UK")).data;
+    const apr6 = (await s.add("2026-04-06", 100, "UK")).data;
+    expect(await s.amounts(apr5)).toEqual(["45.00", "45.00"]);
+    expect(await s.amounts(apr6)).toEqual(["55.00", "55.00"]);
+    const late = await s.add("2025-06-01", 200, "UK");
+    expect(late).toMatchObject({ laterTripsChanged: 1 });
+    expect(await s.amounts(apr5)).toEqual(["25.00", "25.00"]);
+    expect(await s.amounts(apr6)).toEqual(["55.00", "55.00"]);
+  });
 });
