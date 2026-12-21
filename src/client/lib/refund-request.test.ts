@@ -7,6 +7,7 @@ import {
   refundOutcomeUnknown,
   rememberRefundRequest,
 } from "./refund-request";
+import { RefusedAmountError } from "./refused-amount";
 
 function memoryStore() {
   const m = new Map<string, string>();
@@ -40,6 +41,11 @@ describe("refund request ids", () => {
       false,
     );
     expect(refundOutcomeUnknown(new ApiError(409, "x", "Conflict"))).toBe(false);
+  });
+
+  it("knows a refund stopped by a refused amount field was never sent", () => {
+    const field = {} as HTMLInputElement;
+    expect(refundOutcomeUnknown(new RefusedAmountError(field, "Use 2 decimals."))).toBe(false);
   });
 });
 

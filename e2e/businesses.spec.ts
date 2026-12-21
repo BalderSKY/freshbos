@@ -179,6 +179,42 @@ test("the timer stays with the business it was filled in", async ({ page, browse
   await owner.context.close();
 });
 
+test("the popped-out timer shows the business it was popped out from", async ({
+  page,
+  browser,
+}) => {
+  const owner = await newLogin(page, browser, { role: "owner", businessId: "primary" });
+  const betaName = uniq("Beta Studio");
+  await createBusiness(owner.page, betaName, owner.home.id);
+  const alpha = owner.page;
+  await alpha.goto("/timer");
+  const work = uniq("Alpha work");
+  await alpha.getByLabel("Note", { exact: true }).fill(work);
+
+  const openTimer = async (tab: typeof alpha) => {
+    await tab.getByRole("button", { name: "Help" }).click();
+    await tab.getByRole("button", { name: "Open timer" }).click();
+  };
+  const popOut = async (tab: typeof alpha) => {
+    await openTimer(tab);
+    const opened = tab.context().waitForEvent("page");
+    await tab.getByRole("button", { name: "Pop out timer" }).click();
+    return opened;
+  };
+  await alpha.goto("/");
+  const win = await popOut(alpha);
+  await expect(win.getByLabel("Note", { exact: true })).toHaveValue(work);
+
+  // The same tab switches to Beta and pops out again into the same window: Beta's timer, not Alpha's.
+  await switchTo(alpha, betaName);
+  await openTimer(alpha);
+  await alpha.getByRole("button", { name: "Pop out timer" }).click();
+  await expect(win).toHaveURL(/\/timer/);
+  await expect(win.getByLabel("Note", { exact: true })).toHaveValue("");
+  expect(owner.context.pages()).toHaveLength(2);
+  await owner.context.close();
+});
+
 test("a new expense starts in the currency last used in that business", async ({
   page,
   browser,
