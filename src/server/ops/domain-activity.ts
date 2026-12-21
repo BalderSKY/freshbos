@@ -976,6 +976,8 @@ function buildNotification(
         "agreements.expired": `${label} expired unsigned`,
         "agreements.voided": `${label} was voided`,
         "agreements.sent": `${label} was sent for signature`,
+        "agreements.completion_resent": `Signed copy of ${label} resent to ${by}`,
+        "agreements.completion_resend_failed": `Resending signed copy of ${label} to ${by} failed`,
         "agreements.invoice_sent": `Invoice sent because ${label} was signed`,
         "agreements.recurring_activated": `Recurring template started because ${label} was signed`,
       };

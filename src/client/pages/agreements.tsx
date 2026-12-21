@@ -64,6 +64,11 @@ type Signer = {
   signature?: { type: string; text: string; image: string | null } | null;
   ip?: string | null;
   userAgent?: string | null;
+  completionEmail?: {
+    status: "sent" | "failed" | "sending";
+    sentAt: string | null;
+    detail: string | null;
+  } | null;
 };
 
 type AgreementDetail = {
@@ -1019,6 +1024,7 @@ export function AgreementDetailPage() {
   const { state } = useSession();
   const q = useAgreement(agreementId);
   const [busy, setBusy] = useState(false);
+  const [resendingSignerId, setResendingSignerId] = useState<string | null>(null);
   const [countersigning, setCountersigning] = useState(false);
   const [voiding, setVoiding] = useState(false);
   usePageTitle(q.data ? `${q.data.agreementNumber} · ${q.data.title}` : "Agreement");
@@ -1028,11 +1034,30 @@ export function AgreementDetailPage() {
   if (!a) return <EmptyState message="Agreement not found." />;
   const base = `/api/agreements/${encodeURIComponent(a.sourceId)}`;
   const canWrite = can("POST", `${base}/send`);
+  const canResendCompletion = can("POST", `${base}/resend-completion`);
   const canCountersign =
     (state?.permissions.level ?? 0) >= 80 && can("POST", `${base}/countersign`);
   const refresh = async () => {
     await qc.invalidateQueries({ queryKey: ["agreement", a.sourceId] });
     await qc.invalidateQueries({ queryKey: ["agreements"] });
+  };
+  const resendCompletion = async (signer: Signer) => {
+    if (!signer.sourceId) return;
+    setResendingSignerId(signer.sourceId);
+    try {
+      await apiSend(`${base}/resend-completion`, "POST", {
+        signerSourceId: signer.sourceId,
+      });
+      toast(`Signed copy sent to ${signer.email}`, "success");
+      await refresh();
+      await qc.invalidateQueries({ queryKey: ["resources", "sentEmails"] });
+    } catch (err) {
+      toast(`Not sent: ${errorMessage(err)}`, "error");
+      await refresh();
+      await qc.invalidateQueries({ queryKey: ["resources", "sentEmails"] });
+    } finally {
+      setResendingSignerId(null);
+    }
   };
   const act = async (label: string, fn: () => Promise<unknown>, done: string) => {
     setBusy(true);
@@ -1280,6 +1305,48 @@ export function AgreementDetailPage() {
                   ) : null}
                   {s.declineReason ? (
                     <div style={{ fontSize: 13 }}>Reason: {s.declineReason}</div>
+                  ) : null}
+                  {a.status === "completed" && s.completionEmail ? (
+                    s.completionEmail.status === "failed" ? (
+                      <div
+                        role="alert"
+                        style={{
+                          marginTop: 6,
+                          fontSize: 12.5,
+                          color: "var(--danger-text)",
+                          display: "grid",
+                          gap: 6,
+                        }}
+                      >
+                        <div>
+                          Signed copy email failed
+                          {s.completionEmail.detail
+                            ? `: ${s.completionEmail.detail.replace(/^Error:\s*/i, "")}`
+                            : ""}
+                        </div>
+                        {canResendCompletion && s.sourceId ? (
+                          <div>
+                            <button
+                              type="button"
+                              className="btn sm"
+                              disabled={busy || resendingSignerId !== null}
+                              onClick={() => void resendCompletion(s)}
+                            >
+                              {resendingSignerId === s.sourceId ? "Sending…" : "Resend signed copy"}
+                            </button>
+                          </div>
+                        ) : null}
+                      </div>
+                    ) : s.completionEmail.status === "sent" ? (
+                      <div className="muted" style={{ marginTop: 4, fontSize: 12 }}>
+                        Signed copy emailed
+                        {s.completionEmail.sentAt ? ` ${dateTime(s.completionEmail.sentAt)}` : ""}
+                      </div>
+                    ) : (
+                      <div className="muted" style={{ marginTop: 4, fontSize: 12 }}>
+                        Sending signed copy…
+                      </div>
+                    )
                   ) : null}
                 </li>
               ))}
