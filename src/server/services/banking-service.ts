@@ -1142,13 +1142,16 @@ export function canAutoCreateExpense(db: DatabaseClient, date: string | null | u
   return !isDateLocked(db, date);
 }
 
-/** Stable de-duplication signature for a statement line (minor units, no float rounding). */
+/**
+ * Stable de-duplication signature for a statement line (minor units, no float rounding). `amount` is
+ * positive for money out: a refund isn't the charge it gives back.
+ */
 function statementSignature(
   date: string | null | undefined,
   amount: number | string | null | undefined,
   merchant: string | null | undefined,
 ) {
-  return `${date ?? ""}|${Math.abs(parseMinor(amount ?? 0, 3))}|${normalizeMerchantKey(merchant)}`;
+  return `${date ?? ""}|${parseMinor(amount ?? 0, 3)}|${normalizeMerchantKey(merchant)}`;
 }
 
 function slugify(value: string | null | undefined): string {
@@ -1292,12 +1295,22 @@ export function parseStatementRaw(
   const existingExpenses = db.select().from(expenses).all();
   const txById = new Map(existingBankTxs.map((tx) => [tx.sourceId, tx]));
 
-  const existingByFitId = new Map<string, { txId?: string; expId?: string }>();
-  const existingBySig = new Map<string, { txId?: string; expId?: string }>();
+  type ExistingLine = { txId?: string; expId?: string; moneyIn?: boolean };
+  const existingByFitId = new Map<string, ExistingLine>();
+  const existingBySig = new Map<string, ExistingLine>();
+  // An id made up here leaves out the sign, so a refund's can be that of the charge it gives back.
+  const byMadeUpId = (id: string, isCharge: boolean) => {
+    const line = existingByFitId.get(id);
+    return line && !line.moneyIn === isCharge ? line : undefined;
+  };
 
   for (const tx of existingBankTxs) {
     if (tx.bankConnectionSourceId !== bankConnectionSourceId) continue;
-    const entry = { txId: tx.sourceId, expId: tx.matchedExpenseSourceId ?? undefined };
+    const entry = {
+      txId: tx.sourceId,
+      expId: tx.matchedExpenseSourceId ?? undefined,
+      moneyIn: Number(tx.amount) < 0,
+    };
     existingByFitId.set(bankTxFitId(tx), entry);
     const sig = statementSignature(tx.date, tx.amount, tx.merchant || tx.description);
     existingBySig.set(sig, entry);
@@ -1313,7 +1326,7 @@ export function parseStatementRaw(
       const key = tx ? bankTxFitId(tx) : exp.transactionSourceId;
       // Keep the transaction ID found above: it is what marks the row as already imported.
       const prev = existingByFitId.get(key);
-      existingByFitId.set(key, { txId: prev?.txId, expId: prev?.expId ?? exp.sourceId });
+      existingByFitId.set(key, { ...prev, expId: prev?.expId ?? exp.sourceId });
     }
     const sig = statementSignature(exp.date, exp.amount, exp.vendor || exp.notes);
     if (!existingBySig.has(sig)) {
@@ -1355,9 +1368,7 @@ export function parseStatementRaw(
       const bankFitId = extractOfxTag(rawBlock, "FITID");
       const fitId =
         bankFitId || `ofx-${dtPosted}-${storedMoney(Math.abs(trnAmtRaw), currencyCode)}-${idx + 1}`;
-      const legacyFitId = bankFitId
-        ? fitId
-        : `ofx-${dtPosted}-${normalizeMoney(Math.abs(trnAmtRaw))}-${idx + 1}`;
+      const legacyFitId = `ofx-${dtPosted}-${normalizeMoney(Math.abs(trnAmtRaw))}-${idx + 1}`;
       const name = extractOfxTag(rawBlock, "NAME") || "";
       const memo = extractOfxTag(rawBlock, "MEMO") || "";
       const description = [name, memo].filter(Boolean).join(" ").trim() || "Bank Transaction";
@@ -1380,9 +1391,12 @@ export function parseStatementRaw(
         currencyCode,
       });
 
-      const sig = statementSignature(dtPosted, trnAmtRaw, merchant || description);
+      const sig = statementSignature(dtPosted, normalizedAmount, merchant || description);
       const dupMatch =
-        existingByFitId.get(fitId) ?? existingByFitId.get(legacyFitId) ?? existingBySig.get(sig);
+        (bankFitId
+          ? existingByFitId.get(bankFitId)
+          : (byMadeUpId(fitId, isCharge) ?? byMadeUpId(legacyFitId, isCharge))) ??
+        existingBySig.get(sig);
 
       transactions.push({
         fitId,
@@ -1441,7 +1455,7 @@ export function parseStatementRaw(
 
     const sig = statementSignature(date, amount, merchant || description);
     const dupMatch =
-      existingByFitId.get(fitId) ?? existingByFitId.get(legacyFitId) ?? existingBySig.get(sig);
+      byMadeUpId(fitId, isCharge) ?? byMadeUpId(legacyFitId, isCharge) ?? existingBySig.get(sig);
 
     transactions.push({
       fitId,

@@ -310,6 +310,54 @@ describe("statement import", () => {
     },
   );
 
+  // A shop's refund on the day of the purchase has the same day, amount and name as the charge.
+  const charge: [string, string, string, string] = ["a", "20261210", "-49.99", "ACME CLOUD"];
+  const refund: [string, string, string, string] = ["b", "20261210", "49.99", "ACME CLOUD"];
+  const lines = () =>
+    sqlite
+      .prepare("SELECT amount, matched_expense_source_id IS NOT NULL FROM bank_transactions")
+      .raw()
+      .all();
+
+  it.each([
+    ["OFX", ofx("1111", [charge]), ofx("1111", [refund, charge])],
+    [
+      "OFX without the bank's ids",
+      ofx("1111", [charge]).replaceAll(/<FITID>\w/g, ""),
+      ofx("1111", [refund, charge]).replaceAll(/<FITID>\w/g, ""),
+    ],
+    [
+      "CSV",
+      "Date,Description,Amount\n2026-12-10,Acme Cloud,-49.99",
+      "Date,Description,Amount\n2026-12-10,Acme Cloud,49.99\n2026-12-10,Acme Cloud,-49.99",
+    ],
+  ])("imports a same-day refund that comes in a later file: %s", (_format, first, later) => {
+    parseAndImportBankStatement(db, { content: first });
+    expect(parseAndImportBankStatement(db, { content: later })).toMatchObject({
+      importedTransactionsCount: 1,
+      createdExpensesCount: 0,
+      skippedDuplicatesCount: 1,
+    });
+    expect(lines()).toEqual([
+      ["49.99", 1],
+      ["-49.99", 0],
+    ]);
+    // Either file again adds nothing.
+    for (const content of [first, later])
+      expect(parseAndImportBankStatement(db, { content }).importedTransactionsCount).toBe(0);
+  });
+
+  it("matches an expense entered by hand to the charge, not to its refund", () => {
+    sqlite.exec(
+      "INSERT INTO expenses (source_id, vendor, date, amount, currency_code, visibility_state, raw_json) VALUES ('7', 'Acme Cloud', '2026-12-10', '49.99', 'USD', 0, '{}')",
+    );
+    parseAndImportBankStatement(db, { content: ofx("1111", [charge, refund]) });
+    expect(lines()).toEqual([
+      ["49.99", 1],
+      ["-49.99", 0],
+    ]);
+  });
+
   // Was a bug (critical): bank_transactions.source_id was the bare FITID, which is only unique per
   // account. A second account's statement reusing a FITID was "matched" to the first account's
   // expense, the insert hit onConflictDoNothing, and the summary still counted it as imported.
