@@ -1607,6 +1607,26 @@ export function TimeTrackingPage() {
             </div>
             <div className="cell-sub tt-note">
               <strong>{resolveServiceName(e)}</strong>
+              {/* Here, not in the last column: the row's Edit and Delete buttons cover that one. */}
+              {e.invoiceSourceId && (
+                <>
+                  {" · "}
+                  <button
+                    type="button"
+                    className="ui-onboard-cta"
+                    style={{ whiteSpace: "nowrap" }}
+                    onClick={(ev) => {
+                      ev.stopPropagation();
+                      navigate({
+                        to: "/invoices/$invoiceId",
+                        params: (pp) => ({ ...pp, invoiceId: String(e.invoiceSourceId) }),
+                      });
+                    }}
+                  >
+                    #{entryCols(e).invoiceNumber ?? e.invoiceSourceId}
+                  </button>
+                </>
+              )}
               {note ? ` · ${note}` : ""}
             </div>
           </div>
@@ -1645,25 +1665,7 @@ export function TimeTrackingPage() {
             >
               {formatHMM(dur)}
             </span>
-            <div style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-              <StatusBadge status={statusText} />
-              {e.invoiceSourceId && (
-                <button
-                  type="button"
-                  className="ui-onboard-cta"
-                  style={{ fontSize: 11.5 }}
-                  onClick={(ev) => {
-                    ev.stopPropagation();
-                    navigate({
-                      to: "/invoices/$invoiceId",
-                      params: (pp) => ({ ...pp, invoiceId: String(e.invoiceSourceId) }),
-                    });
-                  }}
-                >
-                  #{entryCols(e).invoiceNumber ?? e.invoiceSourceId}
-                </button>
-              )}
-            </div>
+            <StatusBadge status={statusText} />
           </div>
         );
       },
