@@ -153,3 +153,13 @@ it("keeps breakdown=transactionType and drops other values (#1003)", () => {
   expect(validateReportSearch({ breakdown: "account" })).toEqual({});
   expect(validateReportSearch({ breakdown: "bogus" })).toEqual({});
 });
+
+it("keeps excludePersonal=1/true and drops other values (#1008)", () => {
+  expect(validateReportSearch({ excludePersonal: "1" })).toEqual({ excludePersonal: "1" });
+  expect(validateReportSearch({ excludePersonal: 1 })).toEqual({ excludePersonal: "1" });
+  expect(validateReportSearch({ excludePersonal: "true" })).toEqual({ excludePersonal: "1" });
+  expect(validateReportSearch({ excludePersonal: true })).toEqual({ excludePersonal: "1" });
+  expect(validateReportSearch({ excludePersonal: "0" })).toEqual({});
+  expect(validateReportSearch({ excludePersonal: false })).toEqual({});
+  expect(validateReportSearch({ excludePersonal: "no" })).toEqual({});
+});

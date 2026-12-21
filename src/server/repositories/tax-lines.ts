@@ -446,13 +446,15 @@ export function expenseTaxLines(
     .select({
       sourceId: expenses.sourceId,
       visibilityState: expenses.visibilityState,
+      isPersonal: expenses.isPersonal,
       date: expenses.date,
       amount: expenses.amount,
       currencyCode: expenses.currencyCode,
     })
     .from(expenses)
     .all()) {
-    if (e.visibilityState === 1 || !e.date) continue;
+    // Personal expenses (#1008) are not business expenses and do not claim recoverable input tax credits.
+    if (e.visibilityState === 1 || e.isPersonal || !e.date) continue;
     const s = split.get(e.sourceId);
     if (!s) continue;
     const currency = (e.currencyCode || baseCurrency).toUpperCase();

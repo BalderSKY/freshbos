@@ -322,6 +322,16 @@ function BankExpenseForm({
             ) : null}
           </>
         ) : null}
+        <Field label="Personal expense" full>
+          <label style={{ display: "flex", gap: 6, alignItems: "center", fontSize: 13 }}>
+            <input
+              type="checkbox"
+              checked={v.isPersonal}
+              onChange={(e) => set("isPersonal", e.target.checked)}
+            />
+            Personal expense (excluded from Profit &amp; Loss and Dashboard Spending)
+          </label>
+        </Field>
         <Field label="Notes" full>
           <input className="input" value={v.notes} onChange={(e) => set("notes", e.target.value)} />
         </Field>

@@ -119,6 +119,8 @@ export type ReportFilterField =
   | { kind: "text"; param: ReportFilterParam; label: string; placeholder?: string }
   /** Checkboxes (Customize Report's columns): ?param=a,b. None ticked = left out of the URL. */
   | { kind: "toggles"; param: ReportFilterParam; label: string; options: Options }
+  /** Single boolean checkbox (Expense Report's Exclude Personal Expenses): ?param=1 when ticked. */
+  | { kind: "checkbox"; param: ReportFilterParam; label: string }
   /** Group By: one of `options`; the first is the default (left out of the URL). */
   | { kind: "groupBy"; label?: string; options: FilterOption[] };
 
@@ -464,6 +466,11 @@ export const REPORT_FILTERS: Record<string, ReportFilterDecl> = {
         allLabel: "All Projects",
         options: (report) => report?.filterOptions?.project ?? [],
       },
+      {
+        kind: "checkbox",
+        param: "excludePersonal",
+        label: "Exclude Personal Expenses",
+      },
       DETAIL_VIEW,
     ],
   },
@@ -626,6 +633,7 @@ export function fieldParam(field: ReportFilterField): ReportFilterParam {
   return field.kind === "select" ||
     field.kind === "multiSelect" ||
     field.kind === "toggles" ||
+    field.kind === "checkbox" ||
     field.kind === "text"
     ? field.param
     : field.kind;
@@ -1136,6 +1144,29 @@ export function ReportFilterFieldView({
           onChange={onChange}
           options={optionsOf(field.options, report, draft)}
         />
+      );
+    case "checkbox":
+      return (
+        <label
+          htmlFor={`report-${field.param}`}
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 8,
+            fontSize: 13,
+            fontWeight: 600,
+            color: "var(--text)",
+            cursor: "pointer",
+          }}
+        >
+          <input
+            id={`report-${field.param}`}
+            type="checkbox"
+            checked={value === "1" || value === "true"}
+            onChange={(e) => onChange(e.target.checked ? "1" : "")}
+          />
+          {field.label}
+        </label>
       );
     case "groupBy":
       return (

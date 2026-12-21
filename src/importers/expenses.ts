@@ -35,7 +35,7 @@ export function importExpense(ctx: ImportContext, raw: JsonRecord) {
         background_job_source_id, vendor, notes, currency_code, amount, date, bank_name,
         status, markup_percent, compounded_tax, from_bulk_import, billable, bill_matches_json,
         potential_bill_payment, version, has_receipt, include_receipt,
-        is_cogs, is_duplicate, updated_at, visibility_state, raw_json
+        is_cogs, is_duplicate, is_personal, updated_at, visibility_state, raw_json
       ) VALUES (
         @sourceId, @accountingSystemId, @accountSourceId, @accountName, @clientSourceId,
         @projectSourceId, @categorySourceId, @invoiceSourceId, @staffSourceId,
@@ -44,7 +44,7 @@ export function importExpense(ctx: ImportContext, raw: JsonRecord) {
         @backgroundJobSourceId, @vendor, @notes, @currencyCode, @amount, @date, @bankName,
         @status, @markupPercent, @compoundedTax, @fromBulkImport, @billable, @billMatchesJson,
         @potentialBillPayment, @version, @hasReceipt, @includeReceipt,
-        @isCogs, @isDuplicate, @updatedAt, @visibilityState, @rawJson
+        @isCogs, @isDuplicate, @isPersonal, @updatedAt, @visibilityState, @rawJson
       )
       ON CONFLICT(source_id) DO UPDATE SET
         accounting_systemid = excluded.accounting_systemid,
@@ -81,6 +81,7 @@ export function importExpense(ctx: ImportContext, raw: JsonRecord) {
         include_receipt = excluded.include_receipt,
         is_cogs = excluded.is_cogs,
         is_duplicate = excluded.is_duplicate,
+        is_personal = excluded.is_personal,
         updated_at = excluded.updated_at,
         visibility_state = excluded.visibility_state,
         raw_json = excluded.raw_json`,
@@ -121,6 +122,7 @@ export function importExpense(ctx: ImportContext, raw: JsonRecord) {
       includeReceipt: booleanToInteger(raw.include_receipt),
       isCogs: booleanToInteger(raw.is_cogs),
       isDuplicate: booleanToInteger(raw.isduplicate),
+      isPersonal: booleanToInteger(raw.is_personal ?? raw.personal),
       updatedAt: stringOrNull(raw.updated),
       visibilityState: numberOrNull(raw.vis_state),
       rawJson: JSON.stringify(raw),

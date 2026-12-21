@@ -658,6 +658,7 @@ export function loadLedgerLines(db: DatabaseClient, opts: DerivedLedgerOptions):
       amount: expenses.amount,
       categorySourceId: expenses.categorySourceId,
       isCogs: expenses.isCogs,
+      isPersonal: expenses.isPersonal,
       vendor: expenses.vendor,
       notes: expenses.notes,
       currencyCode: expenses.currencyCode,
@@ -681,6 +682,28 @@ export function loadLedgerLines(db: DatabaseClient, opts: DerivedLedgerOptions):
       clientSourceId: e.clientSourceId,
       expenseSourceId: e.sourceId,
     };
+    if (e.isPersonal) {
+      // Personal expenses tracked on a mixed card or bank account (#1008): posted to Owner's
+      // Equity (draw) rather than operating expenses or recoverable sales tax, so Profit & Loss,
+      // Sales Tax Summary and Balance Sheet Current Year Earnings exclude personal spending while
+      // Cash / Card balances and Trial Balance stay balanced.
+      const personalLabel = `Personal expense${e.vendor ? ` — ${e.vendor}` : ""}`;
+      post({
+        ...common,
+        role: "equity",
+        description: e.notes ? `${personalLabel}: ${e.notes}` : personalLabel,
+        detailType: "expense",
+        debit: amount,
+      });
+      post({
+        ...common,
+        role: "cash",
+        description: personalLabel,
+        detailType: "expense",
+        credit: amount,
+      });
+      continue;
+    }
     post({
       ...common,
       role: isCogs ? "cogs" : "expense",

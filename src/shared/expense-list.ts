@@ -18,6 +18,7 @@ export type ExpenseListRow = {
   /** The parent category's name when the category is a sub-category ("" otherwise). */
   categoryParent?: string;
   billable: boolean;
+  isPersonal?: boolean;
   hasReceipt: boolean;
   /** Stored visibility: 0 active, 1 deleted, 2 archived. */
   visibilityState: number;

@@ -94,6 +94,36 @@ describe("importExpense", () => {
       relation: "receipt",
     });
   });
+
+  it("maps is_personal (or personal) from FreshBooks expense payloads (#1008)", () => {
+    sqlite = new Database(":memory:");
+    migrateDatabase(sqlite);
+    const ctx = makeContext(sqlite);
+    importExpense(ctx, {
+      expenseid: 1,
+      vendor: "Example Grocery",
+      amount: { amount: "45.00", code: "USD" },
+      is_personal: true,
+    });
+    importExpense(ctx, {
+      expenseid: 2,
+      vendor: "Example Cafe",
+      amount: { amount: "12.00", code: "USD" },
+      personal: true,
+    });
+    importExpense(ctx, {
+      expenseid: 3,
+      vendor: "Example Office",
+      amount: { amount: "20.00", code: "USD" },
+    });
+    expect(
+      sqlite.prepare("SELECT source_id, is_personal FROM expenses ORDER BY source_id").all(),
+    ).toEqual([
+      { source_id: "1", is_personal: 1 },
+      { source_id: "2", is_personal: 1 },
+      { source_id: "3", is_personal: null },
+    ]);
+  });
   it("links a downloaded receipt by its storage key when the file exists", () => {
     sqlite = new Database(":memory:");
     migrateDatabase(sqlite);

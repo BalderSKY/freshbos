@@ -604,6 +604,8 @@ export const expenses = sqliteTable(
     includeReceipt: integer("include_receipt", { mode: "boolean" }),
     isCogs: integer("is_cogs", { mode: "boolean" }),
     isDuplicate: integer("is_duplicate", { mode: "boolean" }),
+    /** Personal expense tracked on a mixed card or account (migration 63, #1008); null/0 = business. */
+    isPersonal: integer("is_personal", { mode: "boolean" }),
     updatedAt: text("updated_at"),
     visibilityState: integer("visibility_state"),
     rawJson: text("raw_json", { mode: "json" }).notNull(),

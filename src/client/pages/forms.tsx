@@ -2690,6 +2690,7 @@ export type ExpenseValues = {
   currencyCode: string;
   taxes: ExpenseTaxEntry[];
   billable: boolean;
+  isPersonal: boolean;
   clientSourceId: string;
   projectSourceId: string;
   markupPercent: string;
@@ -2709,6 +2710,7 @@ const emptyExpense = (today: string, amountIncludesTax = false): ExpenseValues =
   currencyCode: defaultCurrency(),
   taxes: [],
   billable: false,
+  isPersonal: false,
   clientSourceId: "",
   projectSourceId: "",
   markupPercent: "0",
@@ -3257,6 +3259,11 @@ function ExpenseForm({
               onChange={(v) => set("billable", v)}
               label="Mark as billable to the client"
             />
+            <Toggle
+              checked={f.isPersonal}
+              onChange={(v) => set("isPersonal", v)}
+              label="Personal expense (excluded from Profit & Loss and Dashboard Spending)"
+            />
             {f.billable && (
               <div className="form-grid" style={{ paddingTop: 6 }}>
                 <DecimalField
@@ -3581,6 +3588,7 @@ export function expenseValuesToPayload(
     taxPercent2: taxes[1]?.percent || null,
     taxAmount2: taxes[1]?.amount ?? null,
     billable: v.billable,
+    isPersonal: v.isPersonal,
     // Client and project are kept whether or not it's billable (#276): a recurring template
     // with a client but billable off must not lose them on save.
     clientSourceId: v.clientSourceId || null,
@@ -3742,6 +3750,7 @@ export function expenseValuesFromDraft(base: ExpenseValues, d: QuickExpenseDraft
     clientSourceId: d.clientSourceId,
     projectSourceId: d.projectSourceId,
     billable: d.billable,
+    isPersonal: Boolean(d.isPersonal),
     receiptFileSourceId: d.receipt?.fileSourceId ?? "",
     receiptUrl: d.receipt?.url ?? "",
     receiptFilename: d.receipt?.filename ?? "",
@@ -3783,6 +3792,7 @@ function expenseValuesFromTemplate(t: Record<string, unknown>, today: string): E
     currencyCode: templateCurrency,
     taxes,
     billable: Boolean(t.billable),
+    isPersonal: Boolean(t.isPersonal),
     clientSourceId: str(t.clientSourceId),
     projectSourceId: str(t.projectSourceId),
     markupPercent: String(Number(t.markupPercent ?? 0) || 0),
@@ -3892,6 +3902,7 @@ export function ExpenseEditPage() {
     currencyCode: e.currencyCode ?? e.currency_code ?? defaultCurrency(),
     taxes: existingTaxes,
     billable: Boolean(e.billable ?? raw.billable),
+    isPersonal: Boolean(e.isPersonal ?? e.is_personal ?? raw.is_personal),
     clientSourceId: e.clientSourceId ?? e.client_source_id ?? "",
     projectSourceId: e.projectSourceId ?? "",
     markupPercent: String(Number(e.markupPercent ?? raw.markup_percent ?? 0) || 0),

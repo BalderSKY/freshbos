@@ -2068,6 +2068,18 @@ export const MIGRATIONS: Migration[] = [
       db.exec("UPDATE taxes SET visibility_state = 0 WHERE visibility_state IS NULL");
     },
   },
+  {
+    id: 63,
+    name: "expense_is_personal",
+    // Personal expenses tracked on a mixed card or bank account (#1008): null/0 = business
+    // expense, 1 = personal (excluded from Profit & Loss and Dashboard Spending; optional filter
+    // on Expense Report). Also in ./schema.ts. Safe to re-run.
+    up(db) {
+      const cols = db.prepare(`PRAGMA table_info("expenses")`).all() as Array<{ name: string }>;
+      if (!cols.some((c) => c.name === "is_personal"))
+        db.exec(`ALTER TABLE expenses ADD COLUMN is_personal INTEGER`);
+    },
+  },
 ];
 
 /** Migration 60's partial index (also in ./schema.ts). */

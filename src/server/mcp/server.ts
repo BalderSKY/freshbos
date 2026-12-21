@@ -429,6 +429,12 @@ const TOOLS: ToolDef[] = [
           description:
             "Expense Report: only expenses with no client (internal) or with any client (clients)",
         },
+        excludePersonal: {
+          type: "string",
+          enum: ["1", "0"],
+          description:
+            'Expense Report: "1" omits personal expenses from the report (default includes them)',
+        },
         user: {
           type: "string",
           description:
@@ -872,6 +878,11 @@ const TOOLS: ToolDef[] = [
         clientSourceId: { type: "string", description: "Optional client sourceId if billable" },
         projectSourceId: { type: "string", description: "Optional project sourceId" },
         billable: { type: "boolean", description: "Whether the expense is billable to a client" },
+        isPersonal: {
+          type: "boolean",
+          description:
+            "Whether this is a personal expense (excluded from Profit & Loss and Dashboard Spending)",
+        },
         taxName1: { type: "string", description: "Optional first tax name" },
         taxAmount1: { type: ["number", "string"], description: "Optional first tax amount" },
         taxPercent1: { type: ["number", "string"], description: "Optional first tax percent" },
@@ -893,7 +904,7 @@ const TOOLS: ToolDef[] = [
         data: {
           type: "object",
           description:
-            "Expense fields to update (vendor, amount, date, categorySourceId, notes, etc.)",
+            "Expense fields to update (vendor, amount, date, categorySourceId, notes, isPersonal, etc.)",
         },
       },
       required: ["sourceId", "data"],

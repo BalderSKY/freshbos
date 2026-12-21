@@ -69,6 +69,7 @@ export const ExpenseWriteSchema = z.object({
   receiptFileSourceId: idField,
   hasReceipt: FlagField.optional(),
   isDuplicate: FlagField.optional(),
+  isPersonal: FlagField.optional(),
   status: z.number().int().optional(),
   visibilityState: z.number().int().min(0).max(2).optional(),
 });
@@ -478,6 +479,7 @@ export const BulkExpenseChanges = z
     clientSourceId: idField,
     projectSourceId: idField,
     billable: z.boolean().optional(),
+    isPersonal: z.boolean().optional(),
     taxName1: textField(100),
     taxPercent1: moneyField.nullable().optional(),
     taxName2: textField(100),

@@ -71,6 +71,8 @@ export type ReportSearch = {
   view?: string;
   /** Expense Report: "internal" (expenses with no client) or "clients" (with any client). */
   limitTo?: string;
+  /** Expense Report: "1" omits personal expenses (#1008). */
+  excludePersonal?: string;
   /** Time Entry Details: Hours / Statuses (billed, unbilled, non-billable). */
   timeStatus?: string;
   /** Customize Report: the extra columns shown, comma-separated. */
@@ -122,6 +124,7 @@ export const REPORT_FILTER_PARAMS = {
   dateField: /^paid$/,
   view: /^details$/,
   limitTo: /^(internal|clients)$/,
+  excludePersonal: /^(1|true)$/,
   project: /^[\w.-]{1,100}$/,
   timeStatus: /^(billed|unbilled|non-billable)$/,
   columns: /^[\w-]+(,[\w-]+){0,19}$/,
@@ -223,6 +226,8 @@ export function validateReportSearch(search: Record<string, unknown>): ReportSea
     const value = str(search[key]);
     if (value && REPORT_FILTER_PARAMS[key].test(value)) out[key] = value;
   }
+  const excludePersonal = search.excludePersonal === true ? "1" : str(search.excludePersonal);
+  if (excludePersonal === "1" || excludePersonal === "true") out.excludePersonal = "1";
   const timeStatus = str(search.timeStatus);
   if (timeStatus && REPORT_FILTER_PARAMS.timeStatus.test(timeStatus)) out.timeStatus = timeStatus;
   const columns = str(search.columns, 400);
