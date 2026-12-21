@@ -3667,7 +3667,10 @@ function renderEstimatePdfBuffer(
           bold: true,
         },
       ],
-      [validUntil ? { label: upper("validUntil"), value: fmtDate(validUntil) } : null, null],
+      [
+        validUntil ? { label: upper("validUntil"), value: fmtDate(validUntil) } : null,
+        est.poNumber ? { label: upper("poNumber"), value: est.poNumber } : null,
+      ],
     ],
     {
       label: `${totalLabel.toLocaleUpperCase(R.locale)} (${currency})`,
