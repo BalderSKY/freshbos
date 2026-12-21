@@ -3107,7 +3107,19 @@ function ExpenseForm({
               <Select
                 value={f.currencyCode}
                 options={CURRENCIES}
-                onChange={(v) => set("currencyCode", v)}
+                onChange={(v) =>
+                  setF((s) => ({
+                    ...s,
+                    currencyCode: v,
+                    taxes: withExpenseTaxAmounts(
+                      typedAmount(s.amount) ?? 0,
+                      s.taxes,
+                      isCompound,
+                      s.amountIncludesTax,
+                      v,
+                    ),
+                  }))
+                }
               />
             </Field>
             <TextField
