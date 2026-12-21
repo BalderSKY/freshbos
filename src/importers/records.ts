@@ -33,6 +33,7 @@ const NORMALIZED_ONLY = new Set(["clients", "invoices", "estimates", "payments",
 const LOCALLY_CREATED_TABLES: Record<string, string> = {
   clients: "clients",
   invoices: "invoices",
+  invoiceProfiles: "recurring_profiles",
   estimates: "estimates",
   payments: "payments",
   expenses: "expenses",

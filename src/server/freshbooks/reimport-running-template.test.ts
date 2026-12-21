@@ -84,7 +84,7 @@ async function runningTemplate(total: number) {
   await importNow("merge");
   await update({ status: "Active", nextDate: "2031-01-31", sendEmail: false });
   expect(template()).toMatchObject({ occurrences: 3, totalOccurrences: total });
-  return { inFreshBooks, importNow, update, template, schedule };
+  return { fb, inFreshBooks, importNow, update, template, schedule };
 }
 
 describe("overwriting imported records when a template has issued in Freshbos", () => {
@@ -141,3 +141,33 @@ it("overwrites a template that never issued in Freshbos", async () => {
   expect(summary.inUse).toBeUndefined();
   expect(summary.imported).toBe(summary.fetched);
 });
+
+// Freshbos gives its own templates the highest id + 1, which FreshBooks can give to a new one later.
+it.each(["merge", "refresh"] as const)(
+  "keeps a template made in Freshbos when FreshBooks has another with its id (%s)",
+  async (mode) => {
+    const s = await runningTemplate(6);
+    const made = await t.request("POST", "/api/resources/recurringProfiles", {
+      clientSourceId: s.template().clientSourceId,
+      frequency: "m",
+      amount: "75.00",
+      description: "Made in Freshbos",
+      nextDate: "2031-01-31",
+    });
+    expect(made.status, JSON.stringify(made.json)).toBe(201);
+    const templates = () => t.db.select().from(schema.recurringProfiles).all();
+    const before = templates().find((p) => p.description === "Made in Freshbos")!;
+    const id = Number(before.sourceId);
+    s.fb.state.data.invoiceProfiles.push({
+      ...s.inFreshBooks,
+      id,
+      profileid: id,
+      description: "Made in FreshBooks",
+    });
+    const summary = await s.importNow(mode);
+    expect(templates().find((p) => p.sourceId === before.sourceId)).toEqual(before);
+    expect(summary.notImported).toEqual([
+      expect.objectContaining({ reason: "conflict", count: 1, ids: [before.sourceId] }),
+    ]);
+  },
+);
