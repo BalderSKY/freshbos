@@ -5,6 +5,8 @@
 import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 import * as schema from "../db/schema";
+import { reportCsvRows } from "../shared/report-export";
+import { createTeamMemberRecord } from "./services/auth-service";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "./test-utils";
 import { runReport } from "./repositories/reports";
 import type { Report } from "./repositories/reports";
@@ -397,5 +399,260 @@ describe("#971 Profitability Details", () => {
     await billProject("p-flat");
     const r = report("profitability-details");
     expect(val(r, "Flat Rate", "billed")).toBe(3000);
+  });
+});
+
+describe("#1007 Profitability Details: optional per-team-member labour breakdown", () => {
+  function addMember(
+    firstName: string,
+    lastName: string,
+    email: string,
+    costRate: number,
+  ): ReturnType<typeof createTeamMemberRecord> {
+    return createTeamMemberRecord(
+      app.db,
+      { firstName, lastName, email, role: "employee", costRate },
+      { status: "Active" },
+    );
+  }
+
+  it("omits Team Members by default and breaks down labour per member when enabled without changing totals", async () => {
+    const alex = addMember("Alex", "Example", "alex@example.com", 40);
+    const jordan = addMember("Jordan", "Example", "jordan@example.com", 60);
+    const noRate = addMember("Taylor", "Example", "taylor@example.com", 0);
+
+    project("p-1", "Website", "c-acme");
+
+    // Alex: 2h @ $40 = $80 (split across two entries / services)
+    time("t-a1", "p-1", {
+      serviceSourceId: "s-design",
+      identitySourceId: alex.userSourceId,
+      duration: 3600,
+    });
+    time("t-a2", "p-1", {
+      serviceSourceId: "s-dev",
+      identitySourceId: alex.sourceId, // membership id also resolves to Alex
+      duration: 3600,
+    });
+    // Jordan: 1.5h @ $75 (project override) = $112.50
+    time("t-j1", "p-1", {
+      serviceSourceId: "s-dev",
+      identitySourceId: jordan.userSourceId,
+      duration: 5400,
+    });
+    // Override Jordan's cost rate on p-1 from 60 -> 75 via project_member_rates.
+    const rateRes = await app.request("PUT", "/api/projects/p-1/team-rates", {
+      rates: [{ userSourceId: jordan.userSourceId, costRate: 75 }],
+    });
+    expect(rateRes.status, JSON.stringify(rateRes.json)).toBe(200);
+    // Taylor: 0.5h @ $0 (no cost rate set) = $0
+    time("t-t1", "p-1", {
+      serviceSourceId: "s-design",
+      identitySourceId: noRate.userSourceId,
+      duration: 1800,
+    });
+    // Unassigned time: 1h, no identity -> $0
+    time("t-u1", "p-1", {
+      serviceSourceId: "s-dev",
+      identitySourceId: null,
+      duration: 3600,
+    });
+    await billProject("p-1");
+    expense("x-1", "p-1", { amount: "50.00" });
+
+    // Default (showTeamMembers unset or "no"): unchanged, no Team Members group.
+    const off = report("profitability-details", { project: "p-1" });
+    expect(row(off, "Team Members")).toBeUndefined();
+    expect(off.rows.some((x) => x.cells[0] === "Team member")).toBe(false);
+    expect(off.footnotes?.some((f) => f.includes("Team Members breaks down"))).toBe(false);
+    expect(report("profitability-details", { project: "p-1", showTeamMembers: "no" }).rows).toEqual(
+      off.rows,
+    );
+
+    // Enabled: Team Members group lists every logger with hours and labour cost.
+    const on = report("profitability-details", { project: "p-1", showTeamMembers: "yes" });
+    const headingIdx = on.rows.findIndex((x) => x.label === "Team Members");
+    const subtotalIdx = on.rows.findIndex((x) => x.label === "Total Website");
+    expect(headingIdx).toBeGreaterThan(-1);
+    expect(subtotalIdx).toBeGreaterThan(headingIdx);
+    expect(on.rows[headingIdx]).toMatchObject({
+      label: "Team Members",
+      kind: "line",
+      indent: true,
+    });
+
+    const memberRows = on.rows.slice(headingIdx + 1, subtotalIdx);
+    expect(memberRows.map((r) => [r.label, r.cells[0], r.indentLevel])).toEqual([
+      ["Alex Example", "Team member", 2],
+      ["Jordan Example", "Team member", 2],
+      ["Taylor Example", "Team member", 2],
+      ["Unassigned", "Team member", 2],
+    ]);
+
+    // Per-member hours and labour cost; non-labour columns stay blank ("").
+    expect(val(on, "Alex Example", "hours")).toBe("2.0h");
+    expect(val(on, "Alex Example", "labour")).toBe(80);
+    expect(val(on, "Jordan Example", "hours")).toBe("1.5h");
+    expect(val(on, "Jordan Example", "labour")).toBe(112.5);
+    expect(val(on, "Taylor Example", "hours")).toBe("0.5h");
+    expect(val(on, "Taylor Example", "labour")).toBe(0);
+    expect(val(on, "Unassigned", "hours")).toBe("1.0h");
+    expect(val(on, "Unassigned", "labour")).toBe(0);
+    for (const r of memberRows) {
+      expect(r.cells[col(on, "billed")]).toBe("");
+      expect(r.cells[col(on, "expenses")]).toBe("");
+      expect(r.cells[col(on, "profit")]).toBe("");
+      expect(r.cells[col(on, "margin")]).toBe("");
+      expect(r.cells[col(on, "unbilled")]).toBe("");
+    }
+
+    // Sum of member labour costs matches project labour cost exactly (192.5).
+    const memberLabourSum = memberRows.reduce(
+      (sum, r) => sum + Number(r.cells[col(on, "labour")]),
+      0,
+    );
+    expect(memberLabourSum).toBe(192.5);
+    expect(val(on, "Total Website", "labour")).toBe(192.5);
+
+    // Project subtotal, grand total, and summaryCards are completely unchanged (no double-counting).
+    expect(row(on, "Total Website")).toEqual(row(off, "Total Website"));
+    expect(on.rows.find((x) => x.kind === "total")).toEqual(
+      off.rows.find((x) => x.kind === "total"),
+    );
+    expect(on.summaryCards).toEqual(off.summaryCards);
+    expect(on.footnotes?.some((f) => f.includes("Team Members breaks down"))).toBe(true);
+
+    // CSV export keeps Team Members under the project's Group with blank revenue/expense/profit cells.
+    const csv = reportCsvRows(on);
+    const jordanCsv = csv.find((r) => r["Project / Item"] === "Jordan Example");
+    expect(jordanCsv).toEqual({
+      Group: "Website",
+      "Project / Item": "Jordan Example",
+      "Client / Type": "Team member",
+      "Logged Hours": "1.5h",
+      "Invoiced Revenue": "",
+      Expenses: "",
+      "Labour Cost": 112.5,
+      "Net Profit": "",
+      "Margin %": "",
+      Unbilled: "",
+    });
+  });
+
+  it("handles multiple projects, skips empty Team Members groups, and respects client/project filters", async () => {
+    const alex = addMember("Alex", "Example", "alex@example.com", 50);
+    const jordan = addMember("Jordan", "Example", "jordan@example.com", 80);
+
+    project("p-1", "Website", "c-acme");
+    project("p-2", "Logo", "c-example");
+    project("p-3", "Expenses Only", "c-acme");
+    time("t-1", "p-1", { identitySourceId: alex.userSourceId, duration: 3600 });
+    time("t-2", "p-2", { identitySourceId: jordan.userSourceId, duration: 7200 });
+    expense("x-3", "p-3", { amount: "25.00" });
+
+    const all = report("profitability-details", { showTeamMembers: "yes" });
+    // Two projects have logged time -> two Team Members headings; Expenses Only has none.
+    expect(all.rows.filter((r) => r.label === "Team Members")).toHaveLength(2);
+    expect(val(all, "Alex Example", "labour")).toBe(50);
+    expect(val(all, "Jordan Example", "labour")).toBe(160);
+    const grandTotal = all.rows.find((r) => r.kind === "total")!;
+    expect(grandTotal.cells[col(all, "hours")]).toBe("3.0h");
+    expect(grandTotal.cells[col(all, "labour")]).toBe(210);
+    expect(grandTotal.cells[col(all, "expenses")]).toBe(25);
+
+    // Client filter narrows both projects and their Team Members breakdowns.
+    const acmeOnly = report("profitability-details", {
+      clients: "c-acme",
+      showTeamMembers: "yes",
+    });
+    expect(row(acmeOnly, "Alex Example")).toBeDefined();
+    expect(row(acmeOnly, "Jordan Example")).toBeUndefined();
+    expect(acmeOnly.rows.filter((r) => r.label === "Team Members")).toHaveLength(1);
+
+    // Client Access restriction hides unauthorized clients' projects and team member breakdowns.
+    const scoped = report(
+      "profitability-details",
+      { clients: "c-acme,c-example", showTeamMembers: "yes" },
+      { allowClient: (id: string | null) => id === "c-example" },
+    );
+    expect(row(scoped, "Jordan Example")).toBeDefined();
+    expect(row(scoped, "Alex Example")).toBeUndefined();
+
+    // Project filter narrows to one project.
+    const logoOnly = report("profitability-details", { project: "p-2", showTeamMembers: "yes" });
+    expect(row(logoOnly, "Jordan Example")).toBeDefined();
+    expect(row(logoOnly, "Alex Example")).toBeUndefined();
+
+    // Profitability Summary ignores showTeamMembers.
+    const summary = report("profitability-summary", { showTeamMembers: "yes" });
+    expect(row(summary, "Team Members")).toBeUndefined();
+  });
+
+  it("shows 0 labour cost and the base-currency footnote in a foreign currency", () => {
+    const alex = addMember("Alex", "Example", "alex@example.com", 50);
+    project("p-eu", "Euro site", "c-euro");
+    time("t-eu", "p-eu", { identitySourceId: alex.userSourceId, duration: 7200 });
+
+    const eur = report("profitability-details", { currency: "EUR", showTeamMembers: "yes" });
+    expect(row(eur, "Team Members")).toBeDefined();
+    expect(val(eur, "Alex Example", "hours")).toBe("2.0h");
+    expect(val(eur, "Alex Example", "labour")).toBe(0);
+    expect(eur.footnotes?.some((f) => f.includes("Labour Cost is 0 in EUR"))).toBe(true);
+    expect(eur.footnotes?.some((f) => f.includes("Team Members breaks down"))).toBe(true);
+  });
+
+  it("wires showTeamMembers through REST GET /api/reports/profitability-details and MCP run_report", async () => {
+    const alex = addMember("Alex", "Example", "alex@example.com", 45);
+    project("p-1", "Website", "c-acme");
+    time("t-1", "p-1", { identitySourceId: alex.userSourceId, duration: 7200 });
+
+    // REST route
+    const restOff = await app.request(
+      "GET",
+      "/api/reports/profitability-details?asOf=2026-12-31&currency=USD",
+    );
+    expect(restOff.status).toBe(200);
+    expect(row(restOff.json, "Team Members")).toBeUndefined();
+
+    const restOn = await app.request(
+      "GET",
+      "/api/reports/profitability-details?asOf=2026-12-31&currency=USD&showTeamMembers=yes",
+    );
+    expect(restOn.status).toBe(200);
+    expect(row(restOn.json, "Team Members")).toBeDefined();
+    expect(val(restOn.json, "Alex Example", "hours")).toBe("2.0h");
+    expect(val(restOn.json, "Alex Example", "labour")).toBe(90);
+
+    // MCP run_report
+    const tok = await app.request("POST", "/api/auth/tokens", {
+      name: "Report Test",
+      readOnly: true,
+    });
+    expect(tok.status).toBe(201);
+    const mcpRes = await app.request(
+      "POST",
+      "/api/mcp",
+      {
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: {
+          name: "run_report",
+          arguments: {
+            type: "profitability-details",
+            asOf: "2026-12-31",
+            currency: "USD",
+            showTeamMembers: "yes",
+          },
+        },
+      },
+      { Cookie: "", Authorization: `Bearer ${tok.json.token}` },
+    );
+    expect(mcpRes.status).toBe(200);
+    expect(mcpRes.json.result.isError).toBeUndefined();
+    const mcpReport = JSON.parse(mcpRes.json.result.content[0].text) as Report;
+    expect(row(mcpReport, "Team Members")).toBeDefined();
+    expect(val(mcpReport, "Alex Example", "hours")).toBe("2.0h");
+    expect(val(mcpReport, "Alex Example", "labour")).toBe(90);
   });
 });

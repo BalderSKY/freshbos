@@ -198,6 +198,8 @@ export const ReportInput = z.object({
   entryType: reportParam,
   /** Audit Log: one record, by its number or id (#976). */
   entryNumber: z.string().max(100).optional(),
+  /** Profitability Details: "yes" adds a per-team-member labour breakdown under each project (#1007). */
+  showTeamMembers: reportParam,
   /** Audit Log: the previous page's `nextCursor`, for older events. */
   cursor: z.string().max(300).optional(),
 });

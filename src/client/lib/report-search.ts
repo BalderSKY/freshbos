@@ -83,6 +83,8 @@ export type ReportSearch = {
   entryType?: string;
   /** Audit Log: one record, by its number or id. */
   entryNumber?: string;
+  /** Profitability Details: "yes" adds a per-team-member labour breakdown under each project (#1007). */
+  showTeamMembers?: string;
   /** Sortable headers: the column key the rows are sorted by, and which way. */
   sort?: string;
   order?: "asc" | "desc";
@@ -126,6 +128,7 @@ export const REPORT_FILTER_PARAMS = {
   entryType: /^[a-z-]{1,40}$/,
   // Any document number an invoice accepts ("INV:2026+01"): any text but line breaks.
   entryNumber: /^[^\r\n]{1,100}$/,
+  showTeamMembers: /^yes$/,
 } as const satisfies Partial<Record<keyof ReportSearch, RegExp>>;
 export type ReportFilterParam = keyof typeof REPORT_FILTER_PARAMS;
 
@@ -225,6 +228,9 @@ export function validateReportSearch(search: Record<string, unknown>): ReportSea
     const value = str(search[key], 200);
     if (value && REPORT_FILTER_PARAMS[key].test(value)) out[key] = value;
   }
+  const showTeamMembers = str(search.showTeamMembers);
+  if (showTeamMembers && REPORT_FILTER_PARAMS.showTeamMembers.test(showTeamMembers))
+    out.showTeamMembers = showTeamMembers;
   const sort = str(search.sort, 60);
   if (sort && /^[\w-]+$/.test(sort)) {
     out.sort = sort;

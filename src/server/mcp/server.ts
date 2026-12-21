@@ -442,6 +442,12 @@ const TOOLS: ToolDef[] = [
           type: "string",
           description: "Audit Log: one record, by its number (an invoice's number) or sourceId",
         },
+        showTeamMembers: {
+          type: "string",
+          enum: ["no", "yes"],
+          description:
+            'Profitability Details: "yes" adds a Team Members labour breakdown under each project (default no)',
+        },
         cursor: {
           type: "string",
           description: "Audit Log: the nextCursor of the previous page, for older events",

@@ -139,3 +139,9 @@ describe("multi-select report params (#996, #1002)", () => {
     expect(validateReportSearch({ invoiceStatus: "paid,,overdue" })).toEqual({});
   });
 });
+
+it("keeps showTeamMembers=yes and drops other values (#1007)", () => {
+  expect(validateReportSearch({ showTeamMembers: "yes" })).toEqual({ showTeamMembers: "yes" });
+  expect(validateReportSearch({ showTeamMembers: "no" })).toEqual({});
+  expect(validateReportSearch({ showTeamMembers: "maybe" })).toEqual({});
+});
