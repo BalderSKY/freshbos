@@ -4,6 +4,7 @@ import type { FormEvent, ReactNode } from "react";
 import { APP_NAME, FEEDBACK_URL } from "../../shared/app-info";
 import { LogoMark } from "../components/Logo";
 import { ApiError, apiGet, apiSend, errorMessage } from "../lib/api";
+import { takeOidcError } from "../lib/oidc-error";
 import { usePageTitle } from "../lib/page-title";
 import { passwordProblem, MIN_PASSWORD_LENGTH } from "../lib/session";
 
@@ -124,10 +125,14 @@ function LoginForm({
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
-    const oidcError = params.get("oidcError");
-    if (oidcError) {
-      setError(oidcError);
+    const oidcError = params.has("oidcError");
+    // Signed in through SSO with two-factor authentication on: the code step comes next.
+    const twoFactor = params.get("twoFactor") === "1";
+    if (oidcError) setError(takeOidcError());
+    if (twoFactor) setNeedsSecondFactor(true);
+    if (oidcError || twoFactor) {
       params.delete("oidcError");
+      params.delete("twoFactor");
       const next = params.toString();
       window.history.replaceState(null, "", next ? `/login?${next}` : "/login");
     }

@@ -44,8 +44,13 @@ When you turn **Automatic user provisioning** on:
 - On first sign-in from an unknown `(issuer, sub)`, Freshbos creates an active team member in your chosen **Default Business** with your chosen **Default Role**.
 - **Non-owner roles only:** the default role can be `Employee`, `Contractor`, `Accountant`, `Manager`, or `Admin`. Freshbos strictly refuses to auto-provision the `Owner` role.
 - **No silent account takeover:** if a Freshbos account with the same email already exists (such as the owner account), Freshbos refuses to auto-provision or sign into it automatically. That person must sign in with their password and explicitly link their OIDC identity in **My Account**.
+- **Confirmed email only:** the identity provider must mark the email as confirmed (`email_verified: true` in the ID token or UserInfo). Providers that don't send `email_verified` can't auto-provision; invite those people instead and let them link in My Account.
 - Auto-provisioned accounts have no local password until they set one in My Account.
 - Suspended, archived, or deleted team members are refused on OIDC sign-in.
+
+## Two-factor authentication
+
+Signing in with your identity provider replaces your Freshbos password, not your Freshbos two-factor code. If you turned on two-factor authentication in My Account, Freshbos asks for your authenticator code (or a backup code) after the identity provider sends you back.
 
 ## Break-glass local login
 

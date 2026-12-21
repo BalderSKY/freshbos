@@ -473,6 +473,8 @@ export async function verifyIdToken(
     throw new Error("ID token could not be decoded.");
   }
 
+  // No extension Freshbos understands is ever critical (RFC 7515 §4.1.11): refuse any.
+  if (header.crit !== undefined) throw new Error("ID token uses unsupported critical headers.");
   const alg = typeof header.alg === "string" ? header.alg : "";
   const spec = Object.hasOwn(ALG_SPECS, alg) ? ALG_SPECS[alg] : undefined;
   if (!spec) throw new Error(`Unsupported ID token signing algorithm: ${alg || "none"}.`);
@@ -529,7 +531,7 @@ export async function verifyIdToken(
   if (!audList.includes(expected.clientId)) {
     throw new Error("ID token audience does not match Client ID.");
   }
-  if (audList.length > 1 && payload.azp !== expected.clientId) {
+  if ((audList.length > 1 || payload.azp !== undefined) && payload.azp !== expected.clientId) {
     throw new Error("ID token authorized party (azp) does not match Client ID.");
   }
 

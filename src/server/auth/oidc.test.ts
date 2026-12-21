@@ -9,11 +9,12 @@
  *   UserInfo fallback, and strictly refuses to hijack an existing user by email
  * - Suspended / Archived / Deleted member refused; unlink refused without local password
  */
+import { createHmac } from "node:crypto";
 import { describe, expect, it } from "vite-plus/test";
 import { loadRuntimeConfig } from "../runtime/env";
 import { isEncryptedValue } from "../security/secret-box";
 import { createSecondBusiness, createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
-import { base64UrlEncode, checkOidcUrl, normalizeIssuerUrl } from "./oidc";
+import { base64UrlEncode, checkOidcUrl, normalizeIssuerUrl, verifyIdToken } from "./oidc";
 
 const ISSUER = "https://id.example.com";
 const CLIENT_ID = "freshbos-oidc-client";
@@ -140,6 +141,12 @@ function extractCookie(headers: Headers, name: string): string {
     if (eq > 0 && pair.slice(0, eq).trim() === name) return pair;
   }
   return "";
+}
+
+/** The sign-in error the callback handed to /login or /account (a cookie, never the URL). */
+function oidcError(res: Response): string {
+  const pair = extractCookie(res.headers, "freshbos_oidc_error");
+  return pair ? decodeURIComponent(pair.slice(pair.indexOf("=") + 1)) : "";
 }
 
 async function setupOwnerApp(idpState: MockIdpState) {
@@ -453,7 +460,7 @@ describe("OIDC Authorization Code + PKCE, JWT verification, linking & auto-provi
           nonce: "wrong",
         }),
     });
-    expect(badNonce.headers.get("location")).toMatch(/nonce/i);
+    expect(oidcError(badNonce)).toMatch(/nonce/i);
 
     // 4. Wrong issuer
     const badIss = await runLogin({
@@ -466,7 +473,7 @@ describe("OIDC Authorization Code + PKCE, JWT verification, linking & auto-provi
           nonce: n,
         }),
     });
-    expect(badIss.headers.get("location")).toMatch(/issuer/i);
+    expect(oidcError(badIss)).toMatch(/issuer/i);
 
     // 5. Wrong audience & multi-audience without matching azp
     const badAud = await runLogin({
@@ -479,7 +486,7 @@ describe("OIDC Authorization Code + PKCE, JWT verification, linking & auto-provi
           nonce: n,
         }),
     });
-    expect(badAud.headers.get("location")).toMatch(/audience/i);
+    expect(oidcError(badAud)).toMatch(/audience/i);
 
     const badAzp = await runLogin({
       buildToken: (n) =>
@@ -492,7 +499,7 @@ describe("OIDC Authorization Code + PKCE, JWT verification, linking & auto-provi
           nonce: n,
         }),
     });
-    expect(badAzp.headers.get("location")).toMatch(/azp/i);
+    expect(oidcError(badAzp)).toMatch(/azp/i);
 
     // 6. Expired token
     const expired = await runLogin({
@@ -505,7 +512,7 @@ describe("OIDC Authorization Code + PKCE, JWT verification, linking & auto-provi
           nonce: n,
         }),
     });
-    expect(expired.headers.get("location")).toMatch(/expired/i);
+    expect(oidcError(expired)).toMatch(/expired/i);
 
     // 7. Bad signature (signed with untrusted attacker key)
     const badSig = await runLogin({
@@ -518,14 +525,14 @@ describe("OIDC Authorization Code + PKCE, JWT verification, linking & auto-provi
           nonce: n,
         }),
     });
-    expect(badSig.headers.get("location")).toMatch(/signature/i);
+    expect(oidcError(badSig)).toMatch(/signature/i);
 
     // 8. Provider error callback
     const providerErr = await app.app.request(
       "https://books.example.com/api/auth/oidc/callback?error=access_denied",
     );
     expect(providerErr.status).toBe(303);
-    expect(providerErr.headers.get("location")).toMatch(/cancelled/i);
+    expect(oidcError(providerErr)).toMatch(/cancelled/i);
 
     // 9. Returning user recognized strictly by (issuer, sub) EVEN AFTER IdP email changes — tested with ES256 & EdDSA!
     for (const signingKey of [ec, ed]) {
@@ -563,11 +570,7 @@ describe("OIDC Authorization Code + PKCE, JWT verification, linking & auto-provi
         }),
     });
     expect(unknownOff.status).toBe(303);
-    expect(
-      new URL(unknownOff.headers.get("location")!, "https://books.example.com").searchParams.get(
-        "oidcError",
-      ),
-    ).toMatch(/isn't linked/i);
+    expect(oidcError(unknownOff)).toMatch(/isn't linked/i);
   });
 
   it("auto-provisions non-owner members, never hijacks existing accounts, enforces status & safe unlinking", async ({
@@ -622,16 +625,23 @@ describe("OIDC Authorization Code + PKCE, JWT verification, linking & auto-provi
     const hijackAttempt = await oidcLoginWith({
       sub: "attacker-sub-same-email",
       email: TEST_OWNER.email,
+      email_verified: true,
       name: "Impostor Owner",
     });
     expect(hijackAttempt.status).toBe(303);
-    expect(hijackAttempt.headers.get("location")).toMatch(/already%20exists/i);
+    expect(oidcError(hijackAttempt)).toMatch(/already exists/i);
     expect(extractCookie(hijackAttempt.headers, "freshbos_session")).toBe("");
 
     // 2. First sign-in of a brand new user with email/name via UserInfo fallback auto-provisions them in biz2!
     const provisioned = await oidcLoginWith(
       { sub: "oidc-new-user-42" },
-      { sub: "oidc-new-user-42", email: "sam@example.com", given_name: "Sam", family_name: "Lee" },
+      {
+        sub: "oidc-new-user-42",
+        email: "sam@example.com",
+        email_verified: true,
+        given_name: "Sam",
+        family_name: "Lee",
+      },
     );
     expect(provisioned.status).toBe(303);
     expect(provisioned.headers.get("location")).toBe("/");
@@ -671,7 +681,7 @@ describe("OIDC Authorization Code + PKCE, JWT verification, linking & auto-provi
       email: "sam@example.com",
     });
     expect(suspendedLogin.status).toBe(303);
-    expect(suspendedLogin.headers.get("location")).toMatch(/disabled/i);
+    expect(oidcError(suspendedLogin)).toMatch(/disabled/i);
     expect(extractCookie(suspendedLogin.headers, "freshbos_session")).toBe("");
 
     // 5. Owner (who HAS a local password) can link and then unlink cleanly.
@@ -695,5 +705,188 @@ describe("OIDC Authorization Code + PKCE, JWT verification, linking & auto-provi
     expect(unlinkOk.status).toBe(200);
     const afterUnlink = await app.request("GET", "/api/auth/oidc/link");
     expect(afterUnlink.json.link).toBeNull();
+  });
+});
+
+/** RFC 6238 TOTP, as an authenticator app computes it. */
+function totp(base32: string, at = Date.now()): string {
+  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+  let bits = "";
+  for (const ch of base32.replaceAll("=", "").toUpperCase())
+    bits += alphabet.indexOf(ch).toString(2).padStart(5, "0");
+  const key = Buffer.from(bits.match(/.{8}/g)!.map((b) => Number.parseInt(b, 2)));
+  const counter = Buffer.alloc(8);
+  counter.writeBigUInt64BE(BigInt(Math.floor(at / 30_000)));
+  const hmac = createHmac("sha1", key).update(counter).digest();
+  const offset = hmac[hmac.length - 1]! & 0xf;
+  const code = (hmac.readUInt32BE(offset) & 0x7fffffff) % 1_000_000;
+  return String(code).padStart(6, "0");
+}
+
+describe("OIDC hardening", () => {
+  it("refuses an azp naming another client and unknown critical headers", async () => {
+    const rsa = await createMockKey("RS256", "rsa-1");
+    const fetch = createMockIdpFetch({ issuer: ISSUER, keys: [rsa] });
+    const now = Math.floor(Date.now() / 1000);
+    const expected = {
+      issuer: ISSUER,
+      clientId: CLIENT_ID,
+      nonce: "n1",
+      jwksUri: `${ISSUER}/jwks`,
+    };
+    const claims = { iss: ISSUER, sub: "s1", aud: CLIENT_ID, exp: now + 300, nonce: "n1" };
+
+    await expect(
+      verifyIdToken(await signJwt(rsa, claims), expected, { fetch }),
+    ).resolves.toMatchObject({ sub: "s1" });
+    await expect(
+      verifyIdToken(await signJwt(rsa, { ...claims, azp: CLIENT_ID }), expected, { fetch }),
+    ).resolves.toMatchObject({ sub: "s1" });
+    await expect(
+      verifyIdToken(await signJwt(rsa, { ...claims, azp: "other-client" }), expected, { fetch }),
+    ).rejects.toThrow(/azp/);
+    await expect(
+      verifyIdToken(await signJwt(rsa, claims, { crit: ["b64"], b64: false }), expected, { fetch }),
+    ).rejects.toThrow(/critical/);
+    await expect(
+      verifyIdToken(await signJwt(rsa, claims, { alg: "none" }), expected, { fetch }),
+    ).rejects.toThrow(/Unsupported/);
+    await expect(
+      verifyIdToken(await signJwt(rsa, claims, { alg: "HS256" }), expected, { fetch }),
+    ).rejects.toThrow(/Unsupported/);
+  });
+
+  it("asks a member with two-factor authentication for their code after SSO", async ({
+    onTestFinished,
+  }) => {
+    const ec = await createMockKey("ES256", "ec-1");
+    const idp: MockIdpState = { issuer: ISSUER, keys: [ec] };
+    const app = await setupOwnerApp(idp);
+    onTestFinished(() => app.close());
+    expect((await configureOidc(app)).status).toBe(200);
+    const ip = { "cf-connecting-ip": "203.0.113.7" };
+
+    const enabled = await app.request(
+      "POST",
+      "/api/auth/two-factor/enable",
+      { password: TEST_OWNER.password },
+      ip,
+    );
+    expect(enabled.status, JSON.stringify(enabled.json)).toBe(200);
+    const secret = new URL(enabled.json.totpURI).searchParams.get("secret")!;
+    const confirmed = await app.request(
+      "POST",
+      "/api/auth/two-factor/verify-totp",
+      { code: totp(secret) },
+      ip,
+    );
+    expect(confirmed.status).toBe(200);
+
+    const now = Math.floor(Date.now() / 1000);
+    const ownerCookie = app.getCookie();
+    async function flow(mode: "login" | "link", cookie = "") {
+      const startRes = await app.app.request(
+        `https://books.example.com/api/auth/oidc/start${mode === "link" ? "?mode=link" : ""}`,
+        { headers: cookie ? { Cookie: cookie } : {} },
+      );
+      const u = new URL(startRes.headers.get("location")!);
+      const nonce = u.searchParams.get("nonce")!;
+      const stateCookie = extractCookie(startRes.headers, "freshbos_oidc_state");
+      idp.nextIdToken = () =>
+        signJwt(ec, { iss: ISSUER, sub: "owner-2fa-sub", aud: CLIENT_ID, exp: now + 300, nonce });
+      return app.app.request(
+        `https://books.example.com/api/auth/oidc/callback?code=c&state=${encodeURIComponent(u.searchParams.get("state")!)}`,
+        { headers: { Cookie: cookie ? `${cookie}; ${stateCookie}` : stateCookie } },
+      );
+    }
+    expect((await flow("link", ownerCookie)).headers.get("location")).toBe("/account?oidc=linked");
+
+    // Signed out, SSO alone doesn't sign in: the code step comes next.
+    const login = await flow("login");
+    expect(login.headers.get("location")).toBe("/login?twoFactor=1");
+    expect(extractCookie(login.headers, "freshbos_session")).toBe("");
+    const pending = extractCookie(login.headers, "freshbos.two_factor");
+    expect(pending).toMatch(/^freshbos\.two_factor=.+/);
+
+    app.setCookie("");
+    const wrong = await app.request("GET", "/api/auth/session");
+    expect(wrong.json.authenticated).toBeFalsy();
+    app.setCookie(pending);
+    const verified = await app.request(
+      "POST",
+      "/api/auth/two-factor/verify-totp",
+      { code: totp(secret) },
+      { "cf-connecting-ip": "203.0.113.8" },
+    );
+    expect(verified.status, JSON.stringify(verified.json)).toBe(200);
+    const sess = await app.request("GET", "/api/auth/session");
+    expect(sess.json.authenticated).toBe(true);
+    expect(sess.json.user.email).toBe(TEST_OWNER.email);
+  });
+
+  it("provisions only a confirmed email, keeps provider text off the page, and guards linking", async ({
+    onTestFinished,
+  }) => {
+    const ec = await createMockKey("ES256", "ec-1");
+    const idp: MockIdpState = { issuer: ISSUER, keys: [ec] };
+    const app = await setupOwnerApp(idp);
+    onTestFinished(() => app.close());
+    expect((await configureOidc(app, { autoProvision: true })).status).toBe(200);
+    const now = Math.floor(Date.now() / 1000);
+
+    async function login(claims: Record<string, unknown>) {
+      const startRes = await app.app.request("https://books.example.com/api/auth/oidc/start");
+      const u = new URL(startRes.headers.get("location")!);
+      const nonce = u.searchParams.get("nonce")!;
+      idp.nextIdToken = () =>
+        signJwt(ec, { iss: ISSUER, aud: CLIENT_ID, exp: now + 300, nonce, ...claims });
+      return app.app.request(
+        `https://books.example.com/api/auth/oidc/callback?code=c&state=${encodeURIComponent(u.searchParams.get("state")!)}`,
+        { headers: { Cookie: extractCookie(startRes.headers, "freshbos_oidc_state") } },
+      );
+    }
+
+    // An address the provider didn't confirm never becomes a new member's sign-in email.
+    const unverified = await login({ sub: "unverified-sub", email: "pat@example.com" });
+    expect(unverified.headers.get("location")).toBe("/login?oidcError=1");
+    expect(oidcError(unverified)).toMatch(/email_verified/);
+    expect(extractCookie(unverified.headers, "freshbos_session")).toBe("");
+    const ok = await login({ sub: "verified-sub", email: "pat@example.com", email_verified: true });
+    expect(oidcError(ok)).toBe("");
+    expect(ok.headers.get("location")).toBe("/");
+    expect(extractCookie(ok.headers, "freshbos_session")).toMatch(/^freshbos_session=/);
+
+    // A crafted callback URL can't put its own words on the sign-in page.
+    const crafted = await app.app.request(
+      "https://books.example.com/api/auth/oidc/callback?error=server_error&error_description=Call%20555-0100%20now",
+    );
+    expect(crafted.headers.get("location")).toBe("/login?oidcError=1");
+    expect(oidcError(crafted)).not.toMatch(/555/);
+
+    // Linking starts only from Freshbos itself, never from another site.
+    const crossSite = await app.app.request(
+      "https://books.example.com/api/auth/oidc/start?mode=link",
+      { headers: { Cookie: app.getCookie(), "Sec-Fetch-Site": "cross-site" } },
+    );
+    expect(crossSite.headers.get("location")).toBe("/account?oidcError=1");
+    expect(extractCookie(crossSite.headers, "freshbos_oidc_state")).toBe("");
+    const sameSite = await app.app.request(
+      "https://books.example.com/api/auth/oidc/start?mode=link",
+      { headers: { Cookie: app.getCookie(), "Sec-Fetch-Site": "same-origin" } },
+    );
+    expect(new URL(sameSite.headers.get("location")!).origin).toBe(ISSUER);
+
+    // Starts are limited per address.
+    let allowed = 0;
+    let refused: Response | null = null;
+    for (let i = 0; i < 70 && !refused; i++) {
+      const res = await app.app.request("https://books.example.com/api/auth/oidc/start", {
+        headers: { "cf-connecting-ip": "198.51.100.23" },
+      });
+      if (res.headers.get("location")?.startsWith("/login")) refused = res;
+      else allowed++;
+    }
+    expect(allowed).toBe(60);
+    expect(oidcError(refused!)).toMatch(/too many/i);
   });
 });
