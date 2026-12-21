@@ -160,4 +160,45 @@ describe("client statement", () => {
     );
     expect(pdf.status).toBe(200);
   }, 30_000);
+
+  it("shows one chosen currency, lists the client's currencies, and links invoices with their due date (#968)", async () => {
+    const { t, client } = await overpaidClient();
+    const eur = await t.request("POST", "/api/resources/invoices", {
+      clientSourceId: client.sourceId,
+      status: "sent",
+      createDate: "2026-03-05",
+      dueDate: "2026-04-04",
+      currencyCode: "EUR",
+      lines: [{ name: "Work", qty: 1, unitCost: 75 }],
+    });
+    expect(eur.status).toBe(201);
+    const url = `/api/clients/${client.sourceId}/statement?format=json`;
+    const all = (await t.request("GET", url)).json.data;
+    expect(all.currencies).toEqual(["USD", "EUR"]);
+
+    const only = (await t.request("GET", `${url}&currency=eur`)).json.data;
+    expect(only).toMatchObject({ currency: "EUR", closingMinor: 7500, otherCurrencies: [] });
+    expect(only.currencies).toEqual(["USD", "EUR"]);
+    expect(only.rows).toMatchObject([
+      { kind: "invoice", invoiceSourceId: eur.json.data.sourceId, dueDate: "2026-04-04" },
+    ]);
+    const usd = (await t.request("GET", `${url}&currency=USD`)).json.data;
+    expect(usd).toMatchObject({ currency: "USD", closingMinor: 15000, otherCurrencies: [] });
+    // A payment links to the invoice it pays.
+    const payment = usd.rows.find((r: { kind: string }) => r.kind === "payment");
+    expect(payment.invoiceSourceId).toBeTruthy();
+    expect(payment.dueDate).toBeNull();
+
+    // A currency the client has nothing in is refused rather than shown empty.
+    expect((await t.request("GET", `${url}&currency=JPY`)).status).toBe(400);
+    expect((await t.request("GET", `${url}&currency=nope1`)).status).toBe(400);
+
+    // The printable page and the PDF follow the chosen currency.
+    const html = renderClientStatementHtml(t.db, client.sourceId, { currency: "EUR" }) ?? "";
+    expect(html).toContain("Balance Due (EUR)");
+    expect(html).not.toContain("Balance Due (USD)");
+    expect(html).toContain("Invoice Due");
+    const pdf = await t.request("GET", `${url.replace("json", "pdf")}&currency=EUR`);
+    expect(pdf.status).toBe(200);
+  }, 30_000);
 });

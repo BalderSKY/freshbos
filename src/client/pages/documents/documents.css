@@ -77,6 +77,16 @@
 .ui-paper-lines-table td:nth-child(3) {
   text-align: right;
 }
+/* A statement: date, document, Invoice Due and description read left; the amounts right (#968). */
+.ui-paper-statement-table th:nth-child(-n + 4),
+.ui-paper-statement-table td:nth-child(-n + 4) {
+  text-align: left;
+}
+.ui-paper-statement-table th:nth-child(n + 5),
+.ui-paper-statement-table td:nth-child(n + 5),
+.ui-paper-statement-table td:last-child {
+  text-align: right;
+}
 .ui-paper-lines-table td {
   padding: 13px 8px;
   border-bottom: 1px solid #d8dee6;

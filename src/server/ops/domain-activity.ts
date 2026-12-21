@@ -125,6 +125,12 @@ export const SendEmailBody = z.object({
   /** Statement period (YYYY-MM-DD) for client statements. */
   periodStart: isoDateField().nullable().optional(),
   periodEnd: isoDateField().nullable().optional(),
+  /** Client statements: the one currency to attach (the Currency filter, #968); all when left out. */
+  statementCurrency: z
+    .string()
+    .regex(/^[A-Za-z]{3}$/)
+    .nullable()
+    .optional(),
 });
 
 const joinList = (v: string | string[] | null | undefined) => (Array.isArray(v) ? v.join(", ") : v);
@@ -242,6 +248,7 @@ export const sendEmailOp = defineOp({
       attachPdf: payload.attachPdf,
       periodStart: payload.periodStart ?? null,
       periodEnd: payload.periodEnd ?? null,
+      statementCurrency: payload.statementCurrency ?? null,
     });
     const statement =
       payload.entityType === "statement" || payload.entityType === "client_statement";

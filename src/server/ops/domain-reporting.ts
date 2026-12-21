@@ -24,6 +24,8 @@ import {
   generateReportPdfBuffer,
   pdfWithFonts,
   loadClientStatements,
+  loadStatementCurrencies,
+  statementCurrencyProblem,
   renderClientStatementHtml,
   renderEstimatePdfHtml,
   renderInvoicePdfHtml,
@@ -445,6 +447,8 @@ export const estimateDocument = defineOp({
 export const StatementInput = DocumentInput.extend({
   start: z.string().max(40).optional(),
   end: z.string().max(40).optional(),
+  /** The Currency filter (#968): one of the client's currencies; all of them when left out. */
+  currency: z.string().max(40).optional(),
   /** ?format=json: the statement's figures and rows, as the app's Statement modal shows them. */
   json: z.boolean().optional(),
 });
@@ -452,7 +456,10 @@ export const StatementInput = DocumentInput.extend({
 export const clientStatement = defineOp({
   access: "session",
   input: StatementInput,
-  run: async (ctx, { sourceId, binary, print, start, end, json }): Promise<DocumentResult> => {
+  run: async (
+    ctx,
+    { sourceId, binary, print, start, end, currency: rawCurrency, json },
+  ): Promise<DocumentResult> => {
     const { db, storage } = ctx;
     // A statement lists the client's invoices and payments: it needs those modules, not just
     // Clients (an employee sees clients they work with, never their billing). Invoices is the one
@@ -465,35 +472,34 @@ export const clientStatement = defineOp({
     }
     const periodProblem = statementPeriodProblem(start, end);
     if (periodProblem) throw new OpError(400, periodProblem);
-    assertVisible(
-      ctx,
-      "clients",
-      db.select().from(clients).where(eq(clients.sourceId, sourceId)).get(),
-    );
+    const found = db.select().from(clients).where(eq(clients.sourceId, sourceId)).get();
+    assertVisible(ctx, "clients", found);
+    const currencyProblem = statementCurrencyProblem(db, found, rawCurrency);
+    if (currencyProblem) throw new OpError(400, currencyProblem);
+    const opts = { start, end, currency: rawCurrency?.trim().toUpperCase() || null };
     if (json) {
-      const client = db.select().from(clients).where(eq(clients.sourceId, sourceId)).get();
+      const client = found;
       if (!client) throw new OpError(404, "Client not found");
       const currency = (
         client.currencyCode ||
         getBusinessProfile(db).currency ||
         "USD"
       ).toUpperCase();
-      // The client's currency, plus a statement for each other currency they were billed in.
-      const [main, ...otherCurrencies] = loadClientStatements(db, client.sourceId, currency, {
-        start,
-        end,
-      });
-      return { kind: "json", data: { ...main, otherCurrencies } };
+      // The client's currency, plus a statement for each other currency they were billed in; or
+      // only the currency the Currency filter chose (#968). `currencies` lists the choices.
+      const [main, ...otherCurrencies] = loadClientStatements(db, client.sourceId, currency, opts);
+      const currencies = loadStatementCurrencies(db, client.sourceId, currency);
+      return { kind: "json", data: { ...main, otherCurrencies, currencies } };
     }
     if (binary) {
       const logo = await loadDocumentLogo(db, storage);
       const pdf = await pdfWithFonts(() =>
-        generateClientStatementPdfBuffer(db, sourceId, { start, end }, { logo }),
+        generateClientStatementPdfBuffer(db, sourceId, opts, { logo }),
       );
       if (!pdf) throw new OpError(404, "Client not found");
       return { kind: "pdf", bytes: toBytes(pdf), filename: `Statement-${sourceId}.pdf` };
     }
-    const html = renderClientStatementHtml(db, sourceId, { start, end, print: Boolean(print) });
+    const html = renderClientStatementHtml(db, sourceId, { ...opts, print: Boolean(print) });
     if (!html) throw new OpError(404, "Client not found");
     return { kind: "html", html, csp: DOCUMENT_CSP };
   },
