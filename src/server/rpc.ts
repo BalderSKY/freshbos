@@ -66,6 +66,8 @@ const ALWAYS_REACHABLE = new Set<string>([
   "auth.session",
   "auth.logout",
   "auth.login",
+  "auth.oidc.status",
+  "auth.oidc.start",
   "business.list",
 ]);
 

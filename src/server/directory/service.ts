@@ -20,8 +20,21 @@ import type { AuthStoreDeps, SerializedRequest, SerializedResponse } from "../au
 import { isMcpPath, originOf } from "../auth/mcp-http";
 import { looksLikeJwt, verifyMcpAccessToken } from "../auth/mcp-token";
 import { readSessionToken, signSessionToken } from "../auth/session-cookie";
-import { randomToken, sha256Hex } from "../security/passwords";
-import { parseSessionTokenFromHeaders } from "../services/auth-service";
+import { randomToken, safeEqual, sha256Hex } from "../security/passwords";
+import { openSealedSecret, sealSecret } from "../security/secret-box";
+import {
+  exchangeOidcCode,
+  fetchJwks,
+  fetchOidcDiscovery,
+  fetchOidcUserinfo,
+  generatePkceS256,
+  isOidcDefaultRole,
+  normalizeIssuerUrl,
+  splitOidcName,
+  verifyIdToken,
+} from "../auth/oidc";
+import type { OidcDefaultRole } from "../auth/oidc";
+import { isValidEmail, parseSessionTokenFromHeaders } from "../services/auth-service";
 import {
   API_TOKEN_PREFIX,
   consumeUserToken,
@@ -110,6 +123,25 @@ export type PersonalProfile = {
 };
 
 export type AuthEvent = { type: string; source: string; payload: Record<string, unknown> };
+
+export type OidcFinalizePayload =
+  | {
+      kind: "login";
+      userId: string;
+      businessId: string;
+      issuer: string;
+      subject: string;
+    }
+  | {
+      kind: "provision";
+      businessId: string;
+      role: OidcDefaultRole;
+      email: string;
+      firstName: string;
+      lastName: string;
+      issuer: string;
+      subject: string;
+    };
 
 const nowIso = () => new Date().toISOString();
 
@@ -706,7 +738,17 @@ export class DirectoryService {
    */
   hasEstablishedLogin(businessId: string, userId: string): boolean {
     if (this.loginEmailOf(userId) === null) return false;
-    return hasCredential(this.sqlite, userId) || this.hasOtherMembership(businessId, userId);
+    return (
+      hasCredential(this.sqlite, userId) ||
+      this.hasOidcLink(userId) ||
+      this.hasOtherMembership(businessId, userId)
+    );
+  }
+
+  private hasOidcLink(userId: string): boolean {
+    return Boolean(
+      this.sqlite.prepare("SELECT 1 AS x FROM oidc_links WHERE user_id = ?").get(userId),
+    );
   }
 
   private hasOtherMembership(businessId: string, userId: string): boolean {
@@ -766,6 +808,7 @@ export class DirectoryService {
     for (const table of ["oauth_access_token", "oauth_refresh_token", "oauth_consent"])
       this.sqlite.prepare(`DELETE FROM ${table} WHERE user_id = ?`).run(userId);
     this.sqlite.prepare("UPDATE oauth_client SET user_id = NULL WHERE user_id = ?").run(userId);
+    this.sqlite.prepare("DELETE FROM oidc_links WHERE user_id = ?").run(userId);
     this.sqlite.prepare("DELETE FROM auth_user WHERE id = ?").run(userId);
   }
 
@@ -1793,6 +1836,626 @@ export class DirectoryService {
   /** Expired sessions, links, verification values and counters. */
   prune(): void {
     purgeExpiredIdentityRows(this.sqlite);
+    const now = Date.now();
+    this.sqlite.prepare("DELETE FROM oidc_states WHERE expires_at <= ?").run(now);
+    this.sqlite.prepare("DELETE FROM oidc_finalize WHERE expires_at <= ?").run(now);
+  }
+
+  // -------------------------------------------------------------------------
+  // OIDC single sign-on (#1114): install-level config, links and PKCE states
+  // -------------------------------------------------------------------------
+
+  private listActiveBusinesses(): Array<{ id: string; name: string; primary: boolean }> {
+    const rows = this.sqlite
+      .prepare(
+        "SELECT id, name, do_name FROM businesses WHERE status = 'active' ORDER BY created_at",
+      )
+      .all() as Array<{ id: string; name: string; do_name: string }>;
+    return rows.map((r) => ({ id: r.id, name: r.name, primary: r.do_name === "primary" }));
+  }
+
+  private rawOidcRow():
+    | {
+        enabled: number;
+        provider_name: string;
+        issuer_url: string;
+        client_id: string;
+        client_secret: string;
+        auto_provision: number;
+        default_role: string;
+        default_business_id: string;
+        updated_at: string;
+      }
+    | undefined {
+    return this.sqlite.prepare("SELECT * FROM oidc_config WHERE id = 1").get() as
+      | {
+          enabled: number;
+          provider_name: string;
+          issuer_url: string;
+          client_id: string;
+          client_secret: string;
+          auto_provision: number;
+          default_role: string;
+          default_business_id: string;
+          updated_at: string;
+        }
+      | undefined;
+  }
+
+  /** Install-level OIDC configuration (owner settings). Never returns clientSecret. */
+  getOidcConfig(): {
+    enabled: boolean;
+    providerName: string;
+    issuerUrl: string;
+    clientId: string;
+    hasClientSecret: boolean;
+    autoProvision: boolean;
+    defaultRole: OidcDefaultRole;
+    defaultBusinessId: string;
+    updatedAt: string | null;
+    businesses: Array<{ id: string; name: string; primary: boolean }>;
+  } {
+    const row = this.rawOidcRow();
+    const businesses = this.listActiveBusinesses();
+    const primaryId = businesses.find((b) => b.primary)?.id ?? businesses[0]?.id ?? "";
+    const defaultRole: OidcDefaultRole =
+      row && isOidcDefaultRole(row.default_role) ? row.default_role : "employee";
+    const defaultBusinessId =
+      row?.default_business_id && businesses.some((b) => b.id === row.default_business_id)
+        ? row.default_business_id
+        : primaryId;
+    return {
+      enabled: Boolean(row?.enabled),
+      providerName: row?.provider_name || "SSO",
+      issuerUrl: row?.issuer_url ?? "",
+      clientId: row?.client_id ?? "",
+      hasClientSecret: Boolean(row?.client_secret),
+      autoProvision: Boolean(row?.auto_provision),
+      defaultRole,
+      defaultBusinessId,
+      updatedAt: row?.updated_at ?? null,
+      businesses,
+    };
+  }
+
+  /** Minimal public OIDC status for the sign-in screen: leaks no config or secrets. */
+  getOidcPublicStatus(): { enabled: boolean; providerName: string | null } {
+    const row = this.rawOidcRow();
+    const active = Boolean(row && row.enabled && row.issuer_url && row.client_id);
+    return {
+      enabled: active,
+      providerName: active ? row!.provider_name || "SSO" : null,
+    };
+  }
+
+  /** Saves install-level OIDC configuration. Refuses owner default role and invalid issuer URLs. */
+  saveOidcConfig(input: {
+    enabled: boolean;
+    providerName?: string;
+    issuerUrl: string;
+    clientId: string;
+    clientSecret?: string | null;
+    autoProvision: boolean;
+    defaultRole: string;
+    defaultBusinessId?: string;
+    ownOrigin?: string;
+    allowLocalhost?: boolean;
+  }):
+    | { ok: true; config: ReturnType<DirectoryService["getOidcConfig"]> }
+    | { ok: false; error: string } {
+    if (!isOidcDefaultRole(input.defaultRole)) {
+      return {
+        ok: false,
+        error:
+          "Default role must be a non-owner role (employee, contractor, accountant, manager, or admin).",
+      };
+    }
+    const providerName = (input.providerName ?? "").trim().slice(0, 60) || "SSO";
+    const clientId = input.clientId.trim().slice(0, 256);
+    const rawIssuer = input.issuerUrl.trim();
+    let issuerUrl = "";
+    if (rawIssuer || input.enabled) {
+      const norm = normalizeIssuerUrl(rawIssuer, {
+        ownOrigin: input.ownOrigin,
+        allowLocalhost: input.allowLocalhost,
+      });
+      if (!norm.ok) return { ok: false, error: norm.error };
+      issuerUrl = norm.issuer;
+    }
+    if (input.enabled && !clientId) {
+      return { ok: false, error: "Client ID is required when OIDC is enabled." };
+    }
+    const businesses = this.listActiveBusinesses();
+    const primaryId = businesses.find((b) => b.primary)?.id ?? businesses[0]?.id ?? "";
+    const wantedBusiness = (input.defaultBusinessId ?? "").trim();
+    if (wantedBusiness && !businesses.some((b) => b.id === wantedBusiness)) {
+      return { ok: false, error: "Selected default business was not found." };
+    }
+    const defaultBusinessId = wantedBusiness || primaryId;
+
+    const existing = this.rawOidcRow();
+    let storedSecret: string;
+    if (input.clientSecret === null) {
+      storedSecret = "";
+    } else if (typeof input.clientSecret === "string" && input.clientSecret.length > 0) {
+      storedSecret = sealSecret(input.clientSecret);
+    } else {
+      storedSecret = existing?.client_secret ?? "";
+    }
+
+    this.sqlite
+      .prepare(
+        `INSERT INTO oidc_config (
+           id, enabled, provider_name, issuer_url, client_id, client_secret,
+           auto_provision, default_role, default_business_id, updated_at
+         ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET
+           enabled = excluded.enabled,
+           provider_name = excluded.provider_name,
+           issuer_url = excluded.issuer_url,
+           client_id = excluded.client_id,
+           client_secret = excluded.client_secret,
+           auto_provision = excluded.auto_provision,
+           default_role = excluded.default_role,
+           default_business_id = excluded.default_business_id,
+           updated_at = excluded.updated_at`,
+      )
+      .run(
+        input.enabled ? 1 : 0,
+        providerName,
+        issuerUrl,
+        clientId,
+        storedSecret,
+        input.autoProvision ? 1 : 0,
+        input.defaultRole,
+        defaultBusinessId,
+        nowIso(),
+      );
+    return { ok: true, config: this.getOidcConfig() };
+  }
+
+  /** Tests OIDC discovery and JWKS reachability/validity (owner settings). */
+  async testOidcConnection(input: {
+    issuerUrl?: string;
+    ownOrigin?: string;
+    allowLocalhost?: boolean;
+  }): Promise<
+    | {
+        ok: true;
+        issuer: string;
+        authorizationEndpoint: string;
+        tokenEndpoint: string;
+        jwksUri: string;
+        keyCount: number;
+      }
+    | { ok: false; error: string }
+  > {
+    const rawIssuer = (input.issuerUrl ?? "").trim() || this.rawOidcRow()?.issuer_url || "";
+    if (!rawIssuer) return { ok: false, error: "Enter an Issuer URL to test." };
+    const netOpts = {
+      fetch: this.fetcher,
+      ownOrigin: input.ownOrigin,
+      allowLocalhost: input.allowLocalhost,
+    };
+    try {
+      const discovery = await fetchOidcDiscovery(rawIssuer, netOpts);
+      const keys = await fetchJwks(discovery.jwksUri, netOpts);
+      return {
+        ok: true,
+        issuer: discovery.issuer,
+        authorizationEndpoint: discovery.authorizationEndpoint,
+        tokenEndpoint: discovery.tokenEndpoint,
+        jwksUri: discovery.jwksUri,
+        keyCount: keys.length,
+      };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : "OIDC discovery failed." };
+    }
+  }
+
+  /** Starts an Authorization Code + PKCE (S256) flow for login or account linking. */
+  async startOidcAuth(input: {
+    origin: string;
+    mode: "login" | "link";
+    userId?: string | null;
+    allowLocalhost?: boolean;
+  }): Promise<
+    { ok: true; authorizeUrl: string; bindingToken: string } | { ok: false; error: string }
+  > {
+    const row = this.rawOidcRow();
+    if (!row || !row.enabled || !row.issuer_url || !row.client_id) {
+      return { ok: false, error: "Single Sign-On is not enabled." };
+    }
+    if (input.mode === "link" && !input.userId) {
+      return { ok: false, error: "Sign in before linking your SSO account." };
+    }
+    const netOpts = {
+      fetch: this.fetcher,
+      ownOrigin: input.origin,
+      allowLocalhost: input.allowLocalhost,
+    };
+    let discovery;
+    try {
+      discovery = await fetchOidcDiscovery(row.issuer_url, netOpts);
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : "Could not reach identity provider.",
+      };
+    }
+    const now = Date.now();
+    this.sqlite.prepare("DELETE FROM oidc_states WHERE expires_at <= ?").run(now);
+    const state = randomToken(32);
+    const nonce = randomToken(32);
+    const bindingToken = randomToken(32);
+    const { codeVerifier, codeChallenge } = await generatePkceS256();
+    this.sqlite
+      .prepare(
+        `INSERT INTO oidc_states (state_hash, nonce, code_verifier, binding_hash, mode, user_id, expires_at, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        sha256Hex(state),
+        nonce,
+        codeVerifier,
+        sha256Hex(bindingToken),
+        input.mode,
+        input.userId ?? null,
+        now + 10 * 60 * 1000,
+        nowIso(),
+      );
+    const authUrl = new URL(discovery.authorizationEndpoint);
+    authUrl.searchParams.set("response_type", "code");
+    authUrl.searchParams.set("client_id", row.client_id);
+    authUrl.searchParams.set("redirect_uri", `${input.origin}/api/auth/oidc/callback`);
+    authUrl.searchParams.set("scope", "openid profile email");
+    authUrl.searchParams.set("state", state);
+    authUrl.searchParams.set("nonce", nonce);
+    authUrl.searchParams.set("code_challenge", codeChallenge);
+    authUrl.searchParams.set("code_challenge_method", "S256");
+    return { ok: true, authorizeUrl: authUrl.toString(), bindingToken };
+  }
+
+  /**
+   * Completes the OIDC callback: validates single-use state + browser binding cookie, exchanges
+   * the code with PKCE, verifies the ID token against JWKS, and either links an existing account
+   * or issues a short-lived finalize token for the target business DO.
+   */
+  async completeOidcCallback(input: {
+    origin: string;
+    code: string;
+    state: string;
+    bindingToken: string;
+    signedInUserId: string | null;
+    allowLocalhost?: boolean;
+  }): Promise<
+    | { action: "error"; mode: "login" | "link"; message: string }
+    | { action: "linked"; userId: string; issuer: string; subject: string }
+    | {
+        action: "finalize";
+        doName: string;
+        businessId: string;
+        isPrimary: boolean;
+        finalizeToken: string;
+      }
+  > {
+    const stateHash = input.state ? sha256Hex(input.state) : "";
+    const stateRow = stateHash
+      ? (this.sqlite
+          .prepare(
+            "SELECT nonce, code_verifier, binding_hash, mode, user_id, expires_at FROM oidc_states WHERE state_hash = ?",
+          )
+          .get(stateHash) as
+          | {
+              nonce: string;
+              code_verifier: string;
+              binding_hash: string;
+              mode: string;
+              user_id: string | null;
+              expires_at: number;
+            }
+          | undefined)
+      : undefined;
+    // Always delete immediately so state can never be replayed.
+    if (stateHash)
+      this.sqlite.prepare("DELETE FROM oidc_states WHERE state_hash = ?").run(stateHash);
+
+    const mode: "login" | "link" = stateRow?.mode === "link" ? "link" : "login";
+    const fail = (message: string) => ({ action: "error" as const, mode, message });
+
+    if (
+      !stateRow ||
+      stateRow.expires_at <= Date.now() ||
+      !input.bindingToken ||
+      !safeEqual(stateRow.binding_hash, sha256Hex(input.bindingToken))
+    ) {
+      return fail("Your sign-in session expired or could not be verified. Please try again.");
+    }
+    if (!input.code) {
+      return fail("The identity provider did not return an authorization code.");
+    }
+
+    const config = this.rawOidcRow();
+    if (!config || !config.enabled || !config.issuer_url || !config.client_id) {
+      return fail("Single Sign-On is not enabled.");
+    }
+    let clientSecret: string | null = null;
+    if (config.client_secret) {
+      clientSecret = openSealedSecret(config.client_secret);
+      if (clientSecret === null) {
+        return fail("OIDC client secret could not be decrypted. Ask the owner to re-save it.");
+      }
+    }
+
+    const netOpts = {
+      fetch: this.fetcher,
+      ownOrigin: input.origin,
+      allowLocalhost: input.allowLocalhost,
+    };
+
+    let discovery;
+    let exchanged;
+    let verified;
+    try {
+      discovery = await fetchOidcDiscovery(config.issuer_url, netOpts);
+      exchanged = await exchangeOidcCode(
+        discovery,
+        {
+          code: input.code,
+          codeVerifier: stateRow.code_verifier,
+          redirectUri: `${input.origin}/api/auth/oidc/callback`,
+          clientId: config.client_id,
+          clientSecret,
+        },
+        netOpts,
+      );
+      verified = await verifyIdToken(
+        exchanged.idToken,
+        {
+          issuer: discovery.issuer,
+          clientId: config.client_id,
+          nonce: stateRow.nonce,
+          jwksUri: discovery.jwksUri,
+        },
+        netOpts,
+      );
+    } catch (err) {
+      return fail(err instanceof Error ? err.message : "OIDC sign-in verification failed.");
+    }
+
+    // Mode 1: Explicit account linking from My Account.
+    if (mode === "link") {
+      if (!input.signedInUserId || !stateRow.user_id || input.signedInUserId !== stateRow.user_id) {
+        return fail("Sign in to your account and try linking again.");
+      }
+      const existingLink = this.sqlite
+        .prepare("SELECT user_id FROM oidc_links WHERE issuer = ? AND subject = ?")
+        .get(verified.iss, verified.sub) as { user_id: string } | undefined;
+      if (existingLink && existingLink.user_id !== stateRow.user_id) {
+        return fail("This SSO account is already linked to another Freshbos user.");
+      }
+      this.sqlite
+        .prepare("DELETE FROM oidc_links WHERE user_id = ? AND issuer = ? AND subject != ?")
+        .run(stateRow.user_id, verified.iss, verified.sub);
+      this.sqlite
+        .prepare(
+          `INSERT INTO oidc_links (issuer, subject, user_id, email, created_at)
+           VALUES (?, ?, ?, ?, ?)
+           ON CONFLICT(issuer, subject) DO UPDATE SET email = excluded.email`,
+        )
+        .run(verified.iss, verified.sub, stateRow.user_id, verified.email ?? "", nowIso());
+      return {
+        action: "linked",
+        userId: stateRow.user_id,
+        issuer: verified.iss,
+        subject: verified.sub,
+      };
+    }
+
+    // Mode 2: Normal sign-in — strict (issuer, sub) lookup, NEVER silently matched by email.
+    const existingLink = this.sqlite
+      .prepare("SELECT user_id FROM oidc_links WHERE issuer = ? AND subject = ?")
+      .get(verified.iss, verified.sub) as { user_id: string } | undefined;
+
+    if (existingLink) {
+      if (verified.email) {
+        this.sqlite
+          .prepare("UPDATE oidc_links SET email = ? WHERE issuer = ? AND subject = ?")
+          .run(verified.email, verified.iss, verified.sub);
+      }
+      const activeBusinesses = this.listBusinessesOf(existingLink.user_id)
+        .filter((b) => b.status === "active")
+        .sort((a, b) => String(b.lastUsedAt ?? "").localeCompare(String(a.lastUsedAt ?? "")));
+      if (!activeBusinesses.length) {
+        return fail("This account is disabled. Ask an owner to reactivate it.");
+      }
+      const target = activeBusinesses[0]!;
+      const resolved = this.resolveBusiness(target.businessId);
+      if (!resolved) return fail("No active business was found for this account.");
+      const finalizeToken = this.storeOidcFinalize({
+        kind: "login",
+        userId: existingLink.user_id,
+        businessId: target.businessId,
+        issuer: verified.iss,
+        subject: verified.sub,
+      });
+      return {
+        action: "finalize",
+        doName: resolved.doName,
+        businessId: target.businessId,
+        isPrimary: resolved.doName === "primary",
+        finalizeToken,
+      };
+    }
+
+    // Unknown (issuer, sub): refuse unless auto-provisioning is explicitly enabled.
+    if (!config.auto_provision) {
+      return fail(
+        "This SSO account isn't linked to a Freshbos user yet. Sign in with your password and link it in My Account, or ask the account owner to enable automatic provisioning.",
+      );
+    }
+
+    let email = verified.email;
+    let givenName = verified.givenName;
+    let familyName = verified.familyName;
+    let name = verified.name;
+    if ((!email || (!givenName && !name)) && discovery.userinfoEndpoint && exchanged.accessToken) {
+      try {
+        const info = await fetchOidcUserinfo(
+          discovery.userinfoEndpoint,
+          exchanged.accessToken,
+          verified.sub,
+          netOpts,
+        );
+        email = email ?? info.email;
+        givenName = givenName ?? info.givenName;
+        familyName = familyName ?? info.familyName;
+        name = name ?? info.name;
+      } catch {
+        // Userinfo fallback is best-effort when ID token is missing claims.
+      }
+    }
+    if (!email || !isValidEmail(email)) {
+      return fail("Your identity provider did not share a valid email address.");
+    }
+    // CRITICAL: Never silently hijack or sign into an existing Freshbos account by email!
+    if (this.findUserByEmail(email)) {
+      return fail(
+        "An account with this email already exists. Sign in with your password and link your SSO account in My Account.",
+      );
+    }
+    if (!isOidcDefaultRole(config.default_role)) {
+      return fail("OIDC default role configuration is invalid.");
+    }
+    const businesses = this.listActiveBusinesses();
+    const targetBiz =
+      businesses.find((b) => b.id === config.default_business_id) ??
+      businesses.find((b) => b.primary) ??
+      businesses[0];
+    if (!targetBiz) return fail("No active business is configured for provisioning.");
+    const resolved = this.resolveBusiness(targetBiz.id);
+    if (!resolved) return fail("No active business is configured for provisioning.");
+
+    const split = splitOidcName({ givenName, familyName, name, email });
+    const finalizeToken = this.storeOidcFinalize({
+      kind: "provision",
+      businessId: targetBiz.id,
+      role: config.default_role,
+      email,
+      firstName: split.firstName,
+      lastName: split.lastName,
+      issuer: verified.iss,
+      subject: verified.sub,
+    });
+    return {
+      action: "finalize",
+      doName: resolved.doName,
+      businessId: targetBiz.id,
+      isPrimary: resolved.doName === "primary",
+      finalizeToken,
+    };
+  }
+
+  private storeOidcFinalize(payload: OidcFinalizePayload): string {
+    const now = Date.now();
+    this.sqlite.prepare("DELETE FROM oidc_finalize WHERE expires_at <= ?").run(now);
+    const token = randomToken(32);
+    this.sqlite
+      .prepare("INSERT INTO oidc_finalize (token_hash, payload_json, expires_at) VALUES (?, ?, ?)")
+      .run(sha256Hex(token), JSON.stringify(payload), now + 60 * 1000);
+    return token;
+  }
+
+  /** Consumes a short-lived single-use finalize token created by completeOidcCallback. */
+  consumeOidcFinalize(token: string): OidcFinalizePayload | null {
+    if (!token) return null;
+    const hash = sha256Hex(token);
+    const row = this.sqlite
+      .prepare("SELECT payload_json, expires_at FROM oidc_finalize WHERE token_hash = ?")
+      .get(hash) as { payload_json: string; expires_at: number } | undefined;
+    this.sqlite.prepare("DELETE FROM oidc_finalize WHERE token_hash = ?").run(hash);
+    if (!row || row.expires_at <= Date.now()) return null;
+    try {
+      return JSON.parse(row.payload_json) as OidcFinalizePayload;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Atomically creates an OIDC-only identity (no password), active membership, (issuer, sub) link,
+   * and Better Auth session for a newly auto-provisioned member.
+   */
+  finishOidcProvision(
+    businessId: string,
+    userId: string,
+    profile: IdentityProfile,
+    link: { issuer: string; subject: string; email: string },
+    userAgent: string | null,
+  ): { ok: true; token: string; signed: string } | { ok: false; error: string } {
+    const normalizedEmail = profile.email.trim().toLowerCase();
+    return this.sqlite.transaction(() => {
+      if (this.findUserByEmail(normalizedEmail)) {
+        return {
+          ok: false as const,
+          error:
+            "An account with this email already exists. Sign in with your password and link your SSO account in My Account.",
+        };
+      }
+      const existingLink = this.sqlite
+        .prepare("SELECT 1 AS x FROM oidc_links WHERE issuer = ? AND subject = ?")
+        .get(link.issuer, link.subject);
+      if (existingLink) {
+        return {
+          ok: false as const,
+          error: "This SSO account is already linked to a Freshbos user.",
+        };
+      }
+      upsertAuthUser(this.sqlite, userId, profile);
+      this.addMembers(businessId, [userId], profile.roleLabel ?? null);
+      this.sqlite
+        .prepare(
+          "INSERT INTO oidc_links (issuer, subject, user_id, email, created_at) VALUES (?, ?, ?, ?, ?)",
+        )
+        .run(link.issuer, link.subject, userId, normalizedEmail, nowIso());
+      const { token } = createSession(this.sqlite, userId, userAgent);
+      return { ok: true as const, token, signed: signSessionToken(token, this.secret()) };
+    })();
+  }
+
+  /** Current user's OIDC link status (My Account). */
+  getOidcLinkForUser(userId: string): {
+    enabled: boolean;
+    providerName: string | null;
+    hasPassword: boolean;
+    link: { issuer: string; subject: string; linkedAt: string } | null;
+  } {
+    const status = this.getOidcPublicStatus();
+    const linkRow = this.sqlite
+      .prepare(
+        "SELECT issuer, subject, created_at FROM oidc_links WHERE user_id = ? ORDER BY created_at DESC LIMIT 1",
+      )
+      .get(userId) as { issuer: string; subject: string; created_at: string } | undefined;
+    return {
+      enabled: status.enabled,
+      providerName: status.providerName,
+      hasPassword: hasCredential(this.sqlite, userId),
+      link: linkRow
+        ? { issuer: linkRow.issuer, subject: linkRow.subject, linkedAt: linkRow.created_at }
+        : null,
+    };
+  }
+
+  /** Unlinks OIDC from the current user, refusing if they have no local password. */
+  unlinkOidcForUser(userId: string): { ok: true } | { ok: false; error: string } {
+    if (!hasCredential(this.sqlite, userId)) {
+      return {
+        ok: false,
+        error: "Set a password in My Account before unlinking SSO, so you don't lock yourself out.",
+      };
+    }
+    this.sqlite.prepare("DELETE FROM oidc_links WHERE user_id = ?").run(userId);
+    return { ok: true };
   }
 
   /** Test hook: the raw token hash a personal access token is stored under. */
@@ -1884,6 +2547,16 @@ export const DIRECTORY_METHODS = [
   "replaceMembers",
   "getSecurityAlertsCache",
   "setSecurityAlertsCache",
+  "getOidcConfig",
+  "getOidcPublicStatus",
+  "saveOidcConfig",
+  "testOidcConnection",
+  "startOidcAuth",
+  "completeOidcCallback",
+  "consumeOidcFinalize",
+  "finishOidcProvision",
+  "getOidcLinkForUser",
+  "unlinkOidcForUser",
 ] as const satisfies ReadonlyArray<keyof DirectoryService>;
 export type DirectoryMethod = (typeof DIRECTORY_METHODS)[number];
 
