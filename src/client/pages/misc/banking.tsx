@@ -2075,7 +2075,13 @@ function ImportBankStatementModal({
             </div>
             {previewInfo?.amountSign ? (
               <div
-                style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 8 }}
+                style={{
+                  display: "flex",
+                  flexWrap: "wrap",
+                  gap: 8,
+                  alignItems: "center",
+                  marginBottom: 8,
+                }}
                 className="muted"
               >
                 <span style={{ fontSize: 12.5 }}>Amounts:</span>
