@@ -1537,6 +1537,14 @@ export function renderClientStatementHtml(
           <td class="val">${esc(fmtMoney(fromMinorNum(x.paidMinor, x.currency), x.currency))}</td>
         </tr>
         ${
+          x.refundedMinor !== 0
+            ? `<tr>
+          <td class="label">${esc(R.t("totalRefunds"))}</td>
+          <td class="val">${esc(fmtMoney(fromMinorNum(x.refundedMinor, x.currency), x.currency))}</td>
+        </tr>`
+            : ""
+        }
+        ${
           x.creditedMinor !== 0
             ? `<tr>
           <td class="label">${esc(R.t("creditsIssued"))}</td>
@@ -1590,6 +1598,14 @@ export function renderClientStatementHtml(
           <div class="meta-label">${esc(R.t("totalPaid"))}</div>
           <div class="meta-value">${esc(fmtMoney(totalPaid, currency))}</div>
         </div>
+        ${
+          st.refundedMinor !== 0
+            ? `<div class="meta-sub">
+          <div class="meta-label">${esc(R.t("totalRefunds"))}</div>
+          <div class="meta-value">${esc(fmtMoney(fromMinorNum(st.refundedMinor, currency), currency))}</div>
+        </div>`
+            : ""
+        }
       </div>
       <div class="amount-due-box">
         <div class="meta-label">${esc(R.t("balanceDue"))} (${esc(currency)})</div>
@@ -3854,6 +3870,15 @@ function renderClientStatementPdfBuffer(
         periodText ? { label: upper("period"), value: periodText, fontSize: 9 } : null,
         { label: upper("totalPaid"), value: pdfMoney(totalPaid, currency) },
       ],
+      [
+        null,
+        st.refundedMinor !== 0
+          ? {
+              label: upper("totalRefunds"),
+              value: pdfMoney(fromMinorNum(st.refundedMinor, currency), currency),
+            }
+          : null,
+      ],
     ],
     { label: `${upper("balanceDue")} (${currency})`, value: pdfMoney(balanceDue, currency) },
   );
@@ -4025,6 +4050,7 @@ function renderClientStatementPdfBuffer(
     if (x.start) drawSummaryRow(R.t("openingBalance"), x.openingMinor);
     drawSummaryRow(R.t("totalInvoiced"), x.invoicedMinor);
     drawSummaryRow(R.t("totalPaymentsReceived"), x.paidMinor);
+    if (x.refundedMinor !== 0) drawSummaryRow(R.t("totalRefunds"), x.refundedMinor);
     if (x.creditedMinor !== 0) drawSummaryRow(R.t("creditsIssued"), x.creditedMinor);
     pdf.drawLine(320, pdf.y, 564, pdf.y, 1.0, INK_RGB);
     pdf.y -= 15;

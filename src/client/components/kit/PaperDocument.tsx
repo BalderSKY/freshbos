@@ -3822,7 +3822,7 @@ function StatementLedger({
           ) : (
             st.rows.map((r, i) => {
               const linkPaymentDescription = Boolean(
-                r.kind === "payment" &&
+                (r.kind === "payment" || r.kind === "payment_refund") &&
                 !r.description &&
                 r.number &&
                 r.invoiceSourceId &&
@@ -3884,6 +3884,12 @@ function StatementLedger({
             <span className="ui-paper-totals-label">{t("totalPaymentsReceived")}</span>
             <span className="ui-paper-totals-val">{money(st.paidMinor)}</span>
           </div>
+          {st.refundedMinor !== 0 ? (
+            <div className="ui-paper-totals-row">
+              <span className="ui-paper-totals-label">{t("totalRefunds")}</span>
+              <span className="ui-paper-totals-val">{money(st.refundedMinor)}</span>
+            </div>
+          ) : null}
           {st.creditedMinor !== 0 ? (
             <div className="ui-paper-totals-row">
               <span className="ui-paper-totals-label">{t("creditsIssued")}</span>
