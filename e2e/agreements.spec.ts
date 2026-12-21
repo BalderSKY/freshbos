@@ -206,9 +206,10 @@ test("blank template names and agreement titles are refused, and deleted items c
   await tplInput.fill(tplName);
   await expect(tplInput).not.toHaveAttribute("aria-invalid", "true");
   await page.getByRole("button", { name: "Save template" }).click();
-  await expect(page.getByText(tplName)).toBeVisible();
+  const tplRow = page.getByRole("row", { name: new RegExp(tplName) });
+  await expect(tplRow).toBeVisible();
 
-  await page.getByText(tplName).click();
+  await tplRow.click();
   let lastDialog = "";
   page.once("dialog", (d) => {
     lastDialog = d.message();
@@ -216,15 +217,12 @@ test("blank template names and agreement titles are refused, and deleted items c
   });
   await page.getByRole("button", { name: "Delete" }).click();
   await expect.poll(() => lastDialog).toContain("You can restore it later from Deleted templates.");
-  await expect(page.getByText(tplName)).toHaveCount(0);
+  await expect(tplRow).toHaveCount(0);
   await page.getByRole("button", { name: "View deleted templates" }).click();
-  await expect(page.getByText(tplName)).toBeVisible();
-  await page
-    .getByRole("row", { name: new RegExp(tplName) })
-    .getByRole("button", { name: "Restore" })
-    .click();
+  await expect(tplRow).toBeVisible();
+  await tplRow.getByRole("button", { name: "Restore" }).click();
   await page.getByRole("button", { name: "Back to active templates" }).click();
-  await expect(page.getByText(tplName)).toBeVisible();
+  await expect(tplRow).toBeVisible();
 
   // Blank agreement title shows inline error, clears on input, and deleted agreement can be restored.
   const agrTitle = uniq("Restorable draft agreement");
@@ -248,12 +246,10 @@ test("blank template names and agreement titles are refused, and deleted items c
     .poll(() => lastDialog)
     .toContain("You can restore it later from Deleted agreements.");
   await expect(page).toHaveURL(/\/agreements$/);
+  const agrRow = page.getByRole("row", { name: new RegExp(agrTitle) });
   await page.getByRole("button", { name: "View deleted agreements" }).click();
-  await expect(page.getByText(agrTitle)).toBeVisible();
-  await page
-    .getByRole("row", { name: new RegExp(agrTitle) })
-    .getByRole("button", { name: "Restore" })
-    .click();
+  await expect(agrRow).toBeVisible();
+  await agrRow.getByRole("button", { name: "Restore" }).click();
   await page.getByRole("button", { name: "Back to active agreements" }).click();
-  await expect(page.getByText(agrTitle)).toBeVisible();
+  await expect(agrRow).toBeVisible();
 });
