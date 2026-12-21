@@ -26,10 +26,14 @@ export const AUDIT_CHANGE_LABELS: Record<AuditChangeType, string> = {
 
 /** Entry types, each with the module a member needs to see its events. */
 export const AUDIT_ENTRY_TYPES = [
+  { value: "agreement", label: "Agreement", module: "estimates" },
+  { value: "app", label: "App", module: "apps" },
   { value: "bank-account", label: "Bank Account", module: "banking" },
   { value: "bill", label: "Bill", module: "bills" },
   { value: "client", label: "Client", module: "clients" },
   { value: "credit", label: "Credit", module: "payments" },
+  { value: "document", label: "Document", module: "invoices" },
+  { value: "email", label: "Email", module: "invoices" },
   { value: "estimate", label: "Estimate", module: "estimates" },
   { value: "expense", label: "Expense", module: "expenses" },
   { value: "invoice", label: "Invoice", module: "invoices" },
@@ -39,11 +43,15 @@ export const AUDIT_ENTRY_TYPES = [
   { value: "payment", label: "Payment", module: "payments" },
   { value: "project", label: "Project", module: "projects" },
   { value: "recurring", label: "Recurring Template", module: "invoices" },
+  { value: "report", label: "Report", module: "reports" },
   { value: "retainer", label: "Retainer", module: "invoices" },
+  { value: "service", label: "Service", module: "timeTracking" },
   { value: "setting", label: "Setting", module: "settings" },
   { value: "tax-payment", label: "Tax Payment", module: "accounting" },
   { value: "team-member", label: "Team Member", module: "teamMembers" },
   { value: "time-entry", label: "Time Entry", module: "timeTracking" },
+  { value: "vendor", label: "Vendor", module: "vendors" },
+  // Anything else: only for members who see every module (#1012 review).
   { value: "other", label: "Other", module: null },
 ] as const satisfies ReadonlyArray<{ value: string; label: string; module: ModuleKey | null }>;
 export type AuditEntryType = (typeof AUDIT_ENTRY_TYPES)[number]["value"];
@@ -65,6 +73,31 @@ const PREFIXES: Record<string, AuditEntryType> = {
   paypal: "payment",
   stripe: "payment",
   checkout_link: "payment",
+  checkoutlinks: "payment",
+  checkout: "payment",
+  onlinepaymentorders: "payment",
+  invoiceprofiles: "invoice",
+  reminders: "invoice",
+  clientcontacts: "client",
+  services: "service",
+  projectservices: "service",
+  taxes: "item",
+  agreements: "agreement",
+  agreement: "agreement",
+  agreement_templates: "agreement",
+  apps: "app",
+  ai: "app",
+  backups: "setting",
+  backup: "setting",
+  webhooks: "setting",
+  integrations: "setting",
+  freshbooks: "setting",
+  security: "setting",
+  auth: "team-member",
+  emails: "email",
+  reports: "report",
+  document: "document",
+  files: "document",
   creditnotes: "credit",
   creditnotelines: "credit",
   expenses: "expense",
@@ -77,7 +110,7 @@ const PREFIXES: Record<string, AuditEntryType> = {
   bills: "bill",
   billlines: "bill",
   billpayments: "bill",
-  billvendors: "bill",
+  billvendors: "vendor",
   banking: "bank-account",
   bankconnections: "bank-account",
   banktransactions: "bank-account",
@@ -126,13 +159,22 @@ export function auditChangeType(
     return audit.changes.some((c) => c.field === "status") ? "status" : "edit";
   }
   const [head, ...rest] = type.toLowerCase().split(".");
-  if (auditEntryType(head) === "setting") return "settings";
-  const action = rest.join(".");
+  const change = actionChangeType(rest.join("."));
+  // A setting changed is a Settings Update; one created or removed (a webhook) says so (#1012 review).
+  if (
+    auditEntryType(head) === "setting" &&
+    (change === "edit" || change === "other" || change === "status")
+  )
+    return "settings";
+  return change;
+}
+
+function actionChangeType(action: string): AuditChangeType {
   if (!action) return "other";
   if (/(^|\.)(restore|restored|undelete|undeleted)$/.test(action)) return "undelete";
   if (/delete|remove|disconnect|discard|revoke|unmatch|undo/.test(action)) return "delete";
   if (
-    /send|sent|paid|mark|accept|declin|void|sign|viewed|overdue|status|approve|complete|refund|match|reconcil|restored|broken|expired|start|charge|convert|remind/.test(
+    /send|sent|paid|mark|accept|declin|void|sign|viewed|overdue|status|approve|complete|refund|match|reconcil|restored|broken|expired|start|charge|convert|remind|sync/.test(
       action,
     )
   )
@@ -141,15 +183,42 @@ export function auditChangeType(
     /create|add|import|connect|exchange|upload|invite|issued|generate|scan|copy|link/.test(action)
   )
     return "create";
-  if (/update|edit|change|rates|permissions|merge|categoriz|set/.test(action)) return "edit";
+  if (/update|edit|change|rates|permissions|merge|categoriz|set|save/.test(action)) return "edit";
   return "other";
+}
+
+/**
+ * The entry types a member may see: those of the modules they have. "Other" (an event no entry
+ * type names) only for members who have every module, so a new kind of event is hidden from a
+ * limited role until it's mapped (#1012 review). No modules given: everything.
+ */
+export function auditVisibleEntryTypes(
+  modules: Partial<Record<ModuleKey, boolean>> | null,
+): Set<AuditEntryType> {
+  const all = new Set(AUDIT_ENTRY_TYPES.map((e) => e.value as AuditEntryType));
+  if (!modules) return all;
+  const limited = AUDIT_ENTRY_TYPES.some((e) => e.module && !modules[e.module]);
+  return new Set(
+    AUDIT_ENTRY_TYPES.filter((e) => (e.module ? modules[e.module] : !limited)).map(
+      (e) => e.value as AuditEntryType,
+    ),
+  );
+}
+
+/** The event-type prefixes (lower case) of these entry types, for leaving the rest out in SQL. */
+export function auditPrefixesOf(types: Set<AuditEntryType>): string[] {
+  return Object.entries(PREFIXES)
+    .filter(([, type]) => types.has(type))
+    .map(([prefix]) => prefix);
 }
 
 /** The Entry Type filter's choices a member may see (their modules). */
 export function auditEntryOptions(
   modules: Partial<Record<ModuleKey, boolean>> | null,
 ): Array<{ value: AuditEntryType; label: string }> {
-  return AUDIT_ENTRY_TYPES.filter((e) => !modules || !e.module || modules[e.module]).map(
-    ({ value, label }) => ({ value, label }),
-  );
+  const visible = auditVisibleEntryTypes(modules);
+  return AUDIT_ENTRY_TYPES.filter((e) => visible.has(e.value)).map(({ value, label }) => ({
+    value,
+    label,
+  }));
 }
