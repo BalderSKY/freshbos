@@ -1085,6 +1085,7 @@ function ConnectionCard({
                             >
                               <span className="muted">Possible duplicate of </span>
                               <Link
+                                className="text-link"
                                 to="/expenses/$expenseId"
                                 params={{ expenseId: tx.suggestedExpense.sourceId }}
                               >

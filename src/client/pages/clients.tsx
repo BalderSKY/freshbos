@@ -1838,7 +1838,11 @@ export function ClientDetailPage() {
             {possibleDuplicates.map((c, i) => (
               <span key={c.sourceId}>
                 {i > 0 ? ", " : null}
-                <Link to="/clients/$clientId" params={{ clientId: c.sourceId }}>
+                <Link
+                  className="text-link"
+                  to="/clients/$clientId"
+                  params={{ clientId: c.sourceId }}
+                >
                   {clientDisplayName(c)}
                 </Link>
               </span>
