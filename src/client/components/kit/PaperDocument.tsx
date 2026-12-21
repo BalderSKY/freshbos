@@ -3708,7 +3708,7 @@ function StatementLedger({
           </div>
           {st.creditedMinor !== 0 ? (
             <div className="ui-paper-totals-row">
-              <span className="ui-paper-totals-label">{t("creditNote")}</span>
+              <span className="ui-paper-totals-label">{t("creditsIssued")}</span>
               <span className="ui-paper-totals-val">{money(st.creditedMinor)}</span>
             </div>
           ) : null}
@@ -3718,6 +3718,14 @@ function StatementLedger({
             </span>
             <span className="ui-paper-totals-val">{money(st.closingMinor)}</span>
           </div>
+          {st.creditBalanceMinor !== 0 ? (
+            <div className="ui-paper-totals-row" style={{ marginTop: 4 }}>
+              <span className="ui-paper-totals-label">
+                {t("creditBalance")} ({st.currency})
+              </span>
+              <span className="ui-paper-totals-val">{money(st.creditBalanceMinor)}</span>
+            </div>
+          ) : null}
         </div>
       </div>
     </>

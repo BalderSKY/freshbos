@@ -23,7 +23,7 @@
 import { creditRefunds, isOverpaymentCreditType, overpaymentInvoiceSourceId } from "./credits";
 import type { Translate } from "./document-i18n";
 import { isRealIsoDate } from "./iso-date";
-import { currencyMinor } from "./money";
+import { currencyMinor, formatCurrencyMinor } from "./money";
 
 export type StatementInvoiceInput = {
   sourceId: string;
@@ -119,6 +119,12 @@ export type ClientStatement = {
   creditedMinor: number;
   /** Balance at the end of the period: what the client owes (negative: credit in their favour). */
   closingMinor: number;
+  /**
+   * Unused client credit (credit notes, prepayments and overpayment credits not yet applied or
+   * refunded) as of `end` (or all-time when `end` is null), in this statement's currency.
+   * Matches the Credit Balance report on that date (#1022).
+   */
+  creditBalanceMinor: number;
 };
 
 const ORDER: Record<StatementRowKind, number> = {
@@ -206,11 +212,13 @@ export function computeClientStatement(input: {
   const inCurrency = (c: string | null | undefined) => (c || fallback).toUpperCase() === currency;
 
   const invoiceNumbers = new Map<string, string>();
+  const invoiceById = new Map<string, StatementInvoiceInput>();
   const liveInvoices = new Set(
     input.invoices.filter((inv) => !isDeleted(inv) && !isDraft(inv)).map((inv) => inv.sourceId),
   );
   const all: Array<Omit<StatementRow, "balanceMinor">> = [];
   for (const inv of input.invoices) {
+    invoiceById.set(inv.sourceId, inv);
     invoiceNumbers.set(inv.sourceId, inv.invoiceNumber || inv.sourceId);
     if (isDeleted(inv) || isDraft(inv) || !inCurrency(inv.currencyCode)) continue;
     all.push({
@@ -323,6 +331,78 @@ export function computeClientStatement(input: {
     else if (e.kind === "credit_refund") creditedMinor -= e.chargeMinor;
     rows.push({ ...e, balanceMinor: balance });
   }
+  // Unused client credit as of `end` (or all-time when open-ended), matching the Credit Balance
+  // report (#1022): credit notes, prepayments and overpayment credits less credit applications
+  // and refunds dated on or before `end`, in this statement's currency.
+  const onOrBeforeEnd = (d: string) => Boolean(d) && (!end || d <= end);
+  const paymentsByInvoice = new Map<string, StatementPaymentInput[]>();
+  for (const p of input.payments) {
+    if (isDeleted(p) || !p.invoiceSourceId) continue;
+    const list = paymentsByInvoice.get(p.invoiceSourceId) ?? [];
+    list.push(p);
+    paymentsByInvoice.set(p.invoiceSourceId, list);
+  }
+  const overpaymentIncrements = (
+    inv: StatementInvoiceInput,
+    fallbackDate: string,
+  ): Array<{ date: string; minor: number }> => {
+    const totalMinor = currencyMinor(inv.amount, currency);
+    const out: Array<{ date: string; minor: number }> = [];
+    let paid = 0;
+    const sorted = [...(paymentsByInvoice.get(inv.sourceId) ?? [])].sort(
+      (a, b) =>
+        day(a.date).localeCompare(day(b.date)) ||
+        a.sourceId.localeCompare(b.sourceId, undefined, { numeric: true }),
+    );
+    for (const pay of sorted) {
+      const before = Math.max(0, paid - totalMinor);
+      paid += currencyMinor(pay.amount, currency);
+      const minor = Math.max(0, paid - totalMinor) - before;
+      if (minor === 0) continue;
+      const date = day(pay.date) || fallbackDate;
+      const last = out[out.length - 1];
+      if (last && last.date === date) last.minor += minor;
+      else out.push({ date, minor });
+    }
+    return out;
+  };
+  let creditBalanceMinor = 0;
+  for (const cn of input.credits) {
+    if (isDeleted(cn) || isDraft(cn) || !inCurrency(cn.currencyCode)) continue;
+    const cnDate = day(cn.date);
+    if (!cnDate) continue;
+    const amount = currencyMinor(cn.amount, currency);
+    if (isOverpaymentCreditType(cn.creditType)) {
+      const invId = overpaymentInvoiceSourceId(cn);
+      const inv = invId ? invoiceById.get(invId) : undefined;
+      const increments =
+        inv && !isDeleted(inv) && inCurrency(inv.currencyCode)
+          ? overpaymentIncrements(inv, cnDate)
+          : [];
+      let arMinor = 0;
+      for (const step of increments) {
+        const minor = Math.min(step.minor, amount - arMinor);
+        if (minor <= 0) continue;
+        arMinor += minor;
+        if (onOrBeforeEnd(step.date)) creditBalanceMinor += minor;
+      }
+      const cashPart = amount - arMinor;
+      if (cashPart > 0 && onOrBeforeEnd(cnDate)) creditBalanceMinor += cashPart;
+    } else if (onOrBeforeEnd(cnDate)) {
+      creditBalanceMinor += amount;
+    }
+    for (const refund of creditRefunds(cn.rawJson)) {
+      const rDate = day(refund.date);
+      const refunded = currencyMinor(refund.amount, currency);
+      if (refunded > 0 && onOrBeforeEnd(rDate)) creditBalanceMinor -= refunded;
+    }
+  }
+  for (const p of input.payments) {
+    if (isDeleted(p) || !inCurrency(p.currencyCode) || !isCreditApplication(p)) continue;
+    if (!onOrBeforeEnd(day(p.date))) continue;
+    creditBalanceMinor -= currencyMinor(p.amount, currency);
+  }
+
   return {
     currency,
     start,
@@ -333,6 +413,7 @@ export function computeClientStatement(input: {
     paidMinor,
     creditedMinor,
     closingMinor: openingMinor + invoicedMinor - paidMinor - creditedMinor,
+    creditBalanceMinor,
   };
 }
 
@@ -348,7 +429,7 @@ export function computeClientStatements(input: StatementInput): ClientStatement[
   const others = statementCurrencies(input)
     .slice(1)
     .map((currency) => computeClientStatement({ ...input, currency, defaultCurrency: main }))
-    .filter((st) => st.rows.length > 0 || st.openingMinor !== 0);
+    .filter((st) => st.rows.length > 0 || st.openingMinor !== 0 || st.creditBalanceMinor !== 0);
   return [computeClientStatement(input), ...others];
 }
 
@@ -422,4 +503,64 @@ export function statementRowDescription(row: StatementRow, L: StatementLabels): 
 export function endSentence(text: string): string {
   const t = text.trimEnd();
   return /[.!?]$/.test(t) ? t : `${t}.`;
+}
+
+export const STATEMENT_CSV_COLUMNS = [
+  "Date",
+  "Document",
+  "Invoice Due",
+  "Description",
+  "Amount",
+  "Payment / Credit",
+  "Balance",
+];
+
+/** CSV rows for a client statement export, including Balance Due and Credit Balance (#1022). */
+export function statementCsvRows(
+  st: ClientStatement,
+  t: Translate,
+  fallbackDate: string,
+): Array<Record<string, unknown>> {
+  const L = statementLabelsFor(t);
+  // Minor units of the statement's currency: cents, or fils for KWD (#481).
+  const amount = (minor: number) => formatCurrencyMinor(minor, st.currency);
+  const rows: Array<Record<string, unknown>> = [];
+  if (st.start) {
+    rows.push({
+      Date: st.start,
+      Document: t("openingBalance"),
+      Balance: amount(st.openingMinor),
+    });
+  }
+  for (const r of st.rows) {
+    rows.push({
+      Date: r.date,
+      Document: statementRowLabel(r, L),
+      "Invoice Due": r.dueDate ?? "",
+      Description: statementRowDescription(r, L),
+      Amount: r.chargeMinor > 0 ? amount(r.chargeMinor) : "",
+      // An Overpayment credit is shown in brackets, as on the statement: it doesn't move the balance.
+      "Payment / Credit":
+        r.creditMinor > 0
+          ? amount(r.creditMinor)
+          : r.infoMinor > 0
+            ? `(${amount(r.infoMinor)})`
+            : "",
+      Balance: amount(r.balanceMinor),
+    });
+  }
+  const endDate = st.end ?? fallbackDate;
+  rows.push({
+    Date: endDate,
+    Document: `${t("balanceDue")} (${st.currency})`,
+    Balance: amount(st.closingMinor),
+  });
+  if (st.creditBalanceMinor !== 0) {
+    rows.push({
+      Date: endDate,
+      Document: `${t("creditBalance")} (${st.currency})`,
+      Balance: amount(st.creditBalanceMinor),
+    });
+  }
+  return rows;
 }
