@@ -117,6 +117,7 @@ import { createFileStorage } from "../storage/sqlite-file-storage";
 import { scrubUrl } from "../../shared/error-scrub";
 import { tagErrors } from "../observability/sentry";
 import { configurePdfFontAssets } from "../services/pdf-font";
+import { configurePdfShaper } from "../services/pdf-shaper";
 import { loadRuntimeConfig } from "./env";
 import type { RuntimeConfig, WorkerEnv } from "./env";
 import { streamListResult } from "../streamed-result";
@@ -146,8 +147,10 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
     configureSmtpConnector(connect as unknown as SmtpConnector);
     configureEmailBinding((env as { EMAIL?: unknown }).EMAIL as EmailBinding | undefined);
     configureAiBinding((env as { AI?: unknown }).AI as WorkersAiBinding | undefined);
-    // The PDF writer's CJK fallback fonts are static assets (public/pdf-fonts).
+    // The PDF writer's fallback fonts are static assets (public/pdf-fonts). The shaper for Arabic,
+    // Hebrew, Devanagari and Thai has to be in the bundle: Workers can't compile WASM at runtime.
     configurePdfFontAssets((env as { ASSETS?: Fetcher }).ASSETS);
+    configurePdfShaper(async () => (await import("harfbuzzjs/dist/harfbuzz.wasm")).default);
     // Each business has its own hold, so restoring one never holds back another (#290).
     this.hold = r2HoldStore((env as { FILES?: R2Bucket }).FILES, () =>
       holdBusinessForDoName(this.doName, PRIMARY_DO_NAME),
