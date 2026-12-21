@@ -2639,7 +2639,11 @@ function drawSenderHeader(pdf: PdfDocumentBuilder, sender: SenderInfo, docLabel:
   } else if (name && template === "modern") {
     // Modern: company initial monogram in the brand colour.
     pdf.drawRect(48, 718, 34, 34, R.accent);
-    const initial = pdfDisplayText(name).trim().charAt(0).toUpperCase();
+    // The first grapheme that shows: a direction mark doesn't, and a letter keeps its vowel signs.
+    const visible = /[^\s\p{Default_Ignorable_Code_Point}]/u;
+    const graphemes = new Intl.Segmenter().segment(pdfDisplayText(name));
+    const first = Array.from(graphemes, (g) => g.segment).find((g) => visible.test(g));
+    const initial = (first ?? "").toUpperCase();
     // The monogram repeats the name next to it: decoration, not content.
     pdf.artifact(
       () =>

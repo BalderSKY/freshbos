@@ -394,6 +394,18 @@ describe("documents", () => {
     const pdf = (await pdfWithFonts(() => generateClientStatementPdfBuffer(db, "c1")))!;
     expect(drawn(pdf)).toContain(`Invoice #${"x".repeat(30)}ที่`);
   });
+
+  it.each([
+    ["\u200Fشركة", "ش"],
+    ["ที่ทำงาน", "ที่"],
+    ["🚀 Rocket", "🚀"],
+  ])("starts the monogram of %s with the whole first letter", async (name, first) => {
+    const db = await setup("Acme", ["x"]);
+    expect((await t!.request("PUT", "/api/settings/business", { name })).status).toBe(200);
+    const pdf = (await pdfWithFonts(() => generateInvoicePdfBuffer(db, "i1")))!;
+    const monogram = pdfTextBoxes(pdf).find((box) => box.fontSize === 20 && box.x < 100);
+    expect(monogram?.text).toBe(first);
+  });
 });
 
 describe("documents without these scripts", () => {
