@@ -4820,6 +4820,10 @@ main.content:focus {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+/* A wide window has room for the paper sheet at its full width. */
+.content:has(.settings-brand-layout) {
+  max-width: 1676px;
+}
 @media (max-width: 820px) {
   .settings-hub-grid {
     grid-template-columns: minmax(0, 1fr);
