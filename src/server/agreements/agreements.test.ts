@@ -511,6 +511,31 @@ describe("agreements", () => {
       true,
     );
   });
+
+  it("doesn't email a linked invoice that was deleted before the client signed", async () => {
+    const invoice = any(
+      createTypedResource(t.db, "invoices", {
+        clientSourceId: clientId,
+        lines: [{ name: "First month", qty: 1, unitCost: 1500 }],
+      }),
+    );
+    const a = await draft({
+      signers: [{ name: "Sam Client", email: "sam@example.com" }],
+      invoiceSourceId: invoice.sourceId,
+      onSignedSendInvoice: true,
+    });
+    await as(owner).request("POST", `/api/agreements/${a.sourceId}/send`, {});
+    await as(owner).request("DELETE", `/api/resources/invoices/${invoice.sourceId}`);
+    t.setCookie("");
+    expect(
+      (await sign(tokenFor("sam@example.com"), { type: "typed", text: "Sam Client" })).status,
+    ).toBe(200);
+    const d = (await as(owner).request("GET", `/api/agreements/${a.sourceId}`)).json.data;
+    expect(d.onSignedResult).toMatchObject({
+      invoice: { ok: false, error: "The invoice no longer exists." },
+    });
+    expect(sends.some((s) => /invoice/i.test(s.subject))).toBe(false);
+  });
 });
 
 describe("a signed PDF that fails (#897)", () => {

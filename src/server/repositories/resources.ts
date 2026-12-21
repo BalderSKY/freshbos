@@ -5749,16 +5749,47 @@ function linkTimeEntriesToInvoice(
   return touched;
 }
 
+const DOCUMENT_NAMES: Partial<Record<ResourceName, string>> = {
+  invoices: "Invoice",
+  estimates: "Estimate",
+  creditNotes: "Credit",
+};
+
+/** What a deleted document can't be: the actions it refuses. Only Restore brings it back. */
+const DELETED_REFUSES: Record<string, string> = {
+  send_by_email: "emailed",
+  mark_sent: "marked as sent",
+  mark_viewed: "marked as viewed",
+  mark_draft: "marked as a draft",
+  share_link: "shared",
+  accept: "accepted",
+  decline: "declined",
+  convert_to_invoice: "converted to an invoice",
+  archive: "archived",
+  change_status: "given a new status",
+};
+
 /**
- * Refuses (409) to archive a deleted invoice: an archived one counts in the books, so archiving
- * would bring it back without restore's checks (its time, expenses and estimate billed elsewhere).
+ * Refuses (409) an action on a deleted invoice, estimate or credit. An archived invoice counts in
+ * the books, so archiving one would bring it back without restore's checks (its time, expenses and
+ * estimate billed elsewhere).
  */
-function assertInvoiceNotDeleted(existing: Record<string, unknown>): void {
-  if (Number(existing.visibilityState ?? 0) === 1)
-    throw httpError(
-      409,
-      `Invoice ${String(existing.invoiceNumber || existing.sourceId)} was deleted, so it can't be archived. Restore it first.`,
-    );
+export function assertDocumentNotDeleted(
+  db: DatabaseClient,
+  resource: ResourceName,
+  sourceId: string,
+  action: string,
+): void {
+  const name = DOCUMENT_NAMES[resource];
+  const refused = DELETED_REFUSES[action];
+  if (!name || !refused) return;
+  const doc = getResource(db, resource, sourceId) as Record<string, unknown> | undefined;
+  if (Number(doc?.visibilityState ?? 0) !== 1) return;
+  const number = doc?.invoiceNumber || doc?.estimateNumber || doc?.creditNumber || sourceId;
+  throw httpError(
+    409,
+    `${name} ${String(number)} was deleted, so it can't be ${refused}. Restore it first.`,
+  );
 }
 
 /**
@@ -9810,6 +9841,7 @@ function updateTypedResourceImpl(
     normalizeVisibilityFields(rawBody);
   let body = linesJsonAlias(resource, unwrapBody(normalizedBody));
   assertRecordUpdatable(db, resource, sourceId, existing, body);
+  if (requestedVis === 2) assertDocumentNotDeleted(db, resource, sourceId, "archive");
   const nowFb = fbTimestamp();
   const nowIso = new Date().toISOString();
   const prevRaw = isRecord(existing.rawJson) ? existing.rawJson : {};
@@ -10033,14 +10065,36 @@ function updateTypedResourceImpl(
           : (existing.displayStatus as string | null);
       // An import can leave it empty: then v3Status says whether it was a draft, as formatInvoiceRow reads it.
       let displayStatus = storedDisplayStatus || (existing.v3Status === "draft" ? "draft" : "sent");
-      if (reqStatus === "draft" || reqStatus === "1") displayStatus = "draft";
-      else if (reqStatus === "sent" || reqStatus === "2") displayStatus = "sent";
-      else if (reqStatus === "viewed" || reqStatus === "3") displayStatus = "viewed";
-
       const visibilityState =
         requestedVis !== undefined
           ? requestedVis
           : ((existing.visibilityState as number | null) ?? 0);
+      const staysDeleted = Number(existing.visibilityState ?? 0) === 1 && visibilityState === 1;
+      if (staysDeleted && reqStatus) {
+        const lower = reqStatus.toLowerCase();
+        const target =
+          lower === "draft" || lower === "1"
+            ? "draft"
+            : lower === "sent" || lower === "2"
+              ? "sent"
+              : lower === "viewed" || lower === "3"
+                ? "viewed"
+                : lower;
+        if (target !== "deleted" && target !== displayStatus.toLowerCase()) {
+          const refusedAction =
+            target === "sent"
+              ? "mark_sent"
+              : target === "viewed"
+                ? "mark_viewed"
+                : target === "draft"
+                  ? "mark_draft"
+                  : "change_status";
+          assertDocumentNotDeleted(db, "invoices", sourceId, refusedAction);
+        }
+      }
+      if (reqStatus === "draft" || reqStatus === "1") displayStatus = "draft";
+      else if (reqStatus === "sent" || reqStatus === "2") displayStatus = "sent";
+      else if (reqStatus === "viewed" || reqStatus === "3") displayStatus = "viewed";
 
       const style = documentStyleFields(body);
       const hasStyle = Object.keys(style).length > 0;
@@ -10285,7 +10339,6 @@ function updateTypedResourceImpl(
           if (!linkedBefore.has(id)) markExpenseInvoiced(db, id, sourceId);
       }
 
-      if (visibilityState === 2) assertInvoiceNotDeleted(existing);
       // Un-deleting by setting visibilityState bills its estimate, time and expenses again, as
       // restore does.
       const restoringDeleted = Number(existing.visibilityState ?? 0) === 1 && visibilityState !== 1;
@@ -10314,7 +10367,9 @@ function updateTypedResourceImpl(
           amount: fmt2(totalAmount, currency),
           ...depositColumns(deposit, currency),
           displayStatus,
-          status: reqStatus ?? (existing.status as string | null),
+          status: staysDeleted
+            ? (existing.status as string | null)
+            : (reqStatus ?? (existing.status as string | null)),
           ...(hasStyle ? { presentationJson: presentation } : {}),
           ...(nextReminders !== undefined ? { lateRemindersJson: nextReminders } : {}),
           ...(nextLateFee !== undefined ? { lateFeeJson: nextLateFee } : {}),
@@ -10385,7 +10440,36 @@ function updateTypedResourceImpl(
       const discountRate = math ? math.discountRate : num(existing.discountValue);
       const discountAmount = math ? math.discountAmount : Math.abs(num(existing.discountTotal));
       const currentStatus = (existing.uiStatus as string | null) ?? "draft";
-      const requestedStatus = str(body.uiStatus ?? body.ui_status ?? body.status);
+      const requestedStatusRaw = str(body.uiStatus ?? body.ui_status ?? body.status);
+      const visibilityState =
+        requestedVis !== undefined
+          ? requestedVis
+          : ((existing.visibilityState as number | null) ?? 0);
+      const staysDeleted = Number(existing.visibilityState ?? 0) === 1 && visibilityState === 1;
+      const requestedStatus =
+        staysDeleted && requestedStatusRaw?.toLowerCase() === "deleted"
+          ? undefined
+          : requestedStatusRaw;
+      if (staysDeleted && requestedStatus) {
+        const target = requestedStatus.toLowerCase();
+        if (target !== currentStatus.toLowerCase()) {
+          const refusedAction =
+            target === "sent"
+              ? "mark_sent"
+              : target === "accepted"
+                ? "accept"
+                : target === "declined"
+                  ? "decline"
+                  : target === "invoiced"
+                    ? "convert_to_invoice"
+                    : target === "viewed"
+                      ? "mark_viewed"
+                      : target === "draft"
+                        ? "mark_draft"
+                        : "change_status";
+          assertDocumentNotDeleted(db, "estimates", sourceId, refusedAction);
+        }
+      }
       const wasAccepted = Boolean(existing.accepted);
       const wasInvoiced = Boolean(existing.invoiced);
       // An accepted or converted estimate keeps its status (#509): FreshBooks has no unaccept, and a
@@ -10433,10 +10517,6 @@ function updateTypedResourceImpl(
             : {},
         style,
       );
-      const visibilityState =
-        requestedVis !== undefined
-          ? requestedVis
-          : ((existing.visibilityState as number | null) ?? 0);
 
       const deposit =
         depositFromBody(body, totalAmount, prevRaw, currency) ??
@@ -10563,7 +10643,7 @@ function updateTypedResourceImpl(
           estimateNumber,
           createDate,
           currencyCode: currency,
-          status: uiStatus,
+          status: staysDeleted ? (existing.status as string | null) : uiStatus,
           uiStatus,
           v3Status: uiStatus,
           displayStatus,
@@ -13883,6 +13963,7 @@ export async function executeResourceAction(
     throw httpError(400, `The ${action} action isn't available for ${resource}`);
   if (resource === "invoices" && ARCHIVED_REFUSES.has(action))
     assertInvoiceNotArchived(db, sourceId);
+  assertDocumentNotDeleted(db, resource, sourceId, action);
   if (action === "send_by_email" || action === "share_link") {
     const result = await executeAsyncResourceAction(db, resource, sourceId, action, body, options);
     if (resource === "invoices") inTransaction(db, () => syncInvoiceInventory(db, sourceId));
@@ -14766,7 +14847,6 @@ function executeSyncResourceAction(
         raw.ext_archive = targetVis === 2 ? 1 : 0;
 
         if (resource === "invoices") {
-          if (action === "archive") assertInvoiceNotDeleted(existing);
           // Restoring a deleted invoice bills its time and expenses again, or is refused (#242).
           const restoringDeleted = targetVis === 0 && Number(existing.visibilityState ?? 0) === 1;
           // Its estimate is converted again, unless it has been converted to another invoice since.
@@ -14806,6 +14886,10 @@ function executeSyncResourceAction(
             .run();
         } else {
           updateTypedResource(db, resource, sourceId, { visibilityState: targetVis });
+          // Journal entries, accounts, contacts and the like have no archive: nothing was stored.
+          const stored = getResource(db, resource, sourceId) as Record<string, unknown> | undefined;
+          if (action === "archive" && Number(stored?.visibilityState ?? 0) !== 2)
+            throw httpError(400, `The archive action isn't available for ${resource}`);
           if (
             resource === "expenses" &&
             targetVis === 0 &&
