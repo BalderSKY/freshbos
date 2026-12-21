@@ -85,6 +85,13 @@ describe.each(["invoices", "estimates"])("updating part of one of the %s", (reso
     // The stored total: still 10%.
     expect((await stored(path)).discount).toEqual([10, -20.06]);
     expect((await send("PUT", path, { discountTotal: "25.005" })).status).toBe(400);
+    expect((await send("PUT", path, { discountValue: 0, discountTotal: "25.005" })).status).toBe(
+      400,
+    );
+    expect(
+      (await send("PUT", path, { currencyCode: "JPY", discountValue: 0, discountTotal: "25.5" }))
+        .status,
+    ).toBe(400);
     expect((await send("PUT", path, { discountTotal: "50.15" })).status).toBe(200);
     // A quarter off both lines, so a quarter off the tax: 200.60 − 50.15 + 3.77.
     expect(await stored(path)).toEqual({

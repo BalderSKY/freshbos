@@ -10013,9 +10013,9 @@ function updateTypedResourceImpl(
         assertDocumentNumberFree(db, "invoices", invoiceNumber, sourceId);
 
       const hasLinesUpdate = Array.isArray(body.lines);
+      const hasDiscountTotal = setsDiscountTotal(body, existing, currency);
       const hasDiscountUpdate =
-        DISCOUNT_KEYS.some((k) => body[k] !== undefined) ||
-        setsDiscountTotal(body, existing, currency);
+        DISCOUNT_KEYS.some((k) => body[k] !== undefined) || hasDiscountTotal;
       // Lines or discount may be updated on their own: the other keeps its stored value.
       const linesInput = {
         ...body,
@@ -10386,9 +10386,9 @@ function updateTypedResourceImpl(
         assertDocumentNumberFree(db, "estimates", estimateNumber, sourceId);
 
       const hasLinesUpdate = Array.isArray(body.lines);
+      const hasDiscountTotal = setsDiscountTotal(body, existing, currency);
       const hasDiscountUpdate =
-        DISCOUNT_KEYS.some((k) => body[k] !== undefined) ||
-        setsDiscountTotal(body, existing, currency);
+        DISCOUNT_KEYS.some((k) => body[k] !== undefined) || hasDiscountTotal;
       // Lines or discount may be updated on their own: the other keeps its stored value.
       const linesInput = {
         ...body,
