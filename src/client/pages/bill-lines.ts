@@ -16,6 +16,7 @@ import {
   parseMinor,
   percentOfMinor,
   roundMinorToCurrency,
+  settleAmountText,
 } from "../../shared/money";
 
 export type BillLineDraft = {
@@ -280,8 +281,10 @@ export function billLinesFromRaw(
     line.taxName = kept[0]?.name ?? "";
     line.taxName2 = kept[1]?.name ?? "";
     const auto = billLineTaxesMinor(line, taxes, currency);
-    if (kept[0] && auto[0] !== saved(kept[0].amount)) line.taxAmount = kept[0].amount;
-    if (kept[1] && auto[1] !== saved(kept[1].amount)) line.taxAmount2 = kept[1].amount;
+    if (kept[0] && auto[0] !== saved(kept[0].amount))
+      line.taxAmount = settleAmountText(kept[0].amount, currency);
+    if (kept[1] && auto[1] !== saved(kept[1].amount))
+      line.taxAmount2 = settleAmountText(kept[1].amount, currency);
     return line;
   });
 }

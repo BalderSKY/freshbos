@@ -275,7 +275,23 @@ describe("a saved bill's lines read in its currency", () => {
       taxAmount: "",
     });
     expect(read("JPY", { ...row, amount: "1501.50", tax_amount1: "80.00" })).toMatchObject({
-      taxAmount: "80.00",
+      taxAmount: "80",
+    });
+    expect(
+      read("JPY", {
+        ...row,
+        amount: "1501.50",
+        tax_amount1: "75.08",
+        tax_name2: "PST",
+        tax_amount2: "120.00",
+      }),
+    ).toMatchObject({
+      taxAmount: "",
+      taxAmount2: "120",
+    });
+    // An older fractional typed tax stays visible rather than rounding silently.
+    expect(read("JPY", { ...row, amount: "1501.50", tax_amount1: "80.50" })).toMatchObject({
+      taxAmount: "80.50",
     });
   });
 });
