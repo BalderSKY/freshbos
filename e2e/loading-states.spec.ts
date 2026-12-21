@@ -84,6 +84,86 @@ test.describe("services checklist", () => {
   });
 });
 
+test.describe("off-site backups", () => {
+  const OFFSITE = "/api/backups/offsite";
+  const NOT_SET_UP = {
+    config: null,
+    configured: false,
+    googleOAuthConfigured: true,
+    googleEncryptionReady: true,
+    googleRedirectUri: "https://example.com/callback",
+    minPassphraseLength: 12,
+  };
+  const DRIVE = {
+    ...NOT_SET_UP,
+    configured: true,
+    config: {
+      enabled: true,
+      provider: "google_drive",
+      endpoint: "",
+      region: "auto",
+      bucket: "",
+      pathPrefix: "",
+      accessKeyId: "",
+      googleFolderName: "Example Backups",
+      googleAccountEmail: "jane@example.com",
+      googleConnected: true,
+      googleRefreshTokenReadable: true,
+      passphraseSet: true,
+      secretAccessKeyReadable: true,
+      passphraseReadable: true,
+      schedule: "daily",
+      keepCopies: 14,
+      updatedAt: "2026-12-01T00:00:00.000Z",
+    },
+  };
+  const sectionOf = (page: Page) =>
+    page.locator("section").filter({
+      has: page.getByRole("heading", { name: "Off-site backups" }),
+    });
+
+  test("not set up: says so once that is known", async ({ page }) => {
+    const settings = await holdGet(page, OFFSITE);
+    await page.goto("/settings/backups");
+    const section = sectionOf(page);
+    const empty = "Off-site backups aren't set up. Nothing is copied off-site yet.";
+    await expectThreeStates(section, settings, {
+      failed: "Couldn't load off-site backups.",
+      empty,
+      answer: { json: NOT_SET_UP },
+    });
+    // Still the default for the first save.
+    await expect(section.getByRole("checkbox", { name: "Back up automatically" })).toBeChecked();
+    await section.getByRole("radio", { name: "Google Drive" }).click();
+    await expect(section.getByRole("button", { name: "Connect Google Drive" })).toBeVisible();
+    await expect(section.getByText(empty)).toBeVisible();
+  });
+
+  test("Google Drive: no other destination, and no Connect, before it's known", async ({
+    page,
+  }) => {
+    await page.route("**/api/backups/offsite/list", (route) =>
+      route.fulfill({ json: { backups: [] } }),
+    );
+    const settings = await holdGet(page, OFFSITE);
+    await page.goto("/settings/backups");
+    const section = sectionOf(page);
+    await expect(section.getByText("Loading…")).toBeVisible();
+    await expect(section.getByRole("radio")).toHaveCount(0);
+    await expect(section.getByRole("button", { name: "Save off-site backups" })).toHaveCount(0);
+
+    await settings.answer(FAILED);
+    await expect(section.getByText("Couldn't load off-site backups.")).toBeVisible();
+    await expect(section.getByRole("radio")).toHaveCount(0);
+
+    await settings.answer({ json: DRIVE });
+    await section.getByRole("button", { name: "Retry" }).click();
+    await expect(section.getByRole("radio", { name: "Google Drive" })).toBeChecked();
+    await expect(section.getByText("Connected to Google Drive")).toBeVisible();
+    await expect(section.getByText("aren't set up")).toHaveCount(0);
+  });
+});
+
 test.describe("the Service dropdown says the services are loading or didn't load", () => {
   /** Opens `path` and its form with the services held, failed and then really empty. */
   async function expectLabels(page: Page, path: string, openForm: () => Promise<void>) {
