@@ -157,6 +157,44 @@ test("a statement CSV is imported into a bank account, and importing it again sk
   expect(await lines()).toHaveLength(2);
 });
 
+test("a row that is there with day and month swapped is imported only when its switch is on", async ({
+  page,
+}) => {
+  const accountName = uniq("Swapped Dates");
+  const bank = await create(page, "bankConnections", {
+    institutionName: "Example Bank",
+    accountName,
+    accountType: "checking",
+    status: "manual",
+    provider: "manual",
+  });
+  const shop = uniq("Northwind Supplies");
+  await create(page, "bankTransactions", {
+    bankConnectionSourceId: bank.sourceId,
+    date: "2026-05-06",
+    amount: 10,
+    merchant: shop,
+  });
+
+  await page.goto("/banking");
+  await page.getByRole("button", { name: "Import Statement" }).first().click();
+  const dialog = page.getByRole("dialog", { name: "Import Bank Statement" });
+  await dialog.getByRole("button", { name: /^Account \*/ }).click();
+  await page.getByRole("option", { name: `Example Bank — ${accountName}` }).click();
+  await dialog
+    .getByPlaceholder("Paste OFX/QFX or CSV statement contents here")
+    .fill(`Date,Description,Amount\n05/06/2026,${shop},-10.00\n13/06/2026,${shop},-20.00\n`);
+  await dialog.getByRole("button", { name: "Preview" }).click();
+  await expect(dialog.getByRole("row").filter({ hasText: "2026-06-05" })).toContainText(
+    "Possible duplicate of 2026-05-06",
+  );
+  await expect(dialog.getByRole("button", { name: "Import 1 transaction(s)" })).toBeEnabled();
+  await dialog.getByText(/Also import 1 possible duplicate /).click();
+  await dialog.getByRole("button", { name: "Import 2 transaction(s)" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByText("Imported 2 transaction(s)").first()).toBeVisible();
+});
+
 test("one deposit matched to several payments posts them to the bank account's own ledger account", async ({
   page,
 }, testInfo) => {

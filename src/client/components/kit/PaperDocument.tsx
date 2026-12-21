@@ -45,6 +45,7 @@ import {
   MAX_INSTALLMENTS,
   MIN_INSTALLMENTS,
   convertedSchedule,
+  evenInstallmentAmountsMinor,
   evenSchedule,
   installmentAmountsMinor,
   resizedInstallments,
@@ -65,7 +66,9 @@ import {
   statementRowLabel,
 } from "../../../shared/client-statement";
 import type { ClientStatement } from "../../../shared/client-statement";
+import { requestedDepositMinor } from "../../../shared/deposit";
 import {
+  currencyMinor,
   formatCurrencyMinor,
   formatMinor,
   moneyScale,
@@ -411,6 +414,25 @@ export function switchDepositMode(
   const fromFlat =
     current.base > 0 ? Math.round((current.amount / current.base) * 10_000) / 100 : 0;
   return { mode, percent: percent > 0 ? percent : Math.min(100, Math.max(0, fromFlat)), flat };
+}
+
+/**
+ * The deposit the editor previews and sends, worked out with the same rule as saving and Checkout
+ * (requestedDepositMinor in shared/deposit.ts).
+ */
+export function editorDepositAmount(input: {
+  mode: "percent" | "amount";
+  percent: number;
+  flat: number;
+  depositBase: number;
+  currencyCode?: string | null;
+}): number {
+  const { amountMinor } = requestedDepositMinor(
+    input.mode === "percent" ? { depositPercent: input.percent } : { depositAmount: input.flat },
+    currencyMinor(input.depositBase, input.currencyCode),
+    { currencyCode: input.currencyCode },
+  );
+  return Number(formatCurrencyMinor(amountMinor, input.currencyCode));
 }
 
 export function DocumentStatusBanner({
@@ -1593,13 +1615,13 @@ export function PaperDocumentEditor({
   // Amounts round to the currency's scale: thousandths for KWD (#460), else cents.
   const scaleFactor = 10 ** moneyScale(currencyCode);
   const amountDue = Math.max(0, Math.round((total - amountPaid) * scaleFactor) / scaleFactor);
-  const depositAmount =
-    depositMode === "percent"
-      ? depositPercent > 0
-        ? // Of the total without late fees: a late fee never raises the deposit.
-          Math.round((totals.depositBase * depositPercent * scaleFactor) / 100) / scaleFactor
-        : 0
-      : Math.min(Math.max(0, Math.round(depositFlat * scaleFactor) / scaleFactor), total);
+  const depositAmount = editorDepositAmount({
+    mode: depositMode,
+    percent: depositPercent,
+    flat: depositFlat,
+    depositBase: totals.depositBase,
+    currencyCode,
+  });
   const hasDeposit = depositMode === "percent" ? depositPercent > 0 : depositFlat > 0;
   // The schedule covers the total without late fees, like a percentage deposit.
   const scheduleBaseMinor = Math.round(totals.depositBase * scaleFactor);
@@ -1649,14 +1671,14 @@ export function PaperDocumentEditor({
       // Keep the dates already chosen; a new installment comes a month after the one before it.
       const installments = resizedInstallments(prev.installments, even.installments);
       if (prev.mode === "amount" && installments.length) {
-        const each = Math.floor(scheduleBaseMinor / installments.length);
+        const scale = moneyScale(currencyCode);
+        const amounts = evenInstallmentAmountsMinor(
+          scheduleBaseMinor,
+          installments.length,
+          currencyCode,
+        );
         installments.forEach((inst, i) => {
-          inst.value = formatMinor(
-            i === installments.length - 1
-              ? scheduleBaseMinor - each * (installments.length - 1)
-              : each,
-            moneyScale(currencyCode),
-          );
+          inst.value = formatMinor(amounts[i], scale);
         });
       }
       return { mode: prev.mode, installments };
@@ -3045,12 +3067,13 @@ export function PaperDocumentEditor({
                                 setDepositFlat(v);
                                 setCapNote(null);
                               }}
-                              // More than the total is saved as the total: show that here.
+                              // More than the total without late fees is saved as that: show it here.
                               onBlur={() => {
-                                if (depositFlat > total && total >= 0) {
-                                  setDepositFlat(total);
+                                const most = totals.depositBase;
+                                if (depositFlat > most && most >= 0) {
+                                  setDepositFlat(most);
                                   setCapNote(
-                                    `A deposit can't be more than the total, so it's ${formatMoney(total, currencyCode)}.`,
+                                    `A deposit can't be more than the total${most < total ? " without late fees" : ""}, so it's ${formatMoney(most, currencyCode)}.`,
                                   );
                                 }
                               }}

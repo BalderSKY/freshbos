@@ -335,7 +335,7 @@ function R2Note({ docsUrl }: { docsUrl: string | undefined }) {
       Uploaded files kept in your R2 bucket (receipts, attachments, logos) aren't in this file
       (off-site backups and <code>pnpm run backup</code> copy them).{" "}
       {docsUrl ? (
-        <a href={docsUrl} target="_blank" rel="noopener noreferrer">
+        <a className="text-link" href={docsUrl} target="_blank" rel="noopener noreferrer">
           How to back them up
         </a>
       ) : null}

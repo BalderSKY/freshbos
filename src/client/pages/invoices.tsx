@@ -2897,7 +2897,7 @@ export function InvoiceDetailPage() {
             discountAmount: stored.discountAmount,
             taxes: stored.taxes,
             total: totalAmount,
-            ...invoiceDeposit(raw, totalAmount, amountPaid),
+            ...invoiceDeposit(raw, totalAmount, amountPaid, currency),
             paymentSchedule: invoiceScheduleRows({
               rawJson: raw,
               lines: paperLines,
@@ -3266,7 +3266,11 @@ export function InvoiceDetailPage() {
         amountFormatted={moneyCode(amountDue, currency)}
         amount={amountDue}
         currencyCode={currency}
-        depositDue={depositStillDue(invoiceDeposit(raw, totalAmount, amountPaid), amountPaid)}
+        depositDue={depositStillDue(
+          invoiceDeposit(raw, totalAmount, amountPaid, currency),
+          amountPaid,
+          currency,
+        )}
         attachmentCount={attachments.data?.length ?? 0}
         onSent={async ({ to, cc, subject, message, attachPdf, includeAttachments }) => {
           const sendRes = await postResourceAction("invoices", inv.sourceId, "send_by_email", {

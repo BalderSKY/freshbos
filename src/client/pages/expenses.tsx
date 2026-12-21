@@ -78,6 +78,7 @@ import { fromMinor, toMinor } from "../../shared/business";
 import {
   currencyMinor,
   formatCurrencyMinor,
+  moneyText,
   roundMinorToCurrency,
   storedMoney,
 } from "../../shared/money";
@@ -1673,8 +1674,14 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
                   // Tax-inclusive: tax = amount * rate / (100 + rate). Pre-tax: tax = amount * rate / 100.
                   // In the currency's minor units: fils for KWD (#601).
                   const divisor = newTaxInclusive ? 100 + t.percent : 100;
-                  return formatCurrencyMinor(
-                    Math.round((currencyMinor(amt, taxCurrency) * t.percent) / divisor),
+                  return moneyText(
+                    formatCurrencyMinor(
+                      roundMinorToCurrency(
+                        Math.round((currencyMinor(amt, taxCurrency) * t.percent) / divisor),
+                        taxCurrency,
+                      ),
+                      taxCurrency,
+                    ),
                     taxCurrency,
                   );
                 })()}
@@ -3092,7 +3099,7 @@ function ExpenseDetailReceiptDrawer({
                   border: "1px solid var(--green-border)",
                   borderRadius: 6,
                   fontSize: 12,
-                  color: "var(--green)",
+                  color: "var(--success)",
                 }}
               >
                 <div style={{ display: "flex", alignItems: "center", gap: 6, fontWeight: 700 }}>
@@ -3108,7 +3115,6 @@ function ExpenseDetailReceiptDrawer({
                       marginTop: 2,
                       fontFamily: "monospace",
                       fontSize: 11,
-                      opacity: 0.85,
                     }}
                   >
                     SHA-256: {String(primaryAttachment.sha256).slice(0, 24)}…
@@ -4497,6 +4503,7 @@ function UploadReceiptToExpenseModal({
               you save it.{" "}
               {draft.fileSourceId && !inboxItem ? (
                 <a
+                  className="text-link"
                   href={tabUrl(`/api/files/${encodeURIComponent(draft.fileSourceId)}/content`)}
                   target="_blank"
                   rel="noreferrer"
@@ -6576,7 +6583,12 @@ export function UploadsPage() {
           </div>
           <div
             className="ui-cell-sub"
-            style={{ display: "inline-flex", alignItems: "center", gap: 4, color: "var(--green)" }}
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 4,
+              color: "var(--success)",
+            }}
           >
             <CheckCircle2 size={12} />{" "}
             {f.storage_status === "downloaded" ? "Verified Local" : "Stored"}

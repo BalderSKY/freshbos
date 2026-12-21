@@ -581,20 +581,31 @@ function depositFromBody(
   return { percent, amount };
 }
 
-/** An update that doesn't mention the deposit keeps a saved percent, against the new total. */
+/**
+ * An update that doesn't mention the deposit keeps a saved percent, against the new total. A saved
+ * flat amount changes only when the currency can't hold it (50.55 USD is 51 in JPY).
+ */
 function depositKept(
   prevRaw: Record<string, unknown>,
   total: number,
   currency?: string | null,
 ): Deposit | undefined {
-  const { percent } = savedDeposit(prevRaw);
-  return percent > 0 ? { percent, amount: percentAmount(total, percent, currency) } : undefined;
+  const { percent, amount } = savedDeposit(prevRaw);
+  if (percent > 0) return { percent, amount: percentAmount(total, percent, currency) };
+  const scale = moneyScale(currency);
+  const held = fromMinor(roundMinorToCurrency(parseMinor(amount, scale), currency), scale);
+  return held === amount ? undefined : { percent: 0, amount: held };
 }
 
-/** `percent` of `total`, rounded to the cent (to the fils in a three-decimal currency, #460). */
+/** `percent` of `total`, rounded as Checkout asks for it. */
 function percentAmount(total: number, percent: number, currency?: string | null): number {
-  if (moneyScale(currency) === 3) return Math.round(total * percent * 10) / 1000;
-  return Math.round(total * percent) / 100;
+  const scale = moneyScale(currency);
+  const { amountMinor } = requestedDepositMinor(
+    { depositPercent: percent },
+    toMinor(total, scale),
+    { currencyCode: currency },
+  );
+  return fromMinor(amountMinor, scale);
 }
 
 /** A document's deposit, as fields for a copy of it (duplicate, estimate to invoice). */
@@ -4514,12 +4525,9 @@ export function nextEstimateNumber(db: DatabaseClient): string {
   return nextDocumentNumber(db, "estimates");
 }
 
+/** The next credit's number: the last one's trailing digits plus one (CN-0100 → CN-0101). */
 function nextCreditNumber(db: DatabaseClient): string {
-  const row = db
-    .select({ max: sql<number>`max(cast(${creditNotes.creditNumber} as integer))` })
-    .from(creditNotes)
-    .get();
-  return String((row?.max ?? 0) + 1).padStart(7, "0");
+  return nextDocumentNumber(db, "creditNotes");
 }
 
 // ----------------------------------------------------------------------------
@@ -4613,7 +4621,7 @@ function assertAmountFollowsLines(
  * The configured taxes marked Compound (by name), for working out which line taxes compound. See
  * lineCompounding in src/shared/document-math.ts.
  */
-function compoundTaxes(db: DatabaseClient): (taxName: string) => boolean {
+export function compoundTaxes(db: DatabaseClient): (taxName: string) => boolean {
   return compoundTaxLookup(
     uniqueTaxesByName(
       db
@@ -5378,12 +5386,13 @@ export function recomputeClientBalances(db: DatabaseClient, clientSourceId: stri
   const client = db.select().from(clients).where(eq(clients.sourceId, clientSourceId)).get();
   if (!client) return null;
 
-  const activeInvs = db
+  // Archived invoices count, as on the Clients page (computeClientBalances): they're still owed.
+  const clientInvs = db
     .select()
     .from(invoices)
     .where(eq(invoices.clientSourceId, clientSourceId))
     .all()
-    .filter((i) => (i.visibilityState ?? 0) === 0);
+    .filter((i) => i.visibilityState !== 1);
 
   const activeCredits = db
     .select()
@@ -5401,14 +5410,15 @@ export function recomputeClientBalances(db: DatabaseClient, clientSourceId: stri
   const grandByCurr = new Map<string, number>();
   const creditByCurr = new Map<string, number>();
 
-  for (const inv of activeInvs) {
+  for (const inv of clientInvs) {
     const curr = inv.currencyCode || defaultCurr;
     const amt = num(inv.amount);
     const out = num(inv.outstanding);
     const isDraft =
       inv.status === "draft" || inv.v3Status === "draft" || inv.displayStatus === "draft";
     if (isDraft) {
-      draftByCurr.set(curr, (draftByCurr.get(curr) ?? 0) + (out || amt));
+      if ((inv.visibilityState ?? 0) === 0)
+        draftByCurr.set(curr, (draftByCurr.get(curr) ?? 0) + (out || amt));
     } else {
       grandByCurr.set(curr, (grandByCurr.get(curr) ?? 0) + amt);
       if (out > 0) {
@@ -5824,8 +5834,9 @@ export function assertDocumentNotDeleted(
 
 /**
  * Restoring a deleted invoice (#242): deleting it released its time and expenses, so they bill on
- * it again. Refuses (409) when any of them, or a flat-rate project it bills, has been billed on
- * another invoice since, so nothing is invoiced twice. Time or expenses deleted since are skipped.
+ * it again. Refuses (409) when any of them has been billed on another invoice since, or when it would
+ * bill a flat-rate project more than its price, so nothing is invoiced twice. Time or expenses
+ * deleted since are skipped.
  * Returns the projects it bills: recompute their totals once the invoice is live again.
  */
 function relinkRestoredInvoice(db: DatabaseClient, invoiceSourceId: string): Set<string> {
@@ -5849,8 +5860,10 @@ function relinkRestoredInvoice(db: DatabaseClient, invoiceSourceId: string): Set
   const elsewhere = new Set<string>();
   const toLink: string[] = [];
   const changedTime: string[] = [];
+  const timeProjects = new Map<string, string | null>();
   for (const id of timeIds) {
     const te = db.select().from(timeEntries).where(eq(timeEntries.sourceId, id)).get();
+    if (te) timeProjects.set(id, te.projectSourceId);
     if (!te || te.invoiceSourceId === invoiceSourceId) continue;
     if (te.billed) {
       conflicts.push("time");
@@ -5881,16 +5894,10 @@ function relinkRestoredInvoice(db: DatabaseClient, invoiceSourceId: string): Set
       elsewhere.add(invoiceLabel(db, exp.invoiceSourceId));
     } else expensesToLink.push(id);
   }
-  // A flat-rate project's price is billed once: not again if another invoice billed it since.
-  for (const pid of projectIds) {
-    const p = db.select().from(projects).where(eq(projects.sourceId, pid)).get();
-    if (p && isFlatRateProject(p) && num(p.billedAmount) > 0) conflicts.push("project");
-  }
   if (conflicts.length > 0) {
     const what = [
       conflicts.includes("time") ? "time" : "",
       conflicts.includes("expense") ? "expenses" : "",
-      conflicts.includes("project") ? "a flat-rate project" : "",
     ]
       .filter(Boolean)
       .join(" and ");
@@ -5903,15 +5910,41 @@ function relinkRestoredInvoice(db: DatabaseClient, invoiceSourceId: string): Set
       `Invoice ${invoiceLabel(db, invoiceSourceId)} can't be restored: some of its ${what} is now billed${where}. Remove ${conflicts.length === 1 ? "it" : "them"} from that invoice (or delete it) first, so nothing is billed twice.`,
     );
   }
+  const invoice = db
+    .select({ client: invoices.clientSourceId, currencyCode: invoices.currencyCode })
+    .from(invoices)
+    .where(eq(invoices.sourceId, invoiceSourceId))
+    .get();
+  // A flat-rate project's price is billed once: with what other invoices billed since, this one may
+  // bring it up to its price, not above it.
+  for (const pid of projectIds) {
+    const p = db.select().from(projects).where(eq(projects.sourceId, pid)).get();
+    if (!p || !isFlatRateProject(p) || !(num(p.billedAmount) > 0)) continue;
+    const billing = flatProjectBilling(
+      p,
+      invoice?.currencyCode || loadReportBusinessInfo(db).baseCurrency,
+    );
+    let billed = toThousandths(billing.billed);
+    for (const l of lines) {
+      const raw = isRecord(l.rawJson) ? l.rawJson : {};
+      const marked = str(raw.project_id);
+      if (
+        marked
+          ? marked === pid
+          : lineTimeEntryIds(l.modernTimeEntriesJson).some((id) => timeProjects.get(id) === pid)
+      )
+        billed += toThousandths(l.amount);
+    }
+    if (billing.billedInFull || billed > toThousandths(billing.price))
+      throw httpError(
+        409,
+        `Invoice ${invoiceLabel(db, invoiceSourceId)} can't be restored: its flat-rate project ${p.title || pid} would be billed more than its price of ${fromThousandths(toThousandths(billing.price))}. Delete another invoice for the project, or take the project off it, first.`,
+      );
+  }
   const touched = linkTimeEntriesToInvoice(db, invoiceSourceId, toLink);
   // Time on an invoice is the invoice's client's: deleting it gave the time to the project's new
   // client (#580), so restoring it takes the time back.
-  const invoiceClient =
-    db
-      .select({ client: invoices.clientSourceId })
-      .from(invoices)
-      .where(eq(invoices.sourceId, invoiceSourceId))
-      .get()?.client ?? null;
+  const invoiceClient = invoice?.client ?? null;
   if (invoiceClient)
     for (const id of toLink) {
       const te = db.select().from(timeEntries).where(eq(timeEntries.sourceId, id)).get();
@@ -10110,7 +10143,14 @@ function updateTypedResourceImpl(
       assertAmountFollowsLines(body, existing, totalAmount, "invoice");
       // A percentage deposit leaves the late fee out (see computeDocumentLinesAndTotals).
       const depositBase = (
-        math ?? computeDocumentLinesAndTotals(linesInput, existing.amount, compoundTaxes(db))
+        math ??
+        computeDocumentLinesAndTotals(
+          linesInput,
+          existing.amount,
+          compoundTaxes(db),
+          false,
+          currency,
+        )
       ).depositBase;
       const discountRate = math ? math.discountRate : num(existing.discountValue);
       const discountAmount = math ? math.discountAmount : Math.abs(num(existing.discountTotal));
