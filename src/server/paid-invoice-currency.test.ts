@@ -99,10 +99,17 @@ it("counts an online payment that was refunded in full: past reports still show 
   const payment = await pay(id, "100.40");
   t.db
     .update(payments)
-    .set({ amount: "0.00", rawJson: { gateway: "stripe", refunded_amount: "100.40" } })
+    .set({
+      gateway: "stripe",
+      amount: "0.00",
+      rawJson: { gateway: "stripe", refunded_amount: "100.40" },
+    })
     .where(eq(payments.sourceId, payment))
     .run();
-  expect(await setCurrency(id, "EUR")).toMatchObject(refused);
+  const res = await setCurrency(id, "EUR");
+  expect(res).toMatchObject(refused);
+  expect(res.error).toContain("Online payments can't be deleted");
+  expect(res.error).not.toContain("Delete the payments first");
 });
 
 it("lets an invoice that was changed before go back to its payments' currency", async () => {

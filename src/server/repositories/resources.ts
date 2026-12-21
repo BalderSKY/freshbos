@@ -10014,17 +10014,26 @@ function updateTypedResourceImpl(
 
       // Payments and applied credits stay in their own currency, so the invoice can only go back to it.
       const storedCurrency = String(existing.currencyCode);
+      const invPayments = existing.payments as Array<{
+        currencyCode: string | null;
+        gateway?: unknown;
+        fromCredit?: unknown;
+      }>;
       const paidIn =
         currency.toUpperCase() === storedCurrency.toUpperCase()
           ? undefined
-          : (existing.payments as Array<{ currencyCode: string | null }>)
+          : invPayments
               .map((p) => p.currencyCode || storedCurrency)
               .find((c) => c.toUpperCase() !== currency.toUpperCase());
-      if (paidIn)
+      if (paidIn) {
+        const hasOnline = invPayments.some((p) => onlinePaymentGateway(p));
         throw httpError(
           400,
-          `This invoice has payments in ${paidIn.toUpperCase()}, so its currency can't change. Delete the payments first, or make a new invoice.`,
+          hasOnline
+            ? `This invoice has payments in ${paidIn.toUpperCase()}, so its currency can't change. Online payments can't be deleted, so make a new invoice.`
+            : `This invoice has payments in ${paidIn.toUpperCase()}, so its currency can't change. Delete the payments first, or make a new invoice.`,
         );
+      }
 
       const hasLinesUpdate = Array.isArray(body.lines);
       const hasDiscountTotal = setsDiscountTotal(body, existing, currency);
