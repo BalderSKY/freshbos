@@ -329,12 +329,24 @@ function expCurrency(e: ExpenseRow): string {
   return String(e.currency_code || e.currencyCode || defaultCurrency());
 }
 
+function expCategoryId(e: ExpenseRow): string {
+  return String(e.category_source_id ?? e.categorySourceId ?? parseRaw(e).categoryid ?? "");
+}
+
 function expCategoryName(e: ExpenseRow, catMap: Map<string, string>): string {
   const raw = parseRaw(e);
-  const cid = String(e.category_source_id ?? e.categorySourceId ?? raw.categoryid ?? "");
-  const name = String(e.category_name || raw.category_name || catMap.get(cid) || "");
+  const name = String(e.category_name || raw.category_name || catMap.get(expCategoryId(e)) || "");
   // Every Uncategorized category, and none, is one "Uncategorized Expenses" (#430).
   return !name || isUncategorizedName(name) ? UNCATEGORIZED_LABEL : name;
+}
+
+/** What a category's icon depends on besides its name: "Other Expenses" is in both groups. */
+function categoryIconProps(items: ExpenseCategoryItem[], id: string) {
+  const item = items.find((c) => c.id === id);
+  return {
+    isCogs: item?.isCogs,
+    parentCategory: items.find((c) => c.id === item?.parentSourceId)?.name,
+  };
 }
 
 function expTaxAmount(e: ExpenseRow): number {
@@ -1186,7 +1198,10 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
         return (
           <div style={{ display: "flex", alignItems: "flex-start", gap: 10 }}>
             <div style={{ marginTop: 2 }}>
-              <CategoryIcon category={cat} />
+              <CategoryIcon
+                category={cat}
+                {...categoryIconProps(allCategoryItems, expCategoryId(e))}
+              />
             </div>
             <div style={{ minWidth: 0 }}>
               <div className="ui-cell-primary">
@@ -1443,6 +1458,7 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
               <RecentReceiptCard
                 key={expId(e)}
                 category={cat}
+                {...categoryIconProps(allCategoryItems, expCategoryId(e))}
                 merchant={String(e.vendor ?? "Unknown Merchant")}
                 date={formatDate(e.date)}
                 amountFormatted={moneyWithCode(e.amount, expCurrency(e))}
@@ -2567,17 +2583,7 @@ function ExpenseDetailReceiptDrawer({
       },
     ];
   }, [categoryOptions, exp.category_source_id, detail?.category]);
-  const currentCatItem = useMemo(
-    () => drawerCategories.find((c) => c.id === categorySourceId),
-    [drawerCategories, categorySourceId],
-  );
-  const currentCatParentName = useMemo(
-    () =>
-      currentCatItem?.parentSourceId
-        ? drawerCategories.find((c) => c.id === currentCatItem.parentSourceId)?.name
-        : undefined,
-    [drawerCategories, currentCatItem],
-  );
+  const currentCatName = drawerCategories.find((c) => c.id === categorySourceId)?.name;
   const [clientSourceId, setClientSourceId] = useState(String(exp.client_source_id ?? ""));
   const [projectSourceId, setProjectSourceId] = useState(String(exp.project_source_id ?? ""));
   const [isPersonal, setIsPersonal] = useState(Boolean(exp.is_personal ?? exp.isPersonal));
@@ -2811,11 +2817,8 @@ function ExpenseDetailReceiptDrawer({
             }}
           >
             <CategoryIcon
-              category={String(
-                currentCatItem?.name ?? exp.category_name ?? "Uncategorized Expenses",
-              )}
-              isCogs={currentCatItem?.isCogs}
-              parentCategory={currentCatParentName}
+              category={String(currentCatName ?? exp.category_name ?? "Uncategorized Expenses")}
+              {...categoryIconProps(drawerCategories, categorySourceId)}
             />
             <div style={{ minWidth: 0 }}>
               <h2

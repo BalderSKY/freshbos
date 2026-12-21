@@ -230,6 +230,8 @@ import { ExpenseCategoryIcon } from "../expense-category-icon";
 // ---------- 3. RecentReceiptCard (Expenses with sawtooth bottom) ----------
 export interface RecentReceiptCardProps {
   category: string;
+  isCogs?: boolean;
+  parentCategory?: string | null;
   merchant: string;
   date: string;
   amountFormatted: string;
@@ -263,6 +265,8 @@ export function CategoryIcon({
 
 export function RecentReceiptCard({
   category,
+  isCogs,
+  parentCategory,
   merchant,
   date,
   amountFormatted,
@@ -283,7 +287,7 @@ export function RecentReceiptCard({
         <div className="ui-receipt-inner">
           <div
             className="ui-portrait-topbar"
-            style={{ background: expenseCategoryColor(category) }}
+            style={{ background: expenseCategoryColor(category, { isCogs, parentCategory }) }}
           />
           <div className="ui-doc-card-body">
             <div
@@ -295,7 +299,7 @@ export function RecentReceiptCard({
                 color: "var(--text-muted)",
               }}
             >
-              <CategoryIcon category={category} />
+              <CategoryIcon category={category} isCogs={isCogs} parentCategory={parentCategory} />
               <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                 {category || "Uncategorized Expenses"}
               </span>

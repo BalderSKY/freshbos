@@ -31,14 +31,17 @@ describe("ExpenseCategoryIcon", () => {
   });
 
   it.each([
-    ["Travel", "#CBC540"],
-    ["Meals & Entertainment", "#4E7CD5"],
-    ["Cost of Goods Sold", "var(--cat-cogs-icon)"],
-    ["Our own category", "var(--text-muted)"],
-  ])("gives the receipt card of %s a stripe in its icon's color", (category, color) => {
+    ["Travel", {}, "#CBC540"],
+    ["Meals & Entertainment", {}, "#4E7CD5"],
+    ["Other Expenses", { isCogs: false }, "#F1A858"],
+    ["Other Expenses", { isCogs: true }, "var(--cat-cogs-icon)"],
+    ["Rail Pass", { parentCategory: "Travel" }, "#CBC540"],
+    ["Our own category", {}, "var(--text-muted)"],
+  ])("gives the receipt card of %s %j a stripe in its icon's color", (category, group, color) => {
     const html = renderToStaticMarkup(
       <RecentReceiptCard
         category={category}
+        {...group}
         merchant="Airline"
         date="Dec 21, 2026"
         amountFormatted="$10.00"
