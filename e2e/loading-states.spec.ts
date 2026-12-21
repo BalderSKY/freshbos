@@ -164,6 +164,66 @@ test.describe("off-site backups", () => {
   });
 });
 
+test.describe("AI Assistants & MCP", () => {
+  const card = (page: Page, name: string) =>
+    page.locator("section").filter({ has: page.getByRole("heading", { name }) });
+
+  test("the connected apps", async ({ page }) => {
+    const apps = await holdGet(page, "/api/auth/connected-apps");
+    await page.goto("/settings/mcp");
+    await expectThreeStates(card(page, "Connected apps"), apps, {
+      failed: "Couldn't load connected apps.",
+      empty: "No connected apps.",
+    });
+  });
+
+  test("the tokens, and a refresh that keeps the list on screen", async ({ page }) => {
+    const path = "/api/auth/tokens";
+    const list = card(page, "Personal Access Tokens");
+    const empty = list.getByText(/No active tokens yet/);
+    const failed = list.getByText("Couldn't load tokens.");
+    const tokens = await holdGet(page, path);
+    await page.goto("/settings/mcp");
+    await expect(page.getByRole("main").getByText("Loading…")).toBeVisible();
+    await tokens.answer(FAILED);
+    await expect(failed).toBeVisible();
+    await expect(empty).toHaveCount(0);
+
+    // Retry loads in the list's place, with the rest of the page still there.
+    tokens.hold();
+    await list.getByRole("button", { name: "Retry" }).click();
+    await expect(list.getByText("Loading…")).toBeVisible();
+    await tokens.answer(EMPTY);
+    await expect(empty).toBeVisible();
+    await expect(failed).toHaveCount(0);
+
+    // Creating a token refreshes the list: what it showed stays until the new list is here.
+    const saved = {
+      id: "1",
+      name: "Test client",
+      tokenPrefix: "fbos_test",
+      readOnly: true,
+      createdAt: "2026-12-01T12:00:00.000Z",
+      lastUsedAt: null,
+      expiresAt: null,
+    };
+    await page.route(`**${path}`, (route) =>
+      route.request().method() === "POST"
+        ? route.fulfill({ status: 201, json: { ok: true, token: "fbos_test", data: saved } })
+        : route.fallback(),
+    );
+    tokens.hold();
+    await list.getByLabel("Token name").fill(saved.name);
+    await list.getByRole("radio", { name: /Read-only/ }).check();
+    await list.getByRole("button", { name: "Create token" }).click();
+    await expect.poll(tokens.waiting).toBe(1);
+    await expect(empty).toBeVisible();
+    await expect(list.getByText("Loading…")).toHaveCount(0);
+    await tokens.answer({ json: { data: [saved] } });
+    await expect(list.getByRole("button", { name: "Revoke Test client" })).toBeVisible();
+  });
+});
+
 test.describe("the Service dropdown says the services are loading or didn't load", () => {
   /** Opens `path` and its form with the services held, failed and then really empty. */
   async function expectLabels(page: Page, path: string, openForm: () => Promise<void>) {
