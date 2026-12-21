@@ -2075,7 +2075,8 @@ async function runOnSignedActions(deps: AgreementDeps, row: AgreementRow) {
 
 /**
  * The signed PDF from storage, checked against the SHA-256 taken when it was made: a stored file
- * that changed is refused. A missing one is made again (the same signatures and trail).
+ * that changed is refused. A missing one is made again, but only stored and served when it's the
+ * same file: the SHA-256 proves what was signed, so it's never replaced.
  */
 export async function signedPdf(deps: AgreementDeps, row: AgreementRow): Promise<Uint8Array> {
   if (row.status === "completed" && (!row.signedPdfKey || !row.signedPdfHash)) {
@@ -2096,8 +2097,13 @@ export async function signedPdf(deps: AgreementDeps, row: AgreementRow): Promise
   const stored = await deps.storage.get(row.signedPdfKey);
   if (!stored) {
     const bytes = await renderAgreementPdf(deps, row);
+    if ((await sha256Hex(bytes)) !== row.signedPdfHash)
+      throw new AgreementError(
+        409,
+        "The signed PDF is missing from file storage, and a new one wouldn't be the same file. It can be put back from a backup. The copy emailed to the signers is the signed one, and the agreement's page still shows what was signed, by whom and when.",
+        "pdf_missing",
+      );
     await deps.storage.put(row.signedPdfKey, bytes, "application/pdf");
-    setAgreement(deps.db, row.sourceId, { signedPdfHash: await sha256Hex(bytes) });
     return bytes;
   }
   const bytes =
