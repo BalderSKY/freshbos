@@ -4621,7 +4621,7 @@ function assertAmountFollowsLines(
  * The configured taxes marked Compound (by name), for working out which line taxes compound. See
  * lineCompounding in src/shared/document-math.ts.
  */
-function compoundTaxes(db: DatabaseClient): (taxName: string) => boolean {
+export function compoundTaxes(db: DatabaseClient): (taxName: string) => boolean {
   return compoundTaxLookup(
     uniqueTaxesByName(
       db
