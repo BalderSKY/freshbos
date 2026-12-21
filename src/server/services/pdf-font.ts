@@ -25,11 +25,13 @@
  *   that script (see loadShapedFonts). HarfBuzz picks and places its glyphs (pdf-shaper.ts). Regular
  *   weight only, like the CJK fonts.
  *
- * The fonts ship in the Worker as base64 and are only decoded the first time a document needs them.
+ * The first two ship in the Worker as base64, gzipped first because the upload compresses base64 text
+ * less well than the font itself, and are only unpacked the first time a document needs them.
  * Each PDF embeds a subset: just the glyphs it uses, so a one-page invoice carries a few KB of font
  * rather than the whole file. Text is written as glyph ids (Identity-H) with a ToUnicode map, so it can
  * be searched, copied and extracted.
  */
+import { gunzipSync } from "node:zlib";
 import { NOTO_SANS_BOLD, NOTO_SANS_REGULAR } from "./pdf-fonts/noto-sans";
 import {
   MONO_BOLD,
@@ -414,20 +416,18 @@ export function subsetGlyphs(
   return out;
 }
 
-function decodeBase64(base64: string): Uint8Array {
-  const bin = atob(base64);
-  const out = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
-  return out;
+/** The bytes of a font in pdf-fonts/*.ts: gzipped, then base64. */
+function unpackFont(packed: string): Uint8Array {
+  return new Uint8Array(gunzipSync(Buffer.from(packed, "base64")));
 }
 
 let regular: TrueTypeFont | null = null;
 let bold: TrueTypeFont | null = null;
 
-/** Noto Sans Regular or Bold, decoded on first use. */
+/** Noto Sans Regular or Bold, unpacked on first use. */
 export function embeddedFont(isBold: boolean): TrueTypeFont {
-  if (isBold) return (bold ??= parseTrueType(decodeBase64(NOTO_SANS_BOLD), "NotoSans-Bold"));
-  return (regular ??= parseTrueType(decodeBase64(NOTO_SANS_REGULAR), "NotoSans-Regular"));
+  if (isBold) return (bold ??= parseTrueType(unpackFont(NOTO_SANS_BOLD), "NotoSans-Bold"));
+  return (regular ??= parseTrueType(unpackFont(NOTO_SANS_REGULAR), "NotoSans-Regular"));
 }
 
 export type StandardFontFamily = "sans" | "serif" | "mono";
@@ -449,13 +449,13 @@ const standardFonts = new Map<string, TrueTypeFont>();
 
 /**
  * The embedded stand-in for Helvetica ("sans"), Times ("serif") or Courier ("mono"), regular or bold,
- * decoded on first use. It has a glyph for every WinAnsiEncoding character.
+ * unpacked on first use. It has a glyph for every WinAnsiEncoding character.
  */
 export function standardFont(family: StandardFontFamily, isBold: boolean): TrueTypeFont {
-  const [base64, name] = STANDARD_SOURCES[family][isBold ? 1 : 0];
+  const [packed, name] = STANDARD_SOURCES[family][isBold ? 1 : 0];
   let font = standardFonts.get(name);
   if (!font) {
-    font = parseTrueType(decodeBase64(base64), name);
+    font = parseTrueType(unpackFont(packed), name);
     standardFonts.set(name, font);
   }
   return font;
