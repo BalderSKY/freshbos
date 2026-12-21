@@ -250,4 +250,29 @@ describe("three-decimal currencies in Add Payments", () => {
     const c = await kwd("1.235");
     expect(await markInvoicePaid(s.send, c, entry)).toEqual({ status: "paid", amount: "1.235" });
   });
+
+  it("refuses to record more than the confirmed atMost balance when a payment was deleted in another tab", async () => {
+    const s = await setup();
+    const inv = await s.invoice();
+    const part = (
+      await s.t.request("POST", "/api/resources/payments", {
+        invoiceSourceId: inv.sourceId,
+        amount: "400.00",
+        date: "2027-01-02",
+      })
+    ).json.data;
+    // The page showed $600.00 due; then the $400 payment was deleted in another tab.
+    const opened = { ...inv, outstanding: "600.00" };
+    expect((await s.t.request("DELETE", `/api/resources/payments/${part.sourceId}`)).status).toBe(
+      200,
+    );
+    const result = await markInvoicePaid(
+      s.send,
+      opened,
+      { date: "2027-01-05", type: "Bank Transfer", note: "Marked as paid" },
+      "600.00",
+    );
+    expect(result).toEqual({ status: "balance_changed", outstanding: "1000.00" });
+    expect(s.paymentsOf(inv.sourceId)).toHaveLength(0);
+  });
 });

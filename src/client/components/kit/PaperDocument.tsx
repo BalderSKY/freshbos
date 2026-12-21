@@ -3642,39 +3642,51 @@ function StatementLedger({
               </td>
             </tr>
           ) : (
-            st.rows.map((r, i) => (
-              <tr key={i}>
-                <td>{fmtDate(r.date)}</td>
-                <td>
-                  <div className="ui-paper-line-title">
-                    {r.kind === "invoice" && r.invoiceSourceId && invoiceLink
-                      ? invoiceLink(r.invoiceSourceId, statementRowLabel(r, L))
-                      : statementRowLabel(r, L)}
-                  </div>
-                </td>
-                <td>{r.dueDate ? fmtDate(r.dueDate) : ""}</td>
-                <td>
-                  <div className="ui-paper-line-desc">
-                    {r.kind === "payment" &&
-                    !r.description &&
-                    r.number &&
-                    r.invoiceSourceId &&
-                    invoiceLink
-                      ? invoiceLink(r.invoiceSourceId, statementRowDescription(r, L))
-                      : statementRowDescription(r, L)}
-                  </div>
-                </td>
-                <td>{r.chargeMinor > 0 ? money(r.chargeMinor) : "—"}</td>
-                <td>
-                  {r.creditMinor > 0
-                    ? money(r.creditMinor)
-                    : r.infoMinor > 0
-                      ? `(${money(r.infoMinor)})`
-                      : "—"}
-                </td>
-                <td style={{ fontWeight: 500 }}>{money(r.balanceMinor)}</td>
-              </tr>
-            ))
+            st.rows.map((r, i) => {
+              const linkPaymentDescription = Boolean(
+                r.kind === "payment" &&
+                !r.description &&
+                r.number &&
+                r.invoiceSourceId &&
+                invoiceLink,
+              );
+              // Payments with a note (e.g. "Marked as paid") keep the note as plain text and link
+              // the Document label to the invoice, matching invoice rows.
+              const linkDocumentLabel = Boolean(
+                r.invoiceSourceId &&
+                invoiceLink &&
+                (r.kind === "invoice" || (r.kind === "payment" && !linkPaymentDescription)),
+              );
+              return (
+                <tr key={i}>
+                  <td>{fmtDate(r.date)}</td>
+                  <td>
+                    <div className="ui-paper-line-title">
+                      {linkDocumentLabel && r.invoiceSourceId && invoiceLink
+                        ? invoiceLink(r.invoiceSourceId, statementRowLabel(r, L))
+                        : statementRowLabel(r, L)}
+                    </div>
+                  </td>
+                  <td>{r.dueDate ? fmtDate(r.dueDate) : ""}</td>
+                  <td>
+                    <div className="ui-paper-line-desc">
+                      {linkPaymentDescription && r.invoiceSourceId && invoiceLink
+                        ? invoiceLink(r.invoiceSourceId, statementRowDescription(r, L))
+                        : statementRowDescription(r, L)}
+                    </div>
+                  </td>
+                  <td>{r.chargeMinor > 0 ? money(r.chargeMinor) : "—"}</td>
+                  <td>
+                    {r.creditMinor > 0
+                      ? money(r.creditMinor)
+                      : r.infoMinor > 0
+                        ? `(${money(r.infoMinor)})`
+                        : "—"}
+                  </td>
+                  <td style={{ fontWeight: 500 }}>{money(r.balanceMinor)}</td>
+                </tr>
+              );
+            })
           )}
         </tbody>
       </table>

@@ -192,6 +192,7 @@ import {
   invoiceMoreActions,
   MARK_PAID_METHOD,
   markPaidConfirmText,
+  markPaidResultToast,
 } from "./documents/invoice-more-actions";
 import { availableCredits, creditLabel, overpaymentCreditFor } from "../lib/credits";
 import {
@@ -2366,10 +2367,11 @@ export function InvoiceDetailPage() {
   };
 
   // FreshBooks' Mark as Paid (#1018): one click records the whole balance, today, by the method bulk
-  // Mark as Paid defaults to. The same path as the list's bulk Mark as Paid: it pays what the invoice
-  // owes now, so a second click (or a payment that landed meanwhile) records nothing more.
+  // Mark as Paid defaults to. Passes the confirmed amount as `atMost`, so if the balance rose in
+  // another tab nothing is recorded and the user sees what is owed now.
   const markPaid = () => {
     if (markingPaid.current || amountDue <= 0) return;
+    const confirmed = storedMoney(amountDue, inv.currencyCode);
     if (
       !window.confirm(
         markPaidConfirmText({
@@ -2384,18 +2386,19 @@ export function InvoiceDetailPage() {
     markingPaid.current = true;
     return run(async () => {
       try {
-        const result = await markInvoicePaid(apiSend, inv, {
-          date: today,
-          type: MARK_PAID_METHOD,
-          note: "Marked as paid",
-        });
-        refresh();
-        toast(
-          result.status === "paid"
-            ? `Recorded a payment of ${money(result.amount, currency)}`
-            : "This invoice is already paid",
-          "success",
+        const result = await markInvoicePaid(
+          apiSend,
+          inv,
+          {
+            date: today,
+            type: MARK_PAID_METHOD,
+            note: "Marked as paid",
+          },
+          confirmed,
         );
+        refresh();
+        const notice = markPaidResultToast(result, (v) => money(v, currency));
+        toast(notice.message, notice.variant);
       } finally {
         markingPaid.current = false;
       }

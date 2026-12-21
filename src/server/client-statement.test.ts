@@ -2,17 +2,20 @@
  * Client statements over HTTP: the JSON the app's Statement modal shows, the printable page and the
  * PDF all come from one computation (src/shared/client-statement.ts), so they agree.
  */
-import { afterEach, describe, expect, it } from "vite-plus/test";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import { configureEmailBinding } from "./services/email-service";
 import {
   generateClientStatementPdfBuffer,
   renderClientStatementHtml,
 } from "./services/pdf-service";
+import { writeSettingsSection } from "./settings-store";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "./test-utils";
 
 let t: ReturnType<typeof createTestApp> | undefined;
 afterEach(() => {
   t?.close();
   t = undefined;
+  configureEmailBinding(null);
 });
 
 async function overpaidClient() {
@@ -200,5 +203,44 @@ describe("client statement", () => {
     expect(html).toContain("Invoice Due");
     const pdf = await t.request("GET", `${url.replace("json", "pdf")}&currency=EUR`);
     expect(pdf.status).toBe(200);
+  }, 30_000);
+
+  it("refuses emailing a statement for a currency the client has no records in (#968)", async () => {
+    const { t, client } = await overpaidClient();
+    const send = vi.fn(async () => ({ messageId: "<stmt@example.com>" }));
+    configureEmailBinding({ send });
+    writeSettingsSection(t.db, "emails", {
+      provider: "cloudflare",
+      smtpFrom: "billing@example.com",
+    });
+
+    // Client only has USD: JPY must be refused with 400 for both client_statement and statement.
+    for (const entityType of ["client_statement", "statement"] as const) {
+      const bad = await t.request("POST", "/api/emails/send", {
+        entityType,
+        entitySourceId: client.sourceId,
+        clientSourceId: client.sourceId,
+        toEmail: "jane@example.com",
+        subject: "Account statement",
+        body: "Please see attached.",
+        statementCurrency: "JPY",
+      });
+      expect(bad.status, JSON.stringify(bad.json)).toBe(400);
+      expect(bad.json.error).toMatch(/JPY/);
+    }
+    expect(send).not.toHaveBeenCalled();
+
+    // USD is valid and sends cleanly.
+    const ok = await t.request("POST", "/api/emails/send", {
+      entityType: "client_statement",
+      entitySourceId: client.sourceId,
+      clientSourceId: client.sourceId,
+      toEmail: "jane@example.com",
+      subject: "Account statement",
+      body: "Please see attached.",
+      statementCurrency: "USD",
+    });
+    expect(ok.status, JSON.stringify(ok.json)).toBe(200);
+    expect(send).toHaveBeenCalledTimes(1);
   }, 30_000);
 });
