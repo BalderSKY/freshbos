@@ -77,6 +77,7 @@ import type { ClientStatement } from "../../shared/client-statement";
 import type { ReportTable } from "../../shared/report-export";
 import type { InstallmentStatus } from "../../shared/payment-schedule";
 import { invoiceSchedule } from "../repositories/payment-schedule";
+import { loadReportRefunds } from "../repositories/report-refunds";
 import { splitInvoicePayments } from "../../shared/overpayment";
 
 /** Escape a value for HTML text and attribute contexts. Every interpolated value must go through this. */
@@ -1378,13 +1379,24 @@ function clientStatementInput(
       .from(table)
       .where(and(eq(table.clientSourceId, clientSourceId), sql`${table.visibilityState} IS NOT 1`))
       .all() as T[];
+  const refunds = loadReportRefunds(db);
   return {
     currency,
     start: opts?.start,
     end: opts?.end,
     invoices: rows<typeof invoices.$inferSelect>(invoices),
-    payments: rows<typeof payments.$inferSelect>(payments),
-    credits: rows<typeof creditNotes.$inferSelect>(creditNotes),
+    payments: rows<typeof payments.$inferSelect>(payments).map((p) => {
+      const received = refunds.received.get(`payments:${p.sourceId}`);
+      if (received === undefined) return p;
+      const own = refunds.lines.filter((l) => l.table === "payments" && l.sourceId === p.sourceId);
+      return { ...p, received, refunds: own };
+    }),
+    // Removed ones too: the client had an overpayment credit until a refund used it up.
+    credits: db
+      .select()
+      .from(creditNotes)
+      .where(eq(creditNotes.clientSourceId, clientSourceId))
+      .all(),
   };
 }
 

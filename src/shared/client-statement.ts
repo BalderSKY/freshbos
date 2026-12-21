@@ -24,6 +24,7 @@ import { creditRefunds, isOverpaymentCreditType, overpaymentInvoiceSourceId } fr
 import type { Translate } from "./document-i18n";
 import { isRealIsoDate } from "./iso-date";
 import { currencyMinor, formatCurrencyMinor } from "./money";
+import { overpaymentSteps } from "./overpayment";
 
 export type StatementInvoiceInput = {
   sourceId: string;
@@ -49,6 +50,9 @@ export type StatementPaymentInput = {
   fromCredit?: boolean | null;
   creditNoteSourceId?: string | null;
   visibilityState?: number | null;
+  /** Of a refunded online payment: what came in (`amount` is what is left), and its refunds. */
+  received?: number;
+  refunds?: Array<{ date: string; amount: number }>;
 };
 
 export type StatementCreditInput = {
@@ -342,56 +346,46 @@ export function computeClientStatement(input: {
     list.push(p);
     paymentsByInvoice.set(p.invoiceSourceId, list);
   }
-  const overpaymentIncrements = (
-    inv: StatementInvoiceInput,
-    fallbackDate: string,
-  ): Array<{ date: string; minor: number }> => {
-    const totalMinor = currencyMinor(inv.amount, currency);
-    const out: Array<{ date: string; minor: number }> = [];
-    let paid = 0;
-    const sorted = [...(paymentsByInvoice.get(inv.sourceId) ?? [])].sort(
-      (a, b) =>
-        day(a.date).localeCompare(day(b.date)) ||
-        a.sourceId.localeCompare(b.sourceId, undefined, { numeric: true }),
-    );
-    for (const pay of sorted) {
-      const before = Math.max(0, paid - totalMinor);
-      paid += currencyMinor(pay.amount, currency);
-      const minor = Math.max(0, paid - totalMinor) - before;
-      if (minor === 0) continue;
-      const date = day(pay.date) || fallbackDate;
-      const last = out[out.length - 1];
-      if (last && last.date === date) last.minor += minor;
-      else out.push({ date, minor });
-    }
-    return out;
-  };
   let creditBalanceMinor = 0;
   for (const cn of input.credits) {
-    if (isDeleted(cn) || isDraft(cn) || !inCurrency(cn.currencyCode)) continue;
+    const overpayment = isOverpaymentCreditType(cn.creditType);
+    // An overpayment credit is removed when refunds use it up, but it was there until they did.
+    const removed = isDeleted(cn);
+    if ((removed && !overpayment) || isDraft(cn) || !inCurrency(cn.currencyCode)) continue;
     const cnDate = day(cn.date);
     if (!cnDate) continue;
-    const amount = currencyMinor(cn.amount, currency);
-    if (isOverpaymentCreditType(cn.creditType)) {
+    const amount = removed ? 0 : currencyMinor(cn.amount, currency);
+    if (overpayment) {
       const invId = overpaymentInvoiceSourceId(cn);
       const inv = invId ? invoiceById.get(invId) : undefined;
-      const increments =
+      const steps =
         inv && !isDeleted(inv) && inCurrency(inv.currencyCode)
-          ? overpaymentIncrements(inv, cnDate)
+          ? overpaymentSteps(
+              currencyMinor(inv.amount, currency),
+              amount,
+              (paymentsByInvoice.get(inv.sourceId) ?? []).flatMap((p) => [
+                {
+                  date: day(p.date) || cnDate,
+                  minor: currencyMinor(p.received ?? p.amount, currency),
+                },
+                ...(p.refunds ?? []).map((r) => ({
+                  date: day(r.date),
+                  minor: -currencyMinor(r.amount, currency),
+                })),
+              ]),
+            )
           : [];
       let arMinor = 0;
-      for (const step of increments) {
-        const minor = Math.min(step.minor, amount - arMinor);
-        if (minor <= 0) continue;
-        arMinor += minor;
-        if (onOrBeforeEnd(step.date)) creditBalanceMinor += minor;
+      for (const step of steps) {
+        arMinor += step.minor;
+        if (onOrBeforeEnd(step.date)) creditBalanceMinor += step.minor;
       }
       const cashPart = amount - arMinor;
       if (cashPart > 0 && onOrBeforeEnd(cnDate)) creditBalanceMinor += cashPart;
     } else if (onOrBeforeEnd(cnDate)) {
       creditBalanceMinor += amount;
     }
-    for (const refund of creditRefunds(cn.rawJson)) {
+    for (const refund of removed ? [] : creditRefunds(cn.rawJson)) {
       const rDate = day(refund.date);
       const refunded = currencyMinor(refund.amount, currency);
       if (refunded > 0 && onOrBeforeEnd(rDate)) creditBalanceMinor -= refunded;

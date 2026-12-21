@@ -15,6 +15,7 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import * as schema from "../db/schema";
 import { createTypedResource } from "./repositories/resources";
 import { runReport } from "./repositories/reports";
+import { loadClientStatement } from "./services/pdf-service";
 import { writeSettingsSection } from "./settings-store";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "./test-utils";
 
@@ -143,7 +144,29 @@ async function setup() {
       ),
     };
   };
-  return { t, payment, refundInStripe, report, pl, sheet, paidOn: payment().date! };
+  /** The client's credit on a date, everywhere it's shown, and whether the trial balance adds up. */
+  const credit = (end: string) => ({
+    ledger: 0 - Math.round(tb(end, "Client Credits") * 100) / 100,
+    report: row(report("credit-balance", "2026-01-01", end), "Acme Inc."),
+    statement: loadClientStatement(t.db, client.sourceId, "USD", { end }).creditBalanceMinor / 100,
+    difference:
+      Math.round(
+        report("trial-balance", "2026-01-01", end)
+          .rows.filter((r) => r.kind === "line")
+          .reduce((n, r) => n + Number(r.cells[1] ?? 0) - Number(r.cells[2] ?? 0), 0) * 100,
+      ) / 100,
+  });
+  return {
+    t,
+    invoiceSourceId,
+    payment,
+    refundInStripe,
+    report,
+    pl,
+    sheet,
+    credit,
+    paidOn: payment().date!,
+  };
 }
 
 describe("a refund posts on its own date in the books (#712)", () => {
@@ -181,6 +204,47 @@ describe("a refund posts on its own date in the books (#712)", () => {
     expect(glDay1).not.toContain("Refund of other income");
     expect(JSON.stringify(s.report("general-ledger", d2, d2).rows)).toContain(
       "Refund of other income",
+    );
+  });
+
+  // The invoice was paid by check too, so the online $100.00 became the client's credit on d0.
+  // $20.00 of it is refunded on d1 and the other $80.00 on d2.
+  it("a refund of a double payment leaves the credit in the locked period as it was", async () => {
+    const s = await setup();
+    const d0 = s.paidOn;
+    createTypedResource(s.t.db, "payments", {
+      invoiceSourceId: s.invoiceSourceId,
+      amount: "100.00",
+      date: "2026-01-05",
+      type: "Check",
+    });
+    writeSettingsSection(s.t.db, "accounting", { financialLockDate: d0 });
+    const credit = (amount: number) => ({
+      ledger: amount,
+      report: amount,
+      statement: amount,
+      difference: 0,
+    });
+    const closed = { cash: 210, ar: 0, assets: 210, aging: 0 };
+    expect([s.sheet(d0), s.credit(d0)]).toEqual([closed, credit(100)]);
+
+    const d1 = await s.refundInStripe(2000, 40);
+    expect([s.sheet(d0), s.credit(d0)]).toEqual([closed, credit(100)]);
+    expect([s.sheet(d1), s.credit(d1)]).toEqual([
+      { cash: 190, ar: 0, assets: 190, aging: 0 },
+      credit(80),
+    ]);
+
+    // Refunding the rest removes the credit.
+    const d2 = await s.refundInStripe(8000, 70);
+    expect([s.sheet(d0), s.credit(d0)]).toEqual([closed, credit(100)]);
+    expect(s.credit(d1)).toEqual(credit(80));
+    expect([s.sheet(d2), s.credit(d2)]).toEqual([
+      { cash: 110, ar: 0, assets: 110, aging: 0 },
+      credit(0),
+    ]);
+    expect(JSON.stringify(s.report("general-ledger", d2, d2).rows)).toContain(
+      "Refund of Overpayment credit",
     );
   });
 });
