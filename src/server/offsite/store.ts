@@ -552,13 +552,13 @@ export function patchOffsiteState(sqlite: SqliteDatabase, patch: Partial<Record<
 export function alreadyCopied(
   sqlite: SqliteDatabase,
   key: string,
-  size: number,
+  size: number | null,
   etag: string | null | undefined,
 ): boolean {
   const r = sqlite
     .prepare(`SELECT size, etag FROM ${OFFSITE_FILES_TABLE} WHERE key = ?`)
     .get(key) as { size: number; etag: string | null } | undefined;
-  if (!r || Number(r.size) !== size) return false;
+  if (!r || (size !== null && Number(r.size) !== size)) return false;
   return etag === undefined || (r.etag ?? null) === (etag ?? null);
 }
 
