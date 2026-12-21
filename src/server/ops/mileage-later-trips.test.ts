@@ -214,4 +214,41 @@ describe("a driver's later trips in the year", () => {
     });
     expect(await s.amounts(reconciled)).toEqual(["73.00", "73.00"]);
   });
+
+  it("keep their amount when a fixed tax would exceed the new amount", async () => {
+    const s = await setup();
+    const feb = (await s.add("2026-02-01", 4800)).data;
+    const fixedTax = (await s.add("2026-06-01", 100)).data;
+    const pctTax = (await s.add("2026-06-02", 100)).data;
+    await s.send("PUT", `/${fixedTax.expense_source_id}`, {
+      amount: "73.00",
+      taxInclusive: true,
+      taxName1: "Fixed",
+      taxAmount1: "70.00",
+    });
+    await s.send("PUT", `/${pctTax.expense_source_id}`, {
+      amount: "73.00",
+      taxInclusive: true,
+      taxName1: "HST",
+      taxPercent1: "13",
+    });
+
+    // Fixed tax (70.00) exceeds the lowered amount (67.00), so that trip stays at 73.00 while
+    // still counting toward the yearly distance; the percent-tax trip drops to 67.00.
+    const march = await s.add("2026-03-01", 200);
+    expect(march).toMatchObject({ laterTripsChanged: 1 });
+    expect(await s.amounts(fixedTax)).toEqual(["73.00", "73.00"]);
+    expect(await s.amounts(pctTax)).toEqual(["67.00", "67.00"]);
+
+    expect(
+      await s.send("PUT", `/mileage/${feb.source_id}`, s.trip("2026-02-01", 4600)),
+    ).toMatchObject({ laterTripsChanged: 1 });
+    expect(await s.amounts(fixedTax)).toEqual(["73.00", "73.00"]);
+    expect(await s.amounts(pctTax)).toEqual(["73.00", "73.00"]);
+    expect(
+      await s.send("PUT", `/mileage/${feb.source_id}`, s.trip("2026-02-01", 4800)),
+    ).toMatchObject({ laterTripsChanged: 1 });
+    expect(await s.amounts(fixedTax)).toEqual(["73.00", "73.00"]);
+    expect(await s.amounts(pctTax)).toEqual(["67.00", "67.00"]);
+  });
 });

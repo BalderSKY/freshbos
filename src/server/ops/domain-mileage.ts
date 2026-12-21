@@ -14,6 +14,7 @@
  */
 import { z } from "zod";
 import { expenseCategories } from "../../db/schema";
+import { splitExpenseTotal } from "../../shared/expense-tax";
 import {
   CUSTOM_RATE_ID,
   mileageAmount,
@@ -31,6 +32,7 @@ import { auditSnapshot, recordAudit } from "../audit/record-changes";
 import { assertTransactionUnlocked, isDateLocked } from "../repositories/lock-date";
 import { isRecordReconciled } from "../repositories/reconciliation-lock";
 import {
+  compoundTaxes,
   createTypedResource,
   deleteTypedResource,
   inTransaction,
@@ -227,8 +229,8 @@ type RevaluedExpense = {
  * that saved or deleted the trip.
  *
  * A trip keeps its amount when its expense is deleted, on an invoice, in a locked period, in a
- * completed bank reconciliation or no longer the amount the trip gave (changed by hand), and when
- * the rates were edited since it was saved.
+ * completed bank reconciliation, no longer the amount the trip gave (changed by hand) or carrying
+ * tax larger than the new amount, and when the rates were edited since it was saved.
  */
 function revalueLaterTrips(
   ctx: OpContext,
@@ -273,6 +275,27 @@ function revalueLaterTrips(
     if (!savedRates.every((rate) => rate === period.rate || rate === period.rateAfter)) continue;
     const valued = mileageAmount(period, Number(trip.distance), prior, table.unit);
     if (valued.amount === trip.amount) continue;
+    const expTaxes = ctx.sqlite
+      .prepare(
+        "SELECT tax_name, tax_percent, tax_amount FROM expense_taxes WHERE expense_source_id = ? ORDER BY slot LIMIT 2",
+      )
+      .all(trip.expense_source_id) as Array<{
+      tax_name: string | null;
+      tax_percent: string | null;
+      tax_amount: string | null;
+    }>;
+    if (
+      expTaxes.length > 0 &&
+      Number(
+        splitExpenseTotal(
+          valued.amount,
+          expTaxes.map((t) => ({ name: t.tax_name, percent: t.tax_percent, amount: t.tax_amount })),
+          compoundTaxes(ctx.db),
+          trip.expense_currency,
+        ).subtotal,
+      ) < 0
+    )
+      continue;
 
     const before = auditSnapshot(ctx.db, "expenses", trip.expense_source_id);
     const note = `Mileage: ${trip.rate_breakdown} `;
