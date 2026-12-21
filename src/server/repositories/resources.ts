@@ -2197,29 +2197,28 @@ function formatInvoicesForList(
   });
 }
 
-/** These time entries as the time entry list shows them (with their invoice's number when allowed), in the order of `ids`. */
+/**
+ * These time entries as the time entry list shows them, in the order of `ids`. Their invoices'
+ * numbers are only for members who can open Invoices.
+ */
 export function timeEntryListRowsByIds(
   db: DatabaseClient,
   ids: string[],
-  includeInvoiceNumbers = true,
+  showInvoiceNumbers: boolean,
 ): Array<Record<string, unknown>> {
   if (ids.length === 0) return [];
   const found = db.select().from(timeEntries).where(inJsonArray(timeEntries.sourceId, ids)).all();
   const byId = new Map(found.map((r) => [r.sourceId, r]));
   const names = timeEntryNames(db);
-  const invoiceIds = includeInvoiceNumbers
-    ? found.flatMap((r) => (r.invoiceSourceId ? [r.invoiceSourceId] : []))
-    : [];
-  const invoiceNumbers = invoiceIds.length
-    ? new Map(
-        db
-          .select({ sourceId: invoices.sourceId, number: invoices.invoiceNumber })
-          .from(invoices)
-          .where(inJsonArray(invoices.sourceId, invoiceIds))
-          .all()
-          .map((i) => [i.sourceId, i.number]),
-      )
-    : new Map<string, string | null>();
+  const invoiceIds = showInvoiceNumbers ? found.flatMap((r) => r.invoiceSourceId ?? []) : [];
+  const invoiceNumbers = new Map(
+    db
+      .select({ sourceId: invoices.sourceId, number: invoices.invoiceNumber })
+      .from(invoices)
+      .where(inJsonArray(invoices.sourceId, invoiceIds))
+      .all()
+      .map((i) => [i.sourceId, i.number]),
+  );
   return ids.flatMap((id) => {
     const r = byId.get(id);
     if (!r) return [];
