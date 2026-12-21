@@ -34,7 +34,7 @@ import {
   useSaveSettings,
   useUpdateResource,
 } from "../lib/api";
-import { Loading } from "../components/ui";
+import { LoadError, Loading } from "../components/ui";
 import { DecimalField, Field, Modal, TextField, focusFirstInvalid } from "../components/form-bits";
 import { DatePicker, MoneyInput, Select, Toggle } from "../components/inputs";
 import { checkedHourlyRate } from "../../shared/money";
@@ -87,6 +87,7 @@ import type { EmailTemplateId } from "../../shared/email-templates";
 import { localeOptions } from "../lib/locale-options";
 import { defaultLocale, formatDate } from "../lib/format";
 import { useSession } from "../lib/session";
+import { useCanRead } from "../lib/can";
 import { useAccountMappingOptions } from "./reporting/chart-of-accounts";
 import { ServicesChecklist } from "./ops/project-services-picker";
 
@@ -967,7 +968,11 @@ export function SettingsPage() {
   const sections = useVisibleSections();
   const toast = useToast();
   const { data: settings, isError } = useNormalizedSettings();
-  const { data: taxes = [] } = useResourceList<Record<string, unknown>>("taxes");
+  const canReadTaxes = useCanRead()("/api/resources/taxes");
+  const taxesQuery = useResourceList<Record<string, unknown>>("taxes");
+  const taxes = taxesQuery.data;
+  // Without access to taxes the export leaves them out; it never has an empty list instead.
+  const canExport = Boolean(settings && (taxes || !canReadTaxes));
   const [exportOpen, setExportOpen] = useState(false);
 
   const sectionSummary = (id: string): string => {
@@ -981,13 +986,13 @@ export function SettingsPage() {
         return where ? `${settings.business.name} · ${where}` : settings.business.name;
       }
       case "finance": {
-        const taxLabel =
-          taxes.length === 0
+        // Nothing about taxes until they have loaded.
+        const taxLabel = !taxes
+          ? ""
+          : taxes.length === 0
             ? "No taxes configured"
             : `${taxes.length} ${taxes.length === 1 ? "tax" : "taxes"}`;
-        return settings.business.baseCurrency
-          ? `${taxLabel} · ${settings.business.baseCurrency}`
-          : taxLabel;
+        return [taxLabel, settings.business.baseCurrency].filter(Boolean).join(" · ");
       }
       case "brand":
         return `${settings.brand.template} · ${settings.brand.accentColor}`;
@@ -1034,7 +1039,7 @@ export function SettingsPage() {
   };
 
   const handleSettingsExport = () => {
-    if (!settings) return;
+    if (!settings || !canExport) return;
     // Secrets are never sent to the browser, so the export can't contain them. Strip the "is set" flags too.
     const redacted = JSON.parse(JSON.stringify(settings)) as Record<
       string,
@@ -1243,7 +1248,7 @@ export function SettingsPage() {
                 className="btn primary"
 
                 onClick={handleSettingsExport}
-                disabled={!settings}
+                disabled={!canExport}
               >
                 <Download size={14} /> Download settings JSON
               </button>
@@ -1272,7 +1277,16 @@ export function SettingsPage() {
               }}
             >
               <div>• Business: {settings?.business.name || "Not set"}</div>
-              <div>• Sales taxes configured: {taxes.length}</div>
+              <div>
+                • Sales taxes configured:{" "}
+                {taxes
+                  ? taxes.length
+                  : !canReadTaxes
+                    ? "left out, because you don't have access to them."
+                    : taxesQuery.isError
+                      ? "couldn't load. Reload the page to try again."
+                      : "loading…"}
+              </div>
               <div>
                 • Online payments:{" "}
                 {stripeConfigured(settings) ? "Stripe configured" : "Not connected"}
@@ -1337,8 +1351,11 @@ export function SettingsDetailPage() {
   // Only (re)initialize the form when the section changes or data first arrives, so refetches don't wipe edits.
   const loadedSectionRef = useRef<string | null>(null);
 
-  const { data: taxesRaw = [], isLoading: taxesLoading } =
-    useResourceList<Record<string, unknown>>("taxes");
+  const canRead = useCanRead();
+  const canReadTaxes = canRead("/api/resources/taxes");
+  const canReadServices = canRead("/api/resources/services");
+  const taxesQuery = useResourceList<Record<string, unknown>>("taxes");
+  const taxesRaw = taxesQuery.data;
   // Settings → Time Tracking → Default services for new projects.
   const servicesQuery = useResourceList("services", undefined, {
     enabled: section === "time-tracking",
@@ -1387,7 +1404,7 @@ export function SettingsDetailPage() {
   }, [allSettings, section]);
 
   const taxes = useMemo(() => {
-    return taxesRaw.map((t) => ({
+    return (taxesRaw ?? []).map((t) => ({
       id: String(t.sourceId ?? t.id ?? t.taxId ?? ""),
       name: String(t.name ?? t.title ?? ""),
       rate: Number(t.rate ?? t.amount ?? 0),
@@ -1951,7 +1968,7 @@ export function SettingsDetailPage() {
                       margin: "0 0 2px",
                     }}
                   >
-                    Sales Taxes ({taxes.length})
+                    Sales Taxes{taxesRaw ? ` (${taxes.length})` : ""}
                   </h3>
                   <p style={{ fontSize: 13, color: "var(--text-muted)", margin: 0 }}>
                     Manage tax rates available on invoices, estimates, expenses, and billable items.
@@ -1977,7 +1994,11 @@ export function SettingsDetailPage() {
                   background: "var(--surface)",
                 }}
               >
-                {taxes.length === 0 ? (
+                {canReadTaxes && taxesQuery.isPending ? (
+                  <Loading />
+                ) : canReadTaxes && !taxesRaw ? (
+                  <LoadError what="taxes" onRetry={() => void taxesQuery.refetch()} />
+                ) : taxes.length === 0 ? (
                   <div
                     style={{
                       padding: "28px 16px",
@@ -1986,14 +2007,9 @@ export function SettingsDetailPage() {
                       color: "var(--text-muted)",
                     }}
                   >
-                    {taxesLoading ? (
-                      "Loading taxes…"
-                    ) : (
-                      <>
-                        No taxes configured yet. Add the sales tax, VAT or GST rates you charge so
-                        they can be applied to invoices and expenses.
-                      </>
-                    )}
+                    {canReadTaxes
+                      ? "No taxes configured yet. Add the sales tax, VAT or GST rates you charge so they can be applied to invoices and expenses."
+                      : "You don't have access to taxes."}
                   </div>
                 ) : (
                   <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13.5 }}>
@@ -3136,6 +3152,7 @@ export function SettingsDetailPage() {
                 legend="Default services for new projects"
                 emptyLabel="None selected"
                 services={serviceOptions}
+                noAccess={!canReadServices}
                 loading={servicesQuery.isPending}
                 loadError={servicesQuery.data ? undefined : servicesQuery.error}
                 onRetry={() => void servicesQuery.refetch()}

@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import type { Locator, Page, Route } from "@playwright/test";
 import { create, expect, test, uniq } from "./helpers";
 
@@ -221,6 +222,110 @@ test.describe("AI Assistants & MCP", () => {
     await expect(list.getByText("Loading…")).toHaveCount(0);
     await tokens.answer({ json: { data: [saved] } });
     await expect(list.getByRole("button", { name: "Revoke Test client" })).toBeVisible();
+  });
+});
+
+test.describe("other settings pages", () => {
+  const TAXES = "/api/resources/taxes";
+
+  test("Settings: the tax count and the settings export", async ({ page }) => {
+    const taxes = await holdGet(page, TAXES);
+    await page.goto("/settings");
+    const card = page.getByRole("link", { name: /Tax and Financial Information/ });
+    await expect(card).toContainText("USD");
+    await expect(card).not.toContainText("No taxes configured");
+    await page.getByRole("button", { name: /Export settings/i }).click();
+    const dialog = page.getByRole("dialog", { name: "Export settings" });
+    const download = dialog.getByRole("button", { name: "Download settings JSON" });
+    await expect(dialog).toContainText("Sales taxes configured: loading…");
+    await expect(download).toBeDisabled();
+
+    await taxes.answer(FAILED);
+    await expect(dialog).toContainText("Sales taxes configured: couldn't load.");
+    await expect(download).toBeDisabled();
+    await expect(card).not.toContainText("No taxes configured");
+
+    await taxes.answer(EMPTY);
+    await page.reload();
+    await expect(card).toContainText("No taxes configured · USD");
+    await page.getByRole("button", { name: /Export settings/i }).click();
+    await expect(dialog).toContainText("Sales taxes configured: 0");
+    await expect(download).toBeEnabled();
+  });
+
+  test("a member who can't read taxes or services is told so, and can still export", async ({
+    page,
+  }) => {
+    // An admin the owner has turned these off for.
+    const off = { itemsAndServices: false, invoices: false, timeTracking: false, projects: false };
+    await page.route("**/api/auth/session", async (route) => {
+      const response = await route.fetch();
+      const session = await response.json();
+      const modules = { ...session.permissions.modules, ...off };
+      const permissions = { ...session.permissions, role: "admin", level: 80, modules };
+      await route.fulfill({ response, json: { ...session, permissions } });
+    });
+    await page.goto("/settings");
+    await page.getByRole("button", { name: /Export settings/i }).click();
+    const dialog = page.getByRole("dialog", { name: "Export settings" });
+    await expect(dialog).toContainText("left out, because you don't have access to them");
+    const [download] = await Promise.all([
+      page.waitForEvent("download"),
+      dialog.getByRole("button", { name: "Download settings JSON" }).click(),
+    ]);
+    const exported = JSON.parse(readFileSync(await download.path(), "utf-8"));
+    expect(exported).toHaveProperty("settings.business");
+    expect(exported).not.toHaveProperty("taxes");
+
+    await page.goto("/settings/finance");
+    await expect(page.getByText("You don't have access to taxes.")).toBeVisible();
+    await page.goto("/settings/time-tracking");
+    await expect(page.getByText("You don't have access to services.")).toBeVisible();
+    await expect(page.getByText("Loading…")).toHaveCount(0);
+  });
+
+  test("Tax and Financial Information", async ({ page }) => {
+    const taxes = await holdGet(page, TAXES);
+    await page.goto("/settings/finance");
+    const heading = page.getByRole("heading", { name: /^Sales Taxes/ });
+    await expect(heading).toHaveText("Sales Taxes");
+    await expectThreeStates(page.getByRole("main"), taxes, {
+      failed: "Couldn't load taxes.",
+      empty: "No taxes configured yet.",
+    });
+    await expect(heading).toHaveText("Sales Taxes (0)");
+  });
+
+  test("Webhooks", async ({ page }) => {
+    const webhooks = await holdGet(page, "/api/integrations/webhooks");
+    await page.goto("/settings/webhooks");
+    await webhooks.answer(FAILED);
+    const main = page.getByRole("main");
+    await expect(main.getByRole("alert")).toHaveText("Unavailable");
+    await expect(main.getByText("No webhooks yet.")).toHaveCount(0);
+
+    await webhooks.answer(EMPTY);
+    await page.reload();
+    await expect(main.getByText("No webhooks yet.")).toBeVisible();
+  });
+
+  test("AI Categorization: suggestions to review", async ({ page }) => {
+    const counts = { applied: 0, suggested: 0, accepted: 0, rejected: 0, none: 0, failed: 0 };
+    await page.route("**/api/expenses/ai/status", (route) =>
+      route.fulfill({
+        json: { enabled: true, threshold: 85, pending: 0, counts, providers: [], problem: null },
+      }),
+    );
+    const suggestions = await holdGet(page, "/api/expenses/ai/suggestions");
+    await page.goto("/settings/ai");
+    const review = page.locator("section").filter({
+      has: page.getByRole("heading", { name: "Review suggestions" }),
+    });
+    await expectThreeStates(review, suggestions, {
+      failed: "Couldn't load suggestions.",
+      empty: "Nothing to review.",
+      answer: { json: { items: [] } },
+    });
   });
 });
 

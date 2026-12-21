@@ -8,6 +8,7 @@ export function ServicesChecklist({
   legend,
   hint,
   services,
+  noAccess,
   loading,
   loadError,
   onRetry,
@@ -19,6 +20,8 @@ export function ServicesChecklist({
   legend: string;
   hint?: string;
   services: GenericRow[];
+  /** The member can't read services, so they never load. */
+  noAccess?: boolean;
   /** The services aren't here yet, or failed to load: said in place of "No services yet". */
   loading: boolean;
   loadError: unknown;
@@ -59,7 +62,11 @@ export function ServicesChecklist({
           {hint}
         </p>
       ) : null}
-      {loading ? (
+      {noAccess ? (
+        <p className="muted" style={{ fontSize: 13, margin: 0 }}>
+          You don&apos;t have access to services.
+        </p>
+      ) : loading ? (
         <Loading />
       ) : loadError ? (
         <LoadError what="services" onRetry={onRetry} />
