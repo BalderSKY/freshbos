@@ -1,4 +1,52 @@
-import { api, create, createClient, expect, test, today, uniq } from "./helpers";
+import {
+  OWNER_STATE,
+  api,
+  create,
+  createClient,
+  expect,
+  test as baseTest,
+  today,
+  uniq,
+} from "./helpers";
+import { firstName, newLogin } from "./business-helpers";
+import type { Login } from "./business-helpers";
+
+// Running timers persist per user on the server (#695): run this spec serially under its own
+// isolated owner login so parallel E2E specs sharing OWNER_STATE never contend on one timer.
+let timerOwner: Login;
+let timerState: Awaited<ReturnType<Login["context"]["storageState"]>>;
+
+const test = baseTest.extend({
+  context: async ({ browser }, provide) => {
+    const ctx = await browser.newContext({ storageState: timerState });
+    await provide(ctx);
+    await ctx.close();
+  },
+  page: async ({ context }, provide) => {
+    const page = await context.newPage();
+    page.on("dialog", (d) => void d.accept());
+    await provide(page);
+  },
+});
+
+test.describe.configure({ mode: "serial" });
+
+test.beforeAll(async ({ browser }) => {
+  const bootstrapCtx = await browser.newContext({ storageState: OWNER_STATE });
+  const bootstrapPage = await bootstrapCtx.newPage();
+  timerOwner = await newLogin(bootstrapPage, browser, {
+    role: "owner",
+    name: firstName("Timer"),
+    businessId: "primary",
+  });
+  timerState = await timerOwner.context.storageState();
+  await timerOwner.context.close();
+  await bootstrapCtx.close();
+});
+
+test.afterEach(async ({ page }) => {
+  await api(page, "DELETE", "/api/timer");
+});
 
 // ▶ on a logged entry while the timer still holds time that isn't logged: the timer says so and asks
 // whether to log that time first or discard it, then times the entry. The held time is never
@@ -563,4 +611,161 @@ test("Billable set by hand in the timer stays when the client or project changes
   await timer.getByTitle("Reset Timer").click();
   await pick(second.organization);
   await expect(billable).toBeChecked();
+});
+
+// Running/paused timers persist on the server so they follow the signed-in user across browsers
+// and devices, stay isolated per team member, and clear cleanly when logged (#695).
+test("a running timer syncs across browsers for the same user and stays hidden from teammates", async ({
+  page,
+  browser,
+}) => {
+  const client = await createClient(page);
+  const project = await create(page, "projects", {
+    title: uniq("Synced Project"),
+    clientSourceId: client.sourceId,
+    projectType: "hourly_rate",
+  });
+  const service = await create(page, "services", { name: uniq("Synced Service") });
+  const note1 = uniq("Cross-device work");
+  const note2 = uniq("Updated on desktop");
+
+  // Device 1: start a timer with client, project, service, and note.
+  const timer1 = page.getByRole("complementary", { name: "Time Tracking Timer" });
+  await page.goto("/time-tracking");
+  await page.getByRole("button", { name: "More Actions" }).click();
+  await page.getByRole("button", { name: "Open Floating Timer" }).click();
+  await expect(timer1).toBeVisible();
+  await timer1.getByRole("combobox", { name: "Client", exact: true }).click();
+  await timer1.getByRole("combobox", { name: "Search clients" }).fill(client.organization);
+  await timer1.getByRole("option", { name: client.organization }).click();
+  await timer1.getByLabel("Project").selectOption(project.sourceId);
+  await timer1.getByLabel("Service").selectOption(service.sourceId);
+  await timer1.getByLabel("Note").fill(note1);
+
+  const savedStart = page.waitForResponse(
+    (r) => r.request().method() === "PUT" && r.url().endsWith("/api/timer") && r.ok(),
+  );
+  await timer1.getByRole("button", { name: "Start", exact: true }).click();
+  await savedStart;
+  await expect(timer1.getByRole("button", { name: "Pause" })).toBeVisible();
+  await expect(timer1).toContainText(/00:00:0[1-9]/);
+
+  // Device 2: completely separate browser context with empty localStorage, signed in fresh as the same user.
+  const device2Ctx = await browser.newContext({ storageState: { cookies: [], origins: [] } });
+  const device2 = await device2Ctx.newPage();
+  await device2.goto("/login");
+  await device2.getByLabel("Email or username").fill(timerOwner.email);
+  await device2.getByLabel("Password").fill(timerOwner.password);
+  await device2.getByRole("button", { name: "Sign in" }).click();
+  await expect(device2.getByRole("button", { name: "Account menu" })).toBeVisible();
+
+  const timer2 = device2.getByRole("complementary", { name: "Time Tracking Timer" });
+  await expect(timer2).toBeVisible();
+  await expect(timer2.getByRole("button", { name: "Pause" })).toBeVisible();
+  await expect(timer2.getByLabel("Note")).toHaveValue(note1);
+  await expect(timer2.getByLabel("Project")).toHaveValue(project.sourceId);
+  await expect(timer2.getByLabel("Service")).toHaveValue(service.sourceId);
+
+  // Device 3: a different team member in the same business does NOT see the owner's running timer.
+  const teammate = await newLogin(page, browser, {
+    role: "employee",
+    name: firstName("Mate"),
+    businessId: "primary",
+  });
+  await teammate.page.goto("/time-tracking");
+  await expect(
+    teammate.page.getByRole("complementary", { name: "Time Tracking Timer" }),
+  ).toHaveCount(0);
+  expect((await api(teammate.page, "GET", "/api/timer")).data).toBeNull();
+  await teammate.context.close();
+
+  // Device 1: edit the note and pause -> Device 2 picks up the pause and updated note.
+  await timer1.getByLabel("Note").fill(note2);
+  const savedPause = page.waitForResponse(
+    (r) => r.request().method() === "PUT" && r.url().endsWith("/api/timer") && r.ok(),
+  );
+  await timer1.getByRole("button", { name: "Pause" }).click();
+  await savedPause;
+
+  await device2.reload();
+  await expect(timer2).toBeVisible();
+  await expect(timer2.getByRole("button", { name: "Resume" })).toBeVisible();
+  await expect(timer2.getByLabel("Note")).toHaveValue(note2);
+
+  // Device 1: log the timer -> server timer clears and Device 2 sees the logged entry and cleared timer.
+  const logged = page.waitForResponse(
+    (r) => r.request().method() === "POST" && r.url().endsWith("/api/resources/timeEntries"),
+  );
+  const cleared = page.waitForResponse(
+    (r) => r.request().method() === "DELETE" && r.url().endsWith("/api/timer") && r.ok(),
+  );
+  await timer1.getByRole("button", { name: "Log Time" }).click();
+  expect((await (await logged).json()).data.duration).toBe(60);
+  await cleared;
+
+  await device2.goto("/time-tracking");
+  await expect(device2.getByRole("row").filter({ hasText: note2 })).toBeVisible();
+  expect((await api(device2, "GET", "/api/timer")).data).toBeNull();
+  await device2Ctx.close();
+});
+
+// The notifications dropdown sits above the floating timer panel when both are open (#695).
+test("open notifications dropdown renders above the floating timer panel", async ({ page }) => {
+  // Short viewport so the notifications menu and the floating timer panel overlap vertically.
+  await page.setViewportSize({ width: 1280, height: 520 });
+  // Create a couple of entries so the notifications dropdown has rows and tall height.
+  for (let i = 0; i < 3; i += 1) {
+    await create(page, "timeEntries", {
+      duration: 1800,
+      billable: false,
+      isLogged: true,
+      note: uniq(`Notif overlap ${i}`),
+      startedAt: `${today()}T12:00:00`,
+    });
+  }
+  await page.goto("/time-tracking");
+  await page.getByRole("button", { name: "More Actions" }).click();
+  await page.getByRole("button", { name: "Open Floating Timer" }).click();
+  const timer = page.getByRole("complementary", { name: "Time Tracking Timer" });
+  await expect(timer).toBeVisible();
+
+  await page.getByRole("button", { name: /Notifications/i }).click();
+  const menu = page.locator(".menu.notif-menu");
+  await expect(menu).toBeVisible();
+
+  const stacking = await page.evaluate(() => {
+    const menuEl = document.querySelector(".menu.notif-menu") as HTMLElement | null;
+    const timerEl = document.querySelector(".ui-floating-timer") as HTMLElement | null;
+    const topbarEl = document.querySelector(".topbar") as HTMLElement | null;
+    if (!menuEl || !timerEl || !topbarEl) return null;
+    const m = menuEl.getBoundingClientRect();
+    const t = timerEl.getBoundingClientRect();
+    const overlapLeft = Math.max(m.left, t.left);
+    const overlapRight = Math.min(m.right, t.right);
+    const overlapTop = Math.max(m.top, t.top);
+    const overlapBottom = Math.min(m.bottom, t.bottom);
+    const topbarZ = Number(getComputedStyle(topbarEl).zIndex);
+    const timerZ = Number(getComputedStyle(timerEl).zIndex);
+    let menuAboveAtOverlap = false;
+    if (overlapRight > overlapLeft && overlapBottom > overlapTop) {
+      const hit = document.elementsFromPoint(
+        (overlapLeft + overlapRight) / 2,
+        (overlapTop + overlapBottom) / 2,
+      );
+      const menuIdx = hit.findIndex((el) => el === menuEl || menuEl.contains(el));
+      const timerIdx = hit.findIndex((el) => el === timerEl || timerEl.contains(el));
+      menuAboveAtOverlap = menuIdx !== -1 && (timerIdx === -1 || menuIdx < timerIdx);
+    }
+    return {
+      topbarZ,
+      timerZ,
+      hasOverlap: overlapRight > overlapLeft && overlapBottom > overlapTop,
+      menuAboveAtOverlap,
+    };
+  });
+
+  expect(stacking).not.toBeNull();
+  expect(stacking!.topbarZ).toBeGreaterThan(stacking!.timerZ);
+  expect(stacking!.hasOverlap).toBe(true);
+  expect(stacking!.menuAboveAtOverlap).toBe(true);
 });

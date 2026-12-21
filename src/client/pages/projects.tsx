@@ -3,6 +3,7 @@ import { useEstimateWording } from "../lib/estimate-wording";
 import { LinkedAgreements } from "../components/linked-agreements";
 import { BILLING_METHODS, normalizeBillingMethod } from "../../shared/time-rates";
 import { durationInputError, parseDurationInput } from "../../shared/time-entry-times";
+import { isSyncedTimerRow } from "../../shared/timer";
 import { useNavigate, useParams } from "@tanstack/react-router";
 import {
   ArrowLeft,
@@ -1068,7 +1069,7 @@ export function ProjectDetailPage() {
 
   const effectiveProjectId = String(project.sourceId || projectId);
   const projTimes = (timeEntries.data ?? []).filter(
-    (t) => entryProjectId(t) === effectiveProjectId,
+    (t) => !isSyncedTimerRow(t.rawJson) && entryProjectId(t) === effectiveProjectId,
   );
 
   const statsMap = computeProjectStatsMap([project]);

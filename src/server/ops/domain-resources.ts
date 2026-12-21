@@ -1425,6 +1425,12 @@ export const action = defineOp({
       // Starting a timer with the id "new" creates a new running entry: the same rules as a create.
       body = scopeWriteBody(ctx, resource, body);
     } else if (
+      input.action === "stop_timer" &&
+      resource === "timeEntries" &&
+      input.sourceId === "new"
+    ) {
+      // Stopping the signed-in user's own active timer without naming its id (#695).
+    } else if (
       input.action === "generate_invoice" &&
       resource === "timeEntries" &&
       (input.sourceId === "all" || input.sourceId === "new")

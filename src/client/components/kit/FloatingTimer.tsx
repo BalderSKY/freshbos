@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Check,
   Clock,
@@ -13,6 +13,8 @@ import {
 import { useQueryClient } from "@tanstack/react-query";
 import {
   ApiError,
+  apiGet,
+  apiSend,
   invalidateResource,
   useCreateResource,
   useResourceList,
@@ -26,12 +28,17 @@ import { readStorage, writeStorage } from "../../lib/storage";
 import { tabBusiness } from "../../lib/tab-business";
 import { isFlatRateProject } from "../../../shared/time-rates";
 import { timerMinuteSeconds } from "../../../shared/time-entry-times";
+import type { ServerTimerState, TimerPreset, TimerResponse } from "../../../shared/timer";
 import { ClientPicker } from "../client-picker";
 import { NoteField } from "../form-bits";
 import { useToast } from "../toast";
 
+export type { TimerPreset } from "../../../shared/timer";
+
 const STORAGE_KEY = "freshbos:timer:v2";
 const LEGACY_STORAGE_KEY = "fb:floating-timer:v1";
+const SERVER_POLL_MS = 15_000;
+const NOTE_SYNC_DEBOUNCE_MS = 350;
 /** One timer per business: its client, project and entry ids are that business's (#747). */
 const storageKey = () => {
   const business = tabBusiness();
@@ -60,20 +67,12 @@ type StoredTimerState = {
   resumeLabel: string;
   /** What the resumed entry filled the timer with: logging saves only what differs from it. */
   resumedAs: TimerPreset | null;
-};
-
-/** What "Start Timer" on a logged entry fills the timer with. */
-export type TimerPreset = {
-  clientSourceId?: string;
-  projectSourceId?: string;
-  serviceSourceId?: string;
-  note?: string;
-  billable?: boolean;
-  applyToRetainer?: boolean;
-  /** Resume this entry: the timer starts from its logged time. */
-  resumeEntryId?: string;
-  resumeLabel?: string;
-  elapsedSec?: number;
+  /** Monotonic server timestamp of the last synced state. */
+  serverUpdatedAtMs?: number;
+  /** true once persisted on the server; false/undefined when local edits haven't synced yet. */
+  syncedToServer?: boolean;
+  /** Signed-in user who owns this cached localStorage entry. */
+  ownerUserId?: string;
 };
 
 const DEFAULT_STATE: StoredTimerState = {
@@ -95,17 +94,19 @@ const DEFAULT_STATE: StoredTimerState = {
   resumedAs: null,
 };
 
-function loadTimerState(): StoredTimerState {
+function loadTimerState(userId?: string): StoredTimerState {
   // A timer saved before timers were per business moves to the first business that opens.
   return parseTimerState(
     readStorage(storageKey(), STORAGE_KEY) ?? readStorage(STORAGE_KEY, LEGACY_STORAGE_KEY),
+    userId,
   );
 }
 
-function parseTimerState(raw: string | null): StoredTimerState {
+function parseTimerState(raw: string | null, userId?: string): StoredTimerState {
   if (!raw) return DEFAULT_STATE;
   try {
     const parsed = JSON.parse(raw) as Partial<StoredTimerState> & { serviceName?: string };
+    if (parsed.ownerUserId && userId && parsed.ownerUserId !== userId) return DEFAULT_STATE;
     const { serviceName: _legacyServiceName, ...rest } = parsed;
     return { ...DEFAULT_STATE, ...rest };
   } catch {
@@ -113,10 +114,32 @@ function parseTimerState(raw: string | null): StoredTimerState {
   }
 }
 
+function toServerPayload(state: StoredTimerState): Omit<ServerTimerState, "updatedAtMs"> {
+  return {
+    running: state.running,
+    elapsedSec: Math.max(0, Math.floor(state.elapsedSec)),
+    startedAtMs: state.running ? state.startedAtMs : null,
+    clientSourceId: state.clientSourceId,
+    projectSourceId: state.projectSourceId,
+    serviceSourceId: state.serviceSourceId,
+    note: state.note,
+    billable: state.billable,
+    billableByHand: state.billableByHand,
+    applyToRetainer: state.applyToRetainer,
+    resumeEntryId: state.resumeEntryId,
+    resumeLabel: state.resumeLabel,
+    resumedAs: state.resumedAs,
+  };
+}
+
+function isActiveTimer(state: Pick<StoredTimerState, "running" | "elapsedSec">): boolean {
+  return state.running || state.elapsedSec > 0;
+}
+
 /** Whether a saved timer has time that isn't logged. */
 function holdsTime(raw: string | null): boolean {
   const saved = parseTimerState(raw);
-  return saved.running || saved.elapsedSec > 0;
+  return isActiveTimer(saved);
 }
 
 /** Seconds accumulated by a running segment, folded into elapsedSec when the timer stops. */
@@ -229,12 +252,208 @@ const NEW = "__new__";
 export function FloatingTimer({ popout = false }: { popout?: boolean } = {}) {
   const toast = useToast();
   const qc = useQueryClient();
-  const [state, setState] = useState<StoredTimerState>(loadTimerState);
+  const session = useSession();
+  const userId = session.state?.user?.id;
+  const [state, setState] = useState<StoredTimerState>(() => loadTimerState(userId));
+  const stateRef = useRef(state);
+  useEffect(() => {
+    stateRef.current = state;
+  }, [state]);
   const [nowMs, setNowMs] = useState(() => Date.now());
   /** Inline "+ New client / project / service" (FreshBooks creates them from the timer). */
   const [creating, setCreating] = useState<"client" | "project" | "service" | null>(null);
   const [newName, setNewName] = useState("");
   const creatingInline = useRef(false);
+
+  // Serialized, coalesced client -> server sync so PUT and DELETE never race out of order (#695).
+  const localSeqRef = useRef(0);
+  const pendingSyncRef = useRef<{ state: StoredTimerState; seq: number } | null>(null);
+  const syncLoopActiveRef = useRef(false);
+  const syncDebounceRef = useRef<number | null>(null);
+
+  const flushServerSync = useCallback(async () => {
+    if (syncDebounceRef.current !== null) {
+      window.clearTimeout(syncDebounceRef.current);
+      syncDebounceRef.current = null;
+    }
+    if (syncLoopActiveRef.current) return;
+    syncLoopActiveRef.current = true;
+    try {
+      while (pendingSyncRef.current) {
+        const job = pendingSyncRef.current;
+        pendingSyncRef.current = null;
+        try {
+          if (isActiveTimer(job.state)) {
+            const res = await apiSend<TimerResponse>(
+              "/api/timer",
+              "PUT",
+              toServerPayload(job.state),
+            );
+            if (localSeqRef.current === job.seq) {
+              setState((prev) => ({
+                ...prev,
+                syncedToServer: true,
+                serverUpdatedAtMs: res.data?.updatedAtMs ?? prev.serverUpdatedAtMs,
+                ownerUserId: userId ?? prev.ownerUserId,
+              }));
+            }
+          } else {
+            await apiSend("/api/timer", "DELETE");
+            if (localSeqRef.current === job.seq) {
+              setState((prev) => ({
+                ...prev,
+                syncedToServer: true,
+                serverUpdatedAtMs: 0,
+                ownerUserId: userId ?? prev.ownerUserId,
+              }));
+            }
+          }
+        } catch {
+          // Offline or transient error: keep syncedToServer=false so the next focus/poll retries.
+        }
+      }
+    } finally {
+      syncLoopActiveRef.current = false;
+    }
+  }, [userId]);
+
+  const enqueueServerSync = useCallback(
+    (next: StoredTimerState, debounceMs = 0) => {
+      const seq = ++localSeqRef.current;
+      pendingSyncRef.current = { state: next, seq };
+      if (syncDebounceRef.current !== null) {
+        window.clearTimeout(syncDebounceRef.current);
+        syncDebounceRef.current = null;
+      }
+      if (debounceMs > 0) {
+        syncDebounceRef.current = window.setTimeout(() => {
+          syncDebounceRef.current = null;
+          void flushServerSync();
+        }, debounceMs);
+      } else {
+        void flushServerSync();
+      }
+    },
+    [flushServerSync],
+  );
+
+  /** Update local state from a user action and sync to the server when active or clearing. */
+  const updateLocal = useCallback(
+    (
+      updater: (prev: StoredTimerState) => StoredTimerState,
+      opts: { sync?: boolean; debounceMs?: number } = {},
+    ) => {
+      const prev = stateRef.current;
+      const rawNext = updater(prev);
+      const wasActive = isActiveTimer(prev);
+      const nowActive = isActiveTimer(rawNext);
+      const shouldSync = opts.sync !== false && (nowActive || (wasActive && !nowActive));
+      const next: StoredTimerState = {
+        ...rawNext,
+        ownerUserId: userId ?? rawNext.ownerUserId,
+        ...(shouldSync ? { syncedToServer: false } : {}),
+      };
+      stateRef.current = next;
+      setState(next);
+      if (shouldSync) enqueueServerSync(next, opts.debounceMs ?? 0);
+    },
+    [enqueueServerSync, userId],
+  );
+
+  /** Pull the signed-in member's timer from the server so it follows across browsers and devices. */
+  const pullFromServer = useCallback(async () => {
+    if (!userId) return;
+    if (syncLoopActiveRef.current || pendingSyncRef.current || syncDebounceRef.current !== null)
+      return;
+    const seqAtStart = localSeqRef.current;
+    try {
+      const res = await apiGet<TimerResponse>("/api/timer");
+      if (
+        localSeqRef.current !== seqAtStart ||
+        syncLoopActiveRef.current ||
+        pendingSyncRef.current ||
+        syncDebounceRef.current !== null
+      ) {
+        return;
+      }
+      const local = loadTimerState(userId);
+      const localActive = isActiveTimer(local);
+      // Unsynced local timer (offline edit, pre-#695 localStorage, or test seed): push it up.
+      if (localActive && local.syncedToServer !== true) {
+        const toPush: StoredTimerState = {
+          ...local,
+          ownerUserId: userId,
+          syncedToServer: false,
+        };
+        stateRef.current = toPush;
+        setState(toPush);
+        enqueueServerSync(toPush, 0);
+        return;
+      }
+
+      const remote = res.data;
+      if (!remote) {
+        if (localActive && local.syncedToServer === true) {
+          // Logged or discarded on another device (or via MCP): clear this browser's mirror.
+          const cleared: StoredTimerState = {
+            ...stateRef.current,
+            running: false,
+            elapsedSec: 0,
+            startedAtMs: null,
+            note: "",
+            billableByHand: false,
+            resumeEntryId: null,
+            resumeLabel: "",
+            resumedAs: null,
+            syncedToServer: false,
+            serverUpdatedAtMs: 0,
+            ownerUserId: userId,
+          };
+          stateRef.current = cleared;
+          setState(cleared);
+          invalidateResource(qc, "timeEntries");
+        }
+        return;
+      }
+
+      const prevUpdatedAt = local.serverUpdatedAtMs ?? 0;
+      if (!localActive || remote.updatedAtMs > prevUpdatedAt) {
+        const now = Date.now();
+        const clockOffsetMs = now - res.serverNowMs;
+        const adjustedStart =
+          remote.running && remote.startedAtMs !== null ? remote.startedAtMs + clockOffsetMs : null;
+        const current = stateRef.current;
+        const shouldOpen =
+          popout || current.open || remote.updatedAtMs !== (current.serverUpdatedAtMs ?? 0);
+        const adopted: StoredTimerState = {
+          ...current,
+          open: shouldOpen,
+          minimized: popout ? false : current.open ? current.minimized : false,
+          running: remote.running,
+          elapsedSec: remote.elapsedSec,
+          startedAtMs: adjustedStart,
+          clientSourceId: remote.clientSourceId,
+          projectSourceId: remote.projectSourceId,
+          serviceSourceId: remote.serviceSourceId,
+          note: remote.note,
+          billable: remote.billable,
+          billableByHand: remote.billableByHand,
+          applyToRetainer: remote.applyToRetainer,
+          resumeEntryId: remote.resumeEntryId,
+          resumeLabel: remote.resumeLabel,
+          resumedAs: remote.resumedAs,
+          serverUpdatedAtMs: remote.updatedAtMs,
+          syncedToServer: true,
+          ownerUserId: userId,
+        };
+        stateRef.current = adopted;
+        setState(adopted);
+        setNowMs(now);
+      }
+    } catch {
+      // Offline or session expired: keep local cache as-is.
+    }
+  }, [enqueueServerSync, popout, qc, userId]);
 
   const { timezone, timeEntryFormat } = useBusinessProfile();
   // Settings → Time Tracking → Start and end times: the timer has an editable start and no Pause.
@@ -278,26 +497,70 @@ export function FloatingTimer({ popout = false }: { popout?: boolean } = {}) {
       ? projectClientId(selectedProject)
       : null;
   useEffect(() => {
-    if (movedClient) setState((prev) => ({ ...prev, clientSourceId: movedClient }));
-  }, [movedClient]);
+    if (movedClient) updateLocal((prev) => ({ ...prev, clientSourceId: movedClient }));
+  }, [movedClient, updateLocal]);
 
-  // Persist state changes
+  // Persist state changes to localStorage mirror.
   useEffect(() => {
     writeStorage(storageKey(), JSON.stringify(state));
   }, [state]);
+
+  // Pull from server on mount, window focus, tab visibility restore, and periodically while visible.
+  useEffect(() => {
+    void pullFromServer();
+    const onFocus = () => void pullFromServer();
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") void pullFromServer();
+    };
+    const onPageHide = () => {
+      const pending = pendingSyncRef.current;
+      if (!pending || syncDebounceRef.current === null) return;
+      window.clearTimeout(syncDebounceRef.current);
+      syncDebounceRef.current = null;
+      pendingSyncRef.current = null;
+      if (isActiveTimer(pending.state)) {
+        void fetch("/api/timer", {
+          method: "PUT",
+          credentials: "same-origin",
+          keepalive: true,
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(toServerPayload(pending.state)),
+        });
+      }
+    };
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState === "visible") void pullFromServer();
+    }, SERVER_POLL_MS);
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("pagehide", onPageHide);
+    return () => {
+      window.clearInterval(intervalId);
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("pagehide", onPageHide);
+    };
+  }, [pullFromServer]);
 
   // One timer across tabs: another tab starting, pausing or logging it updates this one, so two
   // tabs never each keep their own running timer and log the same time twice (#275).
   useEffect(() => {
     const onStorage = (e: StorageEvent) => {
       if (e.key !== storageKey()) return;
-      setState(loadTimerState());
+      if (syncDebounceRef.current !== null) {
+        window.clearTimeout(syncDebounceRef.current);
+        syncDebounceRef.current = null;
+      }
+      pendingSyncRef.current = null;
+      const next = loadTimerState(userId);
+      stateRef.current = next;
+      setState(next);
       // The other tab logged its time (or reset it): show the entry in this tab's lists too.
       if (holdsTime(e.oldValue) && !holdsTime(e.newValue)) invalidateResource(qc, "timeEntries");
     };
     window.addEventListener("storage", onStorage);
     return () => window.removeEventListener("storage", onStorage);
-  }, [qc]);
+  }, [qc, userId]);
 
   /** ▶ on a logged entry while the timer holds time that isn't logged: waits for Log or Discard. */
   const [pending, setPending] = useState<{ autoStart?: boolean; preset: TimerPreset } | null>(null);
@@ -320,7 +583,7 @@ export function FloatingTimer({ popout = false }: { popout?: boolean } = {}) {
   useEffect(() => {
     const handler = (e: Event) => {
       const detail = (e as CustomEvent<{ autoStart?: boolean; preset?: TimerPreset }>).detail;
-      const held = loadTimerState();
+      const held = loadTimerState(userId);
       // ▶ again on the entry the timer is resuming carries on with it.
       const preset =
         detail?.preset?.resumeEntryId && detail.preset.resumeEntryId === held.resumeEntryId
@@ -331,15 +594,17 @@ export function FloatingTimer({ popout = false }: { popout?: boolean } = {}) {
         openerRef.current =
           document.activeElement instanceof HTMLElement ? document.activeElement : null;
         setPending({ autoStart: detail?.autoStart, preset });
-        setState({ ...held, open: true, minimized: false });
+        updateLocal(() => ({ ...held, open: true, minimized: false }), {
+          sync: held.syncedToServer !== true,
+        });
         return;
       }
       setPending(null);
-      setState((prev) => openedState(prev, detail?.autoStart, preset));
+      updateLocal((prev) => openedState(prev, detail?.autoStart, preset));
     };
     window.addEventListener(OPEN_EVENT, handler);
     return () => window.removeEventListener(OPEN_EVENT, handler);
-  }, []);
+  }, [updateLocal, userId]);
 
   // Once the held time is logged or discarded (here or in another tab), the entry whose ▶ was
   // pressed starts.
@@ -353,8 +618,8 @@ export function FloatingTimer({ popout = false }: { popout?: boolean } = {}) {
     }
     openerRef.current = null;
     setPending(null);
-    setState((prev) => openedState(prev, pending.autoStart, pending.preset));
-  }, [pending, state.running, state.elapsedSec]);
+    updateLocal((prev) => openedState(prev, pending.autoStart, pending.preset));
+  }, [pending, state.running, state.elapsedSec, updateLocal]);
 
   // Tick every second while running
   useEffect(() => {
@@ -368,13 +633,13 @@ export function FloatingTimer({ popout = false }: { popout?: boolean } = {}) {
   const toggleRun = () => {
     // Resuming carries on with the held time, answering the question. Pausing leaves it open.
     if (!state.running) setPending(null);
-    setState((prev) =>
+    updateLocal((prev) =>
       prev.running ? pauseState(prev) : { ...prev, running: true, startedAtMs: Date.now() },
     );
   };
 
   const resetTimer = () => {
-    setState((prev) => ({
+    updateLocal((prev) => ({
       ...prev,
       running: false,
       elapsedSec: 0,
@@ -382,6 +647,7 @@ export function FloatingTimer({ popout = false }: { popout?: boolean } = {}) {
       billableByHand: false,
       resumeEntryId: null,
       resumeLabel: "",
+      resumedAs: null,
     }));
   };
 
@@ -392,7 +658,7 @@ export function FloatingTimer({ popout = false }: { popout?: boolean } = {}) {
     const d = new Date();
     d.setHours(Number(m[1]), Number(m[2]), 0, 0);
     if (d.getTime() > Date.now()) return;
-    setState((prev) => ({ ...prev, running: true, elapsedSec: 0, startedAtMs: d.getTime() }));
+    updateLocal((prev) => ({ ...prev, running: true, elapsedSec: 0, startedAtMs: d.getTime() }));
   };
 
   /** The retainer this time draws down (same rule as the server), or null: hides the checkbox. */
@@ -428,7 +694,7 @@ export function FloatingTimer({ popout = false }: { popout?: boolean } = {}) {
     try {
       if (creating === "client") {
         const res = await createClient.mutateAsync({ organization: name });
-        setState((prev) => ({
+        updateLocal((prev) => ({
           ...prev,
           clientSourceId: res.data.sourceId,
           projectSourceId: "",
@@ -440,14 +706,14 @@ export function FloatingTimer({ popout = false }: { popout?: boolean } = {}) {
           clientSourceId: state.clientSourceId || null,
           projectType: "hourly_rate",
         });
-        setState((prev) => ({
+        updateLocal((prev) => ({
           ...prev,
           projectSourceId: res.data.sourceId,
           billable: prev.billableByHand ? prev.billable : defaultBillable(prev.clientSourceId, ""),
         }));
       } else {
         const res = await createService.mutateAsync({ name, billable: true });
-        setState((prev) => ({ ...prev, serviceSourceId: res.data.sourceId }));
+        updateLocal((prev) => ({ ...prev, serviceSourceId: res.data.sourceId }));
       }
       toast(`Created ${creating} “${name}”`, "success");
       setCreating(null);
@@ -479,7 +745,7 @@ export function FloatingTimer({ popout = false }: { popout?: boolean } = {}) {
     // FreshBooks' timer logs whole minutes (nearest minute, at least one).
     const duration = timerMinuteSeconds(tracked);
     const done = () =>
-      setState((prev) => ({
+      updateLocal((prev) => ({
         ...prev,
         running: false,
         elapsedSec: 0,
@@ -488,6 +754,7 @@ export function FloatingTimer({ popout = false }: { popout?: boolean } = {}) {
         billableByHand: false,
         resumeEntryId: null,
         resumeLabel: "",
+        resumedAs: null,
       }));
     const project = (projects ?? []).find((p) => p.sourceId === state.projectSourceId);
     // The project's client wins: it may have moved to another client since the timer started (#682).
@@ -522,7 +789,7 @@ export function FloatingTimer({ popout = false }: { popout?: boolean } = {}) {
         // The entry itself is gone (a missing client or project has its own message): keep the time
         // and let Log Time save it as a new entry.
         if (err instanceof ApiError && err.status === 404 && err.message === "Not found") {
-          setState((prev) => ({ ...prev, resumeEntryId: null }));
+          updateLocal((prev) => ({ ...prev, resumeEntryId: null }));
           invalidateResource(qc, "timeEntries");
         } else toast(`Failed to log time: ${(err as Error).message}`, "error");
       }
@@ -649,7 +916,7 @@ export function FloatingTimer({ popout = false }: { popout?: boolean } = {}) {
             title="Close timer (tracked time is kept)"
             onClick={() => {
               setPending(null);
-              setState((prev) => ({ ...pauseState(prev), open: false }));
+              updateLocal((prev) => ({ ...pauseState(prev), open: false }));
             }}
           >
             <X size={15} />
@@ -795,7 +1062,7 @@ export function FloatingTimer({ popout = false }: { popout?: boolean } = {}) {
               setNewName("");
             }}
             onChange={(v) => {
-              setState((prev) => {
+              updateLocal((prev) => {
                 const keepProject = (projects ?? []).some(
                   (p) => p.sourceId === prev.projectSourceId && (!v || projectClientId(p) === v),
                 );
@@ -869,7 +1136,7 @@ export function FloatingTimer({ popout = false }: { popout?: boolean } = {}) {
                 // Choosing a project fills in its client.
                 const project = (projects ?? []).find((p) => p.sourceId === pid);
                 const cid = project ? projectClientId(project) : "";
-                setState((prev) => ({
+                updateLocal((prev) => ({
                   ...prev,
                   projectSourceId: pid,
                   clientSourceId: cid || prev.clientSourceId,
@@ -902,7 +1169,7 @@ export function FloatingTimer({ popout = false }: { popout?: boolean } = {}) {
                   setNewName("");
                   return;
                 }
-                setState((prev) => ({ ...prev, serviceSourceId: sid }));
+                updateLocal((prev) => ({ ...prev, serviceSourceId: sid }));
               }}
             >
               <option value="">{(services ?? []).length ? "No service" : "No services yet"}</option>
@@ -922,7 +1189,11 @@ export function FloatingTimer({ popout = false }: { popout?: boolean } = {}) {
             id="timer-note"
             placeholder="What are you working on?"
             value={state.note}
-            onChange={(e) => setState((prev) => ({ ...prev, note: e.target.value }))}
+            onChange={(e) =>
+              updateLocal((prev) => ({ ...prev, note: e.target.value }), {
+                debounceMs: NOTE_SYNC_DEBOUNCE_MS,
+              })
+            }
           />
         </div>
 
@@ -948,7 +1219,11 @@ export function FloatingTimer({ popout = false }: { popout?: boolean } = {}) {
               className="ui-checkbox"
               checked={state.billable}
               onChange={(e) =>
-                setState((prev) => ({ ...prev, billable: e.target.checked, billableByHand: true }))
+                updateLocal((prev) => ({
+                  ...prev,
+                  billable: e.target.checked,
+                  billableByHand: true,
+                }))
               }
             />
             <span>Billable</span>
@@ -969,7 +1244,7 @@ export function FloatingTimer({ popout = false }: { popout?: boolean } = {}) {
                 className="ui-checkbox"
                 checked={state.applyToRetainer}
                 onChange={(e) =>
-                  setState((prev) => ({ ...prev, applyToRetainer: e.target.checked }))
+                  updateLocal((prev) => ({ ...prev, applyToRetainer: e.target.checked }))
                 }
               />
               <span>Apply to retainer</span>

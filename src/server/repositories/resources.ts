@@ -1427,6 +1427,7 @@ export function projectTimeTotals(
   const seconds = sql`coalesce(${timeEntries.duration}, ${raw("$.duration")}, 0)`;
   const billed = sql`coalesce(${timeEntries.billed}, ${raw("$.billed")}, 0)`;
   const billable = sql`coalesce(${timeEntries.billable}, ${raw("$.billable")}, 1)`;
+  const notActiveTimer = sql`not (coalesce(${timeEntries.isLogged}, 1) = 0 and coalesce(${timeEntries.activeTimer}, 0) <> 0)`;
   const rows = db
     .select({
       project,
@@ -1438,8 +1439,8 @@ export function projectTimeTotals(
     .from(timeEntries)
     .where(
       projectSourceId
-        ? sql`${project} = ${projectSourceId}`
-        : sql`${project} is not null and ${project} != ''`,
+        ? sql`${project} = ${projectSourceId} and ${notActiveTimer}`
+        : sql`${project} is not null and ${project} != '' and ${notActiveTimer}`,
     )
     .groupBy(project)
     .all();
@@ -4042,7 +4043,7 @@ function randomSlugSuffix(): string {
  * record for good and its audit history never mixes two records. The highest id handed out is kept
  * in app_meta (`source_id_high_water:<table>`); ids already in use are unchanged.
  */
-function nextNumericSourceId(db: DatabaseClient, table: { sourceId: unknown }): string {
+export function nextNumericSourceId(db: DatabaseClient, table: { sourceId: unknown }): string {
   const row = db
     .select({ max: sql<number>`max(cast(${table.sourceId as never} as integer))` })
     .from(table as never)
@@ -5379,7 +5380,9 @@ export function recomputeProjectTotals(db: DatabaseClient, projectSourceId: stri
   }
   const billedAmount = fromThousandths(billedMinor);
 
-  const billableEntries = entries.filter((e) => e.billable !== false);
+  const billableEntries = entries.filter(
+    (e) => e.billable !== false && !(e.activeTimer && e.isLogged === false),
+  );
   const billedEntries = billableEntries.filter((e) => e.billed);
   const flat = isFlatRateProject(proj);
   const billedStatus = flat
@@ -13291,7 +13294,8 @@ function moveProjectToClient(
       toInternal &&
       (te.clientSourceId ?? null) === fromClient &&
       !te.billed &&
-      te.billable !== false
+      te.billable !== false &&
+      !(te.activeTimer && te.isLogged === false)
     ) {
       keptTime.push({ sourceId: te.sourceId, seconds: Number(te.duration ?? 0) });
       continue;
@@ -14754,6 +14758,26 @@ function executeSyncResourceAction(
         },
         options,
       );
+      if (created && isRecord(created)) {
+        const createdId = String((created as Record<string, unknown>).sourceId ?? "");
+        const row = createdId
+          ? db.select().from(timeEntries).where(eq(timeEntries.sourceId, createdId)).get()
+          : undefined;
+        if (row) {
+          const raw = isRecord(row.rawJson) ? { ...row.rawJson } : {};
+          const timer: Record<string, unknown> = isRecord(raw.timer)
+            ? { ...raw.timer }
+            : { id: Number(createdId) || 1 };
+          timer.is_running = true;
+          timer.started_at = nowIso;
+          raw.timer = timer;
+          db.update(timeEntries)
+            .set({ rawJson: raw })
+            .where(eq(timeEntries.sourceId, createdId))
+            .run();
+          return { ok: true, data: getResource(db, "timeEntries", createdId) };
+        }
+      }
       return { ok: true, data: created };
     }
 
@@ -14777,6 +14801,75 @@ function executeSyncResourceAction(
       assertTimerOnUnbilledTime(db, te);
 
       const raw = isRecord(te.rawJson) ? { ...te.rawJson } : {};
+      const syncTimer = isRecord(raw.timer) && raw.timer.sync === true ? raw.timer : null;
+      if (syncTimer) {
+        const baseElapsed = Math.max(0, Math.floor(num(syncTimer.elapsed_sec)));
+        const isRunning = Boolean(syncTimer.is_running);
+        const timerStart = str(syncTimer.started_at) || te.startedAt;
+        const startedMs = isRunning
+          ? typeof syncTimer.started_at_ms === "number"
+            ? syncTimer.started_at_ms
+            : timerStart
+              ? entryStartMs(timerStart, loadReportBusinessInfo(db).timezone)
+              : Date.now()
+          : null;
+        const runningElapsed = startedMs
+          ? Math.max(0, Math.round((Date.now() - startedMs) / 1000))
+          : 0;
+        const tracked =
+          body.duration !== undefined
+            ? Math.round(num(body.duration))
+            : Math.max(60, baseElapsed + runningElapsed);
+        const resumeId = str(syncTimer.resume_entry_id);
+        const target = resumeId
+          ? db.select().from(timeEntries).where(eq(timeEntries.sourceId, resumeId)).get()
+          : undefined;
+        if (target) {
+          assertTimerOnUnbilledTime(db, target);
+          const nextDuration = savedDuration(
+            body.duration !== undefined
+              ? (target.duration && target.duration > 0 ? target.duration : 0) + tracked
+              : tracked,
+            target.duration,
+          );
+          const targetRaw = isRecord(target.rawJson) ? { ...target.rawJson } : {};
+          targetRaw.is_logged = true;
+          targetRaw.duration = nextDuration;
+          targetRaw.timer = null;
+          db.update(timeEntries)
+            .set({
+              duration: nextDuration,
+              isLogged: true,
+              activeTimer: false,
+              note: body.note !== undefined ? str(body.note) : target.note,
+              rawJson: targetRaw,
+            })
+            .where(eq(timeEntries.sourceId, target.sourceId))
+            .run();
+          db.delete(timeEntries).where(eq(timeEntries.sourceId, te.sourceId)).run();
+          syncTimeEntryRetainer(db, target.sourceId);
+          if (target.projectSourceId) recomputeProjectTotals(db, target.projectSourceId);
+          return { ok: true, data: getResource(db, "timeEntries", target.sourceId) };
+        }
+        const nextDuration = savedDuration(tracked, te.duration);
+        raw.is_logged = true;
+        raw.duration = nextDuration;
+        raw.timer = null;
+        db.update(timeEntries)
+          .set({
+            duration: nextDuration,
+            isLogged: true,
+            activeTimer: false,
+            note: body.note !== undefined ? str(body.note) : te.note,
+            rawJson: raw,
+          })
+          .where(eq(timeEntries.sourceId, te.sourceId))
+          .run();
+        syncTimeEntryRetainer(db, te.sourceId);
+        if (te.projectSourceId) recomputeProjectTotals(db, te.projectSourceId);
+        return { ok: true, data: getResource(db, "timeEntries", te.sourceId) };
+      }
+
       // A timer resumed on an entry started at raw.timer.started_at; a new one at the entry's start,
       // which a local time gives in the business timezone.
       const timerStart = (isRecord(raw.timer) && str(raw.timer.started_at)) || te.startedAt;
