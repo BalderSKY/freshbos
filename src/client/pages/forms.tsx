@@ -124,6 +124,7 @@ import { expenseEntryTotals, expenseTaxesForEntry } from "../../shared/expense-t
 import { clientIdParam, useNewDocumentClientId } from "../lib/new-document-search";
 import { fromMinor, toMinor } from "../../shared/business";
 import {
+  moneyDecimals,
   settleAmountProblem,
   settleAmountText,
   settleDecimals,
@@ -3114,13 +3115,16 @@ function ExpenseForm({
                   setF((s) => ({
                     ...s,
                     currencyCode: v,
-                    taxes: withExpenseTaxAmounts(
-                      typedAmount(s.amount) ?? 0,
-                      s.taxes,
-                      isCompound,
-                      s.amountIncludesTax,
-                      v,
-                    ),
+                    taxes:
+                      moneyDecimals(v) !== moneyDecimals(s.currencyCode)
+                        ? withExpenseTaxAmounts(
+                            typedAmount(s.amount) ?? 0,
+                            s.taxes,
+                            isCompound,
+                            s.amountIncludesTax,
+                            v,
+                          )
+                        : s.taxes,
                   }))
                 }
               />

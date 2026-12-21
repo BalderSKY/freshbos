@@ -172,12 +172,19 @@ test("JPY expense with 10% included tax rounds to whole yen and saves after swit
   await page.locator("#inline-expense-tax").selectOption({ label: `${tax} (10%)` });
   await expect(page.locator("#inline-expense-tax-amount")).toHaveAttribute("placeholder", "91");
 
-  // Full Expense Form: enter 1000 in USD with 10% included, switch to JPY, and save.
+  // Full Expense Form: USD -> EUR keeps a typed tax beside a rate; switching to JPY recalculates whole yen.
   await page.goto("/expenses/new");
   await page.getByRole("combobox", { name: "Merchant / Vendor *" }).fill(vendor);
-  await page.getByRole("textbox", { name: /^Total \(tax included\)/ }).fill("1000");
+  await page.getByRole("textbox", { name: /^Total \(tax included\)/ }).fill("100");
   await page.getByRole("button", { name: `+ ${tax} (10%)` }).click();
-  await expect(page.getByRole("main")).toContainText(/Subtotal\s*\$909\.09\s*\+\s*\$90\.91 tax/);
+  await expect(page.getByRole("main")).toContainText(/Subtotal\s*\$90\.91\s*\+\s*\$9\.09 tax/);
+  await page.locator(".expense-tax-row .money-input input").fill("9.10");
+  await expect(page.getByRole("main")).toContainText(/Subtotal\s*\$90\.90\s*\+\s*\$9\.10 tax/);
+  await page.getByRole("button", { name: /^Currency\b/ }).click();
+  await page.getByRole("option", { name: /^EUR\b/ }).click();
+  await expect(page.getByRole("main")).toContainText(/Subtotal\s*€90\.90\s*\+\s*€9\.10 tax/);
+  await page.getByRole("textbox", { name: /^Total \(tax included\)/ }).fill("1000");
+  await expect(page.getByRole("main")).toContainText(/Subtotal\s*€909\.09\s*\+\s*€90\.91 tax/);
   await page.getByRole("button", { name: /^Currency\b/ }).click();
   await page.getByRole("option", { name: /^JPY\b/ }).click();
   await expect(page.getByRole("main")).toContainText(/Subtotal\s*¥909\s*\+\s*¥91 tax/);
