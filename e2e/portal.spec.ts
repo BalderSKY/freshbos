@@ -106,7 +106,12 @@ test("client accepts an estimate with an e-signature, then sees it in the client
   // The owner sends it; the email (logged) links to the client's view of the estimate.
   await page.goto(`/estimates/${estimate.sourceId}`);
   await page.getByRole("button", { name: "Send..." }).click();
-  await page.getByRole("button", { name: /^Send Estimate/ }).click();
+  const sendDialog = page.getByRole("dialog", { name: /^Send Estimate/ });
+  // Wait for the client query to populate To before submitting: clicking Send Estimate while the
+  // required To input is still empty is blocked by browser form validation (#1019).
+  await expect(sendDialog.getByPlaceholder("client@example.com")).toHaveValue(client.email);
+  await sendDialog.getByRole("button", { name: /^Send Estimate/ }).click();
+  await expect(sendDialog).toBeHidden();
   await expect
     .poll(async () => {
       const { data } = await api(
@@ -126,8 +131,7 @@ test("client accepts an estimate with an e-signature, then sees it in the client
   expect(link, "the estimate email links to the estimate").toBeTruthy();
 
   // The client, signed out, opens the link and accepts with a typed signature.
-  const clientContext = await browser.newContext({ storageState: { cookies: [], origins: [] } });
-  const clientPage = await clientContext.newPage();
+  const { context: clientContext, page: clientPage } = await clientFromOwnAddress(browser);
   await clientPage.goto(link!);
   await expect(clientPage.getByRole("main")).toContainText("$1,500.00");
   const accept = clientPage.getByRole("button", { name: "Accept and sign" });
@@ -150,14 +154,13 @@ test("client accepts an estimate with an e-signature, then sees it in the client
     )
     .toBe("accepted");
   await page.reload();
-  await expect(page.getByRole("main")).toContainText(/accepted/i);
-  await expect(page.getByRole("main")).toContainText("Jane Client");
+  await expect(page.getByRole("main")).toContainText("Accepted and signed by Jane Client");
 
   // Client portal: sign in with the emailed one-time link and find the estimate there.
   await signInToPortal(clientPage, client.email);
   const portal = clientPage.getByRole("main");
   await expect(portal).toContainText(client.organization);
-  await portal.getByText("Estimates (1)").click();
+  await portal.getByRole("tab", { name: "Estimates (1)" }).click();
   await expect(portal).toContainText(estimate.estimateNumber);
   await expect(portal).toContainText(/accepted/i);
   await clientContext.close();

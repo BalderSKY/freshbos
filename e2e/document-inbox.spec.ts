@@ -30,6 +30,14 @@ async function fileNamed(page: Page, name: string): Promise<FileRow | undefined>
 async function upload(page: Page, files: Array<{ name: string; buffer: Buffer }>) {
   await page.goto("/uploads");
   await expect(page.getByRole("heading", { name: "Document inbox", level: 1 })).toBeVisible();
+  // Wait for the initial /api/files and drafts queries to settle before uploading: uploading while
+  // the initial query is still pending (data === undefined) lets invalidateQueries join the stale
+  // pre-upload GET /api/files request instead of starting a fresh fetch (#986).
+  await expect(
+    page
+      .getByRole("region", { name: "Documents to review" })
+      .or(page.getByText("No documents to review")),
+  ).toBeVisible();
   await page
     .locator('input[type="file"][multiple]')
     .setInputFiles(files.map((f) => ({ ...f, mimeType: "image/png" })));
