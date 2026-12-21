@@ -139,7 +139,7 @@ export function createTestApp(
   const vars: Record<string, string> = env.production ? {} : { ENVIRONMENT: "development" };
   if (env.appUrl) vars.APP_URL = env.appUrl;
   if (env.allowedOrigins.length) vars.ALLOWED_ORIGINS = env.allowedOrigins.join(",");
-  // The Worker reads the same secret (requireAdminToken) as the Durable Object.
+  // The Worker reads the same secret (refuseWrongAdminToken) as the Durable Object.
   if (options.adminToken) vars.ADMIN_SEED_TOKEN = options.adminToken;
   const backend: StartBackend = {
     services,
