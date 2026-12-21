@@ -10,6 +10,7 @@ import { isRecord } from "../app-helpers";
 import {
   AgreementError,
   auditTrail,
+  completionEmailStatuses,
   contentIntact,
   countersign,
   createAgreement,
@@ -27,6 +28,7 @@ import {
   renderAgreement,
   renderAgreementPdf,
   requireAgreement,
+  resendCompletionEmail,
   saveTemplate,
   sendAgreement,
   signAsSigner,
@@ -135,7 +137,9 @@ function input(body: z.infer<typeof AgreementBody>): AgreementInput {
 
 /** An agreement for the app: its fields, signers (no links), and whether its text is intact. */
 async function detail(ctx: OpContext, row: AgreementRow) {
-  const signers = loadSigners(ctx.db, row.sourceId).map((s) => ({
+  const rawSigners = loadSigners(ctx.db, row.sourceId);
+  const completionEmails = completionEmailStatuses(ctx.db, row.sourceId, rawSigners);
+  const signers = rawSigners.map((s) => ({
     sourceId: s.sourceId,
     position: s.position,
     name: s.name,
@@ -157,6 +161,7 @@ async function detail(ctx: OpContext, row: AgreementRow) {
       : null,
     ip: s.ip,
     userAgent: s.userAgent,
+    completionEmail: completionEmails.get(s.sourceId) ?? null,
   }));
   const preview = row.status === "draft" ? renderAgreement(ctx.db, row) : null;
   const client = row.clientSourceId
@@ -381,6 +386,28 @@ export const remind = defineOp({
   },
 });
 
+export const ResendCompletionInput = z.object({
+  sourceId: Id,
+  signerSourceId: Id,
+});
+
+/** POST /api/agreements/:id/resend-completion { signerSourceId }: resends a failed signed copy email (#934). */
+export const resendCompletion = defineOp({
+  access: "session",
+  input: ResendCompletionInput,
+  run: async (ctx, { sourceId, signerSourceId }) => {
+    visible(ctx, sourceId);
+    const result = await run(() =>
+      resendCompletionEmail(deps(ctx), sourceId, signerSourceId, actor(ctx)),
+    );
+    return {
+      ok: true as const,
+      data: await detail(ctx, result.agreement),
+      delivered: result.delivered,
+    };
+  },
+});
+
 export const VoidInput = z.object({ sourceId: Id, reason: z.string().max(500).optional() });
 
 /** POST /api/agreements/:id/void { reason? } */
@@ -602,6 +629,7 @@ export const agreementOps = {
   "agreements.delete": remove,
   "agreements.send": send,
   "agreements.remind": remind,
+  "agreements.resendCompletion": resendCompletion,
   "agreements.void": voidOp,
   "agreements.countersign": countersignOp,
   "agreements.duplicate": duplicate,

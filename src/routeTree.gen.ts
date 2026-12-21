@@ -210,6 +210,7 @@ import { Route as ApiAgreementsSourceIdCountersignRouteImport } from "./routes/a
 import { Route as ApiAgreementsSourceIdDuplicateRouteImport } from "./routes/api/agreements/$sourceId/duplicate"
 import { Route as ApiAgreementsSourceIdPdfRouteImport } from "./routes/api/agreements/$sourceId/pdf"
 import { Route as ApiAgreementsSourceIdRemindRouteImport } from "./routes/api/agreements/$sourceId/remind"
+import { Route as ApiAgreementsSourceIdResendCompletionRouteImport } from "./routes/api/agreements/$sourceId/resend-completion"
 import { Route as ApiAgreementsSourceIdSendRouteImport } from "./routes/api/agreements/$sourceId/send"
 import { Route as ApiAgreementsSourceIdVoidRouteImport } from "./routes/api/agreements/$sourceId/void"
 import { Route as ApiAgreementsTemplatesTemplateIdRouteImport } from "./routes/api/agreements/templates/$templateId"
@@ -1395,6 +1396,12 @@ const ApiAgreementsSourceIdRemindRoute =
     path: "/remind",
     getParentRoute: () => ApiAgreementsSourceIdRoute,
   } as any)
+const ApiAgreementsSourceIdResendCompletionRoute =
+  ApiAgreementsSourceIdResendCompletionRouteImport.update({
+    id: "/resend-completion",
+    path: "/resend-completion",
+    getParentRoute: () => ApiAgreementsSourceIdRoute,
+  } as any)
 const ApiAgreementsSourceIdSendRoute =
   ApiAgreementsSourceIdSendRouteImport.update({
     id: "/send",
@@ -2465,6 +2472,7 @@ export interface FileRoutesByFullPath {
   "/api/agreements/$sourceId/duplicate": typeof ApiAgreementsSourceIdDuplicateRoute
   "/api/agreements/$sourceId/pdf": typeof ApiAgreementsSourceIdPdfRoute
   "/api/agreements/$sourceId/remind": typeof ApiAgreementsSourceIdRemindRoute
+  "/api/agreements/$sourceId/resend-completion": typeof ApiAgreementsSourceIdResendCompletionRoute
   "/api/agreements/$sourceId/send": typeof ApiAgreementsSourceIdSendRoute
   "/api/agreements/$sourceId/void": typeof ApiAgreementsSourceIdVoidRoute
   "/api/agreements/templates/$templateId": typeof ApiAgreementsTemplatesTemplateIdRoute
@@ -2816,6 +2824,7 @@ export interface FileRoutesByTo {
   "/api/agreements/$sourceId/duplicate": typeof ApiAgreementsSourceIdDuplicateRoute
   "/api/agreements/$sourceId/pdf": typeof ApiAgreementsSourceIdPdfRoute
   "/api/agreements/$sourceId/remind": typeof ApiAgreementsSourceIdRemindRoute
+  "/api/agreements/$sourceId/resend-completion": typeof ApiAgreementsSourceIdResendCompletionRoute
   "/api/agreements/$sourceId/send": typeof ApiAgreementsSourceIdSendRoute
   "/api/agreements/$sourceId/void": typeof ApiAgreementsSourceIdVoidRoute
   "/api/agreements/templates/$templateId": typeof ApiAgreementsTemplatesTemplateIdRoute
@@ -3168,6 +3177,7 @@ export interface FileRoutesById {
   "/api/agreements/$sourceId/duplicate": typeof ApiAgreementsSourceIdDuplicateRoute
   "/api/agreements/$sourceId/pdf": typeof ApiAgreementsSourceIdPdfRoute
   "/api/agreements/$sourceId/remind": typeof ApiAgreementsSourceIdRemindRoute
+  "/api/agreements/$sourceId/resend-completion": typeof ApiAgreementsSourceIdResendCompletionRoute
   "/api/agreements/$sourceId/send": typeof ApiAgreementsSourceIdSendRoute
   "/api/agreements/$sourceId/void": typeof ApiAgreementsSourceIdVoidRoute
   "/api/agreements/templates/$templateId": typeof ApiAgreementsTemplatesTemplateIdRoute
@@ -3521,6 +3531,7 @@ export interface FileRouteTypes {
     | "/api/agreements/$sourceId/duplicate"
     | "/api/agreements/$sourceId/pdf"
     | "/api/agreements/$sourceId/remind"
+    | "/api/agreements/$sourceId/resend-completion"
     | "/api/agreements/$sourceId/send"
     | "/api/agreements/$sourceId/void"
     | "/api/agreements/templates/$templateId"
@@ -3872,6 +3883,7 @@ export interface FileRouteTypes {
     | "/api/agreements/$sourceId/duplicate"
     | "/api/agreements/$sourceId/pdf"
     | "/api/agreements/$sourceId/remind"
+    | "/api/agreements/$sourceId/resend-completion"
     | "/api/agreements/$sourceId/send"
     | "/api/agreements/$sourceId/void"
     | "/api/agreements/templates/$templateId"
@@ -4223,6 +4235,7 @@ export interface FileRouteTypes {
     | "/api/agreements/$sourceId/duplicate"
     | "/api/agreements/$sourceId/pdf"
     | "/api/agreements/$sourceId/remind"
+    | "/api/agreements/$sourceId/resend-completion"
     | "/api/agreements/$sourceId/send"
     | "/api/agreements/$sourceId/void"
     | "/api/agreements/templates/$templateId"
@@ -5995,6 +6008,13 @@ declare module "@tanstack/react-router" {
       preLoaderRoute: typeof ApiAgreementsSourceIdRemindRouteImport
       parentRoute: typeof ApiAgreementsSourceIdRoute
     }
+    "/api/agreements/$sourceId/resend-completion": {
+      id: "/api/agreements/$sourceId/resend-completion"
+      path: "/resend-completion"
+      fullPath: "/api/agreements/$sourceId/resend-completion"
+      preLoaderRoute: typeof ApiAgreementsSourceIdResendCompletionRouteImport
+      parentRoute: typeof ApiAgreementsSourceIdRoute
+    }
     "/api/agreements/$sourceId/send": {
       id: "/api/agreements/$sourceId/send"
       path: "/send"
@@ -7039,6 +7059,7 @@ interface ApiAgreementsSourceIdRouteChildren {
   ApiAgreementsSourceIdDuplicateRoute: typeof ApiAgreementsSourceIdDuplicateRoute
   ApiAgreementsSourceIdPdfRoute: typeof ApiAgreementsSourceIdPdfRoute
   ApiAgreementsSourceIdRemindRoute: typeof ApiAgreementsSourceIdRemindRoute
+  ApiAgreementsSourceIdResendCompletionRoute: typeof ApiAgreementsSourceIdResendCompletionRoute
   ApiAgreementsSourceIdSendRoute: typeof ApiAgreementsSourceIdSendRoute
   ApiAgreementsSourceIdVoidRoute: typeof ApiAgreementsSourceIdVoidRoute
 }
@@ -7048,6 +7069,8 @@ const ApiAgreementsSourceIdRouteChildren: ApiAgreementsSourceIdRouteChildren = {
   ApiAgreementsSourceIdDuplicateRoute: ApiAgreementsSourceIdDuplicateRoute,
   ApiAgreementsSourceIdPdfRoute: ApiAgreementsSourceIdPdfRoute,
   ApiAgreementsSourceIdRemindRoute: ApiAgreementsSourceIdRemindRoute,
+  ApiAgreementsSourceIdResendCompletionRoute:
+    ApiAgreementsSourceIdResendCompletionRoute,
   ApiAgreementsSourceIdSendRoute: ApiAgreementsSourceIdSendRoute,
   ApiAgreementsSourceIdVoidRoute: ApiAgreementsSourceIdVoidRoute,
 }
