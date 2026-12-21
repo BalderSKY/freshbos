@@ -633,6 +633,84 @@ export function normalizeCapacityHours(value: unknown): number {
 
 export type TeamMemberEditor = { member: TeamMemberRecord };
 
+const TEAM_MEMBER_STATUSES = ["Active", "Invited", "Suspended", "Archived", "Deleted"] as const;
+type TeamMemberStatus = TeamMemberRecord["status"];
+
+const TEAM_STATUS_VISIBILITY: Record<TeamMemberStatus, 0 | 1 | 2> = {
+  Active: 0,
+  Invited: 0,
+  Suspended: 0,
+  Archived: 1,
+  Deleted: 2,
+};
+
+function parseTeamVisibilityState(value: unknown): 0 | 1 | 2 {
+  if (value === 0 || value === "0") return 0;
+  if (value === 1 || value === "1") return 1;
+  if (value === 2 || value === "2") return 2;
+  throw new TeamMemberError("visibilityState must be 0, 1, or 2");
+}
+
+/**
+ * Computes the effective `status` and `visibilityState` an update body will save for `existing`.
+ * Shared by `authorizeTeamMemberChange` and `updateTeamMemberRecord` so authorization checks and
+ * persistence evaluate the exact same next status.
+ */
+export function resolveNextTeamMemberStatus(
+  existing: Pick<TeamMemberRecord, "status" | "visibilityState">,
+  body: Record<string, unknown>,
+): { status: TeamMemberStatus; visibilityState: 0 | 1 | 2 } {
+  let requestedVis: 0 | 1 | 2 | undefined;
+  for (const key of ["visibilityState", "visibility_state", "vis_state"] as const) {
+    if (body[key] === undefined) continue;
+    const parsed = parseTeamVisibilityState(body[key]);
+    if (requestedVis !== undefined && requestedVis !== parsed) {
+      throw new TeamMemberError("visibilityState, visibility_state, and vis_state must match");
+    }
+    requestedVis = parsed;
+  }
+
+  let requestedStatus: TeamMemberStatus | undefined;
+  if (body.status !== undefined) {
+    if (
+      typeof body.status !== "string" ||
+      !(TEAM_MEMBER_STATUSES as readonly string[]).includes(body.status)
+    ) {
+      throw new TeamMemberError(`status must be one of: ${TEAM_MEMBER_STATUSES.join(", ")}`);
+    }
+    requestedStatus = body.status as TeamMemberStatus;
+  }
+
+  if (requestedStatus !== undefined && requestedVis !== undefined) {
+    if (TEAM_STATUS_VISIBILITY[requestedStatus] !== requestedVis) {
+      throw new TeamMemberError(
+        `status '${requestedStatus}' conflicts with visibilityState ${requestedVis}`,
+      );
+    }
+    return { status: requestedStatus, visibilityState: requestedVis };
+  }
+
+  if (requestedStatus !== undefined) {
+    return { status: requestedStatus, visibilityState: TEAM_STATUS_VISIBILITY[requestedStatus] };
+  }
+
+  if (requestedVis !== undefined) {
+    const status: TeamMemberStatus =
+      requestedVis === 2
+        ? "Deleted"
+        : requestedVis === 1
+          ? "Archived"
+          : existing.status === "Deleted" || existing.status === "Archived"
+            ? "Active"
+            : existing.status;
+    return { status, visibilityState: requestedVis };
+  }
+
+  const currentVis: 0 | 1 | 2 =
+    existing.visibilityState === 2 ? 2 : existing.visibilityState === 1 ? 1 : 0;
+  return { status: existing.status, visibilityState: currentVis };
+}
+
 /**
  * Decides whether `editor` may apply `body` to `target`. Returns an error message, or null when allowed.
  * Rules:
@@ -687,7 +765,7 @@ export function authorizeTeamMemberChange(
     if (!editorIsOwner && restrictsClients(editor.clientAccess))
       return "Only members who see every client can change client access";
   }
-  const nextStatus = body.status !== undefined ? String(body.status) : target.status;
+  const { status: nextStatus } = resolveNextTeamMemberStatus(target, body);
   if (
     isSelf &&
     nextStatus !== target.status &&
@@ -778,29 +856,9 @@ export function updateTeamMemberRecord(
         ? sanitizeCustomPermissions(body.permissions, options.ceiling)
         : member.customPermissions;
 
-  const nextVis =
-    body.visibilityState !== undefined
-      ? Number(body.visibilityState) || 0
-      : body.vis_state !== undefined
-        ? Number(body.vis_state) || 0
-        : body.status === "Deleted"
-          ? 2
-          : body.status === "Archived"
-            ? 1
-            : body.status === "Active" || body.status === "Invited"
-              ? 0
-              : member.visibilityState;
-  const allowedStatuses = ["Active", "Invited", "Suspended", "Archived", "Deleted"];
-  let status =
-    body.status !== undefined && allowedStatuses.includes(String(body.status))
-      ? String(body.status)
-      : nextVis === 2
-        ? "Deleted"
-        : nextVis === 1
-          ? "Archived"
-          : nextVis === 0 && (member.status === "Deleted" || member.status === "Archived")
-            ? "Active"
-            : member.status;
+  const resolvedStatus = resolveNextTeamMemberStatus(member, body);
+  const nextVis = resolvedStatus.visibilityState;
+  let status: TeamMemberStatus = resolvedStatus.status;
   // Deleting removed the member's password, so an undeleted member who hasn't set a new one is
   // Invited (they sign in again through a fresh invite link), not Active.
   if (member.status === "Deleted" && status === "Active" && !member.hasPassword) status = "Invited";
