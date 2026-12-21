@@ -685,7 +685,7 @@ async function createResource(ctx: OpContext, input: z.infer<typeof CreateResour
   const resource = writableResource(input.resource);
   const body = scopeWriteBody(ctx, resource, stripProtectedKeys(input.body));
   if (resource === "expenses") assertReceiptAllowed(ctx, body);
-  const sendClientInvite = resource === "projects" && takeSendClientInvite(body);
+  const sendClientInvite = resource === "projects" && takeSendClientInvite(body, ctx);
   // Duplicate Project (#615): the copy keeps the source's settings, team and team rates.
   const duplicateOf = resource === "projects" ? takeDuplicateOf(ctx, body) : null;
   // Only Freshbos' own Stripe and PayPal code records a payment as online. One sent through the
@@ -830,7 +830,7 @@ async function updateResource(ctx: OpContext, input: z.infer<typeof UpdateResour
   const scoped = scopeWriteBody(ctx, resource, stripProtectedKeys(input.body), existing);
   delete scoped.sourceId;
   const { body } = await asClientError(() => normalizeVisibilityFields(scoped));
-  const sendClientInvite = resource === "projects" && takeSendClientInvite(body);
+  const sendClientInvite = resource === "projects" && takeSendClientInvite(body, ctx);
   if (resource === "estimates") assertProposalImagesReadable(ctx, body, existing);
   if (resource === "expenses") assertReceiptAllowed(ctx, body);
   if (resource === "projects") {

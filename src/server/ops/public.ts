@@ -319,14 +319,25 @@ export const getInvoice = defineOp({
       .where(eq(invoiceLines.invoiceSourceId, inv.sourceId))
       .orderBy(asc(invoiceLines.position), asc(invoiceLines.id))
       .all();
-    const invPayments = db
-      .select()
-      .from(payments)
-      .where(
-        and(eq(payments.invoiceSourceId, inv.sourceId), sql`${payments.visibilityState} IS NOT 1`),
-      )
-      .orderBy(asc(payments.id))
-      .all();
+    // A portal member limited to invoices and estimates does not receive payment records here either.
+    let hidePayments = false;
+    if (ctx.request.cookie) {
+      const { portalAuth } = await import("./client-portal");
+      if (portalAuth(ctx)?.access === "documents") hidePayments = true;
+    }
+    const invPayments = hidePayments
+      ? []
+      : db
+          .select()
+          .from(payments)
+          .where(
+            and(
+              eq(payments.invoiceSourceId, inv.sourceId),
+              sql`${payments.visibilityState} IS NOT 1`,
+            ),
+          )
+          .orderBy(asc(payments.id))
+          .all();
     const payable = isInvoicePayable(inv);
     const invoiceCurrency = (inv.currencyCode || getBusinessProfile(db).currency).toUpperCase();
     // Only providers that can take this currency are offered (Stripe's account list, #461; PayPal's
@@ -370,12 +381,16 @@ export const getInvoice = defineOp({
         },
         lines: lines.map(lineDto),
         totals: totalsFor(lines, inv.discountTotal, inv.amount, inv.currencyCode),
-        payments: invPayments.map((p) => ({
-          date: p.date ?? "",
-          amount: p.amount ?? "0",
-          type: p.type ?? "",
-          currencyCode: p.currencyCode ?? "",
-        })),
+        ...(hidePayments
+          ? {}
+          : {
+              payments: invPayments.map((p) => ({
+                date: p.date ?? "",
+                amount: p.amount ?? "0",
+                type: p.type ?? "",
+                currencyCode: p.currencyCode ?? "",
+              })),
+            }),
         // A Stripe Checkout the client finished whose payment isn't recorded yet (webhook on its
         // way, or a bank debit clearing): back from Stripe, the page says "being processed" only then.
         checkoutPending: stripeCheckoutPending(ctx, inv.rawJson),

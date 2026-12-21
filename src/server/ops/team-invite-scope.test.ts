@@ -149,6 +149,101 @@ describe("a member limited by Client Access", () => {
     ).toBe(200);
     const res = await invite(ada, { email: "gone@example.com", role: "manager" });
     expect(res.status).toBe(403);
+    // Passing an explicit narrower clientAccess does not bypass the check either.
+    const explicit = await invite(ada, {
+      email: "gone@example.com",
+      role: "manager",
+      clientAccess: { mode: "specific", clientIds: [c1] },
+    });
+    expect(explicit.status).toBe(403);
+  });
+
+  it("resets a deleted member's Client Access to Default Client Access on re-invite", async () => {
+    const bob = await invite(owner, {
+      email: "bob-reinvite@example.com",
+      role: "manager",
+      clientAccess: { mode: "all", clientIds: [] },
+    });
+    expect(bob.status).toBe(201);
+    expect((await accept(bob.json.inviteUrl)).status).toBe(200);
+    expect(
+      (await call(owner, "DELETE", `/api/team-members/${bob.json.data.sourceId}`)).status,
+    ).toBe(200);
+
+    await call(owner, "PUT", "/api/settings/team", {
+      defaultClientAccess: { mode: "specific", clientIds: [c1] },
+    });
+    try {
+      const revived = await invite(owner, {
+        email: "bob-reinvite@example.com",
+        role: "manager",
+      });
+      expect(revived.status).toBe(201);
+      expect(revived.json.data.clientAccess).toEqual({ mode: "specific", clientIds: [c1] });
+      const { status, cookie } = await accept(revived.json.inviteUrl);
+      expect(status).toBe(200);
+      expect(await clientsSeenBy(cookie)).toEqual([c1]);
+    } finally {
+      await call(owner, "PUT", "/api/settings/team", {
+        defaultClientAccess: { mode: "all", clientIds: [] },
+      });
+    }
+  });
+
+  it("caps a re-invited deleted member at the intersection of Default Client Access and inviter scope", async () => {
+    const scoped = await invite(ada, {
+      email: "scoped-reinvite@example.com",
+      role: "manager",
+      clientAccess: { mode: "specific", clientIds: [c1] },
+    });
+    expect(scoped.status).toBe(201);
+    expect(
+      (await call(owner, "DELETE", `/api/team-members/${scoped.json.data.sourceId}`)).status,
+    ).toBe(200);
+
+    await call(owner, "PUT", "/api/settings/team", {
+      defaultClientAccess: { mode: "all", clientIds: [c1] },
+    });
+    try {
+      const revived = await invite(ada, {
+        email: "scoped-reinvite@example.com",
+        role: "manager",
+      });
+      expect(revived.status).toBe(201);
+      expect(revived.json.data.clientAccess).toEqual({ mode: "specific", clientIds: [] });
+      const { status, cookie } = await accept(revived.json.inviteUrl);
+      expect(status).toBe(200);
+      expect(await clientsSeenBy(cookie)).toEqual([]);
+    } finally {
+      await call(owner, "PUT", "/api/settings/team", {
+        defaultClientAccess: { mode: "all", clientIds: [] },
+      });
+    }
+  });
+
+  it("refuses re-inviting a deleted member whose prior role was higher than the inviter's", async () => {
+    const senior = await invite(owner, { email: "senior-deleted@example.com", role: "admin" });
+    expect(senior.status).toBe(201);
+    expect(
+      (await call(owner, "DELETE", `/api/team-members/${senior.json.data.sourceId}`)).status,
+    ).toBe(200);
+
+    const mgr = await invite(owner, { email: "mgr-inviter@example.com", role: "manager" });
+    expect(mgr.status).toBe(201);
+    const mgrCookie = (await accept(mgr.json.inviteUrl)).cookie;
+    expect(
+      (
+        await call(owner, "POST", `/api/team-members/${mgr.json.data.sourceId}/permissions`, {
+          customPermissions: { capabilities: { canInviteTeamMembers: true } },
+        })
+      ).status,
+    ).toBe(200);
+
+    const attempt = await invite(mgrCookie, {
+      email: "senior-deleted@example.com",
+      role: "employee",
+    });
+    expect(attempt.status).toBe(403);
   });
 });
 

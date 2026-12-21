@@ -4335,6 +4335,7 @@ export function ProjectFormPage() {
   const [clientAccess, setClientAccess] = useState(false);
   const [sendInvite, setSendInvite] = useState(true);
   const clientRetainer = useClientRetainer(f.client_id);
+  const canInviteClient = useCanRequest()("POST", "/api/clients/client/portal-invite");
   const currentUserId = useCurrentUser().id;
   // The project's services: Settings → Time Tracking's defaults until picked here.
   const serviceOptions = useResourceList<GenericRow>("services").data ?? [];
@@ -4375,7 +4376,9 @@ export function ProjectFormPage() {
           // Left alone, the server makes whoever creates the project its manager.
           ...(managerId !== null ? { projectManagerId: managerId || null } : {}),
           clientAccess: Boolean(f.client_id) && clientAccess,
-          ...(f.client_id && clientAccess && sendInvite ? { sendClientInvite: true } : {}),
+          ...(f.client_id && clientAccess && canInviteClient && sendInvite
+            ? { sendClientInvite: true }
+            : {}),
           // Left alone, the server starts the project with the default services.
           ...(serviceIds !== null ? { serviceIds } : {}),
         });
@@ -4481,7 +4484,7 @@ export function ProjectFormPage() {
           hasClient={Boolean(f.client_id)}
           clientAccess={clientAccess}
           onClientAccess={setClientAccess}
-          invite={sendInvite}
+          invite={canInviteClient ? sendInvite : null}
           onInvite={setSendInvite}
         />
         <ProjectRetainerField
@@ -4601,7 +4604,9 @@ export function ProjectEditPage() {
   const { projectId } = useParams({ from: "/projects/$projectId/edit" });
   const navigate = useNavigate();
   // Project settings are for roles that see every project, and the project's own manager (#758).
-  const canAddProjects = useCanRequest()("POST", "/api/resources/projects");
+  const canRequest = useCanRequest();
+  const canAddProjects = canRequest("POST", "/api/resources/projects");
+  const canInviteClient = canRequest("POST", "/api/clients/client/portal-invite");
   const currentUserId = useCurrentUser().id;
   const toast = useToast();
   const [nameError, checkName] = useFieldError();
@@ -4759,7 +4764,7 @@ export function ProjectEditPage() {
             retainerId: clientRetainer && applyToRetainer ? clientRetainer.sourceId : null,
             projectManagerId: managerId || null,
             clientAccess: Boolean(f.client_id) && clientAccess,
-            ...(invitesNow && sendInvite ? { sendClientInvite: true } : {}),
+            ...(invitesNow && canInviteClient && sendInvite ? { sendClientInvite: true } : {}),
             ...([...serviceIds].sort().join() !== [...loadedServiceIds].sort().join()
               ? {
                   // A service deleted since it was picked comes off the project.
@@ -4906,7 +4911,7 @@ export function ProjectEditPage() {
           hasClient={Boolean(f.client_id)}
           clientAccess={clientAccess}
           onClientAccess={setClientAccess}
-          invite={invitesNow ? sendInvite : null}
+          invite={invitesNow && canInviteClient ? sendInvite : null}
           onInvite={setSendInvite}
         />
         <ProjectRetainerField

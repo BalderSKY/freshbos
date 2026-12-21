@@ -29,6 +29,8 @@ import type { ResolvedPermissions, TeamMemberRecord } from "../services/auth-ser
 import { TeamMemberError } from "../services/auth-service";
 import {
   clientAccessWithin,
+  defaultClientAccess,
+  intersectClientAccess,
   normalizeClientAccess,
   restrictsClients,
 } from "../../shared/client-access";
@@ -42,7 +44,7 @@ import {
 import { accountMailRoute, canSendAccountEmail, sendAccountEmail } from "../services/account-mail";
 import { pauseRecurringExpensesOf, stopRecurringExpensesOf } from "../recurring/recurring-expenses";
 import { deleteUserSubscriptions } from "../notifications/push";
-import { getBusinessProfile } from "../settings-store";
+import { getBusinessProfile, readSettings } from "../settings-store";
 import { businessLinkParam } from "../business-context";
 import { emailLinkBase, INACTIVE_STATUSES } from "./session";
 import {
@@ -416,22 +418,40 @@ export const create = defineOp({
     const existingLogin = email ? await ctx.services.identity.findUserByEmail(email) : null;
     // Someone with a login keeps the name typed here until they accept (then their own, from My
     // Account): the invite doesn't tell the inviter that the address has an account.
-    if (deleted && deleted.role === "owner" && auth.member.role !== "owner")
-      throw new OpError(403, "Only an owner can modify another owner");
-    // A member limited by Client Access invites only within it. Left to the team default, a new
-    // member's access is capped at the inviter's when they accept; a deleted member brought back
-    // keeps theirs, so it must fit too.
+    if (deleted) {
+      const denied = authorizeTeamMemberChange(ctx.db, auth.member, deleted, {
+        ...fields,
+        role,
+        email,
+        status: "Invited",
+        visibilityState: 0,
+      });
+      if (denied) throw new OpError(403, denied);
+    }
+    // A member limited by Client Access invites only within it, and cannot bring back a deleted
+    // member whose prior access was wider than their own.
     const clientLimit = clientAccessLimitOf(auth);
     if (clientLimit) {
-      const granted =
-        body.clientAccess !== undefined
-          ? normalizeClientAccess(body.clientAccess)
-          : deleted
-            ? effectiveClientAccess(ctx.db, deleted)
-            : null;
-      if (granted && !clientAccessWithin(granted, clientLimit))
+      if (deleted && !clientAccessWithin(effectiveClientAccess(ctx.db, deleted), clientLimit))
+        throw new OpError(403, WIDER_CLIENT_ACCESS);
+      if (
+        body.clientAccess !== undefined &&
+        !clientAccessWithin(normalizeClientAccess(body.clientAccess), clientLimit)
+      )
         throw new OpError(403, WIDER_CLIENT_ACCESS);
     }
+    // Re-inviting a deleted member resets Client Access to the new invite's access (explicit value
+    // or the team's current Default Client Access, capped at the inviter's scope) rather than
+    // carrying forward the deleted record's previous Client Access.
+    const revivedClientAccess = deleted
+      ? body.clientAccess !== undefined
+        ? normalizeClientAccess(body.clientAccess)
+        : role === "owner"
+          ? normalizeClientAccess(null)
+          : clientLimit
+            ? intersectClientAccess(defaultClientAccess(readSettings(ctx.db)), clientLimit)
+            : defaultClientAccess(readSettings(ctx.db))
+      : undefined;
     const created = deleted
       ? asBadRequest(() =>
           updateTeamMemberRecord(
@@ -447,6 +467,7 @@ export const create = defineOp({
                 ? fields.assignedProjectIds
                 : [],
               customPermissions: fields.customPermissions ?? fields.permissions ?? null,
+              clientAccess: revivedClientAccess,
             },
             { ceiling: ceilingFor(auth) },
           ),

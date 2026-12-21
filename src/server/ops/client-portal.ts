@@ -263,7 +263,7 @@ export type PortalAuth = {
 };
 
 /** The signed-in client, or null. Only the portal cookie counts: never a bearer token or staff cookie. */
-function portalAuth(ctx: OpContext): PortalAuth | null {
+export function portalAuth(ctx: OpContext): PortalAuth | null {
   const token = parseClientPortalCookie(ctx.request.cookie, portalCookieName(ctx));
   if (!token) return null;
   const session = getClientPortalSession(ctx.sqlite, token);
@@ -966,6 +966,27 @@ export const portalProjectFileDelete = defineOp({
 
 export const PortalInviteInput = z.object({ sourceId: z.string().min(1).max(200) });
 
+/** Staff-initiated portal / project invitations allowed per client per window. */
+export const CLIENT_PORTAL_INVITE_LIMIT = 5;
+export const CLIENT_PORTAL_INVITE_WINDOW_MS = ONE_HOUR;
+
+export function assertClientPortalInviteRateLimit(ctx: OpContext, clientSourceId: string): void {
+  const limit = durableRateLimit(
+    ctx.sqlite,
+    `client-portal-invite:${clientSourceId}`,
+    CLIENT_PORTAL_INVITE_LIMIT,
+    CLIENT_PORTAL_INVITE_WINDOW_MS,
+  );
+  if (!limit.allowed) {
+    const retryAfterSeconds = Math.max(1, Math.ceil(limit.retryAfterMs / 1000));
+    throw new OpError(
+      429,
+      `Too many portal invitations sent to this client. ${retryAfterText(limit.retryAfterMs)}`,
+      { retryAfterSeconds },
+    );
+  }
+}
+
 /**
  * POST /api/clients/:sourceId/portal-invite: emails the client a one-time link to their client
  * account (FreshBooks invites clients to create an account from the documents they're sent). Owners
@@ -1037,6 +1058,9 @@ export async function emailClientSignInLink(
   const config = resolveEmailTransportConfig(ctx.db);
   const transport = createEmailTransport(config);
   if (!transport || !config.from) throw new EmailNotConfiguredError(ctx.db);
+  if (opts.templateId === "portal_invite" || opts.templateId === "project_invite") {
+    assertClientPortalInviteRateLimit(ctx, client.sourceId);
+  }
 
   const businessName = getBusinessProfile(ctx.db).name || APP_NAME;
   const { token } = createClientPortalLinkToken(
