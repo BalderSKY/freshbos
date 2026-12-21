@@ -10,7 +10,14 @@ import {
   Square,
   X,
 } from "lucide-react";
-import { useCreateResource, useResourceList, useUpdateResource } from "../../lib/api";
+import { useQueryClient } from "@tanstack/react-query";
+import {
+  ApiError,
+  invalidateResource,
+  useCreateResource,
+  useResourceList,
+  useUpdateResource,
+} from "../../lib/api";
 import type { GenericRow } from "../../lib/api";
 import { useClientNames } from "../../lib/client-picker";
 import { useBusinessProfile } from "../../lib/business";
@@ -43,11 +50,16 @@ type StoredTimerState = {
   serviceSourceId: string;
   note: string;
   billable: boolean;
+  /** Billable was set by hand: a new client or project no longer changes it. */
+  billableByHand: boolean;
   /** "Apply to retainer" when the client or project has one (FreshBooks' timer checkbox). */
   applyToRetainer: boolean;
   /** Resuming a logged entry ("Resume Timer on [Day]"): logging adds to it instead of a new one. */
   resumeEntryId: string | null;
+  /** The resumed entry's day. Kept without its id when that entry is gone: the timer says so. */
   resumeLabel: string;
+  /** What the resumed entry filled the timer with: logging saves only what differs from it. */
+  resumedAs: TimerPreset | null;
 };
 
 /** What "Start Timer" on a logged entry fills the timer with. */
@@ -57,6 +69,7 @@ export type TimerPreset = {
   serviceSourceId?: string;
   note?: string;
   billable?: boolean;
+  applyToRetainer?: boolean;
   /** Resume this entry: the timer starts from its logged time. */
   resumeEntryId?: string;
   resumeLabel?: string;
@@ -75,15 +88,21 @@ const DEFAULT_STATE: StoredTimerState = {
   note: "",
   // No client yet: internal time is Non-Billable (FreshBooks).
   billable: false,
+  billableByHand: false,
   applyToRetainer: true,
   resumeEntryId: null,
   resumeLabel: "",
+  resumedAs: null,
 };
 
 function loadTimerState(): StoredTimerState {
   // A timer saved before timers were per business moves to the first business that opens.
-  const raw =
-    readStorage(storageKey(), STORAGE_KEY) ?? readStorage(STORAGE_KEY, LEGACY_STORAGE_KEY);
+  return parseTimerState(
+    readStorage(storageKey(), STORAGE_KEY) ?? readStorage(STORAGE_KEY, LEGACY_STORAGE_KEY),
+  );
+}
+
+function parseTimerState(raw: string | null): StoredTimerState {
   if (!raw) return DEFAULT_STATE;
   try {
     const parsed = JSON.parse(raw) as Partial<StoredTimerState> & { serviceName?: string };
@@ -92,6 +111,12 @@ function loadTimerState(): StoredTimerState {
   } catch {
     return DEFAULT_STATE;
   }
+}
+
+/** Whether a saved timer has time that isn't logged. */
+function holdsTime(raw: string | null): boolean {
+  const saved = parseTimerState(raw);
+  return saved.running || saved.elapsedSec > 0;
 }
 
 /** Seconds accumulated by a running segment, folded into elapsedSec when the timer stops. */
@@ -160,9 +185,11 @@ function openedState(
         serviceSourceId: preset.serviceSourceId ?? "",
         note: preset.note ?? "",
         billable: preset.billable ?? prev.billable,
-        applyToRetainer: true,
+        billableByHand: false,
+        applyToRetainer: preset.applyToRetainer ?? true,
         resumeEntryId: preset.resumeEntryId ?? null,
         resumeLabel: preset.resumeLabel ?? "",
+        resumedAs: preset,
         elapsedSec: preset.elapsedSec ?? 0,
         running: false,
         startedAtMs: null,
@@ -201,6 +228,7 @@ const NEW = "__new__";
  */
 export function FloatingTimer({ popout = false }: { popout?: boolean } = {}) {
   const toast = useToast();
+  const qc = useQueryClient();
   const [state, setState] = useState<StoredTimerState>(loadTimerState);
   const [nowMs, setNowMs] = useState(() => Date.now());
   /** Inline "+ New client / project / service" (FreshBooks creates them from the timer). */
@@ -264,10 +292,12 @@ export function FloatingTimer({ popout = false }: { popout?: boolean } = {}) {
     const onStorage = (e: StorageEvent) => {
       if (e.key !== storageKey()) return;
       setState(loadTimerState());
+      // The other tab logged its time (or reset it): show the entry in this tab's lists too.
+      if (holdsTime(e.oldValue) && !holdsTime(e.newValue)) invalidateResource(qc, "timeEntries");
     };
     window.addEventListener("storage", onStorage);
     return () => window.removeEventListener("storage", onStorage);
-  }, []);
+  }, [qc]);
 
   /** ▶ on a logged entry while the timer holds time that isn't logged: waits for Log or Discard. */
   const [pending, setPending] = useState<{ autoStart?: boolean; preset: TimerPreset } | null>(null);
@@ -349,6 +379,7 @@ export function FloatingTimer({ popout = false }: { popout?: boolean } = {}) {
       running: false,
       elapsedSec: 0,
       startedAtMs: null,
+      billableByHand: false,
       resumeEntryId: null,
       resumeLabel: "",
     }));
@@ -401,7 +432,7 @@ export function FloatingTimer({ popout = false }: { popout?: boolean } = {}) {
           ...prev,
           clientSourceId: res.data.sourceId,
           projectSourceId: "",
-          billable: true,
+          billable: prev.billableByHand ? prev.billable : true,
         }));
       } else if (creating === "project") {
         const res = await createProject.mutateAsync({
@@ -412,7 +443,7 @@ export function FloatingTimer({ popout = false }: { popout?: boolean } = {}) {
         setState((prev) => ({
           ...prev,
           projectSourceId: res.data.sourceId,
-          billable: defaultBillable(prev.clientSourceId, ""),
+          billable: prev.billableByHand ? prev.billable : defaultBillable(prev.clientSourceId, ""),
         }));
       } else {
         const res = await createService.mutateAsync({ name, billable: true });
@@ -454,30 +485,53 @@ export function FloatingTimer({ popout = false }: { popout?: boolean } = {}) {
         elapsedSec: 0,
         startedAtMs: null,
         note: "",
+        billableByHand: false,
         resumeEntryId: null,
         resumeLabel: "",
       }));
+    const project = (projects ?? []).find((p) => p.sourceId === state.projectSourceId);
+    // The project's client wins: it may have moved to another client since the timer started (#682).
+    const clientSourceId = (project ? projectClientId(project) : "") || state.clientSourceId;
+    const retainer = state.billable ? retainerFor(clientSourceId, state.projectSourceId) : null;
     if (state.resumeEntryId) {
+      // Only what was changed in the timer, so an edit made to the entry meanwhile is kept.
+      // "" takes the client, project or service off.
+      const shown: TimerPreset = {
+        note: state.note,
+        clientSourceId,
+        projectSourceId: state.projectSourceId,
+        serviceSourceId: state.serviceSourceId,
+        billable: state.billable,
+        ...(retainer ? { applyToRetainer: state.applyToRetainer } : {}),
+      };
+      const changed = Object.fromEntries(
+        Object.entries(shown).filter(
+          ([key, value]) => value !== state.resumedAs?.[key as keyof TimerPreset],
+        ),
+      );
+      // A project belongs to one client: a new client never keeps a project set elsewhere meanwhile.
+      if ("clientSourceId" in changed) changed.projectSourceId = state.projectSourceId;
       try {
         await updateTimeEntry.mutateAsync({
           sourceId: state.resumeEntryId,
-          body: { duration, note: state.note },
+          body: { duration, ...changed },
         });
         toast(`Updated the entry to ${formatHMS(duration)}`, "success");
         done();
       } catch (err) {
-        toast(`Failed to log time: ${(err as Error).message}`, "error");
+        // The entry itself is gone (a missing client or project has its own message): keep the time
+        // and let Log Time save it as a new entry.
+        if (err instanceof ApiError && err.status === 404 && err.message === "Not found") {
+          setState((prev) => ({ ...prev, resumeEntryId: null }));
+          invalidateResource(qc, "timeEntries");
+        } else toast(`Failed to log time: ${(err as Error).message}`, "error");
       }
       return;
     }
-    const project = (projects ?? []).find((p) => p.sourceId === state.projectSourceId);
-    // The project's client wins: it may have moved to another client since the timer started (#682).
-    const clientSourceId = (project ? projectClientId(project) : "") || state.clientSourceId;
     const clientName = clientSourceId ? cMap.get(clientSourceId) : undefined;
     const service = (services ?? []).find((s) => s.sourceId === state.serviceSourceId);
     const serviceName = service?.title ?? "";
     const startedAt = localDateTime(timezone, new Date(Date.now() - tracked * 1000));
-    const retainer = state.billable ? retainerFor(clientSourceId, state.projectSourceId) : null;
 
     try {
       await createTimeEntry.mutateAsync({
@@ -708,6 +762,10 @@ export function FloatingTimer({ popout = false }: { popout?: boolean } = {}) {
           <p className="muted" style={{ margin: 0, fontSize: 12.5 }}>
             Resuming the entry on {state.resumeLabel || "its day"}: logging updates it.
           </p>
+        ) : state.resumeLabel ? (
+          <div className="notice warn" role="alert" style={{ padding: "10px 12px", fontSize: 13 }}>
+            The entry on {state.resumeLabel} is gone. Log Time saves this time as a new entry.
+          </div>
         ) : null}
 
         {startEndMode && !state.resumeEntryId ? (
@@ -746,7 +804,9 @@ export function FloatingTimer({ popout = false }: { popout?: boolean } = {}) {
                   ...prev,
                   clientSourceId: v,
                   projectSourceId,
-                  billable: defaultBillable(v, projectSourceId),
+                  billable: prev.billableByHand
+                    ? prev.billable
+                    : defaultBillable(v, projectSourceId),
                 };
               });
             }}
@@ -813,7 +873,9 @@ export function FloatingTimer({ popout = false }: { popout?: boolean } = {}) {
                   ...prev,
                   projectSourceId: pid,
                   clientSourceId: cid || prev.clientSourceId,
-                  billable: defaultBillable(cid || prev.clientSourceId, pid),
+                  billable: prev.billableByHand
+                    ? prev.billable
+                    : defaultBillable(cid || prev.clientSourceId, pid),
                 }));
               }}
             >
@@ -885,7 +947,9 @@ export function FloatingTimer({ popout = false }: { popout?: boolean } = {}) {
               type="checkbox"
               className="ui-checkbox"
               checked={state.billable}
-              onChange={(e) => setState((prev) => ({ ...prev, billable: e.target.checked }))}
+              onChange={(e) =>
+                setState((prev) => ({ ...prev, billable: e.target.checked, billableByHand: true }))
+              }
             />
             <span>Billable</span>
           </label>

@@ -477,10 +477,19 @@ export function assertClientRefsVisible(
   for (const [table, keys] of PARENT_KEYS) {
     for (const key of keys) {
       const id = bodyValue(body, key);
-      if (id && !sees(parentClient(table, id))) throw new OpError(404, "Not found");
+      if (id && !sees(parentClient(table, id)))
+        throw new OpError(404, `${PARENT_LABELS[table]} not found`);
     }
   }
 }
+
+const PARENT_LABELS: Record<ClientParentTable, string> = {
+  invoices: "Invoice",
+  estimates: "Estimate",
+  credit_notes: "Credit note",
+  projects: "Project",
+  expenses: "Expense",
+};
 
 const CLIENT_KEYS = ["clientSourceId", "client_source_id", "customerid", "clientid", "client_id"];
 
