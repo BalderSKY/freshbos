@@ -206,7 +206,11 @@ function contactLine(company: PaperCompanyInfo, t: Translate): ReactNode {
   return (
     <>
       {t("contactSenderAt", { name })}{" "}
-      {company.email ? <a href={`mailto:${company.email}`}>{company.email}</a> : null}
+      {company.email ? (
+        <a className="text-link" href={`mailto:${company.email}`}>
+          {company.email}
+        </a>
+      ) : null}
       {company.email && company.phone ? " · " : ""}
       {company.phone ?? ""}
     </>
