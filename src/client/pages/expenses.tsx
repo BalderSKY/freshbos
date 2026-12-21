@@ -2788,13 +2788,21 @@ function ExpenseDetailReceiptDrawer({
             background: "var(--surface-subtle)",
           }}
         >
-          <div style={{ flex: "1 1 220px", display: "flex", alignItems: "center", gap: 12 }}>
+          <div
+            style={{
+              flex: "1 1 160px",
+              minWidth: 0,
+              display: "flex",
+              alignItems: "center",
+              gap: 12,
+            }}
+          >
             <CategoryIcon
               category={String(
                 detail?.category?.title ?? exp.category_name ?? "Uncategorized Expenses",
               )}
             />
-            <div>
+            <div style={{ minWidth: 0 }}>
               <h2
                 style={{
                   margin: 0,

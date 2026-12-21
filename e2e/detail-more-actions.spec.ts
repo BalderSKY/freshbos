@@ -46,8 +46,11 @@ test("an open expense's More Actions: Archive and Delete, also on a phone", asyn
     const drawer = page.getByRole("dialog");
     const close = drawer.getByRole("button", { name: "Close", exact: true });
     // The close button stays beside the title, above the other buttons, and nothing leaves the screen.
+    const title = await drawer.getByRole("heading").first().boundingBox();
     const save = await drawer.getByRole("button", { name: "Save Changes" }).boundingBox();
     const x = await close.boundingBox();
+    expect(x!.y, `Close beside title at ${width} px`).toBeLessThan(title!.y + title!.height);
+    expect(x!.x, `Close on right at ${width} px`).toBeGreaterThanOrEqual(width / 2);
     expect(x!.y + x!.height, `Close at ${width} px`).toBeLessThanOrEqual(save!.y);
     expect(save!.x + save!.width, `Save Changes at ${width} px`).toBeLessThanOrEqual(width);
     const { menu, items } = await openMenu(drawer);
