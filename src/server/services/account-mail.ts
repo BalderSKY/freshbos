@@ -17,10 +17,16 @@
  *
  * A business whose email already goes through the install's transport (Cloudflare Email Service,
  * or a server or key from the Worker's variables) is treated as the install's: no business reads it.
+ *
+ * For an Owner, a business's own mail is only used when an Owner last saved/confirmed that sending
+ * setup (`transportChangedByRole === "owner"`, #953); otherwise it falls through to the install's
+ * mail (or another business they own, or nothing).
  */
 import type { OpContext } from "../ops/types";
+import { getTeamMemberByUserId } from "./auth-service";
 import {
   businessEmailIsInstallOwned,
+  emailTransportChangedByRole,
   installEmailConfig,
   isEmailConfigured,
   sendEmail,
@@ -56,10 +62,13 @@ export async function accountMailRoute(
   if (businessMail && businessEmailIsInstallOwned(ctx.db))
     return { via: "business", sentBy: "install" };
   const facts = await ctx.services.identity.accountMailFacts(userId);
-  if (facts.onlyHere && businessMail) return { via: "business", sentBy: here };
+  const targetIsOwner = facts.ownerHere || getTeamMemberByUserId(ctx.db, userId)?.role === "owner";
+  const businessMailAllowed =
+    businessMail && (!targetIsOwner || emailTransportChangedByRole(ctx.db) === "owner");
+  if (facts.onlyHere && businessMailAllowed) return { via: "business", sentBy: here };
   if (installEmailConfig(ctx.db)) return { via: "install", sentBy: "install" };
   if (!ownerFallback) return { via: "none" };
-  if (facts.ownerHere && businessMail) return { via: "business", sentBy: here };
+  if (facts.ownerHere && businessMailAllowed) return { via: "business", sentBy: here };
   if (facts.ownerOf) return { via: "relay", businessId: facts.ownerOf };
   return { via: "none" };
 }

@@ -807,6 +807,8 @@ function useNormalizedSettings() {
           problem: s(em.problem),
           /** Server-computed: the provider in use (EMAIL_PROVIDER can override the saved one). */
           activeProvider: emailProvider(em.activeProvider ?? em.provider),
+          /** Server-computed: true when a business mail setup wasn't confirmed by an owner yet (#953). */
+          transportNeedsOwnerReview: Boolean(em.transportNeedsOwnerReview),
         },
         payments: {
           stripe: p.stripe === true,
@@ -1316,10 +1318,11 @@ export function SettingsDetailPage() {
   const { data: allSettings, isLoading, isError } = useNormalizedSettings();
   const { data: sessionUser } = useSessionUser();
   const save = useSaveSettings(section);
-  // Payment gateway keys decide where clients' payments go: only the owner changes them, with
-  // their password again (src/server/ops/settings.ts).
+  // Payment gateway keys and email sending transport decide where payments and sign-in links go:
+  // only an owner can change them (src/server/ops/settings.ts).
   const sessionState = useSession().state;
-  const canEditGatewayKeys = sessionState?.permissions.role === "owner";
+  const isOwner = sessionState?.permissions.role === "owner";
+  const canEditGatewayKeys = isOwner;
   const [gatewayConfirm, setGatewayConfirm] = useState<{
     payload: Record<string, unknown>;
     needsCode: boolean;
@@ -1489,7 +1492,11 @@ export function SettingsDetailPage() {
       delete payload[`${k}Set`];
       if (payload[k] === "" || payload[k] === undefined) delete payload[k];
     }
-    if (section === "emails") delete payload.configured; // server-computed, read-only
+    if (section === "emails") {
+      for (const k of ["configured", "problem", "activeProvider", "transportNeedsOwnerReview"]) {
+        delete payload[k]; // server-computed, read-only
+      }
+    }
     if (section === "payments") {
       for (const k of [
         "stripeConfigured",
@@ -2433,6 +2440,7 @@ export function SettingsDetailPage() {
         const savedProvider =
           allSettings?.emails.activeProvider ?? allSettings?.emails.provider ?? "smtp";
         const setupProblem = allSettings?.emails.problem ?? "";
+        const transportNeedsOwnerReview = Boolean(allSettings?.emails.transportNeedsOwnerReview);
         const PROVIDER_OPTIONS = (Object.keys(EMAIL_PROVIDER_LABELS) as EmailProvider[]).map(
           (value) => ({
             value,
@@ -2441,6 +2449,20 @@ export function SettingsDetailPage() {
         );
         return (
           <div style={{ display: "flex", flexDirection: "column", gap: 22 }}>
+            {isOwner ? null : (
+              <div className="notice" role="status">
+                Only an owner can change how this business sends email. You can still edit the
+                reply-to address, signature and templates.
+              </div>
+            )}
+            {isOwner && transportNeedsOwnerReview ? (
+              <div className="notice warn" role="status">
+                Review how this business sends email (the provider, server or API key, and From
+                address below) and click <strong>Save Changes</strong> to confirm it. Until an owner
+                confirms these settings, owner password resets won&apos;t use this business&apos;s
+                mail.
+              </div>
+            ) : null}
             <div
               style={{
                 border: "1px solid var(--border)",
@@ -2512,79 +2534,88 @@ export function SettingsDetailPage() {
               </div>
 
               <div className="form-grid" style={{ marginTop: 4 }}>
-                <Field label="Provider" full>
-                  <Select
-                    value={provider}
-                    options={PROVIDER_OPTIONS}
-                    // A key typed (or a Remove clicked) for one provider must not carry over to another.
-                    onChange={(v) =>
-                      setForm((f) =>
-                        emailProvider(v) === emailProvider(f.provider)
-                          ? f
-                          : { ...f, provider: emailProvider(v), apiKey: "" },
-                      )
-                    }
-                  />
-                </Field>
-                {isSmtp ? (
-                  <>
-                    <TextField
-                      label="SMTP Host"
-                      value={str("smtpHost")}
-                      onChange={set("smtpHost")}
-                      placeholder="smtp.example.com"
+                <fieldset disabled={!isOwner} style={{ display: "contents" }}>
+                  <Field label="Provider" full>
+                    <Select
+                      value={provider}
+                      options={PROVIDER_OPTIONS}
+                      disabled={!isOwner}
+                      // A key typed (or a Remove clicked) for one provider must not carry over to another.
+                      onChange={(v) =>
+                        setForm((f) =>
+                          emailProvider(v) === emailProvider(f.provider)
+                            ? f
+                            : { ...f, provider: emailProvider(v), apiKey: "" },
+                        )
+                      }
                     />
-                    <TextField
-                      label="SMTP Port"
-                      error={fieldError("smtpPort")}
-                      value={str("smtpPort")}
-                      onChange={(v) => set("smtpPort")(v.replaceAll(/[^0-9]/g, ""))}
-                      placeholder="587"
-                    />
-                    <TextField
-                      label="SMTP Username"
-                      value={str("smtpUser")}
-                      onChange={set("smtpUser")}
-                    />
+                  </Field>
+                  {isSmtp ? (
+                    <>
+                      <TextField
+                        label="SMTP Host"
+                        value={str("smtpHost")}
+                        onChange={set("smtpHost")}
+                        placeholder="smtp.example.com"
+                        disabled={!isOwner}
+                      />
+                      <TextField
+                        label="SMTP Port"
+                        error={fieldError("smtpPort")}
+                        value={str("smtpPort")}
+                        onChange={(v) => set("smtpPort")(v.replaceAll(/[^0-9]/g, ""))}
+                        placeholder="587"
+                        disabled={!isOwner}
+                      />
+                      <TextField
+                        label="SMTP Username"
+                        value={str("smtpUser")}
+                        onChange={set("smtpUser")}
+                        disabled={!isOwner}
+                      />
+                      <SecretField
+                        label="SMTP Password"
+                        value={form.smtpPass as string | null | undefined}
+                        isSet={bool("smtpPassSet")}
+                        onChange={set("smtpPass")}
+                        disabled={!isOwner}
+                      />
+                    </>
+                  ) : provider === "cloudflare" ? (
+                    <div
+                      style={{
+                        gridColumn: "1 / -1",
+                        fontSize: 13,
+                        color: "var(--text-muted)",
+                        lineHeight: 1.5,
+                      }}
+                    >
+                      Sends through this Worker&apos;s <code>EMAIL</code> binding: no API key
+                      needed. In the Cloudflare dashboard, onboard the From address&apos;s domain
+                      under <strong>Email Service → Email Sending</strong> (the domain must use
+                      Cloudflare DNS). Sending to customers needs the Workers Paid plan; on the free
+                      plan it only reaches addresses verified in your Cloudflare account. Use{" "}
+                      <strong>Send Test Email</strong> after saving to check it.
+                    </div>
+                  ) : (
                     <SecretField
-                      label="SMTP Password"
-                      value={form.smtpPass as string | null | undefined}
-                      isSet={bool("smtpPassSet")}
-                      onChange={set("smtpPass")}
+                      label={provider === "postmark" ? "Postmark Server Token" : "Resend API Key"}
+                      value={form.apiKey as string | null | undefined}
+                      isSet={bool("apiKeySet") && provider === savedProvider}
+                      onChange={set("apiKey")}
+                      disabled={!isOwner}
                     />
-                  </>
-                ) : provider === "cloudflare" ? (
-                  <div
-                    style={{
-                      gridColumn: "1 / -1",
-                      fontSize: 13,
-                      color: "var(--text-muted)",
-                      lineHeight: 1.5,
-                    }}
-                  >
-                    Sends through this Worker&apos;s <code>EMAIL</code> binding: no API key needed.
-                    In the Cloudflare dashboard, onboard the From address&apos;s domain under{" "}
-                    <strong>Email Service → Email Sending</strong> (the domain must use Cloudflare
-                    DNS). Sending to customers needs the Workers Paid plan; on the free plan it only
-                    reaches addresses verified in your Cloudflare account. Use{" "}
-                    <strong>Send Test Email</strong> after saving to check it.
-                  </div>
-                ) : (
-                  <SecretField
-                    label={provider === "postmark" ? "Postmark Server Token" : "Resend API Key"}
-                    value={form.apiKey as string | null | undefined}
-                    isSet={bool("apiKeySet") && provider === savedProvider}
-                    onChange={set("apiKey")}
+                  )}
+                  <TextField
+                    label="From Email Address"
+                    error={fieldError("smtpFrom")}
+                    value={str("smtpFrom")}
+                    onChange={set("smtpFrom")}
+                    type="email"
+                    placeholder={allSettings?.business.email || "billing@example.com"}
+                    disabled={!isOwner}
                   />
-                )}
-                <TextField
-                  label="From Email Address"
-                  error={fieldError("smtpFrom")}
-                  value={str("smtpFrom")}
-                  onChange={set("smtpFrom")}
-                  type="email"
-                  placeholder={allSettings?.business.email || "billing@example.com"}
-                />
+                </fieldset>
                 <TextField
                   label="Reply-To Email Address"
                   error={fieldError("replyToEmail")}
@@ -3789,6 +3820,7 @@ function SecretField({
   onChange,
   placeholder,
   error,
+  disabled,
 }: {
   label: string;
   value: string | null | undefined;
@@ -3796,6 +3828,7 @@ function SecretField({
   onChange: (v: string | null) => void;
   placeholder?: string;
   error?: string | null;
+  disabled?: boolean;
 }) {
   const clearing = value === null;
   return (
@@ -3806,7 +3839,7 @@ function SecretField({
           type="password"
           autoComplete="new-password"
           value={value ?? ""}
-          disabled={clearing}
+          disabled={disabled || clearing}
           placeholder={
             clearing
               ? "Will be removed when you save"
@@ -3819,13 +3852,19 @@ function SecretField({
         />
         {isSet ? (
           clearing ? (
-            <button type="button" className="btn sm" onClick={() => onChange("")}>
+            <button
+              type="button"
+              className="btn sm"
+              disabled={disabled}
+              onClick={() => onChange("")}
+            >
               Undo
             </button>
           ) : (
             <button
               type="button"
               className="btn sm"
+              disabled={disabled}
               onClick={() => onChange(null)}
               title="Remove the saved value"
             >

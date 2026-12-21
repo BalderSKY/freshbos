@@ -2,11 +2,11 @@ import type { Browser, Page } from "@playwright/test";
 import { OWNER, api, create, createClient, createInvoice, expect, test, uniq } from "./helpers";
 
 /** Invites a team member (as the owner), accepts the invite in a fresh browser and signs them in. */
-async function signInAs(owner: Page, browser: Browser, role: "employee" | "accountant") {
+async function signInAs(owner: Page, browser: Browser, role: "employee" | "accountant" | "admin") {
   const email = `${role}-${Math.random().toString(36).slice(2, 10)}@example.com`;
   const password = `e2e-${role}-password-1`;
   const invite = await api(owner, "POST", "/api/team-members", {
-    firstName: role === "employee" ? "Emma" : "Alex",
+    firstName: role === "employee" ? "Emma" : role === "admin" ? "Ada" : "Alex",
     lastName: "Member",
     email,
     role,
@@ -141,5 +141,31 @@ test("someone signing in on a tab whose session ended doesn't see the last perso
   await nav.getByRole("link", { name: "Expenses" }).click();
   await expect(tab.getByRole("heading", { name: "All Expenses" })).toBeVisible();
   await expect(tab.getByText(vendor)).toHaveCount(0);
+  await context.close();
+});
+
+test("an admin sees email sending fields disabled and can still save reply-to and signature", async ({
+  page,
+  browser,
+}) => {
+  const { page: admin, context } = await signInAs(page, browser, "admin");
+  await admin.goto("/settings/emails");
+  await expect(admin.getByRole("heading", { name: "Email Customization" })).toBeVisible();
+  await expect(
+    admin.getByText("Only an owner can change how this business sends email"),
+  ).toBeVisible();
+
+  await expect(admin.getByRole("button", { name: /^Provider/ })).toBeDisabled();
+  await expect(admin.getByLabel("From Email Address")).toBeDisabled();
+
+  const replyTo = admin.getByLabel("Reply-To Email Address");
+  const signature = admin.getByLabel(/Email Signature/);
+  await expect(replyTo).toBeEnabled();
+  await expect(signature).toBeEnabled();
+
+  await replyTo.fill("support@example.com");
+  await admin.getByRole("button", { name: "Save Changes" }).click();
+  await expect(admin.getByText("Email Customization saved")).toBeVisible();
+
   await context.close();
 });

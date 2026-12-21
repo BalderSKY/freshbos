@@ -146,15 +146,24 @@ export const EmailSetup = z
     smtpPass: z.string().max(1024),
     smtpFrom: z.string().max(320),
     apiKey: z.string().max(1024),
+    transportChangedByRole: z.literal("owner"),
   })
   .partial();
 export type EmailSetup = z.infer<typeof EmailSetup>;
 
 /** This business's email setup, to copy into a new business (only what is set). */
-export function emailSetupToCopy(db: OpContext["db"]): EmailSetup | null {
+export function emailSetupToCopy(
+  db: OpContext["db"],
+  { includeOwnerConfirmation = false }: { includeOwnerConfirmation?: boolean } = {},
+): EmailSetup | null {
   const emails = (readSettings(db) as Record<string, any>).emails ?? {};
   const out: Record<string, unknown> = {};
   for (const key of Object.keys(EmailSetup.shape) as Array<keyof EmailSetup>) {
+    if (key === "transportChangedByRole") {
+      if (includeOwnerConfirmation && emails.transportChangedByRole === "owner")
+        out.transportChangedByRole = "owner";
+      continue;
+    }
     const value = emails[key];
     if (typeof value === "string" ? value.trim() !== "" : typeof value === "boolean")
       out[key] = typeof value === "string" ? value.trim() : value;
@@ -196,7 +205,10 @@ export const createBusiness = defineOp({
       businessId: created.businessId,
       /** For the new business's own setup (src/routes/api/businesses.ts); never sent to the browser. */
       // Only someone who manages this business's settings takes its mail server along.
-      emails: auth.member.level >= ROLE_DEFINITIONS.admin.level ? emailSetupToCopy(ctx.db) : null,
+      emails:
+        auth.member.level >= ROLE_DEFINITIONS.admin.level
+          ? emailSetupToCopy(ctx.db, { includeOwnerConfirmation: auth.member.role === "owner" })
+          : null,
       owner: {
         firstName: auth.member.firstName || auth.member.fullName || "Owner",
         lastName: auth.member.lastName,
@@ -239,6 +251,9 @@ export const initializeBusiness = defineOp({
       const replyTo = input.emails.smtpFrom ? getBusinessProfile(ctx.db).email : "";
       writeSettingsSection(ctx.db, "emails", {
         ...input.emails,
+        ...(input.emails.transportChangedByRole === "owner"
+          ? { transportChangedByUserId: userId }
+          : {}),
         ...(replyTo ? { replyToEmail: replyTo } : {}),
       });
     }

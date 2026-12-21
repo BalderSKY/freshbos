@@ -460,6 +460,8 @@ describe("one login across businesses", { timeout: 60_000 }, () => {
       // Replies go to the new business, and its templates are its own.
       replyToEmail: TEST_OWNER.email,
       defaultSubject: "",
+      transportChangedByRole: "owner",
+      transportNeedsOwnerReview: false,
     });
     const profile = (await acme.request("GET", "/api/business-profile", undefined, there)).json;
     expect(profile).toMatchObject({ country: "CA", currency: "CAD", timezone: "America/Toronto" });

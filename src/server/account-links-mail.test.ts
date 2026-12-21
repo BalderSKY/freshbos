@@ -41,7 +41,12 @@ function fakeResend() {
 
 /** The business's own Resend account: whoever set it up reads everything sent through it. */
 const ownMail = (app: App, key: string, from: string) =>
-  writeSettingsSection(app.db, "emails", { provider: "resend", apiKey: key, smtpFrom: from });
+  writeSettingsSection(app.db, "emails", {
+    provider: "resend",
+    apiKey: key,
+    smtpFrom: from,
+    transportChangedByRole: "owner",
+  });
 
 const INSTALL_MAIL = {
   vars: {
@@ -321,6 +326,283 @@ describe("only owners change where a business's email goes", { timeout: 60_000 }
       emailSignature: "The Acme team",
     });
     expect(ok.status, JSON.stringify(ok.json)).toBe(200);
+  });
+});
+
+describe("email transport saver tracking (#953)", { timeout: 60_000 }, () => {
+  it("records role and user id when an owner saves sending fields, and preserves the first owner on non-transport edits", async () => {
+    const t = createTestApp();
+    apps.push(t);
+    await setUp(t, TEST_OWNER, "Acme Inc.");
+    const ownerA = (await t.request("GET", "/api/auth/session")).json.user.sourceId as string;
+
+    // Fresh install with no email configured: nothing to review.
+    const initial = await t.request("GET", "/api/settings");
+    expect(initial.json.emails.transportNeedsOwnerReview).toBe(false);
+
+    // Saving non-transport fields before email is configured doesn't prematurely stamp a saver.
+    const sigOnly = await t.request("PUT", "/api/settings/emails", { emailSignature: "Thanks" });
+    expect(sigOnly.status).toBe(200);
+    expect(sigOnly.json.data.transportChangedByRole).toBeUndefined();
+
+    // Saving sending fields records owner + user id.
+    const saved = await t.request("PUT", "/api/settings/emails", {
+      provider: "resend",
+      apiKey: "re_acme_owner",
+      smtpFrom: "books@acme.example.com",
+    });
+    expect(saved.status, JSON.stringify(saved.json)).toBe(200);
+    expect(saved.json.data.transportChangedByRole).toBe("owner");
+    expect(saved.json.data.transportChangedByUserId).toBe(ownerA);
+    expect(saved.json.data.transportNeedsOwnerReview).toBe(false);
+
+    // Invite a second owner: non-transport edits keep Owner A as the last transport saver.
+    fakeResend();
+    const coOwner = await t.request("POST", "/api/team-members", {
+      firstName: "Morgan",
+      email: "morgan@acme.example.com",
+      role: "owner",
+    });
+    expect(coOwner.status, JSON.stringify(coOwner.json)).toBe(201);
+    const ownerB = coOwner.json.data.userSourceId as string;
+    const invite = sent.find((m) => m.to.includes("morgan@acme.example.com"));
+    expect(invite?.key).toBe("re_acme_owner");
+    t.setCookie("");
+    const accepted = await t.request("POST", "/api/auth/reset-password", {
+      token: linkIn(invite, "reset"),
+      password: "CoOwner-Pw-123456!",
+    });
+    expect(accepted.status, JSON.stringify(accepted.json)).toBe(200);
+
+    const sigEdit = await t.request("PUT", "/api/settings/emails", { emailSignature: "Regards" });
+    expect(sigEdit.status).toBe(200);
+    expect(sigEdit.json.data.transportChangedByUserId).toBe(ownerA);
+
+    // Changing a sending field updates transportChangedByUserId to Owner B.
+    const fromEdit = await t.request("PUT", "/api/settings/emails", {
+      smtpFrom: "billing@acme.example.com",
+    });
+    expect(fromEdit.status).toBe(200);
+    expect(fromEdit.json.data.transportChangedByRole).toBe("owner");
+    expect(fromEdit.json.data.transportChangedByUserId).toBe(ownerB);
+  });
+
+  it("treats pre-existing setups as unknown, skips business mail for owners until confirmed, and still emails non-owners", async () => {
+    const deferred: Promise<unknown>[] = [];
+    const acme = createTestApp({}, { defer: (p) => void deferred.push(p) });
+    apps.push(acme);
+    await setUp(acme, TEST_OWNER, "Acme Inc.");
+    const ownerCookie = acme.getCookie();
+    const ownerId = (await acme.request("GET", "/api/auth/session")).json.user.sourceId as string;
+    fakeResend();
+
+    // Legacy setup saved before #953: no transportChangedByRole recorded.
+    writeSettingsSection(acme.db, "emails", {
+      provider: "resend",
+      apiKey: "re_legacy",
+      smtpFrom: "books@acme.example.com",
+    });
+
+    const before = await acme.request("GET", "/api/settings");
+    expect(before.json.emails.transportNeedsOwnerReview).toBe(true);
+    const sectionBefore = await acme.request("GET", "/api/settings/emails");
+    expect(sectionBefore.json.transportNeedsOwnerReview).toBe(true);
+
+    // A non-owner (only in this business) still gets invites / resets through the business's mail.
+    const emp = await acme.request("POST", "/api/team-members", {
+      firstName: "Pat",
+      email: "pat@acme.example.com",
+      role: "employee",
+    });
+    expect(emp.status, JSON.stringify(emp.json)).toBe(201);
+    const empInvite = sent.find((m) => m.to.includes("pat@acme.example.com"));
+    expect(empInvite?.key).toBe("re_legacy");
+    acme.setCookie("");
+    expect(
+      (
+        await acme.request("POST", "/api/auth/reset-password", {
+          token: linkIn(empInvite, "reset"),
+          password: "Emp-Pw-123456!",
+        })
+      ).status,
+    ).toBe(200);
+
+    // Owner password reset skips the unconfirmed business mail and sends nothing.
+    sent = [];
+    acme.setCookie("");
+    const skipped = await acme.request(
+      "POST",
+      "/api/auth/forgot-password",
+      { email: TEST_OWNER.email },
+      ip(),
+    );
+    expect(skipped.status).toBe(200);
+    await Promise.all(deferred.splice(0));
+    expect(sent.filter((m) => m.text.includes("reset="))).toEqual([]);
+
+    // Non-owner password reset still works through business mail.
+    const empReset = await acme.request(
+      "POST",
+      "/api/auth/forgot-password",
+      { email: "pat@acme.example.com" },
+      ip(),
+    );
+    expect(empReset.status).toBe(200);
+    await Promise.all(deferred.splice(0));
+    expect(sent.filter((m) => m.text.includes("reset=")).map((m) => m.key)).toEqual(["re_legacy"]);
+
+    // Owner saves Settings → Email with unchanged transport fields to confirm the legacy setup.
+    acme.setCookie(ownerCookie);
+    const confirmed = await acme.request("PUT", "/api/settings/emails", {
+      provider: "resend",
+      smtpFrom: "books@acme.example.com",
+      apiKey: "",
+    });
+    expect(confirmed.status, JSON.stringify(confirmed.json)).toBe(200);
+    expect(confirmed.json.data.transportChangedByRole).toBe("owner");
+    expect(confirmed.json.data.transportChangedByUserId).toBe(ownerId);
+    expect(confirmed.json.data.transportNeedsOwnerReview).toBe(false);
+
+    const after = await acme.request("GET", "/api/settings");
+    expect(after.json.emails.transportNeedsOwnerReview).toBe(false);
+
+    // Owner password reset now goes through the confirmed business mail.
+    sent = [];
+    acme.setCookie("");
+    const allowed = await acme.request(
+      "POST",
+      "/api/auth/forgot-password",
+      { email: TEST_OWNER.email },
+      ip(),
+    );
+    expect(allowed.status).toBe(200);
+    await Promise.all(deferred.splice(0));
+    expect(sent.filter((m) => m.text.includes("reset=")).map((m) => m.key)).toEqual(["re_legacy"]);
+  });
+
+  it("skips admin-changed business mail for owners, falls through to install mail, and refuses spoofing", async () => {
+    fakeResend();
+
+    // Env has RESEND_API_KEY (install fallback), while the business uses Postmark last changed by an admin.
+    const deferred: Promise<unknown>[] = [];
+    const beta = createTestApp(
+      { vars: { RESEND_API_KEY: "re_install_fallback", EMAIL_FROM: "books@example.com" } },
+      { defer: (p) => void deferred.push(p) },
+    );
+    apps.push(beta);
+    await setUp(beta, TEST_OWNER, "Beta Inc.");
+    const ownerId = (await beta.request("GET", "/api/auth/session")).json.user.sourceId as string;
+    writeSettingsSection(beta.db, "emails", {
+      provider: "postmark",
+      apiKey: "pm_admin_own",
+      smtpFrom: "books@beta.example.com",
+      transportChangedByRole: "admin",
+      transportChangedByUserId: "u-admin",
+    });
+    expect((await beta.request("GET", "/api/settings")).json.emails.transportNeedsOwnerReview).toBe(
+      true,
+    );
+
+    // Owner forgot-password skips Beta's admin-changed Postmark and falls through to install Resend.
+    sent = [];
+    beta.setCookie("");
+    const res = await beta.request(
+      "POST",
+      "/api/auth/forgot-password",
+      { email: TEST_OWNER.email },
+      ip(),
+    );
+    expect(res.status).toBe(200);
+    await Promise.all(deferred.splice(0));
+    expect(sent.filter((m) => m.text.includes("reset=")).map((m) => m.key)).toEqual([
+      "re_install_fallback",
+    ]);
+
+    // An Admin saving non-transport fields cannot spoof transportChangedByRole: "owner".
+    const gamma = createTestApp({}, { defer: (p) => void deferred.push(p) });
+    apps.push(gamma);
+    await setUp(gamma, TEST_OWNER, "Gamma Inc.");
+    const added = await gamma.request("POST", "/api/team-members", {
+      firstName: "Ada",
+      email: "ada@gamma.example.com",
+      role: "admin",
+    });
+    expect(added.status).toBe(201);
+    const invite = new URL(added.json.inviteUrl).searchParams.get("reset")!;
+    gamma.setCookie("");
+    expect(
+      (
+        await gamma.request("POST", "/api/auth/reset-password", {
+          token: invite,
+          password: "Admin-Pw-123456!",
+        })
+      ).status,
+    ).toBe(200);
+    writeSettingsSection(gamma.db, "emails", {
+      provider: "resend",
+      apiKey: "re_admin_gamma",
+      smtpFrom: "books@gamma.example.com",
+      transportChangedByRole: "admin",
+      transportChangedByUserId: "u-admin",
+    });
+    const spoof = await gamma.request("PUT", "/api/settings/emails", {
+      provider: "resend",
+      smtpFrom: "books@gamma.example.com",
+      replyToEmail: "help@gamma.example.com",
+      transportChangedByRole: "owner",
+      transportChangedByUserId: ownerId,
+    });
+    expect(spoof.status, JSON.stringify(spoof.json)).toBe(200);
+    expect(spoof.json.data.transportChangedByRole).toBe("admin");
+    expect(spoof.json.data.transportNeedsOwnerReview).toBe(true);
+  });
+
+  it("skips relayed business mail in multi-business setups when the owned business wasn't saved by an owner", async () => {
+    const { acme, globex, settle } = await install();
+    // Globex invites Jane (owner of Acme).
+    expect(
+      (
+        await globex.request("POST", "/api/team-members", {
+          firstName: "Jane",
+          email: TEST_OWNER.email,
+          role: "contractor",
+        })
+      ).status,
+    ).toBe(201);
+    // Acme's sending setup was last changed by an admin.
+    writeSettingsSection(acme.db, "emails", {
+      provider: "resend",
+      apiKey: "re_acme_admin",
+      smtpFrom: "books@acme.example.com",
+      transportChangedByRole: "admin",
+    });
+    sent = [];
+    globex.setCookie("");
+    const res = await globex.request(
+      "POST",
+      "/api/auth/forgot-password",
+      { email: TEST_OWNER.email },
+      ip(),
+    );
+    expect(res.status).toBe(200);
+    await settle();
+    expect(sent.filter((m) => m.text.includes("reset="))).toEqual([]);
+  });
+
+  it("does not ask for owner review when mail goes through Cloudflare Email Service", async () => {
+    const t = createTestApp();
+    apps.push(t);
+    await setUp(t, TEST_OWNER, "Acme Inc.");
+    configureEmailBinding({
+      send: vi.fn(async () => ({ messageId: "<m1@example.com>" })),
+    });
+    writeSettingsSection(t.db, "emails", {
+      provider: "cloudflare",
+      smtpFrom: "books@acme.example.com",
+    });
+    const settings = await t.request("GET", "/api/settings");
+    expect(settings.json.emails.configured).toBe(true);
+    expect(settings.json.emails.transportNeedsOwnerReview).toBe(false);
   });
 });
 

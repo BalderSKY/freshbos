@@ -458,6 +458,30 @@ export function businessEmailIsInstallOwned(db: DatabaseClient): boolean {
   return envKey !== null && cfg.apiKey === envKey;
 }
 
+/**
+ * Role that last saved this business's sending setup (`transportChangedByRole` in Settings → Email),
+ * or null when unknown (never saved, or saved before #953).
+ */
+export function emailTransportChangedByRole(db: DatabaseClient): string | null {
+  const settings = readSettings(db) as Record<string, unknown>;
+  const emails = isRecord(settings.emails) ? settings.emails : null;
+  const role = emails?.transportChangedByRole;
+  return typeof role === "string" && role.trim() ? role.trim().toLowerCase() : null;
+}
+
+/**
+ * True when the business sends through its own email settings (not the install's transport) and
+ * we don't have a record of an Owner saving them (saved before #953, or last changed by another
+ * role). Owners see a one-time notice in Settings → Email until they save to confirm it.
+ */
+export function emailTransportNeedsOwnerReview(db: DatabaseClient): boolean {
+  return (
+    isEmailConfigured(db) &&
+    !businessEmailIsInstallOwned(db) &&
+    emailTransportChangedByRole(db) !== "owner"
+  );
+}
+
 /** Builds the transport for a config. Returns null when the config is incomplete. */
 export function createEmailTransport(cfg: EmailTransportConfig): EmailTransport | null {
   if (!cfg.from) return null;

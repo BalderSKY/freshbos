@@ -131,12 +131,14 @@ export function Select({
   onChange,
   placeholder = "Select…",
   searchable,
+  disabled,
 }: {
   value: string;
   options: Option[];
   onChange: (v: string) => void;
   placeholder?: string;
   searchable?: boolean;
+  disabled?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState("");
@@ -182,7 +184,7 @@ export function Select({
   }, [open, searchable, kb.listRef]);
 
   return (
-    <div className="ctl" ref={ref} onKeyDown={kb.onKeyDown}>
+    <div className="ctl" ref={ref} onKeyDown={disabled ? undefined : kb.onKeyDown}>
       <button
         type="button"
         ref={kb.triggerRef}
@@ -190,7 +192,10 @@ export function Select({
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-controls={open ? listId : undefined}
-        onClick={() => setOpen(!open)}
+        disabled={disabled}
+        onClick={() => {
+          if (!disabled) setOpen(!open);
+        }}
       >
         <span className={`val ${selected ? "" : "placeholder"}`}>
           {selected ? selected.label : placeholder}
