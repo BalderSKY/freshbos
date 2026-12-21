@@ -1,5 +1,7 @@
 /** A saved deposit is an amount its currency can hold, the one Checkout asks for. Fictional data only. */
+import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it } from "vite-plus/test";
+import * as schema from "../../db/schema";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
 
 let t: ReturnType<typeof createTestApp> | undefined;
@@ -31,7 +33,7 @@ async function setup() {
     });
   const deposit = async (resource: string, id: string) =>
     (await send("GET", `${resource}/${id}`)).rawJson.depositAmount;
-  return { send, make, deposit };
+  return { app, send, make, deposit };
 }
 
 describe("a saved deposit", () => {
@@ -62,6 +64,21 @@ describe("a saved deposit", () => {
     expect(await s.deposit("invoices", inv.sourceId)).toBe(5.003);
     await s.send("PUT", `invoices/${inv.sourceId}`, { notes: "Thanks" });
     expect(await s.deposit("invoices", inv.sourceId)).toBe(5.003);
+  });
+
+  it("rounds a stored flat deposit with extra decimals half away from zero", async () => {
+    const s = await setup();
+    const inv = await s.make("invoices", "USD", "100", { depositAmount: 1 });
+    s.app.db
+      .update(schema.invoices)
+      .set({
+        depositAmount: "1.005",
+        rawJson: { ...inv.rawJson, depositAmount: 1.005 },
+      })
+      .where(eq(schema.invoices.sourceId, inv.sourceId))
+      .run();
+    await s.send("PUT", `invoices/${inv.sourceId}`, { notes: "Thanks" });
+    expect(await s.deposit("invoices", inv.sourceId)).toBe(1.01);
   });
 });
 

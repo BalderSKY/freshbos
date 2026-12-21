@@ -593,7 +593,7 @@ function depositKept(
   const { percent, amount } = savedDeposit(prevRaw);
   if (percent > 0) return { percent, amount: percentAmount(total, percent, currency) };
   const scale = moneyScale(currency);
-  const held = fromMinor(roundMinorToCurrency(toMinor(amount, scale), currency), scale);
+  const held = fromMinor(roundMinorToCurrency(parseMinor(amount, scale), currency), scale);
   return held === amount ? undefined : { percent: 0, amount: held };
 }
 
