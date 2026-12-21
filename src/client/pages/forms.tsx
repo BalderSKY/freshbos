@@ -1522,7 +1522,8 @@ export function RecurringTemplateEditPage() {
   const { templateId } = useParams({ from: "/recurring-templates/$templateId/edit" });
   return (
     <>
-      <RecurringTemplateEditor templateId={templateId} />
+      {/* A new form for each template: the bell links from one straight to another. */}
+      <RecurringTemplateEditor key={templateId} templateId={templateId} />
       <LinkedAgreements
         filter={{ recurringProfileSourceId: templateId }}
         note={(r) =>
