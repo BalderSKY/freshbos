@@ -479,14 +479,15 @@ test("Payments Collected filters by client and payment method", async ({ page })
   const drawer = page.getByRole("dialog", { name: "Report Settings" });
   await expect(drawer.getByLabel("Payment For")).toBeVisible();
   // Add two payment methods as chips, remove one, then re-add both (#996).
-  await drawer.getByLabel("Payment Method").selectOption({ label: method });
-  await drawer.getByLabel("Payment Method").selectOption({ label: secondMethod });
+  const methodSelect = drawer.getByLabel("Payment Method", { exact: true });
+  await methodSelect.selectOption({ label: method });
+  await methodSelect.selectOption({ label: secondMethod });
   const chips = drawer.getByRole("list", { name: "Chosen payment method" });
   await expect(chips).toContainText(method);
   await expect(chips).toContainText(secondMethod);
   await chips.getByRole("button", { name: `Remove ${secondMethod}` }).click();
   await expect(chips).not.toContainText(secondMethod);
-  await drawer.getByLabel("Payment Method").selectOption({ label: secondMethod });
+  await methodSelect.selectOption({ label: secondMethod });
   await drawer.getByLabel("Currency").selectOption({ label: "All Currencies" });
   await drawer.getByRole("button", { name: "Apply" }).click();
   await expect(page).toHaveURL(/paymentMethod=/);
@@ -547,8 +548,9 @@ test("Item Sales and Invoice Details support multi-select Items and Invoice Stat
   await expect(main).toContainText(skippedItem);
   await page.getByRole("button", { name: "Report Settings" }).click();
   const drawer = page.getByRole("dialog", { name: "Report Settings" });
-  await drawer.getByLabel("Items").selectOption({ label: commaItem });
-  await drawer.getByLabel("Items").selectOption({ label: secondItem });
+  const itemSelect = drawer.getByLabel("Items", { exact: true });
+  await itemSelect.selectOption({ label: commaItem });
+  await itemSelect.selectOption({ label: secondItem });
   const itemChips = drawer.getByRole("list", { name: "Chosen items" });
   await expect(itemChips).toContainText(commaItem);
   await expect(itemChips).toContainText(secondItem);
@@ -563,14 +565,15 @@ test("Item Sales and Invoice Details support multi-select Items and Invoice Stat
     `/reports/invoice-details?start=2025-01-01&end=${today()}&clients=${client.sourceId}`,
   );
   await page.getByRole("button", { name: "Report Settings" }).click();
-  await drawer.getByLabel("Invoice Status").selectOption({ label: "Paid" });
-  await drawer.getByLabel("Invoice Status").selectOption({ label: "Overdue" });
+  const statusSelect = drawer.getByLabel("Invoice Status", { exact: true });
+  await statusSelect.selectOption({ label: "Paid" });
+  await statusSelect.selectOption({ label: "Overdue" });
   const statusChips = drawer.getByRole("list", { name: "Chosen invoice status" });
   await expect(statusChips).toContainText("Paid");
   await expect(statusChips).toContainText("Overdue");
   await statusChips.getByRole("button", { name: "Remove Overdue" }).click();
   await expect(statusChips).not.toContainText("Overdue");
-  await drawer.getByLabel("Invoice Status").selectOption({ label: "Overdue" });
+  await statusSelect.selectOption({ label: "Overdue" });
   await drawer.getByRole("button", { name: "Apply" }).click();
   await expect(page).toHaveURL(/invoiceStatus=paid(%2C|,)overdue/);
   await expect(main).toContainText(`#${paid.invoiceNumber}`);
