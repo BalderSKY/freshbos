@@ -47,7 +47,8 @@ export function reportCsvRows(
       if (!r.cells.some((c) => c !== "" && c !== null && c !== undefined)) continue;
     }
     const entries: Array<[string, string | number]> = [
-      ["Group", r.kind === "section" ? r.label : group],
+      // A pinned row (the report's own summary and totals) belongs to no group (#1011 review).
+      ["Group", r.kind === "section" ? r.label : r.pinned ? "" : group],
       [report.columns[0]?.label || "Account / Item", r.label],
       ...r.cells.map((c, i): [string, string | number] => [
         report.columns[i + 1]?.label ?? `Col ${i + 1}`,
