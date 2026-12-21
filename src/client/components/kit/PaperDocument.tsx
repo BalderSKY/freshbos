@@ -396,25 +396,6 @@ function CompanySender({
  * becomes the new flat amount, or the flat amount becomes a percent of the total (2 decimals). A value
  * already typed in for the new type is kept.
  */
-/**
- * The deposit the editor previews and sends, worked out with the same rule as saving and Checkout
- * (requestedDepositMinor in shared/deposit.ts).
- */
-export function editorDepositAmount(input: {
-  mode: "percent" | "amount";
-  percent: number;
-  flat: number;
-  depositBase: number;
-  currencyCode?: string | null;
-}): number {
-  const { amountMinor } = requestedDepositMinor(
-    input.mode === "percent" ? { depositPercent: input.percent } : { depositAmount: input.flat },
-    currencyMinor(input.depositBase, input.currencyCode),
-    { currencyCode: input.currencyCode },
-  );
-  return Number(formatCurrencyMinor(amountMinor, input.currencyCode));
-}
-
 export function switchDepositMode(
   current: {
     mode: "percent" | "amount";
@@ -432,6 +413,25 @@ export function switchDepositMode(
   const fromFlat =
     current.base > 0 ? Math.round((current.amount / current.base) * 10_000) / 100 : 0;
   return { mode, percent: percent > 0 ? percent : Math.min(100, Math.max(0, fromFlat)), flat };
+}
+
+/**
+ * The deposit the editor previews and sends, worked out with the same rule as saving and Checkout
+ * (requestedDepositMinor in shared/deposit.ts).
+ */
+export function editorDepositAmount(input: {
+  mode: "percent" | "amount";
+  percent: number;
+  flat: number;
+  depositBase: number;
+  currencyCode?: string | null;
+}): number {
+  const { amountMinor } = requestedDepositMinor(
+    input.mode === "percent" ? { depositPercent: input.percent } : { depositAmount: input.flat },
+    currencyMinor(input.depositBase, input.currencyCode),
+    { currencyCode: input.currencyCode },
+  );
+  return Number(formatCurrencyMinor(amountMinor, input.currencyCode));
 }
 
 export function DocumentStatusBanner({
@@ -3059,12 +3059,13 @@ export function PaperDocumentEditor({
                                 setDepositFlat(v);
                                 setCapNote(null);
                               }}
-                              // More than the total is saved as the total: show that here.
+                              // More than the total without late fees is saved as that: show it here.
                               onBlur={() => {
-                                if (depositFlat > total && total >= 0) {
-                                  setDepositFlat(total);
+                                const most = totals.depositBase;
+                                if (depositFlat > most && most >= 0) {
+                                  setDepositFlat(most);
                                   setCapNote(
-                                    `A deposit can't be more than the total, so it's ${formatMoney(total, currencyCode)}.`,
+                                    `A deposit can't be more than the total${most < total ? " without late fees" : ""}, so it's ${formatMoney(most, currencyCode)}.`,
                                   );
                                 }
                               }}
