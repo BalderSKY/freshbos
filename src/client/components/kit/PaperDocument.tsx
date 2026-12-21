@@ -45,6 +45,7 @@ import {
   MAX_INSTALLMENTS,
   MIN_INSTALLMENTS,
   convertedSchedule,
+  evenInstallmentAmountsMinor,
   evenSchedule,
   installmentAmountsMinor,
   resizedInstallments,
@@ -1646,14 +1647,14 @@ export function PaperDocumentEditor({
       // Keep the dates already chosen; a new installment comes a month after the one before it.
       const installments = resizedInstallments(prev.installments, even.installments);
       if (prev.mode === "amount" && installments.length) {
-        const each = Math.floor(scheduleBaseMinor / installments.length);
+        const scale = moneyScale(currencyCode);
+        const amounts = evenInstallmentAmountsMinor(
+          scheduleBaseMinor,
+          installments.length,
+          currencyCode,
+        );
         installments.forEach((inst, i) => {
-          inst.value = formatMinor(
-            i === installments.length - 1
-              ? scheduleBaseMinor - each * (installments.length - 1)
-              : each,
-            moneyScale(currencyCode),
-          );
+          inst.value = formatMinor(amounts[i], scale);
         });
       }
       return { mode: prev.mode, installments };
