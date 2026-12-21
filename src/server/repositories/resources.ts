@@ -160,7 +160,7 @@ import {
   overpaymentInvoiceSourceId,
 } from "../../shared/credits";
 import { billLineCategory } from "../../shared/bill-category";
-import { validateResourceBody } from "./validation";
+import { isEntryStart, validateResourceBody } from "./validation";
 import {
   billPaymentMismatch,
   billPaymentProblem,
@@ -8884,6 +8884,7 @@ function createTypedResourceImpl(
             : true;
       const activeTimer = Boolean(body.activeTimer ?? body.active_timer ?? !isLogged);
       const startedAt = str(body.startedAt ?? body.started_at ?? body.date) ?? nowIso;
+      assertEntryStart(startedAt);
       const localStartedAt = entryLocalStart(startedAt, biz.timezone);
       const billable = Boolean(body.billable ?? true);
       const billed = Boolean(body.billed ?? false);
@@ -11523,8 +11524,10 @@ function updateTypedResourceImpl(
       let startedAt = prevStarted;
       let localStartedAt = prevLocal;
       if (dateIn) {
+        // The stored start sent back is no change, so an older entry with a bad one can still be edited.
+        const changed = dateIn !== prevStarted && dateIn !== prevLocal;
+        if (changed) assertEntryStart(dateIn);
         if (/^\d{4}-\d{2}-\d{2}$/.test(dateIn)) {
-          if (!isRealIsoDate(dateIn)) throw httpError(400, invalidDateMessage(dateIn));
           // Saving the entry's current day keeps both timestamps as stored, so an older row
           // (or one in a fall-back hour) isn't shifted or rejected as a date change.
           if (dateIn !== (prevLocal || prevStarted || "").slice(0, 10)) {
@@ -11543,13 +11546,9 @@ function updateTypedResourceImpl(
                     .replace(".000Z", "Z")
                 : `${dateIn}${keepTime(prevStarted)}`;
           }
-        } else if (!Number.isNaN(Date.parse(dateIn))) {
-          if (dateIn !== prevStarted && dateIn !== prevLocal) {
-            startedAt = dateIn;
-            localStartedAt = entryLocalStart(dateIn, timeZone);
-          }
-        } else {
-          throw httpError(400, "Date must be YYYY-MM-DD or an ISO timestamp");
+        } else if (changed) {
+          startedAt = dateIn;
+          localStartedAt = entryLocalStart(dateIn, timeZone);
         }
       }
 
@@ -13101,6 +13100,17 @@ function withStartEndTimes(body: Body, fallbackDate: string): Body {
     ...rest
   } = body;
   return { ...rest, startedAt: out.startedAt, duration: out.duration };
+}
+
+/** Refuses a time entry's new start that isn't a date: no day, month or date range would list the entry. */
+function assertEntryStart(value: string): void {
+  if (isEntryStart(value)) return;
+  throw httpError(
+    400,
+    /^\d{4}-\d{2}-\d{2}/.test(value) && !isRealIsoDay(value)
+      ? invalidDateMessage(value)
+      : "Date must be YYYY-MM-DD or an ISO timestamp",
+  );
 }
 
 /**
