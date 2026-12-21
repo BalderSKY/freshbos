@@ -2274,7 +2274,6 @@ function ClientForm({
                         type="button"
                         className="btn ghost sm"
                         onClick={() => removeSecondaryContact(idx)}
-                        title="Remove contact"
                         aria-label={`Remove contact ${idx + 1}`}
                       >
                         <Trash2 size={14} />
