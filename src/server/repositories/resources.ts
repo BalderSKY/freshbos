@@ -4579,6 +4579,35 @@ const DISCOUNT_KEYS = [
   "discount_percent",
 ] as const;
 
+/** A flat discount in the body other than the stored one, which a record sent back whole repeats. */
+function setsDiscountTotal(body: Body, existing: Record<string, unknown>, currency: string) {
+  const given = body.discountTotal ?? body.discount_total;
+  if (given === undefined || given === null) return false;
+  if (Math.abs(num(given)) === Math.abs(num(existing.discountTotal))) return false;
+  assertCentsAmount(given, currency);
+  return true;
+}
+
+/**
+ * An invoice or estimate with lines totals what they come to. Another amount sent without new lines
+ * is refused, as a credit note's is, rather than answered ok and ignored.
+ */
+function assertAmountFollowsLines(
+  body: Body,
+  existing: Record<string, unknown>,
+  totalAmount: number,
+  label: "invoice" | "estimate",
+) {
+  if (body.amount === undefined || Array.isArray(body.lines)) return;
+  if (!Array.isArray(existing.lines) || existing.lines.length === 0) return;
+  const amount = num(body.amount);
+  if (amount === num(existing.amount) || amount === totalAmount) return;
+  throw httpError(
+    400,
+    `An ${label}'s amount is the total of its lines, discount and taxes. Send the lines with the new amounts instead.`,
+  );
+}
+
 /**
  * The configured taxes marked Compound (by name), for working out which line taxes compound. See
  * lineCompounding in src/shared/document-math.ts.
@@ -10016,13 +10045,14 @@ function updateTypedResourceImpl(
         assertDocumentNumberFree(db, "invoices", invoiceNumber, sourceId);
 
       const hasLinesUpdate = Array.isArray(body.lines);
-      const hasDiscountUpdate = DISCOUNT_KEYS.some((k) => body[k] !== undefined);
+      const hasDiscountTotal = setsDiscountTotal(body, existing, currency);
+      const hasDiscountUpdate =
+        DISCOUNT_KEYS.some((k) => body[k] !== undefined) || hasDiscountTotal;
       // Lines or discount may be updated on their own: the other keeps its stored value.
       const linesInput = {
         ...body,
         ...(hasDiscountUpdate ||
-        body.discountTotal !== undefined ||
-        body.discount_total !== undefined
+        (hasLinesUpdate && (body.discountTotal !== undefined || body.discount_total !== undefined))
           ? {}
           : { discountValue: existing.discountValue, discountTotal: existing.discountTotal }),
         lines: hasLinesUpdate
@@ -10045,6 +10075,7 @@ function updateTypedResourceImpl(
           : null;
 
       const totalAmount = math ? math.totalAmount : num(existing.amount);
+      assertAmountFollowsLines(body, existing, totalAmount, "invoice");
       // A percentage deposit leaves the late fee out (see computeDocumentLinesAndTotals).
       const depositBase = (
         math ?? computeDocumentLinesAndTotals(linesInput, existing.amount, compoundTaxes(db))
@@ -10198,9 +10229,9 @@ function updateTypedResourceImpl(
       // Marked as sent (or viewed) by hand: no longer a draft that only a payment made look sent.
       if (reqStatus && displayStatus !== "draft") delete nextRaw[DRAFT_UNTIL_PAID];
 
-      // A discount change re-spreads the discount over the lines, so each line's tax changes too:
-      // rewrite the lines then as well, not only when new lines were sent.
-      if ((hasLinesUpdate || hasDiscountUpdate) && math) {
+      // A discount change re-spreads the discount over the lines, so each line's tax changes too, and
+      // a new currency re-rounds them: rewrite the lines then as well, not only when new ones were sent.
+      if ((hasLinesUpdate || hasDiscountUpdate || currencyChanged) && math) {
         const numId = Number(sourceId) || 0;
         const oldLines = Array.isArray(existing.lines)
           ? (existing.lines as Array<Record<string, unknown>>)
@@ -10410,13 +10441,14 @@ function updateTypedResourceImpl(
         assertDocumentNumberFree(db, "estimates", estimateNumber, sourceId);
 
       const hasLinesUpdate = Array.isArray(body.lines);
-      const hasDiscountUpdate = DISCOUNT_KEYS.some((k) => body[k] !== undefined);
+      const hasDiscountTotal = setsDiscountTotal(body, existing, currency);
+      const hasDiscountUpdate =
+        DISCOUNT_KEYS.some((k) => body[k] !== undefined) || hasDiscountTotal;
       // Lines or discount may be updated on their own: the other keeps its stored value.
       const linesInput = {
         ...body,
         ...(hasDiscountUpdate ||
-        body.discountTotal !== undefined ||
-        body.discount_total !== undefined
+        (hasLinesUpdate && (body.discountTotal !== undefined || body.discount_total !== undefined))
           ? {}
           : { discountValue: existing.discountValue, discountTotal: existing.discountTotal }),
         lines: hasLinesUpdate ? body.lines : existing.lines,
@@ -10437,6 +10469,7 @@ function updateTypedResourceImpl(
           : null;
 
       const totalAmount = math ? math.totalAmount : num(existing.amount);
+      assertAmountFollowsLines(body, existing, totalAmount, "estimate");
       const discountRate = math ? math.discountRate : num(existing.discountValue);
       const discountAmount = math ? math.discountAmount : Math.abs(num(existing.discountTotal));
       const currentStatus = (existing.uiStatus as string | null) ?? "draft";
@@ -10586,8 +10619,9 @@ function updateTypedResourceImpl(
         else if (nextRaw.documentType === "proposal") nextRaw.documentType = "estimate";
       }
 
-      // A discount change re-allocates the discount over the lines, so their stored tax amounts change too.
-      if ((hasLinesUpdate || hasDiscountUpdate) && math) {
+      // A discount change re-allocates the discount over the lines, so their stored tax amounts change
+      // too, and a new currency re-rounds them.
+      if ((hasLinesUpdate || hasDiscountUpdate || currencyChanged) && math) {
         const numId = Number(sourceId) || 0;
         const rawLines = math.lines.map((l) => ({
           lineid: l.position,
