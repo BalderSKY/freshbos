@@ -212,6 +212,9 @@ describe("a deleted document", () => {
     refused(await t.request("POST", "/api/emails/send", email), "emails/send");
     const archived = { visibilityState: 2 };
     refused(await t.request("PUT", `/api/resources/${d.resource}/${id}`, archived), "update");
+    if (d.resource === "invoices" || d.resource === "estimates") {
+      refused(await t.request("GET", `/api/${d.resource}/${id}/share-link`), "share-link");
+    }
     if (d.resource === "invoices") {
       refused(
         await t.request("PUT", `/api/resources/invoices/${id}`, { status: "sent" }),
@@ -260,6 +263,9 @@ describe("a deleted document", () => {
     }
 
     expect((await act(d.resource, id, "restore")).status).toBe(200);
+    if (d.resource === "invoices" || d.resource === "estimates") {
+      expect((await t.request("GET", `/api/${d.resource}/${id}/share-link`)).status).toBe(200);
+    }
     expect((await act(d.resource, id, "send_by_email", to)).status).toBe(200);
     expect(sent).toHaveLength(1);
   });

@@ -86,6 +86,7 @@ import { normalizeProposalSections } from "../../shared/rich-text";
 import { documentBrandFrom, resolveDocumentStyle } from "../../shared/document-style";
 import { getBusinessProfile } from "../settings-store";
 import {
+  assertDocumentNotDeleted,
   documentStyleFields,
   executeResourceAction,
   recomputeInvoiceBalances,
@@ -206,6 +207,12 @@ export const shareLink = defineOp({
         .prepare(`SELECT client_source_id AS id FROM ${kind}s WHERE source_id = ?`)
         .get(row.sourceId) as { id: string | null } | undefined;
       if (!canSeeClient(ctx, doc?.id ?? null)) throw new OpError(404, `${spec.label} not found`);
+      assertDocumentNotDeleted(
+        ctx.db,
+        kind === "invoice" ? "invoices" : "estimates",
+        row.sourceId,
+        "share_link",
+      );
     }
     const token = getOrCreatePublicToken(ctx.sqlite, kind satisfies PublicEntityType, row.sourceId);
     const business = kind === "checkout_link" ? nonPrimaryBusinessId(ctx.sqlite) : null;
