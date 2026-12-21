@@ -67,3 +67,20 @@ describe("STRIPE_API_BASE_URL", () => {
     }
   });
 });
+
+describe("APP_URL", () => {
+  it("keeps only the site's address, so links work when a page's address was pasted", () => {
+    const appUrl = (value: string) => load({ APP_URL: value }).runtimeEnv.appUrl;
+    expect(load({}).runtimeEnv.appUrl).toBeNull();
+    for (const value of [
+      "https://books.example.com",
+      "https://books.example.com/",
+      "https://books.example.com/dashboard",
+      "https://books.example.com/dashboard/?tab=1#top",
+    ])
+      expect(appUrl(value), value).toBe("https://books.example.com");
+    expect(appUrl("http://localhost:5173/")).toBe("http://localhost:5173");
+    // An address that can't be read counts as not set: the Worker still starts.
+    expect(appUrl("https://books.example.com:99999")).toBeNull();
+  });
+});

@@ -2698,7 +2698,7 @@ export function plaidWebhookUrl(db?: object): string | null {
     if (url.protocol !== "https:" || /^(localhost|127\.|\[::1\])/.test(url.hostname)) return null;
     // A business other than #1 has its own webhook URL (#290); business #1 keeps the bare one.
     const business = db ? nonPrimaryBusinessId(db) : null;
-    return `${url.origin}${url.pathname.replace(/\/$/, "")}/api/webhooks/plaid${business ? `/${business}` : ""}`;
+    return `${url.origin}/api/webhooks/plaid${business ? `/${business}` : ""}`;
   } catch {
     return null;
   }

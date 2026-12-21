@@ -277,7 +277,8 @@ export function loadRuntimeConfig(env: WorkerEnv): RuntimeConfig {
   const config: RuntimeConfig = {
     runtimeEnv: {
       runtime: "worker",
-      appUrl: v.APP_URL ? v.APP_URL.replace(/\/$/, "") : null,
+      // Freshbos is served at the root of its address: a pasted page address would break every link.
+      appUrl: v.APP_URL ? httpOrigin(v.APP_URL) : null,
       production: v.ENVIRONMENT !== "development",
       allowedOrigins: (v.ALLOWED_ORIGINS ?? "")
         .split(",")
