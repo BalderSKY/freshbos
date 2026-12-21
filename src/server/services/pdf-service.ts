@@ -2481,7 +2481,7 @@ class PdfDocumentBuilder {
       const total = this.pages.length;
       this.pages.forEach((cmds, i) => {
         const label = R.t("pageOf", { page: i + 1, total });
-        const x = 564 - pdfTextWidth(label, 8);
+        const x = this.pageWidth - 48 - pdfTextWidth(label, 8);
         cmds.push(
           `/Artifact <</Type /Pagination /Subtype /Footer>> BDC BT /F1 8.0 Tf 0.392 0.455 0.545 rg ${x.toFixed(2)} 36.00 Td ${this.encodeText(label, false)} Tj ET EMC`,
         );
@@ -4255,6 +4255,9 @@ function renderReportPdfBuffer(db: DatabaseClient, report: ReportPdfInput): Buff
   const widths = natural.map((w) => w * size + PAD);
   const spare = usable - widths.reduce((a, b) => a + b, 0);
   if (spare > 0) widths[0] += spare;
+  // Still too wide at the smallest size (seven-figure amounts in every month): the label column,
+  // whose names are cut to fit anyway, gives up the difference so the last columns stay on the page.
+  else widths[0] = Math.max(widths[0] + spare, Math.min(widths[0], 8 * size + PAD));
   const xs: number[] = [];
   widths.reduce((x, w, i) => ((xs[i] = x), x + w), left);
   const lineH = Math.max(10, size * 1.75);
