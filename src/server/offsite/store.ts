@@ -288,6 +288,20 @@ export function markCopied(
     .run(key, size, etag, at);
 }
 
+export function listCopiedKeys(sqlite: SqliteDatabase): string[] {
+  ensureOffsiteTables(sqlite);
+  return (
+    sqlite.prepare(`SELECT key FROM ${OFFSITE_FILES_TABLE} ORDER BY key`).all() as Array<{
+      key: string;
+    }>
+  ).map((r) => r.key);
+}
+
+export function forgetCopied(sqlite: SqliteDatabase, key: string): void {
+  ensureOffsiteTables(sqlite);
+  sqlite.prepare(`DELETE FROM ${OFFSITE_FILES_TABLE} WHERE key = ?`).run(key);
+}
+
 /**
  * When the last good backup is overdue: older than the schedule plus a margin (or, before the
  * first one, that long after backups were turned on). Null when it isn't.

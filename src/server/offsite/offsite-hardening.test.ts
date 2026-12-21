@@ -111,6 +111,11 @@ describe("S3 client", () => {
     const client = createS3Client(S3, async () => new Response(stream));
     await expect(client.listObjects("")).rejects.toThrow(/too large/);
     expect(state.sent).toBeLessThanOrEqual(MAX_RESPONSE_BYTES + 2 * 1024 * 1024);
+
+    const { stream: getStream, state: getState } = endless();
+    const getClient = createS3Client(S3, async () => new Response(getStream));
+    await expect(getClient.getObject("k")).rejects.toThrow(/too large/);
+    expect(getState.sent).toBeLessThanOrEqual(MAX_RESPONSE_BYTES + 2 * 1024 * 1024);
   });
 });
 

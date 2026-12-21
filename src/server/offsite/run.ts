@@ -10,7 +10,8 @@
  * Memory stays small whatever the size of the books: the database is written as it is read, one
  * export page at a time, and uploaded in 8 MiB multipart parts; each file is streamed the same way.
  * A run copies files for at most RUN_BUDGET_MS, then carries on at the next alarm. Copies beyond
- * the number to keep are deleted. A failure is retried with backoff and emails the owner once per
+ * the number to keep are deleted, and copied files no kept backup needs any more are pruned in
+ * batches within the same budget. A failure is retried with backoff and emails the owner once per
  * run of failures (`backups.offsite_failed`).
  */
 import type { SqliteDatabase } from "../../db/d1-adapter";
@@ -18,13 +19,15 @@ import { backupSqlLines } from "../../scripts/lib/backup-file";
 import type { BackupStats, ExportApi } from "../../scripts/lib/backup-file";
 import { exportTablePage, listExportTables } from "../ops/admin";
 import type { FileStorage } from "../file-storage";
-import { BackupEncryptor, encryptBytes, newBackupKey } from "./encryption";
+import { BackupEncryptor, decryptBytes, encryptBytes, newBackupKey } from "./encryption";
 import type { BackupKey } from "./encryption";
-import { createS3Client, PART_BYTES, S3UploadWriter } from "./s3-client";
+import { createS3Client, PART_BYTES, S3Error, S3UploadWriter } from "./s3-client";
 import type { Fetch, S3Client } from "./s3-client";
 import type { HostResolver } from "../webhooks/destination";
 import {
   alreadyCopied,
+  forgetCopied,
+  listCopiedKeys,
   markCopied,
   patchOffsiteState,
   readOffsiteConfig,
@@ -33,8 +36,10 @@ import {
 } from "./store";
 import type { OffsiteConfig } from "./store";
 
-/** File copying stops after this long and carries on at the next alarm. */
+/** File copying and pruning stop after this long and carry on at the next alarm. */
 export const RUN_BUDGET_MS = 5 * 60 * 1000;
+/** Maximum orphaned files deleted in one alarm run (stays well under Worker subrequest limits). */
+export const PRUNE_BATCH_SIZE = 100;
 /** Waits before trying again after 1, 2, 3, ... failures in a row. */
 const RETRY_AFTER_MS = [1, 3, 6, 12, 24].map((h) => h * 60 * 60 * 1000);
 
@@ -56,6 +61,7 @@ export type OffsiteRunDeps = {
   now?: () => number;
   budgetMs?: number;
   partBytes?: number;
+  pruneBatchSize?: number;
 };
 
 /** Whether everything needed to back up is set (the secrets may still be unreadable). */
@@ -182,20 +188,141 @@ function bucketFiles(sqlite: SqliteDatabase) {
     .all() as Array<{ key: string; size: number | null; sha256: string | null }>;
 }
 
+/** Every stored file key currently active in the live `files` table (safety net for pruning). */
+function liveFileKeys(sqlite: SqliteDatabase): Set<string> {
+  const rows = sqlite
+    .prepare(
+      `SELECT DISTINCT local_path AS key FROM files
+       WHERE local_path IS NOT NULL AND local_path != ''`,
+    )
+    .all() as Array<{ key: string }>;
+  return new Set(rows.map((r) => r.key));
+}
+
+async function listBackupFolders(client: S3Client, prefix: string): Promise<string[]> {
+  const root = `${prefix}${BACKUPS_FOLDER}`;
+  return (await client.listAll(root, "/")).filter((f) => f.startsWith(`${root}freshbos-`)).sort();
+}
+
+async function retainBackupFolders(
+  client: S3Client,
+  prefix: string,
+  keep: number,
+): Promise<{ deleted: number; kept: string[] }> {
+  const folders = await listBackupFolders(client, prefix);
+  const dropCount = Math.max(0, folders.length - Math.max(1, keep));
+  const old = folders.slice(0, dropCount);
+  const kept = folders.slice(dropCount);
+  for (const folder of old)
+    for (const key of await client.listAll(folder)) await client.deleteObject(key);
+  return { deleted: old.length, kept };
+}
+
 /** Deletes the oldest backup folders beyond `keep`. Returns how many were deleted. */
 export async function applyRetention(
   client: S3Client,
   prefix: string,
   keep: number,
 ): Promise<number> {
-  const root = `${prefix}${BACKUPS_FOLDER}`;
-  const folders = (await client.listAll(root, "/"))
-    .filter((f) => f.startsWith(`${root}freshbos-`))
-    .sort();
-  const old = folders.slice(0, Math.max(0, folders.length - Math.max(1, keep)));
-  for (const folder of old)
-    for (const key of await client.listAll(folder)) await client.deleteObject(key);
-  return old.length;
+  return (await retainBackupFolders(client, prefix, keep)).deleted;
+}
+
+function parseManifestFileKeys(bytes: Uint8Array): string[] | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(new TextDecoder().decode(bytes));
+  } catch {
+    return null;
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+  const keys = (parsed as Record<string, unknown>).fileKeys;
+  if (!Array.isArray(keys) || !keys.every((k): k is string => typeof k === "string")) return null;
+  return keys;
+}
+
+export type PruneResult = {
+  deleted: number;
+  /** False when the time budget or per-run delete cap stopped pruning early (resume at next alarm). */
+  done: boolean;
+  /** Set when pruning was skipped conservatively (e.g. a kept backup has a legacy or unreadable manifest). */
+  skipped?: "no-kept-backups" | "manifest-unreadable" | "legacy-manifest" | "delete-failed";
+};
+
+export type PruneUnusedFilesOptions = {
+  sqlite: SqliteDatabase;
+  client: S3Client;
+  prefix: string;
+  passphrase: string;
+  /** Kept backup folders (listed from S3 if omitted). */
+  keptFolders?: string[];
+  now?: () => number;
+  started?: number;
+  budgetMs?: number;
+  maxDeletes?: number;
+};
+
+/**
+ * Deletes `<prefix>files/<key>.enc` objects (and their `offsite_backup_files` rows) that neither
+ * any kept backup's manifest nor the live `files` table references any more (#940).
+ *
+ * Skips pruning conservatively if ANY kept backup has a legacy manifest without `fileKeys` or a
+ * manifest that can't be read or decrypted (e.g. after a passphrase change or with a write-only
+ * key), so files still needed by an older kept backup are never deleted.
+ */
+export async function pruneUnusedFiles(options: PruneUnusedFilesOptions): Promise<PruneResult> {
+  const now = options.now ?? Date.now;
+  const started = options.started ?? now();
+  const budget = options.budgetMs ?? RUN_BUDGET_MS;
+  const maxDeletes = Math.max(1, options.maxDeletes ?? PRUNE_BATCH_SIZE);
+
+  const live = liveFileKeys(options.sqlite);
+  const candidates = listCopiedKeys(options.sqlite).filter((key) => !live.has(key));
+  if (candidates.length === 0) return { deleted: 0, done: true };
+
+  let keptFolders = options.keptFolders;
+  if (!keptFolders) {
+    if (now() - started > budget) return { deleted: 0, done: false };
+    try {
+      keptFolders = await listBackupFolders(options.client, options.prefix);
+    } catch {
+      return { deleted: 0, done: true, skipped: "manifest-unreadable" };
+    }
+  }
+  if (keptFolders.length === 0) return { deleted: 0, done: true, skipped: "no-kept-backups" };
+
+  const needed = new Set<string>(live);
+  for (const folder of keptFolders) {
+    if (now() - started > budget) return { deleted: 0, done: false };
+    let plain: Uint8Array;
+    try {
+      const encrypted = await options.client.getObject(`${folder}manifest.json.enc`);
+      plain = await decryptBytes(options.passphrase, encrypted);
+    } catch {
+      return { deleted: 0, done: true, skipped: "manifest-unreadable" };
+    }
+    const fileKeys = parseManifestFileKeys(plain);
+    if (fileKeys === null) return { deleted: 0, done: true, skipped: "legacy-manifest" };
+    for (const key of fileKeys) needed.add(key);
+  }
+
+  const orphaned = candidates.filter((key) => !needed.has(key));
+  let deleted = 0;
+  for (const key of orphaned) {
+    if (deleted >= maxDeletes || now() - started > budget) {
+      return { deleted, done: false };
+    }
+    try {
+      await options.client.deleteObject(`${options.prefix}${FILES_FOLDER}${key}.enc`);
+    } catch (err) {
+      // Already gone from storage: still remove the tracking row.
+      if (!(err instanceof S3Error && err.status === 404)) {
+        return { deleted, done: true, skipped: "delete-failed" };
+      }
+    }
+    forgetCopied(options.sqlite, key);
+    deleted++;
+  }
+  return { deleted, done: true };
 }
 
 /**
@@ -246,6 +373,9 @@ export async function runOffsiteBackupStep(deps: OffsiteRunDeps): Promise<number
         sqlBytes(),
         partBytes,
       );
+      const fileKeys = [
+        ...new Set((stats.fileKeys ?? []).filter((key) => !stats.databaseFileKeys?.has(key))),
+      ].sort();
       const manifest = {
         source: deps.source,
         appVersion: deps.appVersion,
@@ -254,6 +384,7 @@ export async function runOffsiteBackupStep(deps: OffsiteRunDeps): Promise<number
         rows: stats.rows,
         databaseFiles: stats.databaseFileKeys?.size ?? 0,
         filesFolder: `${config.pathPrefix}${FILES_FOLDER}`,
+        fileKeys,
         encryption: "FBOSENC1 (decrypt with pnpm run decrypt-backup)",
       };
       await client.putObject(
@@ -305,7 +436,22 @@ export async function runOffsiteBackupStep(deps: OffsiteRunDeps): Promise<number
       copied++;
     }
 
-    await applyRetention(client, config.pathPrefix, config.keepCopies);
+    const { kept } = await retainBackupFolders(client, config.pathPrefix, config.keepCopies);
+    const pruned = await pruneUnusedFiles({
+      sqlite: deps.sqlite,
+      client,
+      prefix: config.pathPrefix,
+      passphrase: config.passphrase,
+      keptFolders: kept,
+      now,
+      started,
+      budgetMs: budget,
+      maxDeletes: deps.pruneBatchSize,
+    });
+    if (!pruned.done) {
+      patchOffsiteState(deps.sqlite, { run_files: copied, run_bytes: bytes });
+      return now();
+    }
     const recovered = state.consecutiveFailures > 0;
     patchOffsiteState(deps.sqlite, {
       last_success_at: new Date(now()).toISOString(),
