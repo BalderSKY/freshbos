@@ -10021,7 +10021,17 @@ function updateTypedResourceImpl(
       const discountAmount = math ? math.discountAmount : Math.abs(num(existing.discountTotal));
 
       const reqStatus = str(body.status ?? body.v3Status ?? body.displayStatus);
-      let displayStatus = (existing.displayStatus as string | null) ?? "draft";
+      // A deleted invoice reads "deleted" from formatInvoiceRow (#763); keep the stored status so
+      // restoring a deleted draft (or viewed invoice) by update doesn't turn it into sent.
+      const storedDisplayStatus =
+        Number(existing.visibilityState ?? 0) === 1
+          ? db
+              .select({ displayStatus: invoices.displayStatus })
+              .from(invoices)
+              .where(eq(invoices.sourceId, sourceId))
+              .get()?.displayStatus
+          : (existing.displayStatus as string | null);
+      let displayStatus = storedDisplayStatus ?? "draft";
       if (reqStatus === "draft" || reqStatus === "1") displayStatus = "draft";
       else if (reqStatus === "sent" || reqStatus === "2") displayStatus = "sent";
       else if (reqStatus === "viewed" || reqStatus === "3") displayStatus = "viewed";

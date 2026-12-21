@@ -164,4 +164,24 @@ describe("bringing back a deleted invoice made from an estimate with an update",
     expect(updated.json.error).toBe(restored.json.error);
     expect(books()).toEqual({ profit: 500, owed: 500 });
   });
+
+  it("keeps a deleted draft a draft instead of posting it as sent", async () => {
+    const client = await setup();
+    const draftId = await create("invoices", {
+      clientSourceId: client,
+      createDate: "2026-12-01",
+      dueDate: "2026-12-31",
+      lines: [{ name: "Draft work", qty: 1, unitCost: "500.00" }],
+    });
+    await remove(draftId);
+    const res = await setVisibility(draftId, 0);
+    expect(res.status, JSON.stringify(res.json)).toBe(200);
+    const restored = await record("invoices", draftId);
+    expect({
+      visibilityState: restored.visibilityState,
+      status: restored.status,
+      displayStatus: restored.displayStatus,
+    }).toEqual({ visibilityState: 0, status: "draft", displayStatus: "draft" });
+    expect(books()).toEqual({ profit: 0, owed: 0 });
+  });
 });
