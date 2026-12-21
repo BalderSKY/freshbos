@@ -2012,7 +2012,8 @@ async function runOnSignedActions(deps: AgreementDeps, row: AgreementRow) {
           (s) => String(s ?? "").toLowerCase() === "draft",
         )
       : false;
-    if (!inv) out.invoice = { ok: false, error: "The invoice no longer exists." };
+    if (!inv || Number(inv.visibilityState ?? 0) === 1)
+      out.invoice = { ok: false, error: "The invoice no longer exists." };
     else if (inv.clientSourceId && inv.clientSourceId !== row.clientSourceId)
       out.invoice = { ok: false, error: "The invoice belongs to another client." };
     else if (!draft) out.invoice = { ok: false, error: "The invoice was already sent." };

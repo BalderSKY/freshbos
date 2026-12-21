@@ -1,12 +1,18 @@
 // A deleted invoice can't be archived: an archived one counts in the books, so it would be back
 // without Restore's checks (#242), and what it billed (time, expenses, an estimate) could be billed
-// twice. Bringing it back with an update goes through the same checks. Fictional data only.
+// twice. Bringing it back with an update goes through the same checks. Nor can a deleted invoice,
+// estimate or credit be emailed, shared, marked as sent or converted. Fictional data only.
 import { afterEach, describe, expect, it } from "vite-plus/test";
 import { runReport } from "./repositories/reports";
+import { configureEmailBinding } from "./services/email-service";
+import { writeSettingsSection } from "./settings-store";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "./test-utils";
 
 let t: ReturnType<typeof createTestApp>;
-afterEach(() => t.close());
+afterEach(() => {
+  t.close();
+  configureEmailBinding(null);
+});
 
 const act = (resource: string, id: string, action: string, body: Record<string, unknown> = {}) =>
   t.request("POST", `/api/resources/${resource}/${id}/actions/${action}`, body);
@@ -141,6 +147,96 @@ describe("archiving a deleted invoice", () => {
     expect((await record("invoices", s.deleted)).visibilityState).toBe(1);
     expect((await record("invoices", live)).visibilityState).toBe(2);
     expect(books()).toEqual({ profit: 500, owed: 500 });
+  });
+});
+
+describe("a deleted document", () => {
+  const DOCUMENTS = [
+    {
+      resource: "invoices",
+      type: "invoice",
+      name: "Invoice",
+      actions: ["send_by_email", "mark_sent", "share_link", "archive"],
+    },
+    {
+      resource: "estimates",
+      type: "estimate",
+      name: "Estimate",
+      actions: [
+        "send_by_email",
+        "mark_sent",
+        "share_link",
+        "accept",
+        "decline",
+        "convert_to_invoice",
+        "archive",
+      ],
+    },
+    {
+      resource: "creditNotes",
+      type: "credit_note",
+      name: "Credit",
+      actions: ["send_by_email", "archive"],
+    },
+  ];
+  it.each(DOCUMENTS)("in $resource is left alone until it's restored", async (d) => {
+    const client = await setup();
+    const sent: string[] = [];
+    configureEmailBinding({
+      send: async (m) => {
+        sent.push(m.subject);
+        return { messageId: "<m@example.com>" };
+      },
+    });
+    writeSettingsSection(t.db, "emails", {
+      provider: "cloudflare",
+      smtpFrom: "billing@example.com",
+    });
+    const id = await create(d.resource, {
+      clientSourceId: client,
+      ...(d.resource === "creditNotes"
+        ? { amount: 500 }
+        : { lines: [{ name: "Website", qty: 1, unitCost: "500.00" }] }),
+    });
+    expect((await t.request("DELETE", `/api/resources/${d.resource}/${id}`)).status).toBe(200);
+    const deleted = await record(d.resource, id);
+    const to = { toEmail: "ap@example.com" };
+    const refused = (res: { status: number; json: any }, what: string) =>
+      expect([what, res.status, res.json.error]).toEqual([
+        what,
+        409,
+        expect.stringMatching(`^${d.name} \\S+ was deleted, so it can't be .+\\. Restore it first`),
+      ]);
+    for (const action of d.actions) refused(await act(d.resource, id, action, to), action);
+    const email = { entityType: d.type, entitySourceId: id, ...to };
+    refused(await t.request("POST", "/api/emails/send", email), "emails/send");
+    const archived = { visibilityState: 2 };
+    refused(await t.request("PUT", `/api/resources/${d.resource}/${id}`, archived), "update");
+    expect(sent).toEqual([]);
+    expect(await record(d.resource, id)).toEqual(deleted);
+
+    expect((await act(d.resource, id, "restore")).status).toBe(200);
+    expect((await act(d.resource, id, "send_by_email", to)).status).toBe(200);
+    expect(sent).toHaveLength(1);
+  });
+});
+
+describe("archiving a record that has no archive", () => {
+  it("is refused instead of answering ok", async () => {
+    await setup();
+    const accounts = (await t.request("GET", "/api/resources/journalEntryAccounts")).json.data;
+    const id = await create("manualJournalEntries", {
+      name: "Opening",
+      userEnteredDate: "2026-12-01",
+      currencyCode: "USD",
+      lines: [
+        { accountSourceId: accounts[0].sourceId, debit: 10, credit: 0 },
+        { accountSourceId: accounts[1].sourceId, debit: 0, credit: 10 },
+      ],
+    });
+    const res = await act("manualJournalEntries", id, "archive");
+    expect(res.status).toBe(400);
+    expect(res.json.error).toBe("The archive action isn't available for manualJournalEntries");
   });
 });
 
