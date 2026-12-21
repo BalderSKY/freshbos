@@ -167,11 +167,12 @@ export function importLockDate(sqlite: SqliteDatabase): string | null {
  * ones that still fail are reported in `failed`.
  */
 export function importRecordBatch(
-  ctx: ImportContext,
+  context: ImportContext,
   options: { exportId: string; mode: ImportMode },
   endpointId: string,
   records: unknown[],
 ): BatchResult {
+  const ctx = { ...context, overwrites: options.mode === "refresh" };
   const { sqlite } = ctx;
   // Report snapshots are read-only data from FreshBooks, so they are always refreshed.
   const skipExisting = options.mode === "merge" && !endpointId.startsWith("report:");
