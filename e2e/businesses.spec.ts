@@ -452,6 +452,10 @@ test("API tokens and the MCP address belong to one business", async ({ page, bro
   await expect(tabB.getByRole("main")).toContainText(`/api/mcp/${beta}`);
   const tokenName = uniq("Beta token");
   await tabB.getByLabel("Token name").fill(tokenName);
+  // Safer defaults (#1080): expiry defaults to 90 days, and Create token waits for an explicit access level.
+  await expect(tabB.getByLabel("Expires in")).toHaveValue("90");
+  await expect(tabB.getByRole("button", { name: "Create token" })).toBeDisabled();
+  await tabB.getByRole("radio", { name: /Read-only/ }).check();
   await tabB.getByRole("button", { name: "Create token" }).click();
   await expect(tabB.getByText(`Copy your new token for "${tokenName}"`)).toBeVisible();
   await expect(tabB.getByRole("button", { name: `Revoke ${tokenName}` })).toBeVisible();

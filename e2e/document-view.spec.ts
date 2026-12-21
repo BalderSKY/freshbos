@@ -47,8 +47,32 @@ for (const kind of ["invoice", "estimate"] as const) {
     // Print runs from More Actions, so the menu is still open when the browser takes the page.
     await page.getByRole("button", { name: "More Actions" }).click();
     await expect(page.getByRole("menu")).toBeVisible();
+    // A save toast on screen must not appear on paper (#1088).
+    await page.evaluate(() => {
+      window.dispatchEvent(
+        new CustomEvent("freshbos:toast", { detail: { msg: "Saved just now", kind: "success" } }),
+      );
+    });
+    await expect(page.locator(".toast-wrap .toast")).toBeVisible();
     await page.emulateMedia({ media: "print" });
     await expect(page.locator(".ui-paper-sheet")).toBeVisible();
+    await expect(page.locator(".toast-wrap")).toBeHidden();
+    const printStyles = await page.evaluate(() => {
+      const toastWrap = document.querySelector(".toast-wrap")!;
+      const totals = document.querySelector(".ui-paper-totals-wrap")!;
+      const sheet = document.querySelector(".ui-paper-sheet")!;
+      const sheetStyle = getComputedStyle(sheet);
+      return {
+        toastDisplay: getComputedStyle(toastWrap).display,
+        totalsBreakInside: getComputedStyle(totals).breakInside,
+        sheetPaddingTop: Number.parseFloat(sheetStyle.paddingTop),
+        sheetPaddingLeft: Number.parseFloat(sheetStyle.paddingLeft),
+      };
+    });
+    expect(printStyles.toastDisplay).toBe("none");
+    expect(printStyles.totalsBreakInside).toBe("avoid");
+    expect(printStyles.sheetPaddingTop).toBeLessThan(48);
+    expect(printStyles.sheetPaddingLeft).toBeLessThan(56);
     // Every text that would print is the document's own (the skip link waits above the page).
     const outside = await page.evaluate(() => {
       const sheet = document.querySelector(".ui-paper-sheet")!;

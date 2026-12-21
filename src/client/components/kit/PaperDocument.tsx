@@ -743,16 +743,21 @@ export function PaperDocumentSheet({
 
         {/* Proposal Rich-Text Sections (Overview, Scope of Work, Timeline) when type === "proposal" */}
         {type === "proposal" && data.proposalSections && data.proposalSections.length > 0 ? (
-          <div style={{ margin: "0 0 28px", display: "grid", gap: 20 }}>
+          <div
+            className="ui-paper-proposal-sections"
+            style={{ margin: "0 0 28px", display: "grid", gap: 20 }}
+          >
             {data.proposalSections.map((sec) => (
               <div
                 key={sec.id}
+                className="ui-paper-proposal-section"
                 style={{
                   borderTop: `2px solid ${accentColor}`,
                   paddingTop: 14,
                 }}
               >
                 <div
+                  className="ui-paper-proposal-heading"
                   style={{
                     fontSize: 15,
                     fontWeight: 700,
@@ -975,6 +980,7 @@ export function PaperDocumentSheet({
         {/* Estimate / Proposal Electronic Signature & Acceptance Block */}
         {(type === "estimate" || type === "proposal") && (data.acceptedAt || onAcceptEstimate) ? (
           <div
+            className="ui-paper-signature"
             style={{
               marginTop: 32,
               padding: "18px 20px",

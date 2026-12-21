@@ -79,7 +79,7 @@ export function OAuthConsentPage() {
     enabled: Boolean(clientId),
     retry: false,
   });
-  const [readOnly, setReadOnly] = useState(false);
+  const [accessLevel, setAccessLevel] = useState<"read" | "write" | null>(null);
   const [submitting, setSubmitting] = useState<"approve" | "deny" | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -88,8 +88,13 @@ export function OAuthConsentPage() {
   }, []);
 
   const decide = async (accept: boolean) => {
+    if (accept && writeRequested && accessLevel === null) {
+      setError("Choose Read-only or Read & write access before allowing this app.");
+      return;
+    }
     setSubmitting(accept ? "approve" : "deny");
     setError(null);
+    const readOnly = !writeRequested || accessLevel === "read";
     const scopes = requested.filter((s) => !(readOnly && s === WRITE));
     if (!requested.includes(READ) && !requested.includes(WRITE))
       scopes.push(READ, ...(readOnly ? [] : [WRITE]));
@@ -160,7 +165,7 @@ export function OAuthConsentPage() {
   const publishedBy = clientId.startsWith("https://") ? hostOf(clientId) : null;
   const native = !/^https?:/.test(redirectUri);
   const loopback = isLoopback(redirectUri);
-  const writeAllowed = writeRequested && !readOnly;
+  const writeAllowed = writeRequested && accessLevel === "write";
   const member = session?.user;
 
   return (
@@ -233,32 +238,65 @@ export function OAuthConsentPage() {
       </ul>
 
       {writeRequested ? (
-        <label
+        <fieldset
           style={{
-            display: "flex",
-            alignItems: "flex-start",
+            border: "1px solid var(--border)",
+            borderRadius: 8,
+            padding: "10px 12px 12px",
+            margin: "0 0 16px",
+            display: "grid",
             gap: 8,
-            fontSize: 13.5,
-            marginBottom: 16,
-            cursor: "pointer",
           }}
         >
-          <input
-            type="checkbox"
-            checked={readOnly}
-            onChange={(e) => setReadOnly(e.target.checked)}
-            style={{ marginTop: 3 }}
-          />
-          <span>
-            <strong>Read-only</strong>: let it look things up and run reports, but not create, edit
-            or delete anything
-          </span>
-        </label>
+          <legend style={{ fontSize: 13, fontWeight: 600, padding: "0 4px" }}>Access level</legend>
+          <div style={{ display: "flex", alignItems: "flex-start", gap: 8, fontSize: 13.5 }}>
+            <input
+              id="oauth-access-read"
+              type="radio"
+              name="oauthAccessLevel"
+              value="read"
+              checked={accessLevel === "read"}
+              onChange={() => {
+                setAccessLevel("read");
+                setError(null);
+              }}
+              style={{ marginTop: 3 }}
+            />
+            <label htmlFor="oauth-access-read" style={{ cursor: "pointer" }}>
+              <strong>Read-only</strong> — let it look things up and run reports, but not create,
+              edit or delete anything
+            </label>
+          </div>
+          <div style={{ display: "flex", alignItems: "flex-start", gap: 8, fontSize: 13.5 }}>
+            <input
+              id="oauth-access-write"
+              type="radio"
+              name="oauthAccessLevel"
+              value="write"
+              checked={accessLevel === "write"}
+              onChange={() => {
+                setAccessLevel("write");
+                setError(null);
+              }}
+              style={{ marginTop: 3 }}
+            />
+            <label htmlFor="oauth-access-write" style={{ cursor: "pointer" }}>
+              <strong>Read &amp; write</strong> — let it look things up and create, edit or delete
+              records within your role's permissions
+            </label>
+          </div>
+        </fieldset>
       ) : (
         <p className="muted" style={{ fontSize: 13.5, margin: "0 0 16px" }}>
           This app asked for read-only access.
         </p>
       )}
+
+      {writeRequested && accessLevel === null ? (
+        <p className="muted" style={{ fontSize: 12.5, margin: "-8px 0 14px" }}>
+          Choose Read-only or Read &amp; write to continue.
+        </p>
+      ) : null}
 
       <FormError message={error} />
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
@@ -266,7 +304,7 @@ export function OAuthConsentPage() {
           type="button"
           className="btn primary auth-submit"
           onClick={() => decide(true)}
-          disabled={submitting !== null}
+          disabled={submitting !== null || (writeRequested && accessLevel === null)}
           style={{ flex: 1 }}
         >
           {submitting === "approve" ? "Connecting…" : "Allow"}

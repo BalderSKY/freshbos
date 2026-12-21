@@ -306,6 +306,8 @@ export function BankingPage() {
     await Promise.all([
       qc.invalidateQueries({ queryKey: ["resources", "bankConnections"] }),
       qc.invalidateQueries({ queryKey: ["resources", "bankTransactions"] }),
+      qc.invalidateQueries({ queryKey: ["resources", "journalEntryAccounts"] }),
+      qc.invalidateQueries({ queryKey: ["resources", "journalEntrySubAccounts"] }),
       qc.invalidateQueries({ queryKey: ["banking", "transfer-suggestions"] }),
       qc.invalidateQueries({ queryKey: ["reconciliations"] }),
       qc.invalidateQueries({ queryKey: ["reconciliation"] }),
@@ -1393,6 +1395,9 @@ type RemovalPlan = {
   blockedReason: string | null;
   /** Other accounts on the same Plaid login that keep syncing. */
   otherAccountsOnLogin?: number;
+  ledgerAccountRemoved?: boolean;
+  ledgerAccountKept?: boolean;
+  ledgerAccountName?: string | null;
 };
 
 function useRemovalPlan(conn: BankConnection) {
@@ -1484,6 +1489,19 @@ function RemoveConnectionModal({
                 <li>
                   {plural(plan.matchesRemoved, "match", "matches")} to payments, income or transfers
                   will be undone; those records stay.
+                </li>
+              ) : null}
+              {plan.ledgerAccountRemoved ? (
+                <li>
+                  Its Chart of Accounts sub-account
+                  {plan.ledgerAccountName ? ` (“${plan.ledgerAccountName}”)` : ""} has no postings
+                  and will be removed too.
+                </li>
+              ) : plan.ledgerAccountKept ? (
+                <li>
+                  Its Chart of Accounts account
+                  {plan.ledgerAccountName ? ` (“${plan.ledgerAccountName}”)` : ""} has existing
+                  ledger postings or is used elsewhere and will be kept in the Chart of Accounts.
                 </li>
               ) : null}
             </ul>
