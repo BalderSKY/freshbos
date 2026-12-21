@@ -904,11 +904,14 @@ export function BellNotificationRow({
   onOpen: (target: NotificationItem) => void;
   onToggleRead: (target: NotificationItem) => void;
 }) {
+  const titleId = useId();
   return (
     <div className={`notif-row ${n.read ? "" : "unread"}`}>
       <div className="notif-row-main">
         <button type="button" className="notif-item" onClick={() => onOpen(n)}>
-          <span className="notif-title">{n.title}</span>
+          <span id={titleId} className="notif-title">
+            {n.title}
+          </span>
           {n.message ? <span className="notif-msg">{n.message}</span> : null}
           {n.createdAt ? (
             <span className="faint notif-when">{relativeTime(n.createdAt)}</span>
@@ -917,7 +920,8 @@ export function BellNotificationRow({
         <button
           type="button"
           className={`notif-read-toggle ${n.read ? "is-read" : "is-unread"}`}
-          aria-label={n.read ? `Mark "${n.title}" as unread` : `Mark "${n.title}" as read`}
+          aria-label={n.read ? "Mark as unread" : "Mark as read"}
+          aria-describedby={titleId}
           title={n.read ? "Mark as unread" : "Mark as read"}
           disabled={toggling}
           onClick={() => onToggleRead(n)}

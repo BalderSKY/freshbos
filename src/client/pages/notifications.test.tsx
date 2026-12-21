@@ -27,23 +27,27 @@ const sampleItems: NotificationItem[] = [
 ];
 
 describe("BellNotificationRow (#694)", () => {
-  it("renders a sibling read/unread toggle button with disambiguated aria-label", () => {
+  it("renders a sibling read/unread toggle button linked to the title via aria-describedby", () => {
     const unreadHtml = renderToStaticMarkup(
       <BellNotificationRow item={sampleItems[0]} onOpen={() => {}} onToggleRead={() => {}} />,
     );
     expect(unreadHtml).toContain('class="notif-row unread"');
+    const titleId = unreadHtml.match(/<span id="([^"]+)" class="notif-title">/)?.[1];
+    expect(titleId).toBeTruthy();
     // Toggle button is a sibling, never nested inside the row navigation button.
-    expect(unreadHtml).toMatch(
-      /<\/button><button type="button" class="notif-read-toggle is-unread" aria-label="Mark &quot;Invoice 0042 paid in full&quot; as read" title="Mark as read"/,
+    expect(unreadHtml).toContain(
+      `</button><button type="button" class="notif-read-toggle is-unread" aria-label="Mark as read" aria-describedby="${titleId}" title="Mark as read"`,
     );
     expect(unreadHtml).toContain("Send a thank you");
 
     const readHtml = renderToStaticMarkup(
       <BellNotificationRow item={sampleItems[1]} onOpen={() => {}} onToggleRead={() => {}} />,
     );
+    const readTitleId = readHtml.match(/<span id="([^"]+)" class="notif-title">/)?.[1];
+    expect(readTitleId).toBeTruthy();
     expect(readHtml).not.toContain('class="notif-row unread"');
     expect(readHtml).toContain(
-      'aria-label="Mark &quot;Estimate E-1 accepted&quot; as unread" title="Mark as unread"',
+      `aria-label="Mark as unread" aria-describedby="${readTitleId}" title="Mark as unread"`,
     );
   });
 });

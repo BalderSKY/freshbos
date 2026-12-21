@@ -65,6 +65,25 @@ test("a payment received shows in the bell, opening it clears the count, and the
   await expect
     .poll(async () => (await notifications(page)).data.find((n) => n.id === item!.id)?.read)
     .toBe(true);
+
+  // Per-item read/unread toggle in the bell does not navigate away, and View all opens /notifications (#694).
+  await bell.click();
+  const row = page.locator(".notif-menu .notif-row", { hasText: title });
+  await row.getByRole("button", { name: "Mark as unread" }).click();
+  await expect(page).toHaveURL(new RegExp(`/invoices/${invoice.sourceId}$`));
+  await expect(row).toHaveClass(/unread/);
+  await expect
+    .poll(async () => (await notifications(page)).data.find((n) => n.id === item!.id)?.read)
+    .toBe(false);
+
+  await page.locator(".notif-menu").getByRole("link", { name: "View all notifications" }).click();
+  await expect(page).toHaveURL(/\/notifications$/);
+  await expect(page.getByRole("heading", { name: "Notifications" })).toBeVisible();
+  await page.getByRole("tab", { name: /^Unread/ }).click();
+  const pageRow = page.locator(".notif-page-row", { hasText: title });
+  await expect(pageRow).toBeVisible();
+  await pageRow.getByRole("button", { name: /^Mark read/ }).click();
+  await expect(pageRow).toBeHidden();
 });
 
 test("Settings → Notifications switches save, and stay saved", async ({ page }) => {
