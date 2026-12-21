@@ -520,11 +520,18 @@ function usePaperEditorResources(clientIds: Array<string | null | undefined> = [
 
   // What the lines are missing, said above them. A refresh that fails keeps what was loaded.
   const failed = [itemsQuery, servicesQuery, taxesQuery].filter((q) => q.isLoadingError);
+  const paused = [itemsQuery, servicesQuery, taxesQuery].filter(
+    (q) => q.isPaused && q.data === undefined,
+  );
   let missing = "";
   if (taxesQuery.isLoadingError)
     missing = "Couldn't load taxes, so items and services can't be picked yet.";
   else if (failed.length > 0)
     missing = `Couldn't load ${failed.map((q) => (q === itemsQuery ? "items" : "services")).join(" and ")}.`;
+  else if (awaitingTaxes && taxesQuery.isPaused)
+    missing = "You're offline, so taxes haven't loaded and items and services can't be picked yet.";
+  else if (paused.length > 0)
+    missing = `You're offline, so ${paused.map((q) => (q === itemsQuery ? "items" : "services")).join(" and ")} haven't loaded yet.`;
   else if (!taxesQuery.isEnabled)
     missing = "You don't have access to taxes, so services are added without their tax.";
   const linesNotice = missing ? (

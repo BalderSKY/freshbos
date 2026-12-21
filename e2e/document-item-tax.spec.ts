@@ -141,3 +141,37 @@ test("a member who can't read taxes is told services come without them", async (
   await expect(page.getByText("You don't have access to taxes")).toBeVisible();
   await expect(page.getByRole("button", { name: "Retry" })).toHaveCount(0);
 });
+
+test("a new invoice opened offline says taxes haven't loaded until back online", async ({
+  context,
+  page,
+}) => {
+  const item = await taxedItem(page);
+  // Drop the connection as the first taxes read fails so TanStack Query pauses its retry.
+  let dropped = false;
+  await page.route(TAXES, async (route) => {
+    if (!dropped) {
+      dropped = true;
+      await context.setOffline(true);
+      await route.abort("internetdisconnected");
+      return;
+    }
+    await route.fallback();
+  });
+  await page.goto("/invoices/new");
+  await expect(page.getByRole("heading", { name: "New Invoice" })).toBeVisible();
+  await expect(itemName(page, 0)).toBeVisible();
+
+  const notice = page.getByRole("note").filter({ hasText: "offline" });
+  await expect(notice).toBeVisible();
+  await expect(notice.getByRole("button", { name: "Retry" })).toHaveCount(0);
+  await itemName(page, 0).fill(item.name);
+  await expect(page.getByRole("option", { name: item.name })).toHaveCount(0);
+  await itemName(page, 0).fill("");
+
+  await context.setOffline(false);
+  await expect(notice).toHaveCount(0);
+  await itemName(page, 0).fill(item.name.slice(0, -1));
+  await page.getByRole("option", { name: item.name }).click();
+  await expect(lineTax(page, 0)).toHaveText(item.taxLabel);
+});
