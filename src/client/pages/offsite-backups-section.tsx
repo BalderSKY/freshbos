@@ -1,9 +1,11 @@
 /**
- * Settings → Backups → Off-site backups (#911): a copy of the books, and the uploaded files, in an
- * S3-compatible bucket the owner controls (Cloudflare R2 in another account, Backblaze B2, AWS S3,
- * Wasabi, MinIO), daily or weekly, encrypted with a passphrase only the owner knows.
+ * Settings → Backups → Off-site backups (#911, #939): a copy of the books, and the uploaded files,
+ * in storage the owner controls outside this Cloudflare account — either an S3-compatible bucket
+ * (Cloudflare R2 in another account, Backblaze B2, AWS S3, Wasabi, MinIO) or Google Drive — daily
+ * or weekly, encrypted with a passphrase only the owner knows.
  *
- * Saving asks for the owner's password again: it decides where a copy of the whole database goes.
+ * Saving and connecting/disconnecting Google Drive ask for the owner's password again: they decide
+ * where a copy of the whole database goes.
  * Server: src/server/ops/offsite-backups.ts and src/server/offsite/.
  */
 import { useEffect, useState } from "react";
@@ -19,6 +21,9 @@ import { useToast } from "../components/toast";
 export const OFFSITE_KEY = ["backups-offsite"] as const;
 const OFFSITE_LIST_KEY = ["backups-offsite-list"] as const;
 const DOCS_URL = `${REPO_URL}/blob/main/docs/offsite-backups.md`;
+const GOOGLE_DOCS_URL = `${DOCS_URL}#google-drive`;
+
+type OffsiteProvider = "s3" | "google_drive";
 
 type OffsiteRestoreStatus = {
   status: "running" | "completed" | "failed";
@@ -42,12 +47,20 @@ type OffsiteBackupItem = {
 type OffsiteStatus = {
   config: {
     enabled: boolean;
+    provider: OffsiteProvider;
     endpoint: string;
     region: string;
     bucket: string;
     pathPrefix: string;
     accessKeyId: string;
     secretAccessKeySet: boolean;
+    googleRefreshTokenSet: boolean;
+    googleFolderId: string;
+    googleFolderName: string;
+    googleAccountEmail: string;
+    googleConnected: boolean;
+    googleRefreshTokenReadable: boolean;
+    googleNeedsReconnect: boolean;
     passphraseSet: boolean;
     secretAccessKeyReadable: boolean;
     passphraseReadable: boolean;
@@ -56,13 +69,21 @@ type OffsiteStatus = {
     updatedAt: string | null;
   } | null;
   configured: boolean;
+  googleOAuthConfigured: boolean;
+  googleRedirectUri: string;
+  googleEncryptionReady: boolean;
   lastSuccess: {
     at: string;
     folder: string | null;
     bytes: number | null;
     files: number | null;
   } | null;
-  lastFailure: { at: string; message: string | null; consecutive: number } | null;
+  lastFailure: {
+    at: string;
+    message: string | null;
+    code: string | null;
+    consecutive: number;
+  } | null;
   running: { since: string | null; files: number } | null;
   nextRunAt: string | null;
   staleSince: string | null;
@@ -71,6 +92,7 @@ type OffsiteStatus = {
 };
 
 type Form = {
+  provider: OffsiteProvider;
   enabled: boolean;
   endpoint: string;
   region: string;
@@ -78,6 +100,7 @@ type Form = {
   pathPrefix: string;
   accessKeyId: string;
   secretAccessKey: string;
+  googleFolderName: string;
   passphrase: string;
   passphraseAgain: string;
   schedule: "daily" | "weekly";
@@ -85,6 +108,7 @@ type Form = {
 };
 
 const EMPTY: Form = {
+  provider: "s3",
   enabled: true,
   endpoint: "",
   region: "auto",
@@ -92,6 +116,7 @@ const EMPTY: Form = {
   pathPrefix: "freshbos",
   accessKeyId: "",
   secretAccessKey: "",
+  googleFolderName: "Freshbos Backups",
   passphrase: "",
   passphraseAgain: "",
   schedule: "daily",
@@ -128,11 +153,17 @@ export function OffsiteBackupsSection({ twoFactorRequired }: { twoFactorRequired
       q.state.data?.restore?.status === "running" ? 5_000 : q.state.data?.running ? 10_000 : false,
   });
   const canListBackups = Boolean(
-    data?.config?.endpoint &&
-    data.config.bucket &&
-    data.config.accessKeyId &&
-    data.config.secretAccessKeySet &&
-    data.config.secretAccessKeyReadable,
+    data?.config &&
+    (data.config.provider === "google_drive"
+      ? data.config.googleConnected &&
+        data.config.googleRefreshTokenReadable &&
+        !data.config.googleNeedsReconnect &&
+        data.googleOAuthConfigured
+      : data.config.endpoint &&
+        data.config.bucket &&
+        data.config.accessKeyId &&
+        data.config.secretAccessKeySet &&
+        data.config.secretAccessKeyReadable),
   );
   const backupsList = useQuery({
     queryKey: [...OFFSITE_LIST_KEY, data?.config?.updatedAt ?? null],
@@ -143,8 +174,34 @@ export function OffsiteBackupsSection({ twoFactorRequired }: { twoFactorRequired
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null);
   const [confirming, setConfirming] = useState(false);
+  const [googleAction, setGoogleAction] = useState<"connect" | "disconnect" | null>(null);
+  const [googleNotice, setGoogleNotice] = useState<{ ok: boolean; message: string } | null>(null);
   const [running, setRunning] = useState(false);
   const [restoreTarget, setRestoreTarget] = useState<OffsiteBackupItem | null>(null);
+
+  // Surface the result of the Google Drive OAuth callback redirect (?google=connected / ?google_error=...).
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    const connected = url.searchParams.get("google");
+    const errMsg = url.searchParams.get("google_error");
+    if (!connected && !errMsg) return;
+    if (connected === "connected") {
+      setGoogleNotice({
+        ok: true,
+        message:
+          "Google Drive is connected. Choose a backup passphrase and save to turn on automatic backups.",
+      });
+      toast("Google Drive connected.", "success");
+      void queryClient.invalidateQueries({ queryKey: OFFSITE_KEY });
+      void queryClient.invalidateQueries({ queryKey: OFFSITE_LIST_KEY });
+      void queryClient.invalidateQueries({ queryKey: ["backups-offsite-health"] });
+    } else if (errMsg) {
+      setGoogleNotice({ ok: false, message: errMsg });
+    }
+    url.searchParams.delete("google");
+    url.searchParams.delete("google_error");
+    window.history.replaceState({}, "", `${url.pathname}${url.search}${url.hash}`);
+  }, [queryClient, toast]);
 
   // Filled from the saved settings when they load or are saved (not at every refresh).
   const savedAt = data?.config?.updatedAt ?? null;
@@ -153,12 +210,14 @@ export function OffsiteBackupsSection({ twoFactorRequired }: { twoFactorRequired
     if (!c) return;
     setForm({
       ...EMPTY,
+      provider: c.provider,
       enabled: c.enabled,
       endpoint: c.endpoint,
       region: c.region,
       bucket: c.bucket,
       pathPrefix: c.pathPrefix.replace(/\/$/, ""),
       accessKeyId: c.accessKeyId,
+      googleFolderName: c.googleFolderName || "Freshbos Backups",
       schedule: c.schedule,
       keepCopies: c.keepCopies,
     });
@@ -167,6 +226,19 @@ export function OffsiteBackupsSection({ twoFactorRequired }: { twoFactorRequired
 
   const set = <K extends keyof Form>(key: K, value: Form[K]) =>
     setForm((f) => ({ ...f, [key]: value }));
+  const switchProvider = (next: OffsiteProvider) => {
+    setTestResult(null);
+    setForm((f) => ({
+      ...f,
+      provider: next,
+      pathPrefix:
+        next === "google_drive" && f.pathPrefix === "freshbos"
+          ? ""
+          : next === "s3" && !f.pathPrefix
+            ? "freshbos"
+            : f.pathPrefix,
+    }));
+  };
   const minLength = data?.minPassphraseLength ?? 12;
   const passphraseProblem = form.passphrase
     ? form.passphrase.length < minLength
@@ -177,21 +249,32 @@ export function OffsiteBackupsSection({ twoFactorRequired }: { twoFactorRequired
     : data?.config?.passphraseSet
       ? null
       : "Choose a passphrase.";
-  const canSave =
-    form.endpoint.trim() &&
-    form.bucket.trim() &&
-    form.accessKeyId.trim() &&
-    (form.secretAccessKey || data?.config?.secretAccessKeySet) &&
-    !passphraseProblem;
+  const isGoogle = form.provider === "google_drive";
+  const canSave = isGoogle
+    ? Boolean(data?.config?.googleConnected && !passphraseProblem)
+    : Boolean(
+        form.endpoint.trim() &&
+        form.bucket.trim() &&
+        form.accessKeyId.trim() &&
+        (form.secretAccessKey || data?.config?.secretAccessKeySet) &&
+        !passphraseProblem,
+      );
 
-  const destination = () => ({
-    endpoint: form.endpoint.trim(),
-    region: form.region.trim() || "auto",
-    bucket: form.bucket.trim(),
-    pathPrefix: form.pathPrefix.trim(),
-    accessKeyId: form.accessKeyId.trim(),
-    secretAccessKey: form.secretAccessKey,
-  });
+  const destination = () =>
+    isGoogle
+      ? {
+          provider: "google_drive" as const,
+          pathPrefix: form.pathPrefix.trim(),
+        }
+      : {
+          provider: "s3" as const,
+          endpoint: form.endpoint.trim(),
+          region: form.region.trim() || "auto",
+          bucket: form.bucket.trim(),
+          pathPrefix: form.pathPrefix.trim(),
+          accessKeyId: form.accessKeyId.trim(),
+          secretAccessKey: form.secretAccessKey,
+        };
 
   const test = async () => {
     setTesting(true);
@@ -237,9 +320,9 @@ export function OffsiteBackupsSection({ twoFactorRequired }: { twoFactorRequired
       </h2>
       <p className="muted" style={{ margin: 0, fontSize: 13.5 }}>
         A copy of this business's books and uploaded files, made automatically in storage you
-        control outside this Cloudflare account: Cloudflare R2 in another account, Backblaze B2, AWS
-        S3 or any S3-compatible bucket. Everything is encrypted with your backup passphrase before
-        it leaves, so the storage provider can't read it.{" "}
+        control outside this Cloudflare account: Google Drive, Cloudflare R2 in another account,
+        Backblaze B2, AWS S3 or any S3-compatible bucket. Everything is encrypted with your backup
+        passphrase before it leaves, so the storage provider can't read it.{" "}
         <a href={DOCS_URL} target="_blank" rel="noopener noreferrer">
           How to set it up and restore
         </a>
@@ -249,8 +332,33 @@ export function OffsiteBackupsSection({ twoFactorRequired }: { twoFactorRequired
           {errorMessage(error, "Couldn't load off-site backups.")}
         </div>
       ) : null}
+      {googleNotice ? (
+        <div className={googleNotice.ok ? "notice" : "notice warn"} role="status">
+          {googleNotice.message}
+        </div>
+      ) : null}
 
       {data?.restore ? <RestoreProgressBanner restore={data.restore} /> : null}
+
+      {c?.googleNeedsReconnect ? (
+        <div className="notice warn" role="alert" style={{ display: "grid", gap: 8 }}>
+          <div>
+            <strong>Google Drive needs to be reconnected.</strong> Access expired or was revoked, so
+            scheduled backups can't upload until you sign in with Google again.
+          </div>
+          {data?.googleOAuthConfigured ? (
+            <div>
+              <button
+                type="button"
+                className="btn btn-secondary sm"
+                onClick={() => setGoogleAction("connect")}
+              >
+                Reconnect Google Drive
+              </button>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
 
       {data && c ? (
         <div
@@ -263,6 +371,14 @@ export function OffsiteBackupsSection({ twoFactorRequired }: { twoFactorRequired
             fontSize: 13.5,
           }}
         >
+          <div>
+            <strong>Destination: </strong>
+            {c.provider === "google_drive"
+              ? `Google Drive${c.googleFolderName ? ` (${c.googleFolderName})` : ""}${c.googleAccountEmail ? ` · ${c.googleAccountEmail}` : ""}`
+              : c.bucket
+                ? `S3-compatible (${c.bucket})`
+                : "Not configured"}
+          </div>
           <div>
             <strong>Last backup: </strong>
             {data.lastSuccess
@@ -289,10 +405,22 @@ export function OffsiteBackupsSection({ twoFactorRequired }: { twoFactorRequired
             <div className="muted">Next backup: {when(data.nextRunAt)}</div>
           ) : null}
           {!c.enabled ? <div className="muted">Off-site backups are off.</div> : null}
-          {!c.secretAccessKeyReadable || !c.passphraseReadable ? (
+          {c.provider === "s3" && !c.secretAccessKeyReadable ? (
             <div style={{ color: "var(--danger-text)" }}>
-              The saved {c.secretAccessKeyReadable ? "passphrase" : "secret access key"} can't be
-              read (was SETTINGS_ENCRYPTION_KEY changed?). Enter it again and save.
+              The saved secret access key can't be read (was SETTINGS_ENCRYPTION_KEY changed?).
+              Enter it again and save.
+            </div>
+          ) : null}
+          {c.provider === "google_drive" && !c.googleRefreshTokenReadable ? (
+            <div style={{ color: "var(--danger-text)" }}>
+              The saved Google Drive connection can't be read (was SETTINGS_ENCRYPTION_KEY
+              changed?). Reconnect Google Drive.
+            </div>
+          ) : null}
+          {!c.passphraseReadable ? (
+            <div style={{ color: "var(--danger-text)" }}>
+              The saved passphrase can't be read (was SETTINGS_ENCRYPTION_KEY changed?). Enter it
+              again and save.
             </div>
           ) : null}
           {c.enabled && data.configured ? (
@@ -310,6 +438,31 @@ export function OffsiteBackupsSection({ twoFactorRequired }: { twoFactorRequired
         </div>
       ) : null}
 
+      <div
+        style={{ display: "flex", flexWrap: "wrap", gap: 8 }}
+        role="radiogroup"
+        aria-label="Backup destination"
+      >
+        <button
+          type="button"
+          role="radio"
+          aria-checked={!isGoogle}
+          className={!isGoogle ? "btn primary sm" : "btn btn-secondary sm"}
+          onClick={() => switchProvider("s3")}
+        >
+          S3-compatible bucket
+        </button>
+        <button
+          type="button"
+          role="radio"
+          aria-checked={isGoogle}
+          className={isGoogle ? "btn primary sm" : "btn btn-secondary sm"}
+          onClick={() => switchProvider("google_drive")}
+        >
+          Google Drive
+        </button>
+      </div>
+
       <form
         onSubmit={(e) => {
           e.preventDefault();
@@ -317,104 +470,238 @@ export function OffsiteBackupsSection({ twoFactorRequired }: { twoFactorRequired
         }}
         style={{ display: "grid", gap: 10, fontSize: 13.5 }}
       >
-        <label style={{ display: "grid", gap: 4 }}>
-          <span>Endpoint</span>
-          <input
-            className="input"
-            placeholder="https://<account id>.r2.cloudflarestorage.com"
-            value={form.endpoint}
-            onChange={(e) => set("endpoint", e.target.value)}
-          />
-        </label>
-        <div
-          style={{
-            display: "grid",
-            gap: 10,
-            gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))",
-          }}
-        >
-          <label style={{ display: "grid", gap: 4 }}>
-            <span>Bucket</span>
-            <input
-              className="input"
-              value={form.bucket}
-              onChange={(e) => set("bucket", e.target.value)}
-            />
-          </label>
-          <label style={{ display: "grid", gap: 4 }}>
-            <span>Region</span>
-            <input
-              className="input"
-              placeholder="auto"
-              value={form.region}
-              onChange={(e) => set("region", e.target.value)}
-            />
-          </label>
-          <label style={{ display: "grid", gap: 4 }}>
-            <span>Folder in the bucket</span>
-            <input
-              className="input"
-              placeholder="freshbos"
-              value={form.pathPrefix}
-              onChange={(e) => set("pathPrefix", e.target.value)}
-            />
-          </label>
-        </div>
-        <div
-          style={{
-            display: "grid",
-            gap: 10,
-            gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
-          }}
-        >
-          <label style={{ display: "grid", gap: 4 }}>
-            <span>Access key ID</span>
-            <input
-              className="input"
-              autoComplete="off"
-              value={form.accessKeyId}
-              onChange={(e) => set("accessKeyId", e.target.value)}
-            />
-          </label>
-          <label style={{ display: "grid", gap: 4 }}>
-            <span>Secret access key</span>
-            <input
-              className="input"
-              type="password"
-              autoComplete="new-password"
-              placeholder={c?.secretAccessKeySet ? "Saved (leave blank to keep it)" : ""}
-              value={form.secretAccessKey}
-              onChange={(e) => set("secretAccessKey", e.target.value)}
-            />
-          </label>
-        </div>
-        <div>
-          <button
-            type="button"
-            className="btn btn-secondary"
-            disabled={
-              testing ||
-              !form.endpoint.trim() ||
-              !form.bucket.trim() ||
-              !form.accessKeyId.trim() ||
-              !(form.secretAccessKey || c?.secretAccessKeySet)
-            }
-            onClick={() => void test()}
-          >
-            {testing ? "Testing…" : "Test connection"}
-          </button>
-          {testResult ? (
-            <span
-              role="status"
+        {isGoogle ? (
+          <div style={{ display: "grid", gap: 10 }}>
+            {data && !data.googleOAuthConfigured ? (
+              <div className="notice" style={{ display: "grid", gap: 6, fontSize: 13 }}>
+                <div>
+                  <strong>Google Drive OAuth isn't set up on this install yet.</strong>
+                </div>
+                <div>
+                  Create a Google Cloud OAuth 2.0 Web client with the <code>drive.file</code> scope,
+                  add this authorized redirect URI:
+                </div>
+                <div>
+                  <code style={{ wordBreak: "break-all" }}>{data.googleRedirectUri}</code>
+                </div>
+                <div>
+                  Then set the <code>GOOGLE_CLIENT_ID</code> and <code>GOOGLE_CLIENT_SECRET</code>{" "}
+                  secrets on your Worker and reload this page.{" "}
+                  <a href={GOOGLE_DOCS_URL} target="_blank" rel="noopener noreferrer">
+                    Step-by-step setup guide
+                  </a>
+                </div>
+              </div>
+            ) : data && !data.googleEncryptionReady ? (
+              <div className="notice warn" role="alert">
+                Set <code>SETTINGS_ENCRYPTION_KEY</code> before connecting Google Drive: the refresh
+                token is only stored encrypted.
+              </div>
+            ) : c?.googleConnected ? (
+              <div
+                style={{
+                  display: "grid",
+                  gap: 8,
+                  padding: 12,
+                  border: "1px solid var(--border)",
+                  borderRadius: 8,
+                }}
+              >
+                <div>
+                  <strong>Connected to Google Drive</strong>
+                  {c.googleAccountEmail ? ` (${c.googleAccountEmail})` : ""}
+                </div>
+                <div className="muted" style={{ fontSize: 13 }}>
+                  Backup folder: <strong>{c.googleFolderName || "Freshbos Backups"}</strong> —{" "}
+                  {APP_NAME} only sees the folder and encrypted backup files it creates (
+                  <code>drive.file</code> scope).
+                </div>
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
+                  <button
+                    type="button"
+                    className="btn btn-secondary sm"
+                    disabled={testing || !c.googleRefreshTokenReadable}
+                    onClick={() => void test()}
+                  >
+                    {testing ? "Testing…" : "Test connection"}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary sm"
+                    onClick={() => setGoogleAction("connect")}
+                  >
+                    Reconnect Google Drive
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary sm"
+                    onClick={() => setGoogleAction("disconnect")}
+                  >
+                    Disconnect
+                  </button>
+                  {testResult ? (
+                    <span
+                      role="status"
+                      style={{
+                        color: testResult.ok
+                          ? "var(--success-text, inherit)"
+                          : "var(--danger-text)",
+                      }}
+                    >
+                      {testResult.message}
+                    </span>
+                  ) : null}
+                </div>
+              </div>
+            ) : (
+              <div
+                style={{
+                  display: "grid",
+                  gap: 10,
+                  padding: 12,
+                  border: "1px solid var(--border)",
+                  borderRadius: 8,
+                }}
+              >
+                <p className="muted" style={{ margin: 0, fontSize: 13 }}>
+                  Sign in with Google to create a private backup folder in your Google Drive.{" "}
+                  {APP_NAME} requests only the <code>drive.file</code> scope, so it can't read any
+                  other files in your Drive.
+                </p>
+                <label style={{ display: "grid", gap: 4, maxWidth: 320 }}>
+                  <span>Google Drive folder name</span>
+                  <input
+                    className="input"
+                    placeholder="Freshbos Backups"
+                    value={form.googleFolderName}
+                    onChange={(e) => set("googleFolderName", e.target.value)}
+                  />
+                </label>
+                <div>
+                  <button
+                    type="button"
+                    className="btn primary"
+                    onClick={() => setGoogleAction("connect")}
+                  >
+                    Connect Google Drive
+                  </button>
+                </div>
+              </div>
+            )}
+            {c?.googleConnected ? (
+              <label style={{ display: "grid", gap: 4, maxWidth: 320 }}>
+                <span>Subfolder inside {c.googleFolderName || "Freshbos Backups"} (optional)</span>
+                <input
+                  className="input"
+                  placeholder="(none)"
+                  value={form.pathPrefix}
+                  onChange={(e) => set("pathPrefix", e.target.value)}
+                />
+              </label>
+            ) : null}
+          </div>
+        ) : (
+          <>
+            <label style={{ display: "grid", gap: 4 }}>
+              <span>Endpoint</span>
+              <input
+                className="input"
+                placeholder="https://<account id>.r2.cloudflarestorage.com"
+                value={form.endpoint}
+                onChange={(e) => set("endpoint", e.target.value)}
+              />
+            </label>
+            <div
               style={{
-                marginLeft: 10,
-                color: testResult.ok ? "var(--success-text, inherit)" : "var(--danger-text)",
+                display: "grid",
+                gap: 10,
+                gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))",
               }}
             >
-              {testResult.message}
-            </span>
-          ) : null}
-        </div>
+              <label style={{ display: "grid", gap: 4 }}>
+                <span>Bucket</span>
+                <input
+                  className="input"
+                  value={form.bucket}
+                  onChange={(e) => set("bucket", e.target.value)}
+                />
+              </label>
+              <label style={{ display: "grid", gap: 4 }}>
+                <span>Region</span>
+                <input
+                  className="input"
+                  placeholder="auto"
+                  value={form.region}
+                  onChange={(e) => set("region", e.target.value)}
+                />
+              </label>
+              <label style={{ display: "grid", gap: 4 }}>
+                <span>Folder in the bucket</span>
+                <input
+                  className="input"
+                  placeholder="freshbos"
+                  value={form.pathPrefix}
+                  onChange={(e) => set("pathPrefix", e.target.value)}
+                />
+              </label>
+            </div>
+            <div
+              style={{
+                display: "grid",
+                gap: 10,
+                gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
+              }}
+            >
+              <label style={{ display: "grid", gap: 4 }}>
+                <span>Access key ID</span>
+                <input
+                  className="input"
+                  autoComplete="off"
+                  value={form.accessKeyId}
+                  onChange={(e) => set("accessKeyId", e.target.value)}
+                />
+              </label>
+              <label style={{ display: "grid", gap: 4 }}>
+                <span>Secret access key</span>
+                <input
+                  className="input"
+                  type="password"
+                  autoComplete="new-password"
+                  placeholder={c?.secretAccessKeySet ? "Saved (leave blank to keep it)" : ""}
+                  value={form.secretAccessKey}
+                  onChange={(e) => set("secretAccessKey", e.target.value)}
+                />
+              </label>
+            </div>
+            <div>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                disabled={
+                  testing ||
+                  !form.endpoint.trim() ||
+                  !form.bucket.trim() ||
+                  !form.accessKeyId.trim() ||
+                  !(form.secretAccessKey || c?.secretAccessKeySet)
+                }
+                onClick={() => void test()}
+              >
+                {testing ? "Testing…" : "Test connection"}
+              </button>
+              {testResult ? (
+                <span
+                  role="status"
+                  style={{
+                    marginLeft: 10,
+                    color: testResult.ok ? "var(--success-text, inherit)" : "var(--danger-text)",
+                  }}
+                >
+                  {testResult.message}
+                </span>
+              ) : null}
+            </div>
+          </>
+        )}
 
         <div
           style={{
@@ -517,7 +804,11 @@ export function OffsiteBackupsSection({ twoFactorRequired }: { twoFactorRequired
             }}
           >
             <div>
-              <strong>Copies in this bucket</strong>
+              <strong>
+                {c?.provider === "google_drive"
+                  ? "Copies in Google Drive"
+                  : "Copies in this bucket"}
+              </strong>
               <p className="muted" style={{ margin: "2px 0 0", fontSize: 12.5 }}>
                 Restore any off-site copy directly from here, without the command line.
               </p>
@@ -542,7 +833,9 @@ export function OffsiteBackupsSection({ twoFactorRequired }: { twoFactorRequired
             </p>
           ) : (backupsList.data?.backups.length ?? 0) === 0 ? (
             <p className="muted" style={{ margin: 0 }}>
-              No off-site backups found in this bucket yet.
+              {c?.provider === "google_drive"
+                ? "No off-site backups found in Google Drive yet."
+                : "No off-site backups found in this bucket yet."}
             </p>
           ) : (
             <div style={{ display: "grid", gap: 8 }}>
@@ -602,6 +895,23 @@ export function OffsiteBackupsSection({ twoFactorRequired }: { twoFactorRequired
               form.enabled ? "Saved. The first backup starts in a moment." : "Saved.",
               "success",
             );
+          }}
+        />
+      ) : null}
+
+      {googleAction ? (
+        <GoogleAuthDialog
+          mode={googleAction}
+          folderName={form.googleFolderName}
+          twoFactorRequired={twoFactorRequired}
+          onClose={() => setGoogleAction(null)}
+          onDisconnected={(status) => {
+            queryClient.setQueryData(OFFSITE_KEY, status);
+            void queryClient.invalidateQueries({ queryKey: ["backups-offsite-health"] });
+            void queryClient.invalidateQueries({ queryKey: OFFSITE_LIST_KEY });
+            setGoogleAction(null);
+            setTestResult(null);
+            toast("Google Drive disconnected.", "success");
           }}
         />
       ) : null}
@@ -861,8 +1171,138 @@ function SaveDialog({
         style={{ display: "grid", gap: 12, fontSize: 13.5, lineHeight: 1.5 }}
       >
         <p style={{ margin: 0 }}>
-          Off-site backups send a copy of all of this business's books to this bucket. Confirm it's
-          you.
+          Off-site backups send a copy of all of this business's books to this destination. Confirm
+          it's you.
+        </p>
+        <label style={{ display: "grid", gap: 4 }}>
+          <span>Your password</span>
+          <input
+            className="input"
+            type="password"
+            autoComplete="current-password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            disabled={busy}
+          />
+        </label>
+        {needsCode ? (
+          <label style={{ display: "grid", gap: 4 }}>
+            <span>Code from your authenticator app, or a backup code</span>
+            <input
+              className="input"
+              autoComplete="one-time-code"
+              value={code}
+              onChange={(e) => setCode(e.target.value)}
+              disabled={busy}
+            />
+          </label>
+        ) : null}
+        {error ? (
+          <div className="notice warn" role="alert">
+            {error}
+          </div>
+        ) : null}
+      </form>
+    </Modal>
+  );
+}
+
+function GoogleAuthDialog({
+  mode,
+  folderName,
+  twoFactorRequired,
+  onClose,
+  onDisconnected,
+}: {
+  mode: "connect" | "disconnect";
+  folderName: string;
+  twoFactorRequired: boolean;
+  onClose: () => void;
+  onDisconnected: (status: OffsiteStatus) => void;
+}) {
+  const [password, setPassword] = useState("");
+  const [code, setCode] = useState("");
+  const [needsCode, setNeedsCode] = useState(twoFactorRequired);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      const auth = {
+        password,
+        ...(needsCode && code ? { code: code.trim() } : {}),
+      };
+      if (mode === "connect") {
+        const res = await apiSend<{ authorizeUrl: string }>(
+          "/api/backups/offsite/google/connect",
+          "POST",
+          {
+            ...auth,
+            folderName: folderName.trim() || "Freshbos Backups",
+          },
+        );
+        window.location.assign(res.authorizeUrl);
+      } else {
+        const status = await apiSend<OffsiteStatus>(
+          "/api/backups/offsite/google/disconnect",
+          "POST",
+          auth,
+        );
+        onDisconnected(status);
+      }
+    } catch (err) {
+      const body = err instanceof ApiError ? (err.body as Record<string, unknown> | null) : null;
+      if (body?.twoFactorRequired) setNeedsCode(true);
+      setError(
+        errorMessage(
+          err,
+          mode === "connect"
+            ? "Couldn't start Google sign-in."
+            : "Couldn't disconnect Google Drive.",
+        ),
+      );
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Modal
+      title={mode === "connect" ? "Connect Google Drive" : "Disconnect Google Drive"}
+      onClose={busy ? () => {} : onClose}
+      footer={
+        <>
+          <button type="button" className="btn" onClick={onClose} disabled={busy}>
+            Cancel
+          </button>
+          <button
+            type="submit"
+            form="offsite-google-confirm"
+            className="btn primary"
+            disabled={busy || !password || (needsCode && !code.trim())}
+          >
+            {busy
+              ? mode === "connect"
+                ? "Continuing…"
+                : "Disconnecting…"
+              : mode === "connect"
+                ? "Continue to Google"
+                : "Disconnect"}
+          </button>
+        </>
+      }
+    >
+      <form
+        id="offsite-google-confirm"
+        onSubmit={submit}
+        style={{ display: "grid", gap: 12, fontSize: 13.5, lineHeight: 1.5 }}
+      >
+        <p style={{ margin: 0 }}>
+          {mode === "connect"
+            ? "Connecting Google Drive lets this business upload encrypted backups to your Google Drive. Confirm it's you before continuing to Google."
+            : "Disconnecting removes the saved Google Drive token and pauses automatic Google Drive backups. Existing copies already in Google Drive are not deleted."}
         </p>
         <label style={{ display: "grid", gap: 4 }}>
           <span>Your password</span>

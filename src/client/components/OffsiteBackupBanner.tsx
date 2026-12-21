@@ -10,7 +10,12 @@ import { Link } from "@tanstack/react-router";
 import { CloudAlert, X } from "lucide-react";
 import { apiGet } from "../lib/api";
 
-type Health = { stale: boolean; lastSuccessAt: string | null; lastFailureMessage: string | null };
+type Health = {
+  stale: boolean;
+  reconnectRequired?: boolean;
+  lastSuccessAt: string | null;
+  lastFailureMessage: string | null;
+};
 
 export function OffsiteBackupBanner({ role }: { role: string | undefined }) {
   const [hidden, setHidden] = useState(false);
@@ -21,16 +26,25 @@ export function OffsiteBackupBanner({ role }: { role: string | undefined }) {
     staleTime: Infinity,
     retry: false,
   });
-  if (role !== "owner" || hidden || !data?.stale) return null;
+  if (role !== "owner" || hidden || (!data?.stale && !data?.reconnectRequired)) return null;
   const last = data.lastSuccessAt ? new Date(data.lastSuccessAt).toLocaleDateString() : null;
   return (
     <div className="update-banner" role="alert">
       <CloudAlert size={16} aria-hidden="true" />
       <span>
-        <strong>Your off-site backup is overdue.</strong>{" "}
-        {last ? `The last good one was on ${last}.` : "None has finished yet."}{" "}
-        {data.lastFailureMessage ? `Last error: ${data.lastFailureMessage} ` : ""}
-        It's being tried again now. <Link to="/settings/backups">Check Backups</Link>
+        {data.reconnectRequired ? (
+          <>
+            <strong>Google Drive backups need to be reconnected.</strong> Access expired or was
+            revoked. <Link to="/settings/backups">Reconnect in Backups</Link>
+          </>
+        ) : (
+          <>
+            <strong>Your off-site backup is overdue.</strong>{" "}
+            {last ? `The last good one was on ${last}.` : "None has finished yet."}{" "}
+            {data.lastFailureMessage ? `Last error: ${data.lastFailureMessage} ` : ""}
+            It's being tried again now. <Link to="/settings/backups">Check Backups</Link>
+          </>
+        )}
       </span>
       <button
         type="button"

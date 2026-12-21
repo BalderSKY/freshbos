@@ -307,6 +307,9 @@ import { Route as ApiTeamMembersSourceIdResetPasswordRouteImport } from "./route
 import { Route as ApiWebhooksPaypalBusinessIdRouteImport } from "./routes/api/webhooks/paypal/$businessId"
 import { Route as ApiWebhooksPlaidBusinessIdRouteImport } from "./routes/api/webhooks/plaid/$businessId"
 import { Route as ApiWebhooksStripeBusinessIdRouteImport } from "./routes/api/webhooks/stripe/$businessId"
+import { Route as ApiBackupsOffsiteGoogleCallbackRouteImport } from "./routes/api/backups/offsite/google/callback"
+import { Route as ApiBackupsOffsiteGoogleConnectRouteImport } from "./routes/api/backups/offsite/google/connect"
+import { Route as ApiBackupsOffsiteGoogleDisconnectRouteImport } from "./routes/api/backups/offsite/google/disconnect"
 import { Route as ApiBankingConnectionsSourceIdAccountsRouteImport } from "./routes/api/banking/connections/$sourceId/accounts"
 import { Route as ApiBankingConnectionsSourceIdDisconnectRouteImport } from "./routes/api/banking/connections/$sourceId/disconnect"
 import { Route as ApiBankingConnectionsSourceIdLedgerAccountRouteImport } from "./routes/api/banking/connections/$sourceId/ledger-account"
@@ -1958,6 +1961,24 @@ const ApiWebhooksStripeBusinessIdRoute =
     path: "/$businessId",
     getParentRoute: () => ApiWebhooksStripeRoute,
   } as any)
+const ApiBackupsOffsiteGoogleCallbackRoute =
+  ApiBackupsOffsiteGoogleCallbackRouteImport.update({
+    id: "/google/callback",
+    path: "/google/callback",
+    getParentRoute: () => ApiBackupsOffsiteRoute,
+  } as any)
+const ApiBackupsOffsiteGoogleConnectRoute =
+  ApiBackupsOffsiteGoogleConnectRouteImport.update({
+    id: "/google/connect",
+    path: "/google/connect",
+    getParentRoute: () => ApiBackupsOffsiteRoute,
+  } as any)
+const ApiBackupsOffsiteGoogleDisconnectRoute =
+  ApiBackupsOffsiteGoogleDisconnectRouteImport.update({
+    id: "/google/disconnect",
+    path: "/google/disconnect",
+    getParentRoute: () => ApiBackupsOffsiteRoute,
+  } as any)
 const ApiBankingConnectionsSourceIdAccountsRoute =
   ApiBankingConnectionsSourceIdAccountsRouteImport.update({
     id: "/accounts",
@@ -2612,6 +2633,9 @@ export interface FileRoutesByFullPath {
   "/api/webhooks/paypal/$businessId": typeof ApiWebhooksPaypalBusinessIdRoute
   "/api/webhooks/plaid/$businessId": typeof ApiWebhooksPlaidBusinessIdRoute
   "/api/webhooks/stripe/$businessId": typeof ApiWebhooksStripeBusinessIdRoute
+  "/api/backups/offsite/google/callback": typeof ApiBackupsOffsiteGoogleCallbackRoute
+  "/api/backups/offsite/google/connect": typeof ApiBackupsOffsiteGoogleConnectRoute
+  "/api/backups/offsite/google/disconnect": typeof ApiBackupsOffsiteGoogleDisconnectRoute
   "/api/banking/connections/$sourceId/accounts": typeof ApiBankingConnectionsSourceIdAccountsRoute
   "/api/banking/connections/$sourceId/disconnect": typeof ApiBankingConnectionsSourceIdDisconnectRoute
   "/api/banking/connections/$sourceId/ledger-account": typeof ApiBankingConnectionsSourceIdLedgerAccountRoute
@@ -2971,6 +2995,9 @@ export interface FileRoutesByTo {
   "/api/webhooks/paypal/$businessId": typeof ApiWebhooksPaypalBusinessIdRoute
   "/api/webhooks/plaid/$businessId": typeof ApiWebhooksPlaidBusinessIdRoute
   "/api/webhooks/stripe/$businessId": typeof ApiWebhooksStripeBusinessIdRoute
+  "/api/backups/offsite/google/callback": typeof ApiBackupsOffsiteGoogleCallbackRoute
+  "/api/backups/offsite/google/connect": typeof ApiBackupsOffsiteGoogleConnectRoute
+  "/api/backups/offsite/google/disconnect": typeof ApiBackupsOffsiteGoogleDisconnectRoute
   "/api/banking/connections/$sourceId/accounts": typeof ApiBankingConnectionsSourceIdAccountsRoute
   "/api/banking/connections/$sourceId/disconnect": typeof ApiBankingConnectionsSourceIdDisconnectRoute
   "/api/banking/connections/$sourceId/ledger-account": typeof ApiBankingConnectionsSourceIdLedgerAccountRoute
@@ -3331,6 +3358,9 @@ export interface FileRoutesById {
   "/api/webhooks/paypal/$businessId": typeof ApiWebhooksPaypalBusinessIdRoute
   "/api/webhooks/plaid/$businessId": typeof ApiWebhooksPlaidBusinessIdRoute
   "/api/webhooks/stripe/$businessId": typeof ApiWebhooksStripeBusinessIdRoute
+  "/api/backups/offsite/google/callback": typeof ApiBackupsOffsiteGoogleCallbackRoute
+  "/api/backups/offsite/google/connect": typeof ApiBackupsOffsiteGoogleConnectRoute
+  "/api/backups/offsite/google/disconnect": typeof ApiBackupsOffsiteGoogleDisconnectRoute
   "/api/banking/connections/$sourceId/accounts": typeof ApiBankingConnectionsSourceIdAccountsRoute
   "/api/banking/connections/$sourceId/disconnect": typeof ApiBankingConnectionsSourceIdDisconnectRoute
   "/api/banking/connections/$sourceId/ledger-account": typeof ApiBankingConnectionsSourceIdLedgerAccountRoute
@@ -3692,6 +3722,9 @@ export interface FileRouteTypes {
     | "/api/webhooks/paypal/$businessId"
     | "/api/webhooks/plaid/$businessId"
     | "/api/webhooks/stripe/$businessId"
+    | "/api/backups/offsite/google/callback"
+    | "/api/backups/offsite/google/connect"
+    | "/api/backups/offsite/google/disconnect"
     | "/api/banking/connections/$sourceId/accounts"
     | "/api/banking/connections/$sourceId/disconnect"
     | "/api/banking/connections/$sourceId/ledger-account"
@@ -4051,6 +4084,9 @@ export interface FileRouteTypes {
     | "/api/webhooks/paypal/$businessId"
     | "/api/webhooks/plaid/$businessId"
     | "/api/webhooks/stripe/$businessId"
+    | "/api/backups/offsite/google/callback"
+    | "/api/backups/offsite/google/connect"
+    | "/api/backups/offsite/google/disconnect"
     | "/api/banking/connections/$sourceId/accounts"
     | "/api/banking/connections/$sourceId/disconnect"
     | "/api/banking/connections/$sourceId/ledger-account"
@@ -4410,6 +4446,9 @@ export interface FileRouteTypes {
     | "/api/webhooks/paypal/$businessId"
     | "/api/webhooks/plaid/$businessId"
     | "/api/webhooks/stripe/$businessId"
+    | "/api/backups/offsite/google/callback"
+    | "/api/backups/offsite/google/connect"
+    | "/api/backups/offsite/google/disconnect"
     | "/api/banking/connections/$sourceId/accounts"
     | "/api/banking/connections/$sourceId/disconnect"
     | "/api/banking/connections/$sourceId/ledger-account"
@@ -6774,6 +6813,27 @@ declare module "@tanstack/react-router" {
       preLoaderRoute: typeof ApiWebhooksStripeBusinessIdRouteImport
       parentRoute: typeof ApiWebhooksStripeRoute
     }
+    "/api/backups/offsite/google/callback": {
+      id: "/api/backups/offsite/google/callback"
+      path: "/google/callback"
+      fullPath: "/api/backups/offsite/google/callback"
+      preLoaderRoute: typeof ApiBackupsOffsiteGoogleCallbackRouteImport
+      parentRoute: typeof ApiBackupsOffsiteRoute
+    }
+    "/api/backups/offsite/google/connect": {
+      id: "/api/backups/offsite/google/connect"
+      path: "/google/connect"
+      fullPath: "/api/backups/offsite/google/connect"
+      preLoaderRoute: typeof ApiBackupsOffsiteGoogleConnectRouteImport
+      parentRoute: typeof ApiBackupsOffsiteRoute
+    }
+    "/api/backups/offsite/google/disconnect": {
+      id: "/api/backups/offsite/google/disconnect"
+      path: "/google/disconnect"
+      fullPath: "/api/backups/offsite/google/disconnect"
+      preLoaderRoute: typeof ApiBackupsOffsiteGoogleDisconnectRouteImport
+      parentRoute: typeof ApiBackupsOffsiteRoute
+    }
     "/api/banking/connections/$sourceId/accounts": {
       id: "/api/banking/connections/$sourceId/accounts"
       path: "/accounts"
@@ -7253,6 +7313,9 @@ interface ApiBackupsOffsiteRouteChildren {
   ApiBackupsOffsiteRestoreRoute: typeof ApiBackupsOffsiteRestoreRoute
   ApiBackupsOffsiteRunRoute: typeof ApiBackupsOffsiteRunRoute
   ApiBackupsOffsiteTestRoute: typeof ApiBackupsOffsiteTestRoute
+  ApiBackupsOffsiteGoogleCallbackRoute: typeof ApiBackupsOffsiteGoogleCallbackRoute
+  ApiBackupsOffsiteGoogleConnectRoute: typeof ApiBackupsOffsiteGoogleConnectRoute
+  ApiBackupsOffsiteGoogleDisconnectRoute: typeof ApiBackupsOffsiteGoogleDisconnectRoute
 }
 
 const ApiBackupsOffsiteRouteChildren: ApiBackupsOffsiteRouteChildren = {
@@ -7261,6 +7324,10 @@ const ApiBackupsOffsiteRouteChildren: ApiBackupsOffsiteRouteChildren = {
   ApiBackupsOffsiteRestoreRoute: ApiBackupsOffsiteRestoreRoute,
   ApiBackupsOffsiteRunRoute: ApiBackupsOffsiteRunRoute,
   ApiBackupsOffsiteTestRoute: ApiBackupsOffsiteTestRoute,
+  ApiBackupsOffsiteGoogleCallbackRoute: ApiBackupsOffsiteGoogleCallbackRoute,
+  ApiBackupsOffsiteGoogleConnectRoute: ApiBackupsOffsiteGoogleConnectRoute,
+  ApiBackupsOffsiteGoogleDisconnectRoute:
+    ApiBackupsOffsiteGoogleDisconnectRoute,
 }
 
 const ApiBackupsOffsiteRouteWithChildren =

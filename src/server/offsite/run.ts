@@ -17,11 +17,15 @@
 import type { SqliteDatabase } from "../../db/d1-adapter";
 import { backupSqlLines } from "../../scripts/lib/backup-file";
 import type { BackupStats, ExportApi } from "../../scripts/lib/backup-file";
+import type { RuntimeEnv } from "../app-context";
 import { exportTablePage, listExportTables } from "../ops/admin";
 import type { FileStorage } from "../file-storage";
+import { isNotFoundError, OffsiteStorageError } from "./destination";
+import type { OffsiteDestination } from "./destination";
 import { BackupEncryptor, decryptBytes, encryptBytes, newBackupKey } from "./encryption";
 import type { BackupKey } from "./encryption";
-import { createS3Client, PART_BYTES, S3Error, S3UploadWriter } from "./s3-client";
+import { createGoogleDriveClient, googleHosts, googleOAuthApp } from "./google-drive";
+import { createS3Client, PART_BYTES } from "./s3-client";
 import type { Fetch, S3Client } from "./s3-client";
 import type { HostResolver } from "../webhooks/destination";
 import {
@@ -34,6 +38,7 @@ import {
   readOffsiteRestoreStatus,
   readOffsiteState,
   SCHEDULE_MS,
+  updateGoogleRefreshToken,
 } from "./store";
 import type { OffsiteConfig } from "./store";
 
@@ -53,6 +58,8 @@ export type OffsiteRunDeps = {
   fetch?: Fetch;
   /** Resolves the endpoint's host, so one pointed at a private address is refused (DNS over HTTPS in the Worker). */
   resolve?: HostResolver;
+  /** Runtime env vars (needed for Google Drive OAuth client credentials & dev overrides). */
+  env?: Pick<RuntimeEnv, "production" | "vars">;
   recordEvent: (type: string, source: string, payload: Record<string, unknown>) => void;
   /** Brings the members' sign-in data into the database before it's exported. */
   mirrorForBackup: () => Promise<void>;
@@ -67,13 +74,12 @@ export type OffsiteRunDeps = {
 
 /** Whether everything needed to back up is set (the secrets may still be unreadable). */
 export function isConfigured(config: OffsiteConfig | null): config is OffsiteConfig {
+  if (!config || !config.passphraseSet) return false;
+  if (config.provider === "google_drive") {
+    return Boolean(config.googleRefreshTokenSet && config.googleFolderId);
+  }
   return Boolean(
-    config &&
-    config.endpoint &&
-    config.bucket &&
-    config.accessKeyId &&
-    config.secretAccessKeySet &&
-    config.passphraseSet,
+    config.endpoint && config.bucket && config.accessKeyId && config.secretAccessKeySet,
   );
 }
 
@@ -109,6 +115,49 @@ export function s3ClientFor(
   );
 }
 
+export function destinationFor(
+  config: OffsiteConfig,
+  options: {
+    fetch?: Fetch;
+    resolve?: HostResolver;
+    env?: Pick<RuntimeEnv, "production" | "vars">;
+    now?: () => number;
+    onRefreshToken?: (token: string) => void;
+  } = {},
+): OffsiteDestination {
+  if (config.provider === "google_drive") {
+    const app = googleOAuthApp(options.env);
+    if (!app) {
+      throw new Error(
+        "Google Drive OAuth isn't configured on this install (set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET).",
+      );
+    }
+    if (!config.googleRefreshToken) {
+      throw new Error(
+        "The saved Google Drive connection can't be read (was SETTINGS_ENCRYPTION_KEY changed?). Reconnect Google Drive in Settings → Backups.",
+      );
+    }
+    if (!config.googleFolderId) {
+      throw new Error("Reconnect Google Drive in Settings → Backups to choose a backup folder.");
+    }
+    return createGoogleDriveClient(
+      {
+        clientId: app.clientId,
+        clientSecret: app.clientSecret,
+        refreshToken: config.googleRefreshToken,
+        rootFolderId: config.googleFolderId,
+      },
+      options.fetch,
+      {
+        hosts: googleHosts(options.env),
+        resolve: options.resolve,
+        now: options.now,
+        onRefreshToken: options.onRefreshToken,
+      },
+    );
+  }
+  return s3ClientFor(config, options.fetch, options.resolve);
+}
 /** When the next off-site backup (or the rest of one) is due, or null when they're off. */
 export function offsiteBackupPendingAt(sqlite: SqliteDatabase, now = Date.now()): number | null {
   // Never start or continue a scheduled backup while an off-site file restore is writing files back.
@@ -157,13 +206,13 @@ export async function* streamOf(body: Uint8Array | ReadableStream): AsyncGenerat
 
 /** Encrypts `chunks` into one object at `key`, holding one part and one chunk at a time. */
 async function uploadEncrypted(
-  client: S3Client,
+  client: OffsiteDestination,
   key: string,
   backupKey: BackupKey,
   chunks: AsyncIterable<Uint8Array>,
   partBytes: number,
 ): Promise<number> {
-  const writer = new S3UploadWriter(client, key, partBytes);
+  const writer = client.putStream(key, partBytes);
   const encryptor = new BackupEncryptor(backupKey);
   try {
     for await (const chunk of chunks) {
@@ -202,13 +251,13 @@ function liveFileKeys(sqlite: SqliteDatabase): Set<string> {
   return new Set(rows.map((r) => r.key));
 }
 
-async function listBackupFolders(client: S3Client, prefix: string): Promise<string[]> {
+async function listBackupFolders(client: OffsiteDestination, prefix: string): Promise<string[]> {
   const root = `${prefix}${BACKUPS_FOLDER}`;
-  return (await client.listAll(root, "/")).filter((f) => f.startsWith(`${root}freshbos-`)).sort();
+  return (await client.list(root, "/")).filter((f) => f.startsWith(`${root}freshbos-`)).sort();
 }
 
 async function retainBackupFolders(
-  client: S3Client,
+  client: OffsiteDestination,
   prefix: string,
   keep: number,
 ): Promise<{ deleted: number; kept: string[] }> {
@@ -216,14 +265,13 @@ async function retainBackupFolders(
   const dropCount = Math.max(0, folders.length - Math.max(1, keep));
   const old = folders.slice(0, dropCount);
   const kept = folders.slice(dropCount);
-  for (const folder of old)
-    for (const key of await client.listAll(folder)) await client.deleteObject(key);
+  for (const folder of old) await client.deleteFolder(folder);
   return { deleted: old.length, kept };
 }
 
 /** Deletes the oldest backup folders beyond `keep`. Returns how many were deleted. */
 export async function applyRetention(
-  client: S3Client,
+  client: OffsiteDestination,
   prefix: string,
   keep: number,
 ): Promise<number> {
@@ -253,10 +301,10 @@ export type PruneResult = {
 
 export type PruneUnusedFilesOptions = {
   sqlite: SqliteDatabase;
-  client: S3Client;
+  client: OffsiteDestination;
   prefix: string;
   passphrase: string;
-  /** Kept backup folders (listed from S3 if omitted). */
+  /** Kept backup folders (listed from storage if omitted). */
   keptFolders?: string[];
   now?: () => number;
   started?: number;
@@ -315,10 +363,10 @@ export async function pruneUnusedFiles(options: PruneUnusedFilesOptions): Promis
       return { deleted, done: false };
     }
     try {
-      await options.client.deleteObject(`${options.prefix}${FILES_FOLDER}${key}.enc`);
+      await options.client.delete(`${options.prefix}${FILES_FOLDER}${key}.enc`);
     } catch (err) {
       // Already gone from storage: still remove the tracking row.
-      if (!(err instanceof S3Error && err.status === 404)) {
+      if (!isNotFoundError(err)) {
         return { deleted, done: true, skipped: "delete-failed" };
       }
     }
@@ -343,7 +391,13 @@ export async function runOffsiteBackupStep(deps: OffsiteRunDeps): Promise<number
       throw new Error(
         "The saved backup passphrase can't be read (was SETTINGS_ENCRYPTION_KEY changed?). Enter it again in Settings → Backups.",
       );
-    const client = s3ClientFor(config, deps.fetch, deps.resolve);
+    const client = destinationFor(config, {
+      fetch: deps.fetch,
+      resolve: deps.resolve,
+      env: deps.env,
+      now,
+      onRefreshToken: (token) => updateGoogleRefreshToken(deps.sqlite, token, new Date(now())),
+    });
     const partBytes = deps.partBytes ?? PART_BYTES;
     let state = readOffsiteState(deps.sqlite);
     if (!state.runFolder) {
@@ -390,7 +444,7 @@ export async function runOffsiteBackupStep(deps: OffsiteRunDeps): Promise<number
         fileKeys,
         encryption: "FBOSENC1 (decrypt with pnpm run decrypt-backup)",
       };
-      await client.putObject(
+      await client.putBytes(
         `${folder}manifest.json.enc`,
         await encryptBytes(backupKey, encoder.encode(`${JSON.stringify(manifest, null, 2)}\n`)),
       );
@@ -461,6 +515,7 @@ export async function runOffsiteBackupStep(deps: OffsiteRunDeps): Promise<number
       last_success_folder: state.runFolder,
       last_success_bytes: bytes,
       last_success_files: copied,
+      last_failure_code: null,
       consecutive_failures: 0,
       run_folder: null,
       run_started_at: null,
@@ -472,11 +527,14 @@ export async function runOffsiteBackupStep(deps: OffsiteRunDeps): Promise<number
       deps.recordEvent("backups.offsite_recovered", "backups", { folder: state.runFolder });
   } catch (err) {
     const message = (err instanceof Error ? err.message : String(err)).slice(0, 500);
+    const reconnectRequired = err instanceof OffsiteStorageError && err.reconnectRequired;
+    const failureCode = err instanceof OffsiteStorageError ? err.code : null;
     const failures = readOffsiteState(deps.sqlite).consecutiveFailures + 1;
     const at = new Date(now()).toISOString();
     patchOffsiteState(deps.sqlite, {
       last_failure_at: at,
       last_failure_message: message,
+      last_failure_code: reconnectRequired ? failureCode || "invalid_grant" : null,
       consecutive_failures: failures,
       retry_at: null,
       // The next try starts again (files already copied aren't copied twice).
@@ -491,7 +549,10 @@ export async function runOffsiteBackupStep(deps: OffsiteRunDeps): Promise<number
       deps.recordEvent("backups.offsite_failed", "backups", {
         message,
         failedAt: at,
-        bucket: config.bucket,
+        provider: config.provider,
+        bucket: config.provider === "s3" ? config.bucket : "",
+        folderName: config.provider === "google_drive" ? config.googleFolderName : "",
+        reconnectRequired,
       });
   }
   return offsiteBackupPendingAt(deps.sqlite, now());
@@ -505,13 +566,11 @@ export async function testOffsiteConnection(
   config: OffsiteConfig,
   fetchImpl?: Fetch,
   resolve?: HostResolver,
+  env?: Pick<RuntimeEnv, "production" | "vars">,
 ): Promise<string | null> {
   try {
-    const client = s3ClientFor(config, fetchImpl, resolve);
-    const key = `${config.pathPrefix}.freshbos-connection-test`;
-    await client.putObject(key, new TextEncoder().encode("Freshbos connection test\n"));
-    await client.listObjects(config.pathPrefix, { maxKeys: 1 });
-    await client.deleteObject(key);
+    const client = destinationFor(config, { fetch: fetchImpl, resolve, env });
+    await client.testConnection(config.pathPrefix);
     return null;
   } catch (err) {
     return err instanceof Error ? err.message : String(err);

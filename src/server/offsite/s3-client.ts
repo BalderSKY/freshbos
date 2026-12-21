@@ -11,6 +11,8 @@ import {
 } from "../request-body";
 import { isIpv4, publicHostProblem, resolvedHostProblem } from "../webhooks/destination";
 import type { HostResolver } from "../webhooks/destination";
+import { OffsiteStorageError } from "./destination";
+import type { OffsiteDestination, OffsiteUploadWriter } from "./destination";
 import { sha256Hex, signRequest, uriEncode } from "./sigv4";
 
 export type S3Config = {
@@ -25,14 +27,10 @@ export type S3Config = {
 export type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
 
 /** An error answered by the storage provider (or the network), with its S3 error code when known. */
-export class S3Error extends Error {
+export class S3Error extends OffsiteStorageError {
   override name = "S3Error";
-  constructor(
-    message: string,
-    readonly status: number,
-    readonly code: string | null = null,
-  ) {
-    super(message);
+  constructor(message: string, status: number, code: string | null = null) {
+    super(message, status, code);
   }
 }
 
@@ -191,7 +189,8 @@ export function createS3Client(
     return res;
   }
 
-  return {
+  const client = {
+    provider: "s3" as const,
     async getObject(key: string): Promise<Uint8Array> {
       const res = await send("GET", key);
       try {
@@ -296,7 +295,29 @@ export function createS3Client(
       }
       return out;
     },
+    async putBytes(key: string, body: Uint8Array): Promise<void> {
+      await this.putObject(key, body);
+    },
+    putStream(key: string, partBytes = PART_BYTES): OffsiteUploadWriter {
+      return new S3UploadWriter(client, key, partBytes);
+    },
+    async list(prefix: string, delimiter?: string): Promise<string[]> {
+      return this.listAll(prefix, delimiter);
+    },
+    async delete(key: string): Promise<void> {
+      await this.deleteObject(key);
+    },
+    async deleteFolder(folderPrefix: string): Promise<void> {
+      for (const key of await this.listAll(folderPrefix)) await this.deleteObject(key);
+    },
+    async testConnection(prefix: string): Promise<void> {
+      const key = `${prefix}.freshbos-connection-test`;
+      await this.putObject(key, new TextEncoder().encode("Freshbos connection test\n"));
+      await this.listObjects(prefix, { maxKeys: 1 });
+      await this.deleteObject(key);
+    },
   };
+  return client satisfies OffsiteDestination;
 }
 
 export type S3Client = ReturnType<typeof createS3Client>;
