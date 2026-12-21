@@ -13361,7 +13361,7 @@ async function executeAsyncResourceAction(
         ccEmail: str(body.ccEmail ?? body.cc),
         subject: str(body.subject),
         body: str(body.body ?? body.message),
-        attachPdf: Boolean(body.attachPdf ?? true),
+        attachPdf: body.attachPdf != null ? Boolean(body.attachPdf) : resource !== "creditNotes",
         fileAttachments: options.emailAttachments?.map((a) => ({
           filename: a.filename,
           mediaType: a.mediaType,

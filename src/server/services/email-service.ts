@@ -4,7 +4,7 @@ import type { EmailProvider } from "../../shared/email-providers";
 import { and, desc, eq, sql } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
 import type { DatabaseClient } from "../../db/client";
-import { clients, estimates, invoices, sentEmails } from "../../db/schema";
+import { clients, creditNotes, estimates, invoices, sentEmails } from "../../db/schema";
 import { storedEmailBody } from "../../shared/account-emails";
 import { APP_NAME } from "../../shared/app-info";
 import { savedChargePending } from "../payments/saved-cards";
@@ -1004,6 +1004,49 @@ export async function sendEmail(db: DatabaseClient, input: SendEmailInput) {
         const footer = `${t("portalEmailFooter", { business: businessName || APP_NAME })}\n${accountUrl}`;
         resolvedBody = `${resolvedBody.replace(/\s+$/, "")}\n\n--\n${footer}`;
       }
+    }
+  } else if (entityType === "credit_note" && entitySourceId && !finished) {
+    const credit = db
+      .select()
+      .from(creditNotes)
+      .where(eq(creditNotes.sourceId, entitySourceId))
+      .get();
+    if (credit && !clientSourceId) clientSourceId = credit.clientSourceId;
+    const client = clientSourceId
+      ? db.select().from(clients).where(eq(clients.sourceId, clientSourceId)).get()
+      : undefined;
+    if (!resolvedTo) resolvedTo = str(client?.email);
+    if (credit && (!resolvedSubject || !resolvedBody)) {
+      const profile = getBusinessProfile(db);
+      const currency = credit.currencyCode || profile.currency;
+      const docLocale = resolveDocumentLocale({
+        clientLanguage: client?.language,
+        clientCountry: client?.pCountry,
+        businessLocale: profile.locale,
+      });
+      const clientName =
+        client?.organization ||
+        [client?.firstName, client?.lastName].filter(Boolean).join(" ") ||
+        "";
+      const amountSource =
+        credit.remainingAmount != null && credit.remainingAmount !== ""
+          ? credit.remainingAmount
+          : credit.amount;
+      const amount =
+        amountSource != null && amountSource !== ""
+          ? formatMoney(amountSource, currency, docLocale.locale || profile.locale)
+          : undefined;
+      const builtIn = defaultDocumentEmail({
+        language: docLocale.language,
+        quotes: docLocale.quotes,
+        kind: "credit_note",
+        number: credit.creditNumber ?? credit.sourceId,
+        amount,
+        businessName,
+        recipientName: client?.firstName || clientName,
+      });
+      if (!resolvedSubject) resolvedSubject = builtIn.subject;
+      if (!resolvedBody) resolvedBody = builtIn.message;
     }
   } else if (entityType === "client_statement" && clientSourceId) {
     // Statements: the merge fields of the statement template (Settings → Email → Email templates).
