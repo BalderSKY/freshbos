@@ -5,6 +5,7 @@
  */
 import type { SqliteDatabase } from "../../db/d1-adapter";
 import { JSON_LIST_SQL, jsonListParam } from "../../db/sql-lists";
+import { oauthStatePrefix } from "../business-id";
 import { perDatabase } from "../runtime/per-database";
 import { randomToken, sha256Hex } from "../security/passwords";
 import { openSealedSecret, sealSecret } from "../security/secret-box";
@@ -475,8 +476,7 @@ export function createOffsiteOAuthState(
 ): string {
   ensureOffsiteTables(sqlite);
   sqlite.prepare(`DELETE FROM ${OFFSITE_OAUTH_STATES_TABLE} WHERE expires_at <= ?`).run(now);
-  const prefix = options.businessId ? `${options.businessId}.` : "primary.";
-  const state = `${prefix}${randomToken(32)}`;
+  const state = `${oauthStatePrefix(options.businessId)}${randomToken(32)}`;
   sqlite
     .prepare(
       `INSERT INTO ${OFFSITE_OAUTH_STATES_TABLE}
