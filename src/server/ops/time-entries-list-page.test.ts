@@ -53,5 +53,21 @@ describe("Time entries list on the server", () => {
     expect(all.rows).toHaveLength(9);
     const noProject = all.rows.find((r: { projectSourceId: string | null }) => !r.projectSourceId);
     expect(noProject).toMatchObject({ projectName: "No project", serviceName: "No service" });
+
+    // Date range filters and unbilledSeconds across the full match (not just the current page).
+    // Entries 0..7 are billable (durations 1800 * (1..8) = 64800s); entry 8 is non-billable (16200s).
+    expect(page.unbilledSeconds).toBe(64800);
+    expect(all.unbilledSeconds).toBe(64800);
+    const aprilList = await list("from=2025-04-01&to=2025-04-30&limit=2");
+    expect(aprilList.total).toBe(3);
+    expect(aprilList.rows).toHaveLength(2);
+    // April has i=0 (1800), i=3 (7200), i=6 (12600) => 21600s unbilled.
+    expect(aprilList.unbilledSeconds).toBe(21600);
+    expect((await list("from=2025-05-01&q=kickoff")).unbilledSeconds).toBe(9000);
+    expect((await list("status=Non-Billable")).unbilledSeconds).toBe(0);
+    // Billed time is excluded from unbilledSeconds.
+    const firstId = all.rows[all.rows.length - 1].sourceId;
+    await app.request("POST", `/api/resources/timeEntries/${firstId}/actions/mark_billed`, {});
+    expect((await list("limit=1")).unbilledSeconds).toBe(64800 - 1800);
   });
 });

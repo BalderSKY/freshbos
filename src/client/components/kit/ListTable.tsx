@@ -244,6 +244,8 @@ export interface ListTableProps<T> {
   dashedAddRow?: { label: string; onClick: () => void };
   /** Optional banner row inside table header (e.g. duplicate expense notice) */
   noticeBanner?: ReactNode;
+  /** Optional footer bar directly below the table, above pagination (e.g. unbilled total). */
+  tableFooter?: ReactNode;
   /** Search & Advanced Search */
   searchPlaceholder?: string;
   showSearch?: boolean;
@@ -335,6 +337,7 @@ export function ListTable<T>({
   quickAddTitle = "Create New",
   dashedAddRow,
   noticeBanner,
+  tableFooter,
   searchPlaceholder = "Search",
   showSearch = true,
   advancedLabel,
@@ -1477,6 +1480,8 @@ export function ListTable<T>({
         ) : null}
         {!loading && pageRows.length === 0 && !loadError && <EmptyState message={emptyMessage} />}
       </div>
+
+      {tableFooter}
 
       {/* Pagination Footer (1-30 of 610 with page-range select dropdown) */}
       {total > 0 && (

@@ -28,6 +28,8 @@ export type TimeEntryListFilters = {
   q?: string;
   status?: TimeEntryStatusFilter;
   project?: string;
+  from?: string;
+  to?: string;
 };
 
 export function filterTimeEntryList(
@@ -38,6 +40,8 @@ export function filterTimeEntryList(
   return rows.filter((e) => {
     if (f.member && e.identitySourceId !== f.member) return false;
     if (f.project && (e.projectSourceId ?? "") !== f.project) return false;
+    if (f.from && e.date < f.from) return false;
+    if (f.to && e.date > f.to) return false;
     if (f.status === "Billed" && !e.billed) return false;
     if (f.status === "Unbilled" && !(!e.billed && e.billable)) return false;
     if (f.status === "Billable" && !e.billable) return false;
