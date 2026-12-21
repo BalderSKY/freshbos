@@ -175,3 +175,39 @@ describe("Expense Report Exclude Personal Expenses filter (#1008)", () => {
     expect(onHtml).toContain("checked");
   });
 });
+
+describe("Journal Entry Include automatic ledger postings filter (#1085)", () => {
+  it("declares includeAutomatic as a checkbox on journal-entry only and renders checked/unchecked", () => {
+    const field = reportFilters("journal-entry").fields.find(
+      (f) => fieldParam(f) === "includeAutomatic",
+    );
+    expect(field).toEqual({
+      kind: "checkbox",
+      param: "includeAutomatic",
+      label: "Include automatic ledger postings",
+    });
+    expect(reportFilters("manual-journal-entry").fields).toEqual([]);
+
+    const offHtml = renderToStaticMarkup(
+      createElement(ReportFilterFieldView, {
+        field: field!,
+        value: "",
+        onChange: () => {},
+        report: undefined,
+      }),
+    );
+    expect(offHtml).toContain("Include automatic ledger postings");
+    expect(offHtml).toContain('type="checkbox"');
+    expect(offHtml).not.toContain("checked");
+
+    const onHtml = renderToStaticMarkup(
+      createElement(ReportFilterFieldView, {
+        field: field!,
+        value: "1",
+        onChange: () => {},
+        report: undefined,
+      }),
+    );
+    expect(onHtml).toContain("checked");
+  });
+});

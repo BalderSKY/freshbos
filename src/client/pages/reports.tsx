@@ -52,6 +52,8 @@ import {
   isRowCollapsedByAncestor,
   toggleCollapsedKey,
 } from "./reporting/report-collapse";
+import { resolveSheetExpanded, toggleSheetExpanded } from "./reporting/report-sheet-width";
+import type { SheetWidthOverride } from "./reporting/report-sheet-width";
 
 type ReportColumn = {
   key: string;
@@ -1230,8 +1232,8 @@ function ReportDetailView() {
     setDrawerOpenState(next);
   };
 
-  // Paper expansion & menus
-  const [expanded, setExpanded] = useState(false);
+  // Paper expansion & menus (#1078: manual override resets when navigating to another report)
+  const [sheetWidthOverride, setSheetWidthOverride] = useState<SheetWidthOverride>(null);
   const [moreActionsOpen, setMoreActionsOpen] = useState(false);
   const [sendOpen, setSendOpen] = useState(false);
 
@@ -1337,7 +1339,7 @@ function ReportDetailView() {
     isProfitLoss ||
     reportId === "revenue-by-client" ||
     reportId === "recurring-revenue";
-  const isSheetExpanded = expanded || isWideReport;
+  const isSheetExpanded = resolveSheetExpanded(reportId, isWideReport, sheetWidthOverride);
 
   // The rows as shown: sorted by the chosen header, groups and totals in place.
   const sortIndex = sortKey && data ? data.columns.findIndex((c) => c.key === sortKey) : -1;
@@ -1626,9 +1628,10 @@ function ReportDetailView() {
         <Settings size={18} />
       </button>
 
-      {/* Centered White Paper Report Sheet (max-width: 880px, or 100% when Expand is toggled or >6 columns) */}
+      {/* Centered White Paper Report Sheet (max-width: 880px, or 100% when expanded) */}
       <div
         className="ui-paper-sheet report-print-area"
+        data-expanded={isSheetExpanded ? "true" : "false"}
         style={{
           maxWidth: isSheetExpanded ? "100%" : 880,
           margin: "0 auto",
@@ -1748,10 +1751,12 @@ function ReportDetailView() {
               </span>
             </button>
 
-            {/* Top-right ↗ Expand pill button */}
+            {/* Top-right Expand / Collapse pill button */}
             <button
               type="button"
-              onClick={() => setExpanded((e) => !e)}
+              onClick={() =>
+                setSheetWidthOverride((prev) => toggleSheetExpanded(reportId, isWideReport, prev))
+              }
               style={{
                 background: "var(--text-muted)",
                 color: "#ffffff",
@@ -1824,6 +1829,8 @@ function ReportDetailView() {
             role="region"
             aria-label={`${data.title ?? def.title} table`}
             style={{
+              width: "100%",
+              minWidth: 0,
               overflowX: "auto",
               borderBottom: "1px solid var(--border)",
               paddingBottom: 6,

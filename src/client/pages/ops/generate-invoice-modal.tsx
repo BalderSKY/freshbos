@@ -15,6 +15,7 @@ import { useClientSearch, usePickedClient } from "../../lib/client-picker";
 import { useDebouncedValue } from "../../lib/use-debounced-value";
 import { useToday } from "../../lib/business";
 import { useSession } from "../../lib/session";
+import { invalidateFinancialViews } from "../../lib/api";
 import { money, unitPrice } from "../../lib/format";
 import { hourlyRateProblem, shownQty } from "../../../shared/money";
 import { addMoney } from "../../../shared/business";
@@ -568,8 +569,8 @@ export function GenerateInvoiceModal({
     await Promise.all([
       qc.invalidateQueries({ queryKey: ["resources"] }),
       qc.invalidateQueries({ queryKey: ["expenses"] }),
-      qc.invalidateQueries({ queryKey: ["dashboard"] }),
       qc.invalidateQueries({ queryKey: ["unbilled-summary"] }),
+      invalidateFinancialViews(qc),
     ]);
     const n = preview?.entriesCount ?? 0;
     const x = res.expensesAdded ?? 0;

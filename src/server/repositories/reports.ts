@@ -169,6 +169,7 @@ import {
   retainerPeriodsWithUsage,
 } from "./retainer-usage";
 import { weekRange } from "../../shared/report-presets";
+import { occurrencesPerYear, recurringNetShare } from "../../shared/recurring-revenue";
 import { entryHours } from "../../shared/time-rates";
 import {
   AUDIT_CHANGE_LABELS,
@@ -340,6 +341,8 @@ export type Params = {
   limitTo?: string;
   /** Expense Report: "1" (or "true") omits personal expenses (#1008). */
   excludePersonal?: string;
+  /** Journal Entry: "1" (or "true") includes automatic ledger postings (default: manual entries only, #1085). */
+  includeAutomatic?: string;
   /** Time Entry Details: Hours / Statuses, "billed", "unbilled" or "non-billable" (#975). */
   timeStatus?: string;
   /** Customize Report: extra columns to show, comma-separated (Time Entry Details: rate, cost-rate, cost). */
@@ -895,40 +898,6 @@ function retainerOccurrences(raw: unknown): { occurrences: number; totalOccurren
   const count = (v: unknown) =>
     Number.isFinite(Number(v)) ? Math.max(0, Math.floor(Number(v))) : 0;
   return { occurrences: count(r.occurrences), totalOccurrences: count(r.total_occurrences) };
-}
-
-function occurrencesPerYear(freq: string | null | undefined): number {
-  const f = (freq ?? "").trim().toLowerCase();
-  if (!f) return 12;
-  const named: Record<string, number> = {
-    daily: 365,
-    weekly: 52,
-    biweekly: 26,
-    "bi-weekly": 26,
-    fortnightly: 26,
-    semimonthly: 24,
-    "semi-monthly": 24,
-    monthly: 12,
-    bimonthly: 6,
-    "bi-monthly": 6,
-    quarterly: 4,
-    semiannually: 2,
-    "semi-annually": 2,
-    biannually: 2,
-    yearly: 1,
-    annually: 1,
-    annual: 1,
-  };
-  if (named[f]) return named[f];
-  const p = parseFrequency(f);
-  if (p) return { d: 365, w: 52, m: 12, y: 1 }[p.unit] / p.count;
-  const m = f.match(/^(\d*)\s*([dwmy])/);
-  if (m) {
-    const k = Number(m[1] || 1) || 1;
-    const per = { d: 365, w: 52, m: 12, y: 1 }[m[2] as "d" | "w" | "m" | "y"];
-    return per / k;
-  }
-  return 12;
 }
 
 function frequencyLabel(freq: string | null | undefined): string {
@@ -4394,14 +4363,19 @@ function buildReport(
           .map((m) => [m.sourceId, m]),
       );
 
+      // By default, Journal Entry lists manual journal entries only, matching its description
+      // and FreshBooks (#1085). Pass includeAutomatic=1 to include every automatic ledger posting.
+      const includeAutomatic =
+        type !== "manual-journal-entry" &&
+        (params.includeAutomatic === "1" ||
+          params.includeAutomatic === "true" ||
+          params.includeAutomatic === "yes");
       const isShown = (d: EnrichedJournalDetail) =>
-        type !== "manual-journal-entry" ||
-        d.detailType === "manual" ||
-        manualHeaders.has(d.entryId);
+        includeAutomatic || d.detailType === "manual" || manualHeaders.has(d.entryId);
       // The period's lines, only about the newest REPORT_LIMITS.maxLines of them held (whole days):
       // the totals count every line.
       const view = getLedger({
-        key: `journal-entry:${type}`,
+        key: `journal-entry:${includeAutomatic ? "all" : "manual"}`,
         keep: (d) => inPeriod(d) && isShown(d),
         newest: REPORT_LIMITS.maxLines,
         statsFrom: period.start,
@@ -4479,13 +4453,17 @@ function buildReport(
         currencySuffix: true,
       });
 
+      const scopeLabel = includeAutomatic
+        ? `All Ledger Postings (${currency})`
+        : `Manual Journal Entries & Adjustments (${currency})`;
+
       return {
         ...base,
         title: type === "manual-journal-entry" ? "Manual Journal Entries" : "Journal Entry",
         subtitle:
           lineCount > shownLines
-            ? `Journal Entries & Adjustments (${currency}): the latest ${shownLines.toLocaleString("en-US")} of ${lineCount.toLocaleString("en-US")} lines; pick a shorter period to see the rest`
-            : `Journal Entries & Adjustments (${currency})`,
+            ? `${scopeLabel}: the latest ${shownLines.toLocaleString("en-US")} of ${lineCount.toLocaleString("en-US")} lines; pick a shorter period to see the rest`
+            : scopeLabel,
         columns: [
           { key: "date", label: "Date" },
           { key: "code", label: "Account #" },
@@ -8473,26 +8451,9 @@ function buildReport(
         /** Where its row links to. */
         href: string;
       };
-      /** A template's amount before tax over its total: its lines' amounts less its discount. */
-      const netShareOf = (p: typeof recurringProfiles.$inferSelect): number => {
-        const lines = Array.isArray(p.linesJson)
-          ? (p.linesJson as Array<Record<string, unknown>>)
-          : [];
-        const totalMinor = toMinor(n(p.amount));
-        if (lines.length === 0 || totalMinor <= 0) return 1;
-        const code = p.currencyCode || baseCurrency;
-        const subtotalMinor = lines.reduce((sum, l) => {
-          const cost = l.unitCost ?? l.unit_cost ?? l.rate ?? 0;
-          const unitCost = isRecord(cost) ? cost.amount : cost;
-          return (
-            sum +
-            toMinor(lineAmountIn(n(l.qty ?? l.quantity ?? 1), n(unitCost as string | number), code))
-          );
-        }, 0);
-        const netMinor = subtotalMinor - toMinor(n(p.discountTotal));
-        if (subtotalMinor <= 0 || netMinor >= totalMinor) return 1;
-        return Math.max(0, netMinor) / totalMinor;
-      };
+      /** A template's amount before tax over its total: shared with Recurring Templates (#1084). */
+      const netShareOf = (p: typeof recurringProfiles.$inferSelect): number =>
+        recurringNetShare(p, baseCurrency);
       const deletedClients = new Set(deletedClientSince.keys());
       // Every template the member may see, deleted ones too: they count in the months they billed.
       const sources: Source[] = [

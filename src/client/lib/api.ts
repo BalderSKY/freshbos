@@ -429,18 +429,32 @@ export function resourcesChangedBy(resource: string): string[] {
   return [resource, ...(LINKED_RESOURCES[resource] ?? [])];
 }
 
+/** Query key prefixes for reports and report-backed dashboard views that read financial records (#1083). */
+export const FINANCIAL_VIEW_QUERY_KEYS = [
+  ["dashboard"],
+  ["report"],
+  ["dashboard-pl"],
+  ["dashboard-revenue-streams"],
+  ["dashboard-mrr"],
+] as const;
+
+type QueryInvalidator = Pick<ReturnType<typeof useQueryClient>, "invalidateQueries">;
+
+/** Invalidates open/cached reports and dashboard summaries after any financial mutation (#1083). */
+export function invalidateFinancialViews(qc: QueryInvalidator) {
+  return Promise.all(
+    FINANCIAL_VIEW_QUERY_KEYS.map((queryKey) => qc.invalidateQueries({ queryKey })),
+  );
+}
+
 /** Refreshes everything on screen that a write to `resource` changes. */
-export function invalidateResource(qc: ReturnType<typeof useQueryClient>, resource: string) {
+export function invalidateResource(qc: QueryInvalidator, resource: string) {
   for (const r of resourcesChangedBy(resource)) {
     qc.invalidateQueries({ queryKey: ["resources", r] });
     qc.invalidateQueries({ queryKey: ["resource", r] });
   }
   qc.invalidateQueries({ queryKey: ["expenses"] });
-  qc.invalidateQueries({ queryKey: ["dashboard"] });
-  // Reports and the report-backed dashboard widgets read every resource.
-  qc.invalidateQueries({ queryKey: ["report"] });
-  qc.invalidateQueries({ queryKey: ["dashboard-pl"] });
-  qc.invalidateQueries({ queryKey: ["dashboard-revenue-streams"] });
+  void invalidateFinancialViews(qc);
 }
 
 export function useDeleteResource(resource: string) {

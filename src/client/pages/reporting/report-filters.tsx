@@ -599,14 +599,23 @@ export const REPORT_FILTERS: Record<string, ReportFilterDecl> = {
   },
   // A running balance only reads top to bottom.
   "general-ledger": { sortable: false },
-  "journal-entry": { sortable: false },
+  "journal-entry": {
+    sortable: false,
+    fields: [
+      {
+        kind: "checkbox",
+        param: "includeAutomatic",
+        label: "Include automatic ledger postings",
+      },
+    ],
+  },
+  "manual-journal-entry": { sortable: false },
 };
 
 /** Old report ids that are the same report. */
 const FILTER_ALIASES: Record<string, string> = {
   "time-entry": "time-entry-details",
   "project-profitability": "profitability-summary",
-  "manual-journal-entry": "journal-entry",
 };
 
 export type ResolvedReportFilters = Required<Omit<ReportFilterDecl, "asOfPresets">> &

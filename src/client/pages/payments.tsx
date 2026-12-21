@@ -31,6 +31,7 @@ import {
   apiGet,
   apiSend,
   clientNameMap,
+  invalidateFinancialViews,
   newRequestId,
   useCreateResource,
   useDeleteResource,
@@ -1774,6 +1775,7 @@ export function PaymentsPage() {
                   await Promise.all([
                     qc.invalidateQueries({ queryKey: ["resources", "creditNotes"] }),
                     qc.invalidateQueries({ queryKey: ["resources", "clients"] }),
+                    invalidateFinancialViews(qc),
                   ]);
                   toast("Credit note duplicated", "success");
                 } catch (err) {
@@ -1877,6 +1879,7 @@ export function PaymentsPage() {
               qc.invalidateQueries({ queryKey: ["resources", "creditNotes"] }),
               qc.invalidateQueries({ queryKey: ["resources", "invoices"] }),
               qc.invalidateQueries({ queryKey: ["resources", "clients"] }),
+              invalidateFinancialViews(qc),
             ]);
             toast(`Applied ${money(amount, currencyCode)} from Credit Note #${cnNum}`, "success");
             setApplyingCreditNote(null);

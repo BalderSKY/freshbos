@@ -10,7 +10,7 @@ import { currencyMinor, formatCurrencyMinor, moneyAmountProblem } from "../../sh
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CreditCard } from "lucide-react";
-import { apiGet, apiSend, errorMessage } from "../lib/api";
+import { apiGet, apiSend, errorMessage, FINANCIAL_VIEW_QUERY_KEYS } from "../lib/api";
 import { useCanRequest } from "../lib/can";
 import { money } from "../lib/format";
 import {
@@ -208,6 +208,7 @@ export function queriesChangedByCharge(invoiceSourceId: string): ReadonlyArray<r
     ["resources", "clients"],
     ["saved-card"],
     ["autopay", invoiceSourceId],
+    ...FINANCIAL_VIEW_QUERY_KEYS,
   ];
 }
 

@@ -9,6 +9,7 @@ import {
   apiGet,
   apiSend,
   emailGreetingName,
+  invalidateFinancialViews,
   useCreateResource,
   useExpenses,
   useResource,
@@ -1216,6 +1217,7 @@ function useSaveRecurringTemplate() {
           );
       qc.invalidateQueries({ queryKey: ["resources", "recurringProfiles"] });
       qc.invalidateQueries({ queryKey: ["resource", "recurringProfiles"] });
+      void invalidateFinancialViews(qc);
       const id = res.data?.sourceId;
       // Only a template that starts today issues now (a past date is refused above). The schedule
       // may already have issued it in the meantime: that is the same invoice, not a second one.
@@ -1241,6 +1243,7 @@ function useSaveRecurringTemplate() {
           run = { invoiceSourceId: issued.invoiceSourceId, sent: issued.sent === true };
         }
         qc.invalidateQueries({ queryKey: ["resources", "invoices"] });
+        void invalidateFinancialViews(qc);
         const { message, tone } = generateNowMessage(run);
         toast(`Recurring template created. ${message}`, tone);
         const invoiceId = run.invoiceSourceId;
@@ -5733,6 +5736,7 @@ export function PaymentModal({
       qc.invalidateQueries({ queryKey: ["resources", "payments"] });
       qc.invalidateQueries({ queryKey: ["resources", "creditNotes"] });
       qc.invalidateQueries({ queryKey: ["resources", "clients"] });
+      void invalidateFinancialViews(qc);
       toast(`Applied ${money(thousandthsToAmount(applied), currency)} of credit`, "success");
       onClose();
     } catch (err) {
@@ -5768,6 +5772,7 @@ export function PaymentModal({
       qc.invalidateQueries({ queryKey: ["resources", "invoices"] });
       qc.invalidateQueries({ queryKey: ["resources", "creditNotes"] });
       qc.invalidateQueries({ queryKey: ["resources", "clients"] });
+      void invalidateFinancialViews(qc);
       toast(notesOnly ? "Payment notes updated" : "Payment updated", "success");
       onClose();
     } catch (err) {
@@ -5808,6 +5813,7 @@ export function PaymentModal({
       qc.invalidateQueries({ queryKey: ["resources", "payments"] });
       qc.invalidateQueries({ queryKey: ["resources", "creditNotes"] });
       qc.invalidateQueries({ queryKey: ["resources", "clients"] });
+      void invalidateFinancialViews(qc);
       toast(
         excessCents > 0
           ? `Payment recorded. ${money(thousandthsToAmount(excessCents), currency)} added to the client's credit.`

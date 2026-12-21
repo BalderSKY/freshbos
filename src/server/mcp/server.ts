@@ -435,6 +435,12 @@ const TOOLS: ToolDef[] = [
           description:
             'Expense Report: "1" omits personal expenses from the report (default includes them)',
         },
+        includeAutomatic: {
+          type: "string",
+          enum: ["1", "0"],
+          description:
+            'Journal Entry: "1" includes automatic ledger postings (invoices, payments, bills, etc.); default shows manual journal entries only',
+        },
         user: {
           type: "string",
           description:

@@ -20,6 +20,7 @@ import {
 import {
   apiGet,
   apiSend,
+  invalidateFinancialViews,
   useCreateResource,
   useResourceList,
   useUpdateResource,
@@ -305,7 +306,7 @@ export function BankingPage() {
       qc.invalidateQueries({ queryKey: ["reconciliations"] }),
       qc.invalidateQueries({ queryKey: ["reconciliation"] }),
       qc.invalidateQueries({ queryKey: ["expenses"] }),
-      qc.invalidateQueries({ queryKey: ["dashboard"] }),
+      invalidateFinancialViews(qc),
     ]);
   };
 

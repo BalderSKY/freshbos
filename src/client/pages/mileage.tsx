@@ -16,7 +16,7 @@ import type { ListColumn } from "../components/kit";
 import { Modal } from "../components/form-bits";
 import { PageHeader } from "../components/ui";
 import { useToast } from "../components/toast";
-import { apiGet, apiSend, useResourceList } from "../lib/api";
+import { apiGet, apiSend, invalidateFinancialViews, useResourceList } from "../lib/api";
 import type { GenericRow } from "../lib/api";
 import { useClientNames } from "../lib/client-picker";
 import { ClientPicker } from "../components/client-picker";
@@ -91,6 +91,7 @@ export function MileagePage() {
       await apiSend(`/api/expenses/mileage/${encodeURIComponent(t.source_id)}`, "DELETE");
       await qc.invalidateQueries({ queryKey: TRIPS_KEY });
       await qc.invalidateQueries({ queryKey: ["expenses"] });
+      await invalidateFinancialViews(qc);
       toast("Trip deleted", "success");
     } catch (err) {
       toast((err as Error).message, "error");
@@ -337,6 +338,7 @@ function TripModal({
       else await apiSend("/api/expenses/mileage", "POST", body);
       await qc.invalidateQueries({ queryKey: TRIPS_KEY });
       await qc.invalidateQueries({ queryKey: ["expenses"] });
+      await invalidateFinancialViews(qc);
       toast(trip ? "Trip saved" : "Trip logged and added to Expenses", "success");
       onClose();
     } catch (err) {

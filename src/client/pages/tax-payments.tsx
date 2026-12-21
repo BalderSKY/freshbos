@@ -6,7 +6,13 @@ import { useMemo, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Edit2, Plus, Trash2 } from "lucide-react";
-import { apiGet, apiSend, errorMessage, useResourceList } from "../lib/api";
+import {
+  apiGet,
+  apiSend,
+  errorMessage,
+  invalidateFinancialViews,
+  useResourceList,
+} from "../lib/api";
 import type { GenericRow } from "../lib/api";
 import { EmptyState, Loading, PageHeader } from "../components/ui";
 import { Field, Modal } from "../components/form-bits";
@@ -51,7 +57,7 @@ export function TaxPaymentsPage() {
 
   const refresh = () => {
     void qc.invalidateQueries({ queryKey: QUERY_KEY });
-    void qc.invalidateQueries({ queryKey: ["report"] });
+    void invalidateFinancialViews(qc);
   };
 
   const remove = async (p: TaxPayment) => {

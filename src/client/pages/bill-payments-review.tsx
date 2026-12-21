@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { apiSend } from "../lib/api";
+import { apiSend, invalidateFinancialViews } from "../lib/api";
 import type { GenericRow } from "../lib/api";
 import { useToast } from "../components/toast";
 import { formatDate, money } from "../lib/format";
@@ -50,6 +50,7 @@ export function BillPaymentsToReview({
       await Promise.all([
         qc.invalidateQueries({ queryKey: ["resources", "billPayments"] }),
         qc.invalidateQueries({ queryKey: ["resources", "bills"] }),
+        invalidateFinancialViews(qc),
       ]);
       toast(
         action === "link_bill" ? "Payment linked to the bill" : "Kept as a supplier credit",
