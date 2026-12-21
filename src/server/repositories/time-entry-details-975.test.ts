@@ -36,16 +36,16 @@ it("keeps the whole note and gives Hours as a number", () => {
     duration: 5400,
     note,
   });
-  createTypedResource(db, "timeEntries", { startedAt: "2024-04-02T09:00:00Z", duration: 61 });
+  createTypedResource(db, "timeEntries", { startedAt: "2024-04-02T09:00:00Z", duration: 60 });
   const r = runReport(db, "time-entry-details", YEAR);
   const notes = r.columns.findIndex((c) => c.key === "note") - 1;
   const hours = r.columns.findIndex((c) => c.key === "hours") - 1;
   const lines = r.rows.filter((x) => x.kind === "line");
   expect(lines.map((x) => x.cells[notes])).toContain(note.trim());
-  // 1.5 hours, and 61 seconds to four decimals (0.0169), as FreshBooks exports them.
-  expect(lines.map((x) => Number(x.cells[hours])).sort((a, b) => a - b)).toEqual([0.0169, 1.5]);
+  // 1.5 hours, and a minute to four decimals (0.0167), as FreshBooks exports them.
+  expect(lines.map((x) => Number(x.cells[hours])).sort((a, b) => a - b)).toEqual([0.0167, 1.5]);
   const total = r.rows.find((x) => x.kind === "total")!;
-  expect(total.cells[hours]).toBe(1.5169);
+  expect(total.cells[hours]).toBe(1.5167);
   expect(r.columns[hours + 1]).toMatchObject({ num: true, hours: true });
 });
 

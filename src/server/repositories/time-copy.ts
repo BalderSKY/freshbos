@@ -1,8 +1,8 @@
 /**
  * Copy the previous week's timesheet (Time Tracking → Week → Copy Previous Week): the time a team
  * member logged in the 7 days before `weekStart` is logged again, a week later, as new unbilled
- * entries with the same client, project, service, note, billable flag and hours. Then each copied
- * entry can be edited like any other.
+ * entries with the same client, project, service, note, billable flag and hours (in whole minutes, as
+ * new time is saved). Then each copied entry can be edited like any other.
  *
  * The copies are new time: never billed or on an invoice, and they follow the usual rules for new
  * time (the rate rules value them, a client's retainer draws them down). Running timers aren't copied.

@@ -19,7 +19,7 @@ async function hourlyProject(page: import("@playwright/test").Page) {
   return { client, project, durationsOf };
 }
 
-// The same seconds show the same minutes everywhere (audit bug 3): 0.78 h is 2808 s, 46.8 minutes.
+// The same seconds show the same minutes everywhere (audit bug 3). 0.78 h is saved as 47 minutes.
 test("0.78 h shows as 0:47 on Time Tracking and 0h 47m on its project", async ({ page }) => {
   const { project } = await hourlyProject(page);
   const note = uniq("Decimal hours");
@@ -56,11 +56,11 @@ test("a project's Log Time takes 1h30m and 1:30:15, and refuses -1:90", async ({
   await expect.poll(durationsOf).toEqual([5400]);
 
   await logTime("1:30:15");
-  await expect.poll(durationsOf).toEqual([5400, 5415]);
+  await expect.poll(durationsOf).toEqual([5400, 5400]);
 
   await logTime("-1:90");
   await expect(page.getByText('"-1:90" is not a valid duration.')).toBeVisible();
-  expect(await durationsOf()).toEqual([5400, 5415]);
+  expect(await durationsOf()).toEqual([5400, 5400]);
 });
 
 test("Time Tracking says why it refuses a duration", async ({ page }) => {

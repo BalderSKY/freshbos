@@ -45,14 +45,24 @@ test.describe("Week cells", () => {
   }
 
   test("focusing and leaving a cell keeps the entry's exact seconds", async ({ page }) => {
-    // 0.78 h is 2808 s and shows as 0:47; saving the 0:47 back would make it 2820 s.
-    const { filled, entriesOf } = await weekRow(page, [{ duration: 2808 }]);
+    // New time is saved in whole minutes, but imported or older time can have seconds: the page gets
+    // 0.78 h (2808 s), which shows as 0:47. Saving the 0:47 back would make it 2820 s.
+    await page.route("**/api/time-entries/list*", async (route) => {
+      const response = await route.fetch();
+      const body = (await response.text()).replaceAll('"duration":2820', '"duration":2808');
+      await route.fulfill({ response, body });
+    });
+    const saves: string[] = [];
+    page.on("request", (r) => {
+      if (r.method() === "PUT") saves.push(r.url());
+    });
+    const { filled } = await weekRow(page, [{ duration: 2820 }]);
     await expect(filled).toHaveValue("0:47");
     await filled.focus();
     await filled.blur();
     await page.waitForLoadState("networkidle");
     await expect(page.getByText(/^Updated /)).toHaveCount(0);
-    expect((await entriesOf()).map((e) => e.duration)).toEqual([2808]);
+    expect(saves).toEqual([]);
   });
 
   test("Enter saves a cell", async ({ page }) => {
