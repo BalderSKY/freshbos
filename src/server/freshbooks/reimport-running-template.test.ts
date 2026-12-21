@@ -5,7 +5,9 @@
 import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 import * as schema from "../../db/schema";
-import { runProfile } from "../recurring/recurring";
+import { addMonths, runProfile, runRecurringStep } from "../recurring/recurring";
+import { configureEmailBinding } from "../services/email-service";
+import { writeSettingsSection } from "../settings-store";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
 import { createFakeFreshBooks } from "./fake-freshbooks";
 import { runImportStep } from "./import-job";
@@ -17,7 +19,10 @@ const TEMPLATE = "41002";
 const YEAR_END = "2031-12-31";
 
 let t: ReturnType<typeof createTestApp>;
-afterEach(() => t.close());
+afterEach(() => {
+  t.close();
+  configureEmailBinding(null);
+});
 
 /**
  * A monthly FreshBooks template that ends after `total` invoices (0: never), 3 of them already
@@ -84,7 +89,7 @@ async function runningTemplate(total: number) {
   await importNow("merge");
   await update({ status: "Active", nextDate: "2031-01-31", sendEmail: false });
   expect(template()).toMatchObject({ occurrences: 3, totalOccurrences: total });
-  return { inFreshBooks, importNow, update, template, schedule };
+  return { fb, inFreshBooks, importNow, update, template, schedule };
 }
 
 describe("overwriting imported records when a template has issued in Freshbos", () => {
@@ -130,6 +135,57 @@ describe("overwriting imported records when a template has issued in Freshbos", 
       },
     ]);
     expect(summary.imported).toBe(summary.fetched - 1);
+  });
+});
+
+it("overwriting while the scheduler is emailing keeps the template it is on, and bills the next from the new copy", async () => {
+  const s = await runningTemplate(6);
+  const today = new Date().toISOString().slice(0, 10);
+  // The template after it in the list: due too, and never issued here.
+  const waiting = "41003";
+  const all = () => t.db.select().from(schema.recurringProfiles).all();
+  const one = (id: string) => all().find((p) => p.sourceId === id)!;
+  t.db.update(schema.recurringProfiles).set({ status: "Paused" }).run();
+  for (const [id, sendEmail] of [
+    [TEMPLATE, true],
+    [waiting, false],
+  ] as const)
+    t.db
+      .update(schema.recurringProfiles)
+      .set({ status: "Active", nextDate: today, frequency: "m", sendEmail, autoBill: false })
+      .where(eq(schema.recurringProfiles.sourceId, id))
+      .run();
+  writeSettingsSection(t.db, "emails", {
+    provider: "cloudflare",
+    smtpFrom: "billing@example.com",
+  });
+  Object.assign(s.inFreshBooks, { occurrences_to_date: 2, description: "FreshBooks' copy" });
+  Object.assign(
+    s.fb.state.data.invoiceProfiles.find((p) => String(p.id) === waiting)!,
+    {
+      occurrences_to_date: 7,
+      send_email: false,
+      description: "FreshBooks' copy",
+    },
+  );
+  // The import runs from start to end while the first template's invoice is being emailed.
+  let sends = 0;
+  configureEmailBinding({
+    send: async () => {
+      sends += 1;
+      await s.importNow("refresh");
+      return { messageId: "<m@example.com>" };
+    },
+  });
+  await runRecurringStep({ db: t.db, sqlite: t.sqlite, recordEvent: () => {} });
+  expect(sends).toBe(1);
+  expect(one(TEMPLATE)).toMatchObject({ occurrences: 4, nextDate: addMonths(today, 1) });
+  expect(one(TEMPLATE).description).not.toBe("FreshBooks' copy");
+  expect(one(waiting)).toMatchObject({
+    occurrences: 8,
+    // Yearly in FreshBooks.
+    nextDate: addMonths(today, 12),
+    description: "FreshBooks' copy",
   });
 });
 
