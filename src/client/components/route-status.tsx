@@ -28,39 +28,41 @@ export function RouteErrorScreen({ error, reset }: ErrorComponentProps) {
     reportClientError(error, routeId ? { route: String(routeId) } : {});
   }, [error]);
   return (
-    <StatusPanel title="Something went wrong">
-      <p className="muted">
-        {APP_NAME} hit an error while showing this page: {message}
-      </p>
-      <div className="route-status-actions">
-        <button
-          type="button"
-          className="btn primary"
-          onClick={() => {
-            reset();
-            void router.invalidate();
-          }}
-        >
-          Try again
-        </button>
-        <Link to="/" className="btn">
-          Go to Dashboard
-        </Link>
-        {/* Clients aren't sent to the bug form: their pages keep the plain link. */}
-        {isPublicPath(router.state.location.pathname) ? (
-          <a className="btn ghost" href={FEEDBACK_URL} target="_blank" rel="noopener noreferrer">
-            Report a problem
-          </a>
-        ) : (
-          <button type="button" className="btn ghost" onClick={() => setFeedbackOpen(true)}>
-            Report a problem
+    <>
+      <StatusPanel title="Something went wrong">
+        <p className="muted">
+          {APP_NAME} hit an error while showing this page: {message}
+        </p>
+        <div className="route-status-actions">
+          <button
+            type="button"
+            className="btn primary"
+            onClick={() => {
+              reset();
+              void router.invalidate();
+            }}
+          >
+            Try again
           </button>
-        )}
-      </div>
+          <Link to="/" className="btn">
+            Go to Dashboard
+          </Link>
+          {/* Clients aren't sent to the bug form: their pages keep the plain link. */}
+          {isPublicPath(router.state.location.pathname) ? (
+            <a className="btn ghost" href={FEEDBACK_URL} target="_blank" rel="noopener noreferrer">
+              Report a problem
+            </a>
+          ) : (
+            <button type="button" className="btn ghost" onClick={() => setFeedbackOpen(true)}>
+              Report a problem
+            </button>
+          )}
+        </div>
+      </StatusPanel>
       {feedbackOpen ? (
         <FeedbackModal error={message} onClose={() => setFeedbackOpen(false)} />
       ) : null}
-    </StatusPanel>
+    </>
   );
 }
 

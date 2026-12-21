@@ -3298,7 +3298,6 @@ body:has(.ui-floating-timer:not(.ui-floating-timer-popout)) main.content {
   background: var(--scrim);
   display: grid;
   place-items: center;
-  text-align: left;
   z-index: 100;
 }
 .modal {

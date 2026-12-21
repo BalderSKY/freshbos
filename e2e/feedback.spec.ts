@@ -70,6 +70,8 @@ test("feedback dialog opens from sidebar, Help menu, and error screen with safe 
   await reportBtn.click();
   await expect(dialog).toBeVisible();
   await expect(dialog).toContainText("Error");
+  // Not inside the screen's alert, which would read the whole dialog out again.
+  await expect(page.getByRole("alert").getByRole("dialog")).toHaveCount(0);
   const errHref =
     (await dialog.getByRole("link", { name: "Something's broken" }).getAttribute("href")) ?? "";
   expect(new URL(errHref).searchParams.get("details") ?? "").toContain("Error:");
