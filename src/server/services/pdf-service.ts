@@ -57,6 +57,7 @@ import {
   resolveDocumentLocale,
 } from "../../shared/document-i18n";
 import type { DocumentStringKey, Translate } from "../../shared/document-i18n";
+import { requestedDepositMinor } from "../../shared/deposit";
 import {
   currencyMinor,
   formatCurrencyMinor,
@@ -76,7 +77,7 @@ import {
 import type { ClientStatement } from "../../shared/client-statement";
 import type { ReportTable } from "../../shared/report-export";
 import type { InstallmentStatus } from "../../shared/payment-schedule";
-import { invoiceSchedule } from "../repositories/payment-schedule";
+import { invoiceLateFeeMinor, invoiceSchedule } from "../repositories/payment-schedule";
 import { loadReportRefunds } from "../repositories/report-refunds";
 import { splitInvoicePayments } from "../../shared/overpayment";
 
@@ -1023,7 +1024,12 @@ function invoicePaperParts(db: DatabaseClient, sourceId: string): PaperParts | n
           <td class="val">${esc(fmtMoney(totalAmount, currency))}</td>
         </tr>
         ${(() => {
-          const d = depositOf(rawObj, totalAmount);
+          const d = depositOf(
+            rawObj,
+            totalAmount,
+            currency,
+            invoiceLateFeeMinor(db, effectiveSourceId),
+          );
           return d
             ? `<tr>
                 <td class="label">${esc(depositLabel(d))}</td>
@@ -1204,7 +1210,7 @@ export function renderEstimatePdfHtml(
           </div>`,
     )
     .join("");
-  const estDeposit = depositOf(rawObj, totalAmount);
+  const estDeposit = depositOf(rawObj, totalAmount, currency);
 
   const bodyHtml = `
     ${senderBlockHtml(sender)}
@@ -3142,17 +3148,17 @@ function scheduleTextLines(
   });
 }
 
-/** Deposit requested on a document (amount, or percent of the total), if any. */
+/** Deposit requested on a document, if any: what Checkout charges for it (shared/deposit.ts). */
 function depositOf(
   raw: Record<string, unknown>,
   total: number,
+  currencyCode: string,
+  lateFeeMinor = 0,
 ): { amount: number; percent: number } | null {
-  const percent = num(raw.depositPercent ?? raw.deposit_percentage ?? raw.deposit_percent);
-  let amount = num(raw.depositAmount ?? raw.deposit_amount);
-  if (amount <= 0 && percent > 0) amount = Math.round(total * percent) / 100;
-  // Never more than the total, as Checkout charges it (shared/deposit.ts).
-  amount = Math.min(amount, Math.max(0, total));
-  return amount > 0 ? { amount, percent } : null;
+  const baseMinor = currencyMinor(total, currencyCode) - lateFeeMinor;
+  const { percent, amountMinor } = requestedDepositMinor(raw, baseMinor, { currencyCode });
+  if (amountMinor <= 0) return null;
+  return { amount: Number(formatCurrencyMinor(amountMinor, currencyCode)), percent };
 }
 
 function depositLabel(d: { percent: number }): string {
@@ -3430,7 +3436,12 @@ function renderInvoicePdfBuffer(
   pdf.end();
   pdf.y -= 19;
 
-  const invDeposit = depositOf(rawObj, totalAmount);
+  const invDeposit = depositOf(
+    rawObj,
+    totalAmount,
+    currency,
+    invoiceLateFeeMinor(db, effectiveSourceId),
+  );
   if (invDeposit) {
     pdf.begin("TR");
     pdf.drawText(depositLabel(invDeposit), labelX, pdf.y, {
@@ -3758,7 +3769,7 @@ function renderEstimatePdfBuffer(
   pdf.drawLine(320, pdf.y - 2.5, 564, pdf.y - 2.5, 1.0, INK_RGB);
   pdf.y -= 24;
 
-  const estDeposit = depositOf(rawObj, totalAmount);
+  const estDeposit = depositOf(rawObj, totalAmount, currency);
   if (estDeposit) {
     pdf.begin("TR");
     pdf.drawText(depositLabel(estDeposit), labelX, pdf.y, {

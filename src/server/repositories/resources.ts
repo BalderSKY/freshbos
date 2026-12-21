@@ -12031,10 +12031,11 @@ function updateTypedResourceImpl(
         existing as { creditType?: unknown; rawJson?: unknown },
       );
       if (linkedInvoice) {
+        const creditCurrency = (existing.currencyCode as string | null) ?? baseCurrency;
         const amountChanged =
           Array.isArray(body.lines) ||
           (body.amount !== undefined &&
-            toMinor(num(body.amount)) !== toMinor(num(existing.amount)));
+            minorOf(body.amount, creditCurrency) !== minorOf(existing.amount, creditCurrency));
         const visChanged =
           requestedVis !== undefined && requestedVis !== Number(existing.visibilityState ?? 0);
         if (amountChanged || visChanged) {
@@ -12144,7 +12145,7 @@ function updateTypedResourceImpl(
         !math &&
         body.amount !== undefined &&
         lineCount > 0 &&
-        toMinor(num(body.amount)) !== toMinor(num(existing.amount))
+        minorOf(body.amount, cnCurrency) !== minorOf(existing.amount, cnCurrency)
       ) {
         throw httpError(
           400,
