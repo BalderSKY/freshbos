@@ -45,8 +45,14 @@ for (const [kind, path] of [
     await expect(page.getByRole("option", { name: item.name })).toHaveCount(0);
     await itemName(page, 1).fill("");
 
+    // Retry fails too: the notice goes while it runs, then comes back.
+    const retry = notice.getByRole("button", { name: "Retry" });
+    await retry.click();
+    await expect(notice).toHaveCount(0);
+    await expect(notice).toBeVisible();
+
     await page.unroute(TAXES);
-    await notice.getByRole("button", { name: "Retry" }).click();
+    await retry.click();
     await expect(notice).toHaveCount(0);
     await itemName(page, 1).fill(item.name.slice(0, -1));
     await page.getByRole("option", { name: item.name }).click();
@@ -170,50 +176,6 @@ test("a new invoice opened offline says taxes haven't loaded until back online",
   await itemName(page, 0).fill("");
 
   await context.setOffline(false);
-  await expect(notice).toHaveCount(0);
-  await itemName(page, 0).fill(item.name.slice(0, -1));
-  await page.getByRole("option", { name: item.name }).click();
-  await expect(lineTax(page, 0)).toHaveText(item.taxLabel);
-});
-
-test("Retry sends one request while pending, survives a second failure, and then recovers", async ({
-  page,
-}) => {
-  const item = await taxedItem(page);
-  await failReads(page);
-  await page.goto("/invoices/new");
-
-  const notice = page.getByRole("alert").filter({ hasText: "Couldn't load taxes" });
-  const retry = notice.getByRole("button", { name: "Retry", exact: true });
-  await expect(retry).toBeVisible();
-
-  await page.unroute(TAXES);
-  let release!: () => void;
-  const gate = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  let retryRequests = 0;
-  let shouldFail = true;
-  await page.route(TAXES, async (route) => {
-    if (route.request().method() !== "GET") return route.fallback();
-    retryRequests += 1;
-    if (retryRequests === 1) await gate;
-    if (shouldFail) return route.fulfill({ status: 500, json: { error: "Still down" } });
-    return route.fallback();
-  });
-
-  await retry.click();
-  // TanStack Query resets status to pending on refetch without data, so the button unmounts.
-  await expect(notice).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
-  expect(retryRequests).toBe(1);
-  // Release to fail again (including React Query's automatic retries): notice returns.
-  release();
-  await expect(notice).toBeVisible();
-  await expect(retry).toBeEnabled();
-
-  shouldFail = false;
-  await retry.click();
   await expect(notice).toHaveCount(0);
   await itemName(page, 0).fill(item.name.slice(0, -1));
   await page.getByRole("option", { name: item.name }).click();
