@@ -640,6 +640,84 @@ describe("off-site restore safety & full round-trip (#941)", () => {
     expect(offsiteRestorePendingAt(t.sqlite)).toBeNull();
     expect(offsiteBackupPendingAt(t.sqlite)).not.toBeNull();
   });
+
+  /** A business with these files backed up, its storage wiped, and the restore under way. */
+  async function restoreUnderWay(files: Record<string, Uint8Array>) {
+    const s3 = fakeS3();
+    const t = createTestApp(
+      { vars: { SETTINGS_ENCRYPTION_KEY: "k".repeat(40) } },
+      { fetch: s3.fetch },
+    );
+    apps.push(t);
+    await t.request("POST", "/api/setup", { business: TEST_BUSINESS, owner: TEST_OWNER });
+    for (const [key, bytes] of Object.entries(files)) await addStoredFile(t, key, bytes);
+    configure(t);
+    await runBackup(t, s3, Date.parse("2026-12-20T02:00:00Z"));
+    t.storage.objects.clear();
+    configurePitr(t.sqlite, {
+      getCurrentBookmark: async () => "bm-1",
+      onNextSessionRestoreBookmark: async () => "undo-bm",
+    });
+    const restored = await t.request("POST", "/api/backups/offsite/restore", {
+      folder: "freshbos-2026-12-20T02-00-00-000Z",
+      passphrase: PASS,
+      password: TEST_OWNER.password,
+    });
+    expect(restored.status, JSON.stringify(restored.json)).toBe(200);
+    const step = (storage: Pick<TestApp["storage"], "put" | "get"> = t.storage) =>
+      runOffsiteRestoreStep({
+        sqlite: t.sqlite,
+        storage,
+        fetch: s3.fetch,
+        recordEvent: () => undefined,
+      });
+    return { t, step };
+  }
+
+  it("goes on with the other files when the Worker stops during one of them every time", async () => {
+    const after = new TextEncoder().encode("%PDF-1.4 the file after it");
+    const { t, step } = await restoreUnderWay({
+      "a-big.pdf": new Uint8Array(4096).fill(7),
+      "b-next.pdf": after,
+    });
+    // A Worker that runs out of memory stops there: nothing after the write runs, not even a catch.
+    let tries = 0;
+    for (let run = 0; run < 5; run++) {
+      await new Promise<void>((stopped) => {
+        const dies = {
+          get: t.storage.get.bind(t.storage),
+          put: async (key: string, bytes: Uint8Array, type: string) => {
+            if (key !== "a-big.pdf") return t.storage.put(key, bytes, type);
+            tries++;
+            stopped();
+            return new Promise<never>(() => undefined);
+          },
+        };
+        void step(dies).then(() => stopped());
+      });
+    }
+    expect(tries).toBe(3);
+    expect(t.storage.objects.get("b-next.pdf")).toEqual(after);
+    expect(readOffsiteRestoreStatus(t.sqlite)).toMatchObject({
+      status: "completed",
+      restoredFiles: 1,
+      failedFiles: 1,
+      lastError: "a-big.pdf couldn't be copied back: the copy stopped partway 3 times.",
+    });
+  });
+
+  it("copies a file back whole whatever size the database has for it", async () => {
+    const bytes = new Uint8Array(3 * 1024 * 1024 + 5).map((_, i) => (i * 31) & 255);
+    const files = { "a.pdf": bytes, "b.pdf": bytes, "c.pdf": bytes, "d.pdf": bytes };
+    const { t, step } = await restoreUnderWay(files);
+    const setSize = t.sqlite.prepare("UPDATE files SET byte_length = ? WHERE local_path = ?");
+    setSize.run(null, "b.pdf");
+    setSize.run(1, "c.pdf");
+    setSize.run(bytes.byteLength * 2, "d.pdf");
+    expect(await step()).toBeNull();
+    for (const key of Object.keys(files))
+      expect(Buffer.compare(t.storage.objects.get(key)!, bytes), key).toBe(0);
+  });
 });
 
 describe("first-run setup off-site restore (#941)", () => {

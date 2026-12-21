@@ -24,7 +24,7 @@
  * Signer emails carry the signing link, so they go straight through the transport; the copy kept
  * in the client's email history has the link left out.
  */
-import { and, asc, desc, eq, inArray, isNotNull, isNull, or } from "drizzle-orm";
+import { and, asc, desc, eq, isNotNull, isNull, or } from "drizzle-orm";
 import type { DatabaseClient } from "../../db/client";
 import type { SqliteDatabase } from "../../db/d1-adapter";
 import {
@@ -40,6 +40,7 @@ import {
   recurringProfiles,
   sentEmails,
 } from "../../db/schema";
+import { inJsonArray } from "../../db/sql-lists";
 import { addressLines, clientAddress } from "../../shared/address";
 import { agreementTranslator } from "../../shared/agreement-i18n";
 import type { AgreementTranslate } from "../../shared/agreement-i18n";
@@ -2285,7 +2286,7 @@ export function agreementsPendingAt(
     .select()
     .from(agreementSigners)
     .where(
-      inArray(
+      inJsonArray(
         agreementSigners.agreementSourceId,
         open.map((r) => r.sourceId),
       ),
