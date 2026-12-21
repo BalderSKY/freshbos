@@ -5634,12 +5634,6 @@ main.content:focus {
   margin: 2px 0 6px;
 }
 @media (max-width: 640px) {
-  /* As wide as the page (14px on each side), not as the table, and in place while it scrolls. */
-  .list-notice {
-    position: sticky;
-    left: 0;
-    width: calc(100vw - 28px);
-  }
   .list-narrow-summary {
     display: flex;
     align-items: center;
@@ -5649,6 +5643,12 @@ main.content:focus {
     font-size: 13px;
     font-weight: 600;
     color: var(--ui-navy);
+  }
+  /* As wide as the page (14px on each side), not as the table, and in place while it scrolls. */
+  .list-notice {
+    position: sticky;
+    left: 0;
+    width: calc(100vw - 28px);
   }
   /* A wide list scrolls sideways inside its box: fade the right edge while there is more to see. */
   @supports (animation-timeline: scroll()) {
