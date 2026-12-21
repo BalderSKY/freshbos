@@ -1716,6 +1716,8 @@ type PreviewRow = {
   currencyCode: string;
   categoryName: string;
   isDuplicate?: boolean;
+  /** The date of the row in the account it may be the same as, day and month swapped. */
+  possibleDuplicateOf?: string;
   isOppositeImported?: boolean;
 };
 
@@ -1757,6 +1759,7 @@ function ImportBankStatementModal({
   const [content, setContent] = useState("");
   const [filename, setFilename] = useState<string | undefined>(undefined);
   const [createExpenses, setCreateExpenses] = useState(false);
+  const [importPossible, setImportPossible] = useState(false);
   const [preview, setPreview] = useState<PreviewRow[] | null>(null);
   const [previewInfo, setPreviewInfo] = useState<{
     format: string;
@@ -1816,6 +1819,7 @@ function ImportBankStatementModal({
     }
     setBusy("preview");
     setError(null);
+    setImportPossible(false);
     try {
       const res = await postJson<Record<string, unknown>>("/api/banking/parse-preview", {
         content,
@@ -1841,6 +1845,7 @@ function ImportBankStatementModal({
           currencyCode: str(t.currencyCode),
           categoryName: str(t.categoryName),
           isDuplicate: Boolean(t.isDuplicate),
+          possibleDuplicateOf: str(t.possibleDuplicateOf),
           isOppositeImported: Boolean(t.isOppositeImported),
         })),
       );
@@ -1892,6 +1897,7 @@ function ImportBankStatementModal({
         autoConvertExpenses: createExpenses,
         amountSign,
         importFrom,
+        importPossibleDuplicates: importPossible,
       });
       const imported = num(res.importedTransactionsCount);
       const skipped = num(res.skippedDuplicatesCount);
@@ -1915,7 +1921,11 @@ function ImportBankStatementModal({
   };
 
   const beforeStart = (r: PreviewRow) => isBeforeImportFrom(r.date, importFrom);
-  const newCount = preview?.filter((r) => !r.isDuplicate && !beforeStart(r)).length ?? 0;
+  const possibleCount =
+    preview?.filter((r) => r.possibleDuplicateOf && !beforeStart(r)).length ?? 0;
+  const leftOut = (r: PreviewRow) =>
+    r.isDuplicate || beforeStart(r) || Boolean(r.possibleDuplicateOf && !importPossible);
+  const newCount = preview?.filter((r) => !leftOut(r)).length ?? 0;
 
   return (
     <Modal
@@ -2097,6 +2107,15 @@ function ImportBankStatementModal({
                 duplicates; if these are same-day refunds, continue.
               </div>
             ) : null}
+            {possibleCount > 0 ? (
+              <div style={{ marginBottom: 8 }}>
+                <Toggle
+                  checked={importPossible}
+                  onChange={setImportPossible}
+                  label={`Also import ${possibleCount} possible ${possibleCount === 1 ? "duplicate" : "duplicates"} (same amount and text, day and month swapped)`}
+                />
+              </div>
+            ) : null}
             <div
               style={{
                 maxHeight: 260,
@@ -2117,10 +2136,7 @@ function ImportBankStatementModal({
                 </thead>
                 <tbody>
                   {preview.map((r, i) => (
-                    <tr
-                      key={`${r.fitId}-${i}`}
-                      style={{ opacity: r.isDuplicate || beforeStart(r) ? 0.5 : 1 }}
-                    >
+                    <tr key={`${r.fitId}-${i}`} style={{ opacity: leftOut(r) ? 0.5 : 1 }}>
                       <td>{r.date}</td>
                       <td>{r.merchant || r.description}</td>
                       <td className="muted">{r.categoryName || "—"}</td>
@@ -2138,9 +2154,11 @@ function ImportBankStatementModal({
                           ? "Duplicate"
                           : beforeStart(r)
                             ? "Before start date"
-                            : r.amount < 0
-                              ? "Money in"
-                              : "Money out"}
+                            : r.possibleDuplicateOf
+                              ? `Possible duplicate of ${r.possibleDuplicateOf}`
+                              : r.amount < 0
+                                ? "Money in"
+                                : "Money out"}
                       </td>
                     </tr>
                   ))}
