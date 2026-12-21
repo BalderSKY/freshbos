@@ -382,7 +382,7 @@ describe("off-site restore safety & full round-trip (#941)", () => {
     ).toBe(200);
     const createdClient = await t.request("POST", "/api/resources/clients", {
       organization: "Northwind Traders",
-      email: "billing@northwind.example",
+      email: "billing@example.com",
     });
     expect(createdClient.status).toBe(201);
     configure(t);
