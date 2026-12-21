@@ -4,9 +4,9 @@
 files to storage you control, outside your Cloudflare account, every day or every week. If your
 Cloudflare account is ever unavailable, you still have your data.
 
-It works with any S3-compatible storage: Cloudflare R2 in **another** account, Backblaze B2, AWS
-S3, Wasabi, or a NAS running MinIO. Everything is encrypted with your backup passphrase before it
-leaves Freshbos, so the storage provider can't read it.
+It works with **Google Drive** or any S3-compatible storage: Cloudflare R2 in **another** account,
+Backblaze B2, AWS S3, Wasabi, or a NAS running MinIO. Everything is encrypted with your backup
+passphrase before it leaves Freshbos, so the storage provider can't read it.
 
 ## What gets copied
 
@@ -51,10 +51,50 @@ it); older copies still need the old one.
 
 ## Set it up
 
+### Google Drive
+
+Freshbos uses the non-sensitive `drive.file` scope, so it can only see the backup folder and
+encrypted backup files it creates — never the rest of your Google Drive. Each Freshbos install uses
+its own Google Cloud OAuth 2.0 client.
+
+1. In [Google Cloud Console](https://console.cloud.google.com/), create or select a project and
+   enable the **Google Drive API** (**APIs & Services → Library → Google Drive API → Enable**).
+2. Configure the **OAuth consent screen** (**Google Auth Platform → Audience / Branding**):
+   - Choose **External** (or **Internal** if you use Google Workspace).
+   - Add the non-sensitive scope `https://www.googleapis.com/auth/drive.file`.
+   - If the app stays in **Testing** mode, add your Google account under **Test users** (note:
+     Google expires Testing-mode refresh tokens after 7 days; publish the app or use an Internal
+     Workspace app to keep refresh tokens long-lived).
+3. Create credentials (**APIs & Services → Credentials → Create Credentials → OAuth client ID**):
+   - Application type: **Web application**
+   - Authorized redirect URI:
+     ```
+     <APP_URL>/api/backups/offsite/google/callback
+     ```
+     For example, `https://books.example.com/api/backups/offsite/google/callback` (one redirect URI
+     works for every business on a multi-business install).
+   - Copy the **Client ID** and **Client Secret**.
+4. Set the secrets on your Cloudflare Worker (along with `APP_URL` and `SETTINGS_ENCRYPTION_KEY`):
+   ```sh
+   pnpm exec cf workers secrets update GOOGLE_CLIENT_ID --type secret_text
+   pnpm exec cf workers secrets update GOOGLE_CLIENT_SECRET --type secret_text
+   ```
+   For local development (`pnpm run dev`), add `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` to
+   `.dev.vars`.
+5. In Freshbos, open **Settings → Backups → Off-site backups**, select **Google Drive**, choose a
+   folder name (default `Freshbos Backups`), and click **Connect Google Drive** (it asks for your
+   Freshbos password). After signing in with Google, choose a backup passphrase, schedule and
+   copies to keep, and click **Save off-site backups**.
+
+If your Google token ever expires or is revoked (`invalid_grant`), Freshbos marks the backup
+failed, emails the owner once, and shows a **Reconnect Google Drive** banner in Settings → Backups.
+
+### S3-compatible bucket
+
 Make a **private** bucket, and an access key that can only use that bucket. Then in Settings →
-Backups → Off-site backups, fill in the endpoint, region, bucket, a folder (optional) and the
-key, press **Test connection**, choose the passphrase, how often and how many copies to keep,
-and **Save** (it asks for your password).
+Backups → Off-site backups, choose **S3-compatible bucket**, fill in the endpoint, region, bucket,
+a folder (optional) and the key, press **Test connection**, choose the passphrase, how often and
+how many copies to keep, and **Save** (it asks for your password).
 
 The key needs to put, get, list and delete objects in the bucket (and multipart uploads, for big
 files). Getting manifests lets Freshbos prune copied files that no kept backup needs any more (if
@@ -136,7 +176,7 @@ take both.
 If your Freshbos install is running and has an off-site destination saved:
 
 1. Open **Settings → Backups → Off-site backups** (owner only).
-2. Under **Copies in this bucket**, find the backup you want (newest first) and click **Restore**.
+2. Under **Copies in Google Drive** or **Copies in this bucket**, find the backup you want (newest first) and click **Restore**.
 3. Confirm with your Freshbos password (plus two-factor code if enabled) and the **backup passphrase** for that copy.
 
 Freshbos decrypts `database.sql.enc` inside the Durable Object, saves a restore point first, replaces this business's database in one transaction (keeping your off-site backup settings unchanged), and copies the backup's uploaded files back into your R2 bucket in batches in the background. You can watch file-restore progress in **Settings → Backups → Off-site backups**.
@@ -157,13 +197,17 @@ You can also decrypt and restore a copy manually using the CLI. You need the pas
 running Freshbos to restore into (the same one, or a new deployment: see
 [deploy-cloudflare.md](deploy-cloudflare.md)).
 
-1. **Download the folder** from the bucket, for example with the
-   [AWS CLI](https://aws.amazon.com/cli/) (works with any S3-compatible storage) or
-   [rclone](https://rclone.org/):
+1. **Download the folder** from your storage:
+   - From **Google Drive**: open the `Freshbos Backups` folder in Google Drive (or use
+     [rclone](https://rclone.org/)), download the `backups/freshbos-<time>/` folder you want and
+     the `files/` folder, and unzip them into `./offsite` so `./offsite/backups/...` and
+     `./offsite/files/...` sit side by side.
+   - From an **S3-compatible bucket**, for example with the
+     [AWS CLI](https://aws.amazon.com/cli/) or [rclone](https://rclone.org/):
 
-   ```sh
-   aws s3 sync s3://freshbos-backup/freshbos ./offsite --endpoint-url https://<account id>.r2.cloudflarestorage.com
-   ```
+     ```sh
+     aws s3 sync s3://freshbos-backup/freshbos ./offsite --endpoint-url https://<account id>.r2.cloudflarestorage.com
+     ```
 
    You only need one `backups/freshbos-<time>/` folder (the newest is usually right) and `files/`.
 

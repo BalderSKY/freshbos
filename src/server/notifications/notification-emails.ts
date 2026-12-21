@@ -1514,6 +1514,18 @@ function offsiteBackupFailedMessages(ctx: Context, p: Record<string, unknown>): 
   const failedAt = text(p.failedAt);
   const link = ctx.appLink("/settings/backups");
   const reason = text(p.message);
+  const isGoogleDrive = p.provider === "google_drive";
+  const reconnectRequired = p.reconnectRequired === true;
+  const targetDetail = isGoogleDrive
+    ? ` (Google Drive${text(p.folderName) ? `, folder ${text(p.folderName)}` : ""})`
+    : text(p.bucket)
+      ? ` (bucket ${text(p.bucket)})`
+      : "";
+  const guidance = isGoogleDrive
+    ? reconnectRequired
+      ? "Google Drive access expired or was revoked. Open Settings → Backups and reconnect Google Drive."
+      : "It will be tried again automatically. If you disconnected or removed the folder in Google Drive, reconnect it in Settings → Backups."
+    : "It will be tried again automatically. If the storage keys or bucket changed, update them and use Test connection.";
   return toRecipients(
     ctx,
     ctx.members.filter((m) => m.owner),
@@ -1521,7 +1533,9 @@ function offsiteBackupFailedMessages(ctx: Context, p: Record<string, unknown>): 
     `offsite_backup_failed:${failedAt}`,
     {
       path: "/settings/backups",
-      summary: "The off-site copy of your books couldn't be made. It will be tried again.",
+      summary: reconnectRequired
+        ? "Google Drive access expired or was revoked. Reconnect it in Settings → Backups."
+        : "The off-site copy of your books couldn't be made. It will be tried again.",
     },
     (owner) => ({
       kind: "offsite_backup_failed",
@@ -1533,10 +1547,10 @@ function offsiteBackupFailedMessages(ctx: Context, p: Record<string, unknown>): 
         ctx,
         owner,
         [
-          `${APP_NAME} couldn't copy your books to your off-site backup${text(p.bucket) ? ` (bucket ${text(p.bucket)})` : ""}.`,
+          `${APP_NAME} couldn't copy your books to your off-site backup${targetDetail}.`,
           ...(reason ? ["", `What went wrong: ${reason}`] : []),
           "",
-          "It will be tried again automatically. If the storage keys or bucket changed, update them and use Test connection.",
+          guidance,
           ...(link ? ["", `Check it in Settings → Backups: ${link}`] : []),
         ],
         "Email notifications",

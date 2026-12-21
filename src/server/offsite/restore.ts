@@ -11,12 +11,16 @@
  */
 import type { SqliteDatabase } from "../../db/d1-adapter";
 import { BackupFormatError, parseBackupSqlStream } from "../../scripts/lib/backup-file";
+import type { RuntimeEnv } from "../app-context";
 import type { RestorePoint } from "../backups/restore-points";
 import type { FileStorage } from "../file-storage";
 import { createStreamingRestore, runRestore } from "../ops/admin-restore";
 import { OpError } from "../ops/types";
 import type { HostResolver } from "../webhooks/destination";
+import { isNotFoundError, OffsiteStorageError } from "./destination";
+import type { OffsiteDestination } from "./destination";
 import { BackupDecryptError, decryptBytes, decryptChunks, deriveBackupKey } from "./encryption";
+import { createGoogleDriveClient, googleHosts, googleOAuthApp } from "./google-drive";
 import {
   BACKUPS_FOLDER,
   FILES_FOLDER,
@@ -25,8 +29,8 @@ import {
   RUN_BUDGET_MS,
   streamOf,
 } from "./run";
-import { createS3Client, S3Error } from "./s3-client";
-import type { Fetch, S3Client } from "./s3-client";
+import { createS3Client } from "./s3-client";
+import type { Fetch } from "./s3-client";
 import {
   countPendingRestoreFiles,
   finishOffsiteFileRestore,
@@ -69,12 +73,12 @@ export function parseFolderTimestamp(folder: string): string | null {
 
 /** Lists backup folders under `<pathPrefix>backups/freshbos-.../`, newest first. */
 export async function listOffsiteBackups(
-  client: S3Client,
+  client: OffsiteDestination,
   pathPrefix: string,
 ): Promise<OffsiteBackupSummary[]> {
   const prefix = normalizePrefix(pathPrefix);
   const root = `${prefix}${BACKUPS_FOLDER}`;
-  const raw = await client.listAll(root, "/");
+  const raw = await client.list(root, "/");
   const out: OffsiteBackupSummary[] = [];
   for (const full of raw) {
     if (!full.startsWith(root)) continue;
@@ -127,7 +131,7 @@ export type RestoreOffsiteDatabaseResult = {
  */
 export async function restoreOffsiteDatabase(deps: {
   sqlite: SqliteDatabase;
-  client: S3Client;
+  client: OffsiteDestination;
   pathPrefix: string;
   folder: string;
   passphrase: string;
@@ -152,8 +156,8 @@ export async function restoreOffsiteDatabase(deps: {
     if (err instanceof BackupDecryptError) {
       throw new OpError(400, err.message);
     }
-    if (!(err instanceof S3Error && err.status === 404)) {
-      if (err instanceof S3Error) {
+    if (!isNotFoundError(err)) {
+      if (err instanceof OffsiteStorageError) {
         throw new OpError(502, `Couldn't read the backup from storage: ${err.message}`);
       }
       throw err;
@@ -164,10 +168,10 @@ export async function restoreOffsiteDatabase(deps: {
   try {
     encryptedStream = await deps.client.getObjectStream(`${folderKey}database.sql.enc`);
   } catch (err) {
-    if (err instanceof S3Error && err.status === 404) {
-      throw new OpError(404, "That backup wasn't found in the bucket.");
+    if (isNotFoundError(err)) {
+      throw new OpError(404, "That backup wasn't found in storage.");
     }
-    if (err instanceof S3Error) {
+    if (err instanceof OffsiteStorageError) {
       throw new OpError(502, `Couldn't download the backup from storage: ${err.message}`);
     }
     throw err;
@@ -197,7 +201,7 @@ export async function restoreOffsiteDatabase(deps: {
     if (err instanceof BackupDecryptError || err instanceof BackupFormatError) {
       throw new OpError(400, err.message);
     }
-    if (err instanceof S3Error) {
+    if (err instanceof OffsiteStorageError) {
       throw new OpError(502, `Couldn't download the backup from storage: ${err.message}`);
     }
     throw err;
@@ -252,6 +256,7 @@ export type OffsiteRestoreStepDeps = {
   storage: FileStorage;
   fetch?: Fetch;
   resolve?: HostResolver;
+  env?: Pick<RuntimeEnv, "production" | "vars">;
   recordEvent: (type: string, source: string, payload: Record<string, unknown>) => void;
   now?: () => number;
   budgetMs?: number;
@@ -296,7 +301,7 @@ export async function runOffsiteRestoreStep(deps: OffsiteRestoreStepDeps): Promi
   const job = readOffsiteRestoreJob(deps.sqlite);
   if (!job || job.status !== "running") return null;
 
-  if (!job.secretAccessKey || !job.passphrase) {
+  if (!job.passphrase) {
     finishOffsiteFileRestore(
       deps.sqlite,
       "failed",
@@ -306,20 +311,63 @@ export async function runOffsiteRestoreStep(deps: OffsiteRestoreStepDeps): Promi
     return null;
   }
 
+  let client: OffsiteDestination;
+  if (job.provider === "google_drive") {
+    const app = googleOAuthApp(deps.env);
+    if (!app) {
+      finishOffsiteFileRestore(
+        deps.sqlite,
+        "failed",
+        "Google Drive OAuth isn't configured on this install (set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET).",
+        new Date(now()),
+      );
+      return null;
+    }
+    if (!job.googleRefreshToken || !job.googleFolderId) {
+      finishOffsiteFileRestore(
+        deps.sqlite,
+        "failed",
+        "The restore credentials couldn't be read (was SETTINGS_ENCRYPTION_KEY changed?). Start the restore again.",
+        new Date(now()),
+      );
+      return null;
+    }
+    client = createGoogleDriveClient(
+      {
+        clientId: app.clientId,
+        clientSecret: app.clientSecret,
+        refreshToken: job.googleRefreshToken,
+        rootFolderId: job.googleFolderId,
+      },
+      deps.fetch,
+      { hosts: googleHosts(deps.env), resolve: deps.resolve, now },
+    );
+  } else {
+    if (!job.secretAccessKey) {
+      finishOffsiteFileRestore(
+        deps.sqlite,
+        "failed",
+        "The restore credentials couldn't be read (was SETTINGS_ENCRYPTION_KEY changed?). Start the restore again.",
+        new Date(now()),
+      );
+      return null;
+    }
+    client = createS3Client(
+      {
+        endpoint: job.endpoint,
+        region: job.region,
+        bucket: job.bucket,
+        accessKeyId: job.accessKeyId,
+        secretAccessKey: job.secretAccessKey,
+      },
+      deps.fetch,
+      { resolve: deps.resolve, allowLocal: isLocalEndpoint(job.endpoint) },
+    );
+  }
+
   const started = now();
   const budget = deps.budgetMs ?? RUN_BUDGET_MS;
   const batchSize = Math.max(1, deps.batchSize ?? RESTORE_BATCH_SIZE);
-  const client = createS3Client(
-    {
-      endpoint: job.endpoint,
-      region: job.region,
-      bucket: job.bucket,
-      accessKeyId: job.accessKeyId,
-      secretAccessKey: job.secretAccessKey,
-    },
-    deps.fetch,
-    { resolve: deps.resolve, allowLocal: isLocalEndpoint(job.endpoint) },
-  );
   const keyFor = makeKeyCache(job.passphrase);
   const pending = listPendingRestoreFiles(deps.sqlite, batchSize);
   let sawTransientError = false;
@@ -340,7 +388,7 @@ export async function runOffsiteRestoreStep(deps: OffsiteRestoreStepDeps): Promi
         new Date(now()),
       );
     } catch (err) {
-      if (err instanceof S3Error && err.status === 404) {
+      if (isNotFoundError(err)) {
         recordRestoreFileOutcome(deps.sqlite, file.key, { status: "missing" }, new Date(now()));
         continue;
       }

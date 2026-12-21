@@ -654,6 +654,7 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
         storage: this.services.storage,
         fetch: this.services.fetch,
         resolve: dohResolver(this.services.fetch ?? ((input, init) => fetch(input, init))),
+        env: this.config.runtimeEnv,
         recordEvent: this.services.recordEvent,
       });
     } catch (err) {
@@ -668,6 +669,7 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
         storage: this.services.storage,
         fetch: this.services.fetch,
         resolve: dohResolver(this.services.fetch ?? ((input, init) => fetch(input, init))),
+        env: this.config.runtimeEnv,
         recordEvent: this.services.recordEvent,
         mirrorForBackup: () => this.services.identity.mirrorForBackup(),
         source: this.config.runtimeEnv.appUrl ?? "Freshbos",
