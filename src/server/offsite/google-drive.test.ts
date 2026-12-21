@@ -75,7 +75,7 @@ function fakeGoogleDrive() {
   const state = {
     validAccessToken: "ya29.initial-access",
     validRefreshToken: "1//refresh-token-initial",
-    accountEmail: "owner@acme.example",
+    accountEmail: "owner@example.com",
     tokenRefreshCount: 0,
     invalidGrant: false,
     force401Once: false,
@@ -461,7 +461,7 @@ describe("Google Drive OAuth flow and security", () => {
     // Non-owner (admin) is refused
     const ownerCookie = t.getCookie();
     const invite = await t.request("POST", "/api/team-members", {
-      email: "admin@acme.example",
+      email: "admin@example.com",
       firstName: "Alex",
       lastName: "Admin",
       role: "admin",
@@ -535,14 +535,14 @@ describe("Google Drive OAuth flow and security", () => {
     expect(rawRow.google_refresh_token).toMatch(/^enc:v1:/);
     expect(rawRow.google_refresh_token).not.toContain(drive.state.validRefreshToken);
     expect(rawRow.google_folder_name).toBe("Acme Drive Backups");
-    expect(rawRow.google_account_email).toBe("owner@acme.example");
+    expect(rawRow.google_account_email).toBe("owner@example.com");
 
     const status = await t.request("GET", "/api/backups/offsite");
     expect(status.status).toBe(200);
     expect(status.json.config.provider).toBe("google_drive");
     expect(status.json.config.googleConnected).toBe(true);
     expect(status.json.config.googleFolderName).toBe("Acme Drive Backups");
-    expect(status.json.config.googleAccountEmail).toBe("owner@acme.example");
+    expect(status.json.config.googleAccountEmail).toBe("owner@example.com");
     expect(status.json.config.googleRefreshToken).toBeUndefined();
     expect(JSON.stringify(status.json)).not.toContain(drive.state.validRefreshToken);
 
@@ -740,7 +740,7 @@ describe("Google Drive scheduled backups, invalid_grant, retention, pruning, and
     // Add a client + two R2 files (one > 256 KiB to exercise multi-chunk resumable upload)
     const clientRes = await t.request("POST", "/api/resources/clients", {
       organization: "Northwind Widgets",
-      email: "billing@northwind.example",
+      email: "billing@example.org",
     });
     expect(clientRes.status).toBe(201);
     const bigPdf = new Uint8Array(300 * 1024);
