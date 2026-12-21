@@ -76,6 +76,7 @@ import type { FileStorage } from "../file-storage";
 import { addDays, resumeTemplateSchedule, zonedTime } from "../recurring/recurring";
 import { businessToday, loadReportBusinessInfo } from "../repositories/business-info";
 import { syncInlineImageLinks } from "../repositories/files";
+import { assertTransactionUnlocked } from "../repositories/lock-date";
 import {
   executeResourceAction,
   inTransaction,
@@ -2017,6 +2018,7 @@ async function runOnSignedActions(deps: AgreementDeps, row: AgreementRow) {
     else if (!draft) out.invoice = { ok: false, error: "The invoice was already sent." };
     else {
       try {
+        assertTransactionUnlocked(deps.db, "invoices", inv.sourceId);
         await sendEmail(deps.db, {
           entityType: "invoice",
           entitySourceId: inv.sourceId,
