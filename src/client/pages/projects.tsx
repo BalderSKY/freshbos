@@ -6,10 +6,12 @@ import { durationInputError, parseDurationInput } from "../../shared/time-entry-
 import { isSyncedTimerRow } from "../../shared/timer";
 import { useNavigate, useParams } from "@tanstack/react-router";
 import {
+  Archive,
   ArrowLeft,
   Calendar,
   ChevronDown,
   Clock,
+  Copy,
   Edit2,
   FilePlus,
   Plus,
@@ -39,7 +41,14 @@ import {
   StackedCell,
 } from "../components/kit";
 import type { ListColumn } from "../components/kit";
-import { EmptyState, Loading, PageHeader, StatusBadge, useMenuDismiss } from "../components/ui";
+import {
+  Dropdown,
+  EmptyState,
+  Loading,
+  PageHeader,
+  StatusBadge,
+  useMenuDismiss,
+} from "../components/ui";
 import { useToast } from "../components/toast";
 import { useCanRequest } from "../lib/can";
 import { formatDate, formatDuration, money, titleCase } from "../lib/format";
@@ -1174,7 +1183,7 @@ export function ProjectDetailPage() {
   );
   const description = projectDescription(project);
   const dueDate = projectDueDate(project);
-  // Archived (2) and deleted (1) projects take no new time (#343): restore them first.
+  // Archived (1) and deleted (2) projects take no new time (#343): restore them first.
   const visibility = projectTableVisibility(project);
   const canEditProject =
     changesSettings && can("PUT", `/api/resources/projects/${effectiveProjectId}`);
@@ -1358,51 +1367,55 @@ export function ProjectDetailPage() {
                 <Clock size={15} /> Log Time
               </button>
             ) : null}
-            {canDuplicateProject ? (
-              <button
-                type="button"
-                className="btn"
-                onClick={duplicateThisProject}
-                disabled={createProject.isPending}
-              >
-                Duplicate
-              </button>
+            {canInvoice || canDuplicateProject || canEditProject || canDeleteProject ? (
+              // FreshBooks' order.
+              <Dropdown label="More Actions">
+                {canInvoice ? (
+                  <button type="button" onClick={handleGenerateInvoice} disabled={invoicing.busy}>
+                    <FilePlus size={15} /> Generate Invoice
+                  </button>
+                ) : null}
+                {canDuplicateProject ? (
+                  <button
+                    type="button"
+                    onClick={duplicateThisProject}
+                    disabled={createProject.isPending}
+                  >
+                    <Copy size={15} /> Duplicate
+                  </button>
+                ) : null}
+                {canEditProject ? (
+                  <button
+                    type="button"
+                    onClick={() => void setProjectVisibility(visibility === 0 ? 2 : 0)}
+                    disabled={updateProject.isPending}
+                  >
+                    {visibility === 0 ? (
+                      <>
+                        <Archive size={15} /> Archive
+                      </>
+                    ) : (
+                      <>
+                        <RotateCcw size={15} /> Restore
+                      </>
+                    )}
+                  </button>
+                ) : null}
+                {canDeleteProject && visibility !== 2 ? (
+                  <button
+                    type="button"
+                    onClick={() => void deleteThisProject()}
+                    disabled={delProject.isPending}
+                  >
+                    <Trash2 size={15} /> Delete
+                  </button>
+                ) : null}
+              </Dropdown>
             ) : null}
             {canEditProject ? (
-              visibility === 0 ? (
-                <button
-                  type="button"
-                  className="btn"
-                  onClick={() => void setProjectVisibility(2)}
-                  disabled={updateProject.isPending}
-                >
-                  Archive
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  className="btn"
-                  onClick={() => void setProjectVisibility(0)}
-                  disabled={updateProject.isPending}
-                >
-                  <RotateCcw size={15} /> Restore
-                </button>
-              )
-            ) : null}
-            {canDeleteProject && visibility !== 1 ? (
               <button
                 type="button"
-                className="btn danger"
-                onClick={() => void deleteThisProject()}
-                disabled={delProject.isPending}
-              >
-                <Trash2 size={15} /> Delete
-              </button>
-            ) : null}
-            {canEditProject ? (
-              <button
-                type="button"
-                className="btn"
+                className="btn primary"
                 onClick={() =>
                   navigate({
                     to: "/projects/$projectId/edit",
@@ -1410,17 +1423,7 @@ export function ProjectDetailPage() {
                   })
                 }
               >
-                <Edit2 size={15} /> Edit Project
-              </button>
-            ) : null}
-            {canInvoice ? (
-              <button
-                type="button"
-                className="btn primary"
-                onClick={handleGenerateInvoice}
-                disabled={invoicing.busy}
-              >
-                <FilePlus size={15} /> Generate Invoice
+                <Edit2 size={15} /> Edit
               </button>
             ) : null}
           </>
