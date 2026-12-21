@@ -755,9 +755,11 @@ function buildMessages(
         }),
       );
     }
+    // The saved card or bank account AutoPay is charging for it, so it isn't a draft.
+    const charging = text(p.charging);
     const push = {
       path,
-      summary: `Invoice ${number} for ${who} couldn't be emailed. It's saved as a draft.`,
+      summary: `Invoice ${number} for ${who} couldn't be emailed. ${charging ? `${charging} is being charged for it.` : "It's saved as a draft."}`,
     };
     return toOwners(
       ctx,
@@ -778,7 +780,7 @@ function buildMessages(
             "",
             text(p.message) || "The email couldn't be delivered.",
             "",
-            "The invoice is saved as a draft. Check the client's email address and send it again.",
+            `${charging ? `${charging} is being charged for it, so it's marked as sent.` : "The invoice is saved as a draft."} Check the client's email address and send it again.`,
             ...(link ? ["", `View the invoice: ${link}`] : []),
           ],
           "An invoice couldn't be delivered",

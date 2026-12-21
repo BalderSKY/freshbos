@@ -746,12 +746,7 @@ export async function deliverIssuedInvoice(
       }),
     );
   }
-  if (!opts.send) {
-    // A charged invoice has been issued: it isn't a draft waiting for review.
-    if (result.autoBill?.status === "charging")
-      await executeResourceAction(deps.db, "invoices", invoiceSourceId, "mark_sent", {});
-    return result;
-  }
+  if (!opts.send) return result;
 
   try {
     await sendEmail(deps.db, {
@@ -765,12 +760,14 @@ export async function deliverIssuedInvoice(
     result.sent = true;
     opts.recordEvent?.("recurring.invoice_sent", "recurring", { ...source, invoiceSourceId });
   } catch (err) {
-    // The invoice stays a draft for the owner to send; the run is never retried by email.
+    // The invoice stays a draft for the owner to send, unless its saved card is being charged; the
+    // run is never retried by email.
     result.sendError = (err instanceof Error ? err.message : String(err)).slice(0, 300);
     opts.recordEvent?.("recurring.send_failed", "recurring", {
       ...source,
       invoiceSourceId,
       message: result.sendError,
+      ...(result.autoBill?.status === "charging" ? { charging: result.autoBill.card } : {}),
     });
   }
   return result;
