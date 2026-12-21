@@ -100,11 +100,14 @@ import {
   flatProjectsWithoutTime,
   invoicedValueByEntry,
   noRateAdvice,
+  projectCurrencyResolver,
   timeRateResolver,
   timeEntryValue,
   valueUnbilledTime,
 } from "./time-rates";
 import { memberRateBook } from "./project-member-rates";
+import { isFlatRateProject } from "../../shared/time-rates";
+import { expenseBilledAmount, isUnbilledBillableExpense } from "../../shared/project-expenses";
 import { listTeamMembers } from "../services/auth-service";
 import type { UnbilledValue } from "./time-rates";
 import {
@@ -185,6 +188,8 @@ export type ReportColumn = {
   /** Each cell shows as a coloured pill (the Audit Log's Change Type, #976). */
   pill?: boolean;
   align?: "left" | "right" | "center";
+  /** "sign": the cell shows green when positive and red when negative (a margin, #971). */
+  tone?: "sign";
 };
 
 export type ReportRow = {
@@ -247,7 +252,7 @@ export type Report = {
   teamMember?: string;
   /** Tax Payments: the taxes it can be filtered to (#970). */
   taxes?: Array<{ value: string; label: string }>;
-  /** Time Entry Details: the projects its Project filter offers (#975). */
+  /** Time Entry Details and Profitability reports: the projects their Project filter offers (#971, #975). */
   projects?: Array<{ value: string; label: string }>;
   /** Time Entry Details: whether Customize Report offers the rate and cost columns (#975). */
   rateColumns?: boolean;
@@ -613,6 +618,14 @@ function daysBefore(iso: string, days: number): string {
 }
 const txCount = (count: number): string =>
   `${count} ${count === 1 ? "transaction" : "transactions"}`;
+/** The project a document line is marked with (its raw `project_id`), or null. */
+function rawProjectId(raw: unknown): string | null {
+  const r = isRecord(raw) ? raw : {};
+  return r.project_id !== undefined && r.project_id !== null && String(r.project_id) !== ""
+    ? String(r.project_id)
+    : null;
+}
+
 const inRange = (date: string | null | undefined, start: string, end: string): boolean => {
   if (!date) return false;
   const d = date.slice(0, 10);
@@ -865,6 +878,10 @@ function formatRangeHuman(start: string, end: string, locale: DateLabelFormat): 
 
 /** Point-in-time reports: balances as of the end date (the start date is ignored). */
 export const AS_OF_REPORTS = new Set([
+  // Profitability (#971): each project's whole life up to the date, as FreshBooks' As Of.
+  "project-profitability",
+  "profitability-summary",
+  "profitability-details",
   "balance-sheet",
   "trial-balance",
   "account-balances",
@@ -6553,54 +6570,113 @@ function buildReport(
     case "project-profitability":
     case "profitability-summary":
     case "profitability-details": {
+      // As Of (#971, FreshBooks): each project's whole life up to the date, not a date range.
+      const asOf = period.end;
+      const upTo = (date: string | null | undefined) => Boolean(date) && date!.slice(0, 10) <= asOf;
       const onlyProject = params.project?.trim() || null;
-      const allProjects = getProjects().filter((p) => !onlyProject || p.sourceId === onlyProject);
-      const allEntries = db.select().from(timeEntries).all().filter(entryVisible);
-      const periodExps = visible(db.select().from(expenses).all()).filter(
-        (e) =>
-          e.visibilityState !== 1 &&
-          (e.currencyCode || baseCurrency).toUpperCase() === currency &&
-          inRange(e.date, period.start, period.end),
+      const chosen = chosenClients();
+      // Projects the member may see, for the Project picker (all of them, not only the chosen one).
+      const visibleProjects = getProjects();
+      const allProjects = visibleProjects.filter(
+        (p) =>
+          (!onlyProject || p.sourceId === onlyProject) &&
+          (!chosen || (p.clientSourceId != null && chosen.has(p.clientSourceId))),
       );
+      const projectById = new Map(visibleProjects.map((p) => [p.sourceId, p]));
+      const isDeletedProject = (p: { rawJson: unknown }) =>
+        Number((isRecord(p.rawJson) ? p.rawJson : {}).vis_state) === 1;
+      const allEntries = db.select().from(timeEntries).all().filter(entryVisible);
+      // Expenses at their cost (#971): less recoverable sales tax, as Profit and Loss counts them.
+      const expenseTaxMinor = loadRecoverableExpenseTaxMinor(db, business.expenseTaxRecoverable);
+      const expenseMinor = (e: typeof expenses.$inferSelect) =>
+        toMinor(expenseCost(n(e.amount), expenseTaxMinor.get(e.sourceId) ?? 0, currency));
+      const allExpenses = visible(db.select().from(expenses).all()).filter(
+        (e) =>
+          e.visibilityState !== 1 && (e.currencyCode || baseCurrency).toUpperCase() === currency,
+      );
+      const periodExps = allExpenses.filter((e) => upTo(e.date));
       const periodInvs = getInvoiceData().invoices.filter(
         (i) =>
           i.visibilityState !== 1 &&
           i.currencyCode === currency &&
           !isDraftInvoice(i) &&
-          inRange(i.createDate, period.start, period.end),
+          upTo(i.createDate),
       );
+      const categoriesAt = loadCategoriesAt(db);
+      const categoryLabel = (e: { categorySourceId: string | null; date: string | null }) => {
+        const c = e.categorySourceId ? categoriesAt(e.date).get(e.categorySourceId) : undefined;
+        return !c || isUncategorizedName(c.category)
+          ? UNCATEGORIZED_LABEL
+          : (c.category ?? UNCATEGORIZED_LABEL);
+      };
+      const serviceNames = new Map(
+        db
+          .select({ sourceId: services.sourceId, name: services.name })
+          .from(services)
+          .all()
+          .map((s) => [s.sourceId, s.name || `Service ${s.sourceId}`]),
+      );
+
+      // What each figure is broken down by in Profitability Details (#971): a service, the flat
+      // rate, an expense category, credit notes, or other lines billed for the project.
+      const FLAT = "flat";
+      const OTHER = "other";
+      const CREDIT = "credit";
+      const serviceKey = (id: string | null | undefined) => `service:${id ?? ""}`;
+      const categoryKey = (label: string) => `category:${label}`;
+      const isFlat = (pid: string) => isFlatRateProject(projectById.get(pid));
+      const partLabel = (key: string): string => {
+        if (key === FLAT) return "Flat Rate";
+        if (key === OTHER) return "Other items";
+        if (key === CREDIT) return "Credit Notes";
+        if (key.startsWith("category:")) return key.slice("category:".length);
+        const id = key.slice("service:".length);
+        return id ? (serviceNames.get(id) ?? `Service ${id}`) : "No service";
+      };
 
       // Revenue attribution, line by line (#378), the way a project's billed amount is counted:
       // a line marked with a project (generate_invoice marks every line it makes) is that
       // project's; a line for a project's expense is that project's; a line that lists time
       // entries is split between their projects by seconds. Any other line (a late fee, a line
       // typed by hand) isn't a project's. Each line counts after its share of the invoice discount.
-      const expenseProject = new Map<string, string>();
-      for (const e of db
-        .select({ sourceId: expenses.sourceId, projectSourceId: expenses.projectSourceId })
-        .from(expenses)
-        .all()) {
-        if (e.projectSourceId) expenseProject.set(e.sourceId, e.projectSourceId);
-      }
-      const entryById = new Map<string, { projectSourceId: string | null; seconds: number }>();
+      const expenseById = new Map(
+        db
+          .select({
+            sourceId: expenses.sourceId,
+            projectSourceId: expenses.projectSourceId,
+            categorySourceId: expenses.categorySourceId,
+            date: expenses.date,
+          })
+          .from(expenses)
+          .all()
+          .map((e) => [e.sourceId, e]),
+      );
+      const entryById = new Map<
+        string,
+        { projectSourceId: string | null; serviceSourceId: string | null; seconds: number }
+      >();
       for (const t of db
         .select({
           sourceId: timeEntries.sourceId,
           projectSourceId: timeEntries.projectSourceId,
+          serviceSourceId: timeEntries.serviceSourceId,
           duration: timeEntries.duration,
         })
         .from(timeEntries)
         .all()) {
         entryById.set(t.sourceId, {
           projectSourceId: t.projectSourceId,
+          serviceSourceId: t.serviceSourceId,
           seconds: Number(t.duration ?? 0),
         });
       }
       const periodInvIds = new Set(periodInvs.map((i) => i.sourceId));
-      const lineSource = new Map<
-        string,
-        { projectId: string | null; expenseSourceId: string | null; entryIds: string[] }
-      >();
+      type LineSource = {
+        projectId: string | null;
+        expenseSourceId: string | null;
+        entryIds: string[];
+      };
+      const lineSource = new Map<string, LineSource>();
       for (const l of db
         .select({
           id: invoiceLines.id,
@@ -6613,51 +6689,53 @@ function buildReport(
         .from(invoiceLines)
         .all()) {
         if (!periodInvIds.has(l.invoiceSourceId)) continue;
-        const raw = isRecord(l.raw) ? l.raw : {};
-        const pid =
-          raw.project_id !== undefined && raw.project_id !== null && String(raw.project_id) !== ""
-            ? String(raw.project_id)
-            : null;
         lineSource.set(`${l.invoiceSourceId}:${l.sourceId ?? String(l.id)}`, {
-          projectId: pid,
+          projectId: rawProjectId(l.raw),
           expenseSourceId: l.expenseSourceId,
           entryIds: lineTimeEntryIds(l.entries),
         });
       }
-      /** Each project's share of a line, in minor units (empty when the line is no project's). */
-      const lineShares = (
-        src: {
-          projectId: string | null;
-          expenseSourceId: string | null;
-          entryIds: string[];
-        },
-        minor: number,
-      ): Array<[string, number]> => {
-        if (src.projectId) return [[src.projectId, minor]];
-        const expPid = src.expenseSourceId ? expenseProject.get(src.expenseSourceId) : undefined;
-        if (expPid) return [[expPid, minor]];
-        const secsByProject = new Map<string, number>();
+      /** `minor` split by weight, in whole minor units that add up to it. */
+      const splitMinor = <K>(weights: Array<[K, number]>, minor: number): Array<[K, number]> => {
+        const total = weights.reduce((s, [, w]) => s + w, 0);
+        let allocated = 0;
+        return weights.map(([k, w], idx) => {
+          const share =
+            idx === weights.length - 1
+              ? minor - allocated
+              : total > 0
+                ? Math.round((minor * w) / total)
+                : Math.round(minor / weights.length);
+          allocated += share;
+          return [k, share];
+        });
+      };
+      type Part = { pid: string; key: string; minor: number };
+      /** Each project's share of a line, by what it was for (empty when the line is no project's). */
+      const lineParts = (src: LineSource, minor: number): Part[] => {
+        const exp = src.expenseSourceId ? expenseById.get(src.expenseSourceId) : undefined;
+        if (exp && (src.projectId || exp.projectSourceId)) {
+          const pid = src.projectId ?? exp.projectSourceId!;
+          return [{ pid, key: categoryKey(categoryLabel(exp)), minor }];
+        }
+        // Seconds by project and service, of the time the line lists (only the marked project's
+        // when the line is marked with one).
+        const secs = new Map<string, number>();
         for (const id of src.entryIds) {
           const e = entryById.get(id);
-          if (!e?.projectSourceId) continue;
-          secsByProject.set(
-            e.projectSourceId,
-            (secsByProject.get(e.projectSourceId) ?? 0) + e.seconds,
-          );
+          const pid = src.projectId ?? e?.projectSourceId;
+          if (!e || !pid || (src.projectId && e.projectSourceId && e.projectSourceId !== pid))
+            continue;
+          const k = `${pid}\u0000${isFlat(pid) ? FLAT : serviceKey(e.serviceSourceId)}`;
+          secs.set(k, (secs.get(k) ?? 0) + e.seconds);
         }
-        const parts = Array.from(secsByProject.entries());
-        if (parts.length === 0) return [];
-        const totalSecs = parts.reduce((s, [, secs]) => s + secs, 0);
-        let allocated = 0;
-        return parts.map(([pid, secs], idx) => {
-          const share =
-            idx === parts.length - 1
-              ? minor - allocated
-              : totalSecs > 0
-                ? Math.round((minor * secs) / totalSecs)
-                : Math.round(minor / parts.length);
-          allocated += share;
-          return [pid, share];
+        if (secs.size === 0) {
+          if (!src.projectId) return [];
+          return [{ pid: src.projectId, key: isFlat(src.projectId) ? FLAT : OTHER, minor }];
+        }
+        return splitMinor(Array.from(secs.entries()), minor).map(([k, share]) => {
+          const [pid, key] = k.split("\u0000");
+          return { pid, key, minor: share };
         });
       };
 
@@ -6667,19 +6745,18 @@ function buildReport(
         date: string;
         minor: number;
       };
-      const revenueByProject = new Map<string, ProjectRevenue[]>();
       const invById = new Map(periodInvs.map((i) => [i.sourceId, i]));
-      const perInvoiceProject = new Map<string, Map<string, number>>();
+      const partsByInvoice = new Map<string, Part[]>();
       for (const l of getInvoiceData().lines) {
         const inv = invById.get(l.invoiceSourceId);
         if (!inv) continue;
         const src = lineSource.get(`${l.invoiceSourceId}:${l.sourceId}`);
         if (!src) continue;
-        for (const [pid, minor] of lineShares(src, toMinor(l.discountedAmount))) {
-          const m = perInvoiceProject.get(inv.sourceId) ?? new Map<string, number>();
-          m.set(pid, (m.get(pid) ?? 0) + minor);
-          perInvoiceProject.set(inv.sourceId, m);
-        }
+        const parts = lineParts(src, toMinor(l.discountedAmount));
+        if (parts.length === 0) continue;
+        const list = partsByInvoice.get(inv.sourceId) ?? [];
+        list.push(...parts);
+        partsByInvoice.set(inv.sourceId, list);
       }
       // An invoice whose lines say nothing about projects (time linked to it some other way, as
       // in older data) splits its pre-tax amount by the hours of the time billed on it.
@@ -6691,16 +6768,29 @@ function buildReport(
         entryIdsByInvoice.set(t.invoiceSourceId, ids);
       }
       for (const [invId, entryIds] of entryIdsByInvoice) {
-        if (perInvoiceProject.has(invId)) continue;
+        if (partsByInvoice.has(invId)) continue;
         const inv = invById.get(invId)!;
-        const shares = lineShares(
+        const parts = lineParts(
           { projectId: null, expenseSourceId: null, entryIds },
           toMinor(inv.netAmount),
         );
-        if (shares.length > 0) perInvoiceProject.set(invId, new Map(shares));
+        if (parts.length > 0) partsByInvoice.set(invId, parts);
       }
+      const revenueByProject = new Map<string, ProjectRevenue[]>();
+      /** Revenue by project and breakdown key, in minor units. */
+      const revenueByPart = new Map<string, Map<string, number>>();
+      const addPart = (pid: string, key: string, minor: number) => {
+        const m = revenueByPart.get(pid) ?? new Map<string, number>();
+        m.set(key, (m.get(key) ?? 0) + minor);
+        revenueByPart.set(pid, m);
+      };
       for (const inv of periodInvs) {
-        for (const [pid, minor] of perInvoiceProject.get(inv.sourceId) ?? []) {
+        const byProject = new Map<string, number>();
+        for (const part of partsByInvoice.get(inv.sourceId) ?? []) {
+          byProject.set(part.pid, (byProject.get(part.pid) ?? 0) + part.minor);
+          addPart(part.pid, part.key, part.minor);
+        }
+        for (const [pid, minor] of byProject) {
           if (minor === 0) continue;
           const list = revenueByProject.get(pid) ?? [];
           list.push({
@@ -6710,6 +6800,48 @@ function buildReport(
             minor,
           });
           revenueByProject.set(pid, list);
+        }
+      }
+      // Credit notes (#971): a credit note line marked with a project takes its pre-tax amount off
+      // that project's revenue, as FreshBooks deducts credits from a project's billed amount.
+      const prepaymentAsCash = loadPrepaymentRule(db);
+      const creditIds = new Set(
+        getCreditRows()
+          .filter(
+            (cn) =>
+              isSalesCreditNote(cn, prepaymentAsCash) &&
+              (cn.currencyCode || baseCurrency).toUpperCase() === currency &&
+              upTo(cn.date) &&
+              (!allowClient || allowClient(cn.clientSourceId ?? null)),
+          )
+          .map((cn) => cn.sourceId),
+      );
+      // Each line counts after its share of the credit note's discount, as invoice lines do: the
+      // note's pre-tax total (what Profit and Loss counts) spread over its lines.
+      const creditByProject = new Map<string, number>();
+      if (creditIds.size > 0) {
+        const linesByNote = new Map<string, Array<{ pid: string | null; minor: number }>>();
+        for (const l of db.select().from(creditNoteLines).all()) {
+          if (!creditIds.has(l.creditNoteSourceId)) continue;
+          const list = linesByNote.get(l.creditNoteSourceId) ?? [];
+          list.push({ pid: rawProjectId(l.rawJson), minor: toMinor(l.amount) });
+          linesByNote.set(l.creditNoteSourceId, list);
+        }
+        for (const [noteId, lines] of linesByNote) {
+          if (!lines.some((l) => l.pid)) continue;
+          const net = getSalesCreditCash().totals.get(noteId)?.netAmount;
+          const sum = lines.reduce((s, l) => s + l.minor, 0);
+          const discount = net === undefined ? 0 : Math.max(0, sum - toMinor(net));
+          const shares = spreadDiscountMinor(
+            lines.map((l) => l.minor),
+            discount,
+          );
+          lines.forEach((l, i) => {
+            if (!l.pid) return;
+            const minor = l.minor - shares[i];
+            creditByProject.set(l.pid, (creditByProject.get(l.pid) ?? 0) + minor);
+            addPart(l.pid, CREDIT, -minor);
+          });
         }
       }
 
@@ -6724,163 +6856,366 @@ function buildReport(
         return rate > 0 ? toMinor(timeEntryValue(Number(t.duration ?? 0), rate)) : 0;
       };
 
+      // Unbilled (#971): billable time and expenses not yet invoiced on the As Of date, and what is
+      // left of a flat rate, of projects billed in this report's currency. Time and expenses billed
+      // on an invoice dated after the date were still unbilled then.
+      const projectCurrency = projectCurrencyResolver(db);
+      const inReportCurrency = (pid: string | null | undefined) => {
+        const p = pid ? projectById.get(pid) : undefined;
+        return Boolean(p) && projectCurrency(p!).toUpperCase() === currency;
+      };
+      const projectIds = new Set(allProjects.map((p) => p.sourceId));
+      const invoiceDate = new Map(
+        getInvoiceData().invoices.map((i) => [i.sourceId, (i.createDate ?? "").slice(0, 10)]),
+      );
+      /** Billed later: on an invoice dated after the As Of date. */
+      const billedAfter = (invoiceSourceId: string | null | undefined) => {
+        const d = invoiceSourceId ? invoiceDate.get(invoiceSourceId) : undefined;
+        return Boolean(d) && d! > asOf;
+      };
+      const unbilledTime = valueUnbilledTime(
+        db,
+        (te) =>
+          Boolean(te.projectSourceId && projectIds.has(te.projectSourceId)) &&
+          inReportCurrency(te.projectSourceId) &&
+          entryVisible(te) &&
+          upTo(te.localStartedAt || te.startedAt),
+        (te, rates) =>
+          `${te.projectSourceId}\u0000${isFlatRateProject(rates.project(te.projectSourceId)) ? FLAT : serviceKey(te.serviceSourceId)}`,
+      ).byProject;
+      const unbilledByPart = new Map<string, Map<string, number>>();
+      const addUnbilled = (pid: string, key: string, minor: number) => {
+        if (minor === 0) return;
+        const m = unbilledByPart.get(pid) ?? new Map<string, number>();
+        m.set(key, (m.get(key) ?? 0) + minor);
+        unbilledByPart.set(pid, m);
+      };
+      for (const [k, v] of unbilledTime) {
+        const [pid, key] = k.split("\u0000");
+        // A flat rate's remainder is worked out as of the date, below.
+        if (key !== FLAT) addUnbilled(pid, key, toMinor(v.amount));
+      }
+      // Hourly time billed after the date, valued at its rate.
+      const rates = timeRateResolver(db);
+      for (const te of allEntries) {
+        const pid = te.projectSourceId;
+        if (!pid || !projectIds.has(pid) || isFlat(pid) || !inReportCurrency(pid)) continue;
+        if (te.billable === false || te.activeTimer || !billedAfter(te.invoiceSourceId)) continue;
+        if (!upTo(te.localStartedAt || te.startedAt)) continue;
+        const { rate, source } = rates.rateFor(te);
+        if (source === "flat" || !(rate > 0)) continue;
+        const secs = rates.billedSeconds(Number(te.duration ?? 0));
+        addUnbilled(pid, serviceKey(te.serviceSourceId), toMinor(timeEntryValue(secs, rate)));
+      }
+      // A flat-rate project: its price less what was billed for it up to the date.
+      for (const p of allProjects) {
+        if (!isFlatRateProject(p) || !inReportCurrency(p.sourceId)) continue;
+        if (p.createdAt && p.createdAt.slice(0, 10) > asOf) continue;
+        const price = toMinor(n(p.fixedPriceAmount ?? p.flatRate ?? 0));
+        const billed = (revenueByProject.get(p.sourceId) ?? []).reduce((s, r) => s + r.minor, 0);
+        if (price > billed) addUnbilled(p.sourceId, FLAT, price - billed);
+      }
+      for (const e of periodExps) {
+        if (!e.projectSourceId || !projectIds.has(e.projectSourceId)) continue;
+        const unbilledThen = billedAfter(e.invoiceSourceId)
+          ? Boolean(e.billable)
+          : isUnbilledBillableExpense({
+              billable: e.billable,
+              visibility_state: e.visibilityState,
+              status: e.status,
+              invoice_source_id: e.invoiceSourceId,
+            });
+        if (!unbilledThen) continue;
+        const raw = isRecord(e.rawJson) ? e.rawJson : {};
+        const billed = expenseBilledAmount(
+          {
+            amount: e.amount,
+            markup_percent: raw.markup_percent as string,
+            currency_code: e.currencyCode,
+          },
+          currency,
+        );
+        addUnbilled(e.projectSourceId, categoryKey(categoryLabel(e)), toMinor(billed));
+      }
+      const sumOf = (m: Map<string, number> | undefined) =>
+        Array.from(m?.values() ?? []).reduce((s, v) => s + v, 0);
+
+      /** Margin (#971): to two decimals, as FreshBooks shows it; "—" with nothing billed. */
+      const marginOf = (profitMinor: number, billedMinor: number) =>
+        billedMinor > 0 ? `${((profitMinor / billedMinor) * 100).toFixed(2)}%` : "—";
+      const hoursText = (secs: number) => `${round2(secs / 3600).toFixed(1)}h`;
+
+      type Figures = {
+        secs: number;
+        billedMinor: number;
+        expMinor: number;
+        labourMinor: number;
+        unbilledMinor: number;
+      };
+      const zero = (): Figures => ({
+        secs: 0,
+        billedMinor: 0,
+        expMinor: 0,
+        labourMinor: 0,
+        unbilledMinor: 0,
+      });
+      const add = (into: Figures, f: Figures) => {
+        into.secs += f.secs;
+        into.billedMinor += f.billedMinor;
+        into.expMinor += f.expMinor;
+        into.labourMinor += f.labourMinor;
+        into.unbilledMinor += f.unbilledMinor;
+      };
+      /** Hours, Invoiced Revenue, Expenses, Labour Cost, Net Profit, Margin %, Unbilled. */
+      const figureCells = (f: Figures): Array<string | number> => {
+        const profit = f.billedMinor - f.expMinor - f.labourMinor;
+        return [
+          hoursText(f.secs),
+          fromMinor(f.billedMinor),
+          fromMinor(f.expMinor),
+          fromMinor(f.labourMinor),
+          fromMinor(profit),
+          marginOf(profit, f.billedMinor),
+          fromMinor(f.unbilledMinor),
+        ];
+      };
+
+      /** A drill-down's query: the same date and currency, and the one filter it narrows to. */
+      const drillQuery = (filter: Record<string, string>) =>
+        new URLSearchParams({ ...filter, asOf, currency }).toString();
       const rows: ReportRow[] = [];
-      let totSecs = 0;
-      let totBilledMinor = 0;
-      let totExpMinor = 0;
-      let totLabourMinor = 0;
+      const total = zero();
       const isDetails = type === "profitability-details";
+      const byClient = !isDetails && params.groupBy === "client";
+      const clientTotals = new Map<string, { figures: Figures; projects: number }>();
 
       for (const p of allProjects) {
         const pEntries = allEntries.filter(
-          (t) =>
-            t.projectSourceId === p.sourceId &&
-            inRange(t.localStartedAt || t.startedAt, period.start, period.end),
+          (t) => t.projectSourceId === p.sourceId && upTo(t.localStartedAt || t.startedAt),
         );
-        const secs = pEntries.reduce((s, t) => s + (t.duration ?? 0), 0);
-        const labourMinor = pEntries.reduce((s, t) => s + labourMinorOf(t), 0);
         const pExps = periodExps.filter((e) => e.projectSourceId === p.sourceId);
-        const expMinor = pExps.reduce((s, e) => s + toMinor(n(e.amount)), 0);
         const revenue = revenueByProject.get(p.sourceId) ?? [];
-        const billedMinor = revenue.reduce((s, r) => s + r.minor, 0);
         // A deleted project (#378): its revenue and expenses are real, so it stays while it has
-        // either in the range, marked "(deleted)" and without a link; time alone doesn't keep it.
-        const pRaw = isRecord(p.rawJson) ? p.rawJson : {};
-        const deleted = Number(pRaw.vis_state) === 1;
-        if (
-          deleted
-            ? expMinor === 0 && billedMinor === 0
-            : secs === 0 && expMinor === 0 && billedMinor === 0
-        )
-          continue;
+        // either, marked "(deleted)" and without a link; time alone doesn't keep it, and its time
+        // can't be billed any more (no Unbilled).
+        const deleted = isDeletedProject(p);
+        const f: Figures = {
+          secs: pEntries.reduce((s, t) => s + (t.duration ?? 0), 0),
+          billedMinor:
+            revenue.reduce((s, r) => s + r.minor, 0) - (creditByProject.get(p.sourceId) ?? 0),
+          expMinor: pExps.reduce((s, e) => s + expenseMinor(e), 0),
+          labourMinor: pEntries.reduce((s, t) => s + labourMinorOf(t), 0),
+          unbilledMinor: deleted ? 0 : sumOf(unbilledByPart.get(p.sourceId)),
+        };
+        const hasMoney = f.expMinor !== 0 || f.billedMinor !== 0 || f.unbilledMinor !== 0;
+        if (deleted ? !hasMoney : f.secs === 0 && !hasMoney) continue;
         const title = `${p.title ?? p.sourceId}${deleted ? " (deleted)" : ""}`;
-        const profitMinor = billedMinor - expMinor - labourMinor;
-        const margin = billedMinor > 0 ? `${Math.round((profitMinor / billedMinor) * 100)}%` : "—";
+        add(total, f);
 
-        totSecs += secs;
-        totBilledMinor += billedMinor;
-        totExpMinor += expMinor;
-        totLabourMinor += labourMinor;
-
-        const hours = `${round2(secs / 3600).toFixed(1)}h`;
-        if (isDetails) {
+        if (byClient) {
+          const key = p.clientSourceId ?? "";
+          const c = clientTotals.get(key) ?? { figures: zero(), projects: 0 };
+          add(c.figures, f);
+          c.projects += 1;
+          clientTotals.set(key, c);
+          continue;
+        }
+        if (!isDetails) {
           rows.push({
             label: title,
-            cells: [clientName(p.clientSourceId), "", "", "", "", "", ""],
-            kind: "section",
+            cells: [clientName(p.clientSourceId, "Internal"), ...figureCells(f)],
+            kind: "line",
+            // The project's Profitability Details (#971), as FreshBooks links each project.
+            ...(deleted
+              ? {}
+              : {
+                  clickable: true,
+                  href: `/reports/profitability-details?${drillQuery({ project: p.sourceId })}`,
+                }),
           });
-          for (const r of revenue) {
+          continue;
+        }
+
+        // Profitability Details (#971): the project's services (and flat rate), then its expense
+        // categories, each with its revenue, costs and margin, as FreshBooks breaks a project down.
+        rows.push({
+          label: title,
+          cells: [clientName(p.clientSourceId, "Internal"), "", "", "", "", "", "", ""],
+          kind: "section",
+        });
+        const parts = new Map<string, Figures>();
+        const partOf = (key: string) => {
+          const v = parts.get(key) ?? zero();
+          parts.set(key, v);
+          return v;
+        };
+        for (const t of pEntries) {
+          const v = partOf(isFlat(p.sourceId) ? FLAT : serviceKey(t.serviceSourceId));
+          v.secs += t.duration ?? 0;
+          v.labourMinor += labourMinorOf(t);
+        }
+        for (const e of pExps) partOf(categoryKey(categoryLabel(e))).expMinor += expenseMinor(e);
+        for (const [key, minor] of revenueByPart.get(p.sourceId) ?? [])
+          partOf(key).billedMinor += minor;
+        for (const [key, minor] of deleted ? [] : (unbilledByPart.get(p.sourceId) ?? []))
+          partOf(key).unbilledMinor += minor;
+        const isCategory = (key: string) => key.startsWith("category:");
+        const byName = (a: [string, Figures], b: [string, Figures]) =>
+          partLabel(a[0]).localeCompare(partLabel(b[0]));
+        const groups: Array<[string, Array<[string, Figures]>]> = [
+          [
+            "Services",
+            Array.from(parts)
+              .filter(([k]) => !isCategory(k) && k !== CREDIT)
+              .sort(byName),
+          ],
+          [
+            "Expense Categories",
+            Array.from(parts)
+              .filter(([k]) => isCategory(k))
+              .sort(byName),
+          ],
+          ["Credits", Array.from(parts).filter(([k]) => k === CREDIT)],
+        ];
+        for (const [heading, list] of groups) {
+          if (list.length === 0) continue;
+          rows.push({
+            label: heading,
+            cells: ["", "", "", "", "", "", "", ""],
+            kind: "line",
+            indent: true,
+          });
+          for (const [key, v] of list) {
             rows.push({
-              label: r.date,
+              label: partLabel(key),
               cells: [
-                r.invoiceNumber ? `Invoice #${r.invoiceNumber}` : "Invoice",
-                "",
-                fromMinor(r.minor),
-                "",
-                "",
-                "",
-                "",
+                key === FLAT
+                  ? "Flat rate"
+                  : isCategory(key)
+                    ? "Expense category"
+                    : key === CREDIT
+                      ? "Credit"
+                      : "Service",
+                ...figureCells(v),
               ],
               kind: "line",
               indent: true,
-              clickable: true,
-              href: `/invoices/${r.invoiceSourceId}`,
+              indentLevel: 2,
             });
           }
-          for (const e of pExps) {
-            rows.push({
-              label: (e.date ?? "").slice(0, 10),
-              cells: [e.vendor || e.notes || "Expense", "", "", n(e.amount), "", "", ""],
-              kind: "line",
-              indent: true,
-              clickable: true,
-              href: `/expenses/${e.sourceId}`,
-            });
-          }
-          if (labourMinor !== 0) {
-            rows.push({
-              label: "Labour",
-              cells: ["Logged time at cost rates", hours, "", "", fromMinor(labourMinor), "", ""],
-              kind: "line",
-              indent: true,
-            });
-          }
+        }
+        rows.push({
+          label: `Total ${title}`,
+          cells: ["", ...figureCells(f)],
+          kind: "subtotal",
+        });
+      }
+
+      if (byClient) {
+        const list = Array.from(clientTotals).sort(([a], [b]) =>
+          clientName(a || null, "Internal").localeCompare(clientName(b || null, "Internal")),
+        );
+        for (const [id, c] of list) {
           rows.push({
-            label: `Total ${title}`,
+            label: clientName(id || null, "Internal"),
             cells: [
-              "",
-              hours,
-              fromMinor(billedMinor),
-              fromMinor(expMinor),
-              fromMinor(labourMinor),
-              fromMinor(profitMinor),
-              margin,
-            ],
-            kind: "subtotal",
-          });
-        } else {
-          rows.push({
-            label: title,
-            cells: [
-              clientName(p.clientSourceId),
-              hours,
-              fromMinor(billedMinor),
-              fromMinor(expMinor),
-              fromMinor(labourMinor),
-              fromMinor(profitMinor),
-              margin,
+              `${c.projects} ${c.projects === 1 ? "project" : "projects"}`,
+              ...figureCells(c.figures),
             ],
             kind: "line",
-            ...(deleted ? {} : { clickable: true, href: `/projects/${p.sourceId}` }),
+            // The client's projects (#971).
+            ...(id
+              ? {
+                  clickable: true,
+                  href: `/reports/profitability-summary?${drillQuery({ clients: id })}`,
+                }
+              : {}),
           });
         }
       }
 
       if (rows.length === 0) {
         rows.push({
-          label: "No project activity in this period",
-          cells: ["", "", "", "", "", "", ""],
+          label: "No project activity up to this date",
+          cells: ["", "", "", "", "", "", "", ""],
           kind: "line",
+          pinned: true,
         });
       }
-      const totProfitMinor = totBilledMinor - totExpMinor - totLabourMinor;
       rows.push({
         label: `Total Project Profitability (${currency})`,
-        cells: [
-          "",
-          `${round2(totSecs / 3600).toFixed(1)}h`,
-          fromMinor(totBilledMinor),
-          fromMinor(totExpMinor),
-          fromMinor(totLabourMinor),
-          fromMinor(totProfitMinor),
-          totBilledMinor > 0 ? `${Math.round((totProfitMinor / totBilledMinor) * 100)}%` : "—",
-        ],
+        cells: ["", ...figureCells(total)],
         kind: "total",
         currencySuffix: true,
+        pinned: true,
       });
 
+      const totProfitMinor = total.billedMinor - total.expMinor - total.labourMinor;
+      const footnotes = [
+        "Revenue is the pre-tax amount, after discounts, of the invoice lines billed for each project on invoices dated up to this date, less credit note lines marked with the project. A line that lists time from several projects is split by hours; lines for no project (a late fee, a line added by hand) are not attributed. Draft invoices are left out.",
+        "Expenses are the project's expenses dated up to this date, at their cost: less any recoverable sales tax, as Profit and Loss counts them.",
+        "Labour Cost is the time logged to the project at each team member's cost rate: their cost rate on the project, else the Cost Rate on their team member profile. Net Profit is revenue less expenses and labour.",
+        "Unbilled is billable time and billable expenses that weren't on an invoice dated up to this date, valued at their billing rates, and what was left of each flat-rate project's price.",
+      ];
+      // Cost rates are in the base currency (#971): say so rather than show a silent zero.
+      if (!countLabour && total.secs > 0) {
+        footnotes.push(
+          `Labour Cost is 0 in ${currency}: team member cost rates are in ${baseCurrency.toUpperCase()}, so labour is counted in the ${baseCurrency.toUpperCase()} report only.`,
+        );
+      }
+      const chosenProject = onlyProject ? projectById.get(onlyProject) : undefined;
       return {
         ...base,
         title: isDetails ? "Profitability Details" : "Profitability Summary",
         subtitle: onlyProject
-          ? `Project Hours, Revenue & Margin (${currency}) · Project: ${allProjects[0]?.title ?? onlyProject}`
+          ? `Project Hours, Revenue & Margin (${currency}) · Project: ${chosenProject?.title ?? onlyProject}`
           : `Project Hours, Revenue & Margin (${currency})`,
         columns: [
-          { key: "project", label: isDetails ? "Project / Date" : "Project" },
-          { key: "client", label: isDetails ? "Client / Item" : "Client" },
+          isDetails
+            ? { key: "project", label: "Project / Item" }
+            : byClient
+              ? { key: "client", label: "Client" }
+              : { key: "project", label: "Project" },
+          isDetails
+            ? { key: "client", label: "Client / Type" }
+            : byClient
+              ? { key: "projects", label: "Projects" }
+              : { key: "client", label: "Client" },
           { key: "hours", label: "Logged Hours" },
           { key: "billed", label: "Invoiced Revenue", num: true },
           { key: "expenses", label: "Expenses", num: true },
           { key: "labour", label: "Labour Cost", num: true },
           { key: "profit", label: "Net Profit", num: true },
-          { key: "margin", label: "Margin %" },
+          { key: "margin", label: "Margin %", tone: "sign" },
+          { key: "unbilled", label: "Unbilled", num: true },
         ],
         rows,
-        footnotes: [
-          "Revenue is the pre-tax amount, after discounts, of the invoice lines billed for each project on invoices dated in the period. A line that lists time from several projects is split by hours; lines for no project (a late fee, a line added by hand) are not attributed.",
-          "Expenses are expenses dated in the period that are assigned to the project.",
-          "Labour Cost is the time logged to the project in the period at each team member's cost rate: their cost rate on the project, else the Cost Rate on their team member profile. Net Profit is revenue less expenses and labour.",
+        footnotes,
+        summaryCards: [
+          { label: "Invoiced Revenue", value: fromMinor(total.billedMinor), isMoney: true },
+          {
+            label: "Total Costs",
+            value: fromMinor(total.expMinor + total.labourMinor),
+            isMoney: true,
+          },
+          { label: "Net Profit", value: fromMinor(totProfitMinor), isMoney: true },
+          { label: "Margin", value: marginOf(totProfitMinor, total.billedMinor) },
+          { label: "Unbilled", value: fromMinor(total.unbilledMinor), isMoney: true },
         ],
+        // The Project picker's choices (#971): every project the member may see. A deleted one only
+        // while it has revenue or expenses up to the date (as its row), marked "(deleted)".
+        projects: visibleProjects
+          .filter((p) => !chosen || (p.clientSourceId != null && chosen.has(p.clientSourceId)))
+          .flatMap((p) => {
+            const title = p.title ?? p.sourceId;
+            if (!isDeletedProject(p)) return [{ value: p.sourceId, label: title }];
+            const hasMoney =
+              revenueByProject.has(p.sourceId) ||
+              creditByProject.has(p.sourceId) ||
+              periodExps.some((e) => e.projectSourceId === p.sourceId);
+            return hasMoney ? [{ value: p.sourceId, label: `${title} (deleted)` }] : [];
+          })
+          .sort((a, b) => a.label.localeCompare(b.label)),
       };
     }
 
