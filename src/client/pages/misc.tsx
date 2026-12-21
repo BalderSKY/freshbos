@@ -2105,7 +2105,7 @@ export function TeamMembersPage() {
   const handleArchiveMember = (member: TeamMemberRow) => {
     if (
       !window.confirm(
-        `Archive ${member.fullName || member.email}? The recurring expenses they set up are paused. You can restore them from the Archived view.`,
+        `Archive ${member.fullName || member.email}? They'll be signed out and their API tokens, connected apps and push notifications will be revoked. The recurring expenses they set up are paused. You can restore them from the Archived view.`,
       )
     )
       return;
@@ -2120,7 +2120,7 @@ export function TeamMembersPage() {
     }
     if (
       !window.confirm(
-        `Delete ${member.fullName}? They can no longer sign in: their password, sessions and API tokens are removed, and the recurring expenses they set up are deleted (the expenses already created stay). Their time, expenses and name stay on your records, and you can undelete them from the deleted view (they'll need a new invite). Archive them instead to keep their recurring expenses, paused.`,
+        `Delete ${member.fullName}? They can no longer sign in: their password, sessions, API tokens, connected apps and push notifications are removed, and the recurring expenses they set up are deleted (the expenses already created stay). Their time, expenses and name stay on your records, and you can undelete them from the deleted view (they'll need a new invite). Archive them instead to keep their recurring expenses, paused.`,
       )
     )
       return;
@@ -2960,9 +2960,19 @@ function TeamMemberFormModal({
       ? [{ value: "Invited", label: "Invited", sublabel: "Hasn't set a password yet" }]
       : []),
     { value: "Active", label: "Active", sublabel: "Can sign in and access permitted modules" },
-    { value: "Suspended", label: "Suspended", sublabel: "Sign-in and API access blocked" },
+    {
+      value: "Suspended",
+      label: "Suspended",
+      sublabel: "Sign-in, API tokens, connected apps and push blocked",
+    },
     ...(member?.status === "Archived"
-      ? [{ value: "Archived", label: "Archived", sublabel: "Signed out; restore to bring back" }]
+      ? [
+          {
+            value: "Archived",
+            label: "Archived",
+            sublabel: "Signed out; API tokens, connected apps and push revoked",
+          },
+        ]
       : []),
     ...(member?.status === "Deleted"
       ? [{ value: "Deleted", label: "Deleted", sublabel: "Undelete to bring them back" }]

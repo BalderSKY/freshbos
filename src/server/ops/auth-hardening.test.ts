@@ -2,12 +2,13 @@
  * Auth hardening (#376): durable sign-in limits, reviewing tokens and apps after a password
  * reset, and telling the old address when the sign-in email changes.
  */
+import { createHash, randomBytes } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { writeSettingsSection } from "../settings-store";
 import { durableRateLimit, purgeExpiredAuthRows } from "../services/auth-store";
 import { configureEmailBinding } from "../services/email-service";
 import type { EmailBinding } from "../services/email-service";
-import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
+import { createSecondBusiness, createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
 import { maskEmail } from "./auth";
 
 type App = ReturnType<typeof createTestApp>;
@@ -19,9 +20,9 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-async function setup() {
+async function setup(options: Parameters<typeof createTestApp>[1] = {}) {
   const deferred: Promise<unknown>[] = [];
-  t = createTestApp({}, { defer: (p) => void deferred.push(p) });
+  t = createTestApp({}, { defer: (p) => void deferred.push(p), ...options });
   expect(
     (await t.request("POST", "/api/setup", { business: TEST_BUSINESS, owner: TEST_OWNER })).status,
   ).toBe(200);
@@ -35,6 +36,61 @@ async function setup() {
   configureEmailBinding(binding);
   writeSettingsSection(t.db, "emails", { provider: "cloudflare", smtpFrom: "billing@example.com" });
   return { t, sent, flush: () => Promise.all(deferred.splice(0)) };
+}
+
+async function connectTestApp(app: App, clientName = "Assistant") {
+  const origin = "https://books.example.com";
+  const callback = "https://claude.ai/api/mcp/auth_callback";
+  const regRes = await app.app.request(`${origin}/api/auth/oauth2/register`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "cf-connecting-ip": "198.51.100.50" },
+    body: JSON.stringify({
+      client_name: clientName,
+      redirect_uris: [callback],
+      grant_types: ["authorization_code", "refresh_token"],
+      response_types: ["code"],
+      token_endpoint_auth_method: "none",
+    }),
+  });
+  expect(regRes.status).toBe(201);
+  const { client_id: clientId } = (await regRes.json()) as { client_id: string };
+  const verifier = randomBytes(32).toString("base64url");
+  const challenge = createHash("sha256").update(verifier).digest("base64url");
+  const query = new URLSearchParams({
+    response_type: "code",
+    client_id: clientId,
+    redirect_uri: callback,
+    code_challenge: challenge,
+    code_challenge_method: "S256",
+    state: "st",
+    scope: "mcp:read mcp:write offline_access",
+    resource: `${origin}/api/mcp`,
+  });
+  const az = await app.request("GET", `/api/auth/oauth2/authorize?${query}`);
+  expect(az.status).toBe(302);
+  const location = new URL(az.headers.get("location")!, origin);
+  const approved = await app.request("POST", "/api/auth/oauth2/consent", {
+    accept: true,
+    oauth_query: location.search.slice(1),
+  });
+  expect(approved.status).toBe(200);
+  const code = new URL(approved.json.url).searchParams.get("code")!;
+  const tokRes = await app.app.request(`${origin}/api/auth/oauth2/token`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/x-www-form-urlencoded",
+      "cf-connecting-ip": "198.51.100.51",
+    },
+    body: new URLSearchParams({
+      grant_type: "authorization_code",
+      code,
+      redirect_uri: callback,
+      code_verifier: verifier,
+      client_id: clientId,
+      resource: `${origin}/api/mcp`,
+    }).toString(),
+  });
+  expect(tokRes.status).toBe(200);
 }
 
 describe("durable sign-in limits", () => {
@@ -209,6 +265,161 @@ describe("password reset access review", () => {
     expect((await t.request("GET", "/api/auth/tokens")).json.data).toHaveLength(1);
     expect((await t.request("GET", "/api/auth/access-review")).json.pending).toBe(false);
     expect(owner.email).toBe(TEST_OWNER.email);
+  });
+
+  it("marks access review and emails active tokens and connected apps on change-password, profile password update, and admin set-password", async () => {
+    const adminToken = "test-admin-token-access-review";
+    const { t, sent, flush } = await setup({ adminToken });
+    expect((await t.request("POST", "/api/auth/tokens", { name: "Sync script" })).status).toBe(201);
+    await connectTestApp(t, "Claude Desktop");
+
+    // 1. POST /api/auth/change-password
+    const pw2 = "changed-password-111";
+    expect(
+      (
+        await t.request("POST", "/api/auth/change-password", {
+          currentPassword: TEST_OWNER.password,
+          newPassword: pw2,
+        })
+      ).status,
+    ).toBe(200);
+    await flush();
+    expect(sent.at(-1)?.subject).toContain("password was changed");
+    expect(sent.at(-1)?.text).toContain("was just changed");
+    expect(sent.at(-1)?.text).toContain('API token "Sync script"');
+    expect(sent.at(-1)?.text).toContain('Connected app "Claude Desktop"');
+    expect((await t.request("GET", "/api/auth/access-review")).json).toMatchObject({
+      pending: true,
+      tokens: [{ name: "Sync script" }],
+      apps: [{ clientName: "Claude Desktop" }],
+    });
+    expect((await t.request("POST", "/api/auth/access-review", { revokeAll: false })).status).toBe(
+      200,
+    );
+    expect((await t.request("GET", "/api/auth/access-review")).json.pending).toBe(false);
+
+    // 2. PUT /api/auth/profile (password change)
+    const pw3 = "profile-password-222";
+    expect(
+      (
+        await t.request("PUT", "/api/auth/profile", {
+          currentPassword: pw2,
+          newPassword: pw3,
+        })
+      ).status,
+    ).toBe(200);
+    await flush();
+    expect(sent.at(-1)?.subject).toContain("password was changed");
+    expect(sent.at(-1)?.text).toContain("was just changed");
+    expect(sent.at(-1)?.text).toContain('API token "Sync script"');
+    expect(sent.at(-1)?.text).toContain('Connected app "Claude Desktop"');
+    expect((await t.request("GET", "/api/auth/access-review")).json.pending).toBe(true);
+    expect((await t.request("POST", "/api/auth/access-review", { revokeAll: false })).status).toBe(
+      200,
+    );
+
+    // 3. POST /api/admin/set-password
+    const pw4 = "admin-set-password-333";
+    expect(
+      (
+        await t.request(
+          "POST",
+          "/api/admin/set-password",
+          { identifier: TEST_OWNER.email, password: pw4 },
+          { Authorization: `Bearer ${adminToken}` },
+        )
+      ).status,
+    ).toBe(200);
+    await flush();
+    expect(sent.at(-1)?.subject).toContain("password was changed");
+    expect(sent.at(-1)?.text).toContain("reset by an administrator");
+    expect(sent.at(-1)?.text).toContain('API token "Sync script"');
+    expect(sent.at(-1)?.text).toContain('Connected app "Claude Desktop"');
+
+    // Sign back in after admin set-password and verify access review is pending.
+    t.setCookie("");
+    expect(
+      (
+        await t.request("POST", "/api/auth/login", {
+          identifier: TEST_OWNER.email,
+          password: pw4,
+        })
+      ).status,
+    ).toBe(200);
+    expect((await t.request("GET", "/api/auth/access-review")).json).toMatchObject({
+      pending: true,
+      tokens: [{ name: "Sync script" }],
+      apps: [{ clientName: "Claude Desktop" }],
+    });
+  });
+
+  it("reviews tokens across all businesses after admin set-password", async () => {
+    const adminToken = "test-admin-token-multi-biz";
+    const { t, sent, flush } = await setup({ adminToken });
+    const globex = createSecondBusiness(t);
+    try {
+      expect(
+        (
+          await globex.request("POST", "/api/setup", {
+            business: { ...TEST_BUSINESS, name: "Globex Ltd." },
+            owner: { ...TEST_OWNER, email: "owner@globex.example.com" },
+          })
+        ).status,
+      ).toBe(200);
+      const globexId = globex.businessId!;
+      expect(
+        (
+          await globex.request("POST", "/api/team-members", {
+            firstName: "Jane",
+            email: TEST_OWNER.email,
+            role: "admin",
+          })
+        ).status,
+      ).toBe(201);
+      t.verifySignInEmail(TEST_OWNER.email);
+      expect((await t.request("POST", `/api/businesses/${globexId}/accept`, {})).status).toBe(200);
+      expect(
+        (
+          await t.request(
+            "POST",
+            "/api/auth/tokens",
+            { name: "Globex bot" },
+            { "x-freshbos-business": globexId },
+          )
+        ).status,
+      ).toBe(201);
+
+      const newPassword = "admin-multi-biz-password-999";
+      expect(
+        (
+          await t.request(
+            "POST",
+            "/api/admin/set-password",
+            { identifier: TEST_OWNER.email, password: newPassword },
+            { Authorization: `Bearer ${adminToken}` },
+          )
+        ).status,
+      ).toBe(200);
+      await flush();
+      expect(sent.at(-1)?.text).toContain('API token "Globex bot"');
+      expect(sent.at(-1)?.text).toContain("Globex Ltd.");
+
+      t.setCookie("");
+      expect(
+        (
+          await t.request("POST", "/api/auth/login", {
+            identifier: TEST_OWNER.email,
+            password: newPassword,
+          })
+        ).status,
+      ).toBe(200);
+      expect((await t.request("GET", "/api/auth/access-review")).json).toMatchObject({
+        pending: true,
+        tokens: [{ name: "Globex bot", businessName: "Globex Ltd." }],
+      });
+    } finally {
+      globex.close();
+    }
   });
 });
 
