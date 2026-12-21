@@ -1,11 +1,12 @@
 // Fallback screens used by the router: render errors, unknown URLs and pages the user's role can't open.
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import { Link, useRouter } from "@tanstack/react-router";
 import type { ErrorComponentProps } from "@tanstack/react-router";
-import { APP_NAME, FEEDBACK_URL } from "../../shared/app-info";
+import { APP_NAME } from "../../shared/app-info";
 import { errorMessage } from "../lib/api";
 import { reportClientError } from "../lib/error-tracking";
+import { FeedbackModal } from "./feedback-modal";
 
 function StatusPanel({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -18,6 +19,8 @@ function StatusPanel({ title, children }: { title: string; children: ReactNode }
 
 export function RouteErrorScreen({ error, reset }: ErrorComponentProps) {
   const router = useRouter();
+  const [feedbackOpen, setFeedbackOpen] = useState(false);
+  const message = errorMessage(error, "unknown error");
   // Optional error tracking (off unless SENTRY_DSN is set), tagged with the route pattern, not the URL.
   const routeId = router.state.matches.at(-1)?.routeId;
   useEffect(() => {
@@ -26,7 +29,7 @@ export function RouteErrorScreen({ error, reset }: ErrorComponentProps) {
   return (
     <StatusPanel title="Something went wrong">
       <p className="muted">
-        {APP_NAME} hit an error while showing this page: {errorMessage(error, "unknown error")}
+        {APP_NAME} hit an error while showing this page: {message}
       </p>
       <div className="route-status-actions">
         <button
@@ -42,10 +45,13 @@ export function RouteErrorScreen({ error, reset }: ErrorComponentProps) {
         <Link to="/" className="btn">
           Go to Dashboard
         </Link>
-        <a className="btn ghost" href={FEEDBACK_URL} target="_blank" rel="noopener noreferrer">
+        <button type="button" className="btn ghost" onClick={() => setFeedbackOpen(true)}>
           Report a problem
-        </a>
+        </button>
       </div>
+      {feedbackOpen ? (
+        <FeedbackModal error={message} onClose={() => setFeedbackOpen(false)} />
+      ) : null}
     </StatusPanel>
   );
 }

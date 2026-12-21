@@ -724,6 +724,10 @@ a {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  font: inherit;
   font-size: 12.5px;
   font-weight: 600;
   color: var(--sidebar-text-dim);
@@ -3294,6 +3298,7 @@ body:has(.ui-floating-timer:not(.ui-floating-timer-popout)) main.content {
   background: var(--scrim);
   display: grid;
   place-items: center;
+  text-align: left;
   z-index: 100;
 }
 .modal {
@@ -3334,6 +3339,98 @@ body:has(.ui-floating-timer:not(.ui-floating-timer-popout)) main.content {
   background: 0;
   cursor: pointer;
   color: var(--text-muted);
+}
+
+/* ---------- Feedback dialog ---------- */
+.feedback-intro {
+  margin: 0;
+  font-size: 13.5px;
+}
+.feedback-choices {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.feedback-choice {
+  text-decoration: none;
+  padding: 11px 14px;
+  font-size: 14px;
+  min-width: 0;
+  white-space: normal;
+  text-align: center;
+}
+.feedback-choice-ext {
+  opacity: 0.75;
+  flex-shrink: 0;
+}
+.feedback-details-box {
+  background: var(--surface-muted);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 12px 14px;
+}
+.feedback-details-label {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-muted);
+  margin-bottom: 8px;
+}
+.feedback-details-list {
+  margin: 0;
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+}
+.feedback-details-list > div {
+  display: grid;
+  grid-template-columns: 68px minmax(0, 1fr);
+  gap: 8px;
+  align-items: baseline;
+}
+.feedback-details-list dt {
+  color: var(--text-muted);
+  font-weight: 600;
+}
+.feedback-details-list dd {
+  margin: 0;
+  color: var(--text);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  max-height: 140px;
+  overflow-y: auto;
+}
+.feedback-note {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+.feedback-footer {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.feedback-footer-status {
+  font-size: 12.5px;
+  color: var(--text-muted);
+  min-height: 18px;
+}
+.feedback-footer-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+@media (max-width: 520px) {
+  .feedback-choices {
+    grid-template-columns: 1fr;
+  }
+  .feedback-details-list > div {
+    grid-template-columns: 1fr;
+    gap: 2px;
+  }
 }
 
 /* ---------- Rich inputs ---------- */
