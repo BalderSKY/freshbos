@@ -517,6 +517,8 @@ export function createIdentity(deps: Deps) {
     ) {
       return dir.finishOidcProvision(await businessId(), userId, profile(userId), link, userAgent);
     },
+    startTwoFactorChallenge: (userId: string, origin: string) =>
+      dir.startTwoFactorChallenge(userId, origin),
     getOidcLinkForUser: (userId: string) => dir.getOidcLinkForUser(userId),
     unlinkOidcForUser: (userId: string) => dir.unlinkOidcForUser(userId),
   };

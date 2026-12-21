@@ -5,6 +5,7 @@ import { workerDirectory } from "../../../../server/business-routing";
 import {
   OIDC_STATE_COOKIE,
   oidcAllowLocalhost,
+  oidcErrorCookie,
   oidcPublicOrigin,
 } from "../../../../server/ops/oidc";
 import type { OpResult } from "../../../../server/ops/types";
@@ -27,10 +28,9 @@ function readCookie(cookieHeader: string | null, name: string): string {
   return "";
 }
 
-function safeProviderError(error: string, description: string | null): string {
+/** Fixed wording: anyone can build a callback URL, so its text never reaches the page. */
+function safeProviderError(error: string): string {
   if (error === "access_denied") return "Sign-in was cancelled at your identity provider.";
-  if (description)
-    return `Sign-in failed: ${description.replaceAll(/[\r\n]+/g, " ").slice(0, 160)}`;
   return "Sign-in failed at your identity provider. Please try again.";
 }
 
@@ -56,15 +56,14 @@ export const Route = createFileRoute("/api/auth/oidc/callback")({
           return new Response(null, { status: 303, headers });
         };
 
+        const failWith = (dest: "/login" | "/account", message: string) =>
+          redirectWith(`${dest}?oidcError=1`, [
+            ["Set-Cookie", oidcErrorCookie(message, Boolean(secure))],
+          ]);
+
         const params = new URL(request.url).searchParams;
         const providerError = params.get("error")?.trim();
-        if (providerError) {
-          const msg = safeProviderError(
-            providerError,
-            params.get("error_description")?.trim() ?? null,
-          );
-          return redirectWith(`/login?oidcError=${encodeURIComponent(msg)}`);
-        }
+        if (providerError) return failWith("/login", safeProviderError(providerError));
 
         const code = params.get("code")?.trim().slice(0, 4096) ?? "";
         const state = params.get("state")?.trim().slice(0, 512) ?? "";
@@ -87,8 +86,7 @@ export const Route = createFileRoute("/api/auth/oidc/callback")({
         });
 
         if (outcome.action === "error") {
-          const dest = outcome.mode === "link" ? "/account" : "/login";
-          return redirectWith(`${dest}?oidcError=${encodeURIComponent(outcome.message)}`);
+          return failWith(outcome.mode === "link" ? "/account" : "/login", outcome.message);
         }
 
         if (outcome.action === "linked") {
@@ -108,9 +106,7 @@ export const Route = createFileRoute("/api/auth/oidc/callback")({
             doName: outcome.doName,
           },
         )) as unknown as OpResult;
-        if (!finalized.ok) {
-          return redirectWith(`/login?oidcError=${encodeURIComponent(finalized.error)}`);
-        }
+        if (!finalized.ok) return failWith("/login", finalized.error);
         const extraHeaders: Array<[string, string]> = [...finalized.headers];
         extraHeaders.push([
           "Set-Cookie",
@@ -118,7 +114,11 @@ export const Route = createFileRoute("/api/auth/oidc/callback")({
             ? CLEAR_BUSINESS_COOKIE
             : `${BUSINESS_COOKIE}=${outcome.businessId}; Path=/; SameSite=Lax; Max-Age=31536000${secure}`,
         ]);
-        return redirectWith("/", extraHeaders);
+        // A member with two-factor authentication enters their code on /login next.
+        const twoFactor = Boolean(
+          (finalized.data as { twoFactorRequired?: boolean } | null)?.twoFactorRequired,
+        );
+        return redirectWith(twoFactor ? "/login?twoFactor=1" : "/", extraHeaders);
       },
     }),
   },

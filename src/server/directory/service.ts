@@ -2339,6 +2339,7 @@ export class DirectoryService {
     }
 
     let email = verified.email;
+    let emailVerified = verified.email ? verified.emailVerified : false;
     let givenName = verified.givenName;
     let familyName = verified.familyName;
     let name = verified.name;
@@ -2350,7 +2351,10 @@ export class DirectoryService {
           verified.sub,
           netOpts,
         );
-        email = email ?? info.email;
+        if (!email && info.email) {
+          email = info.email;
+          emailVerified = info.emailVerified;
+        }
         givenName = givenName ?? info.givenName;
         familyName = familyName ?? info.familyName;
         name = name ?? info.name;
@@ -2360,6 +2364,12 @@ export class DirectoryService {
     }
     if (!email || !isValidEmail(email)) {
       return fail("Your identity provider did not share a valid email address.");
+    }
+    // A new member gets this address as their sign-in email: only one the provider confirmed.
+    if (!emailVerified) {
+      return fail(
+        "Your identity provider didn't confirm your email address (email_verified), so a Freshbos account can't be created for it. Ask the account owner to invite you instead.",
+      );
     }
     // CRITICAL: Never silently hijack or sign into an existing Freshbos account by email!
     if (this.findUserByEmail(email)) {
@@ -2464,6 +2474,29 @@ export class DirectoryService {
       const { token } = createSession(this.sqlite, userId, userAgent);
       return { ok: true as const, token, signed: signSessionToken(token, this.secret()) };
     })();
+  }
+
+  /**
+   * A two-factor step for a member with two-factor authentication who signed in through SSO: the
+   * same pending sign-in (verification row and signed `two_factor` cookie) Better Auth's
+   * two-factor plugin makes after a right password, so the code step on /login finishes it.
+   * Returns the Set-Cookie header.
+   */
+  async startTwoFactorChallenge(userId: string, origin: string): Promise<string> {
+    const context = await authFor(this.authDeps, origin).$context;
+    const maxAge = 600;
+    const identifier = `2fa-${randomToken(20)}`;
+    const expiresAt = new Date(Date.now() + maxAge * 1000);
+    await context.internalAdapter.createVerificationValue({ value: userId, identifier, expiresAt });
+    await context.internalAdapter.createVerificationValue({
+      value: "0",
+      identifier: `2fa-attempts-${identifier}`,
+      expiresAt,
+    });
+    const cookie = context.createAuthCookie("two_factor", { maxAge });
+    const value = encodeURIComponent(signSessionToken(identifier, this.secret()));
+    const secure = origin.startsWith("https://") ? "; Secure" : "";
+    return `${cookie.name}=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${secure}`;
   }
 
   /** Current user's OIDC link status (My Account). */
@@ -2599,6 +2632,7 @@ export const DIRECTORY_METHODS = [
   "completeOidcCallback",
   "consumeOidcFinalize",
   "finishOidcProvision",
+  "startTwoFactorChallenge",
   "getOidcLinkForUser",
   "unlinkOidcForUser",
 ] as const satisfies ReadonlyArray<keyof DirectoryService>;

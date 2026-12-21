@@ -9,6 +9,7 @@ import { z } from "zod";
 import { memberships, users } from "../../db/schema";
 import { isOidcDefaultRole } from "../auth/oidc";
 import { originOf } from "../auth/mcp-http";
+import { rateLimitIp } from "../client-ip";
 import {
   createTeamMemberRecord,
   getTeamMemberByUserId,
@@ -20,6 +21,21 @@ import { INACTIVE_STATUSES } from "./session";
 import { defineOp, OpError } from "./types";
 
 export const OIDC_STATE_COOKIE = "freshbos_oidc_state";
+/**
+ * Carries a sign-in error message to /login or /account. A cookie, not the query string, so a
+ * link from somewhere else can't put its own words on the sign-in page.
+ */
+export const OIDC_ERROR_COOKIE = "freshbos_oidc_error";
+
+/** The Set-Cookie header that hands `message` to the next page (read once, then cleared). */
+export function oidcErrorCookie(message: string, secure: boolean): string {
+  const value = encodeURIComponent(message.replaceAll(/[\r\n]+/g, " ").slice(0, 300));
+  return `${OIDC_ERROR_COOKIE}=${value}; Path=/; SameSite=Lax; Max-Age=60${secure ? "; Secure" : ""}`;
+}
+
+/** SSO starts per IP address across the install, in 15 minutes (each one fetches the provider). */
+const OIDC_STARTS_PER_IP = 60;
+const FIFTEEN_MIN = 15 * 60 * 1000;
 
 export function oidcPublicOrigin(
   env: { appUrl: string | null },
@@ -166,6 +182,12 @@ export const start = defineOp({
   input: OidcStartInput,
   run: async (ctx, input) => {
     const origin = oidcPublicOrigin(ctx.env, ctx.request);
+    const allowed = await ctx.services.identity.rateLimit(
+      `oidc-start:${rateLimitIp(ctx.request.clientIp)}`,
+      OIDC_STARTS_PER_IP,
+      FIFTEEN_MIN,
+    );
+    if (!allowed) throw new OpError(429, "Too many sign-in attempts. Try again in a few minutes.");
     let userId: string | null = null;
     if (input.mode === "link") {
       const who = await ctx.services.identity.whoIs({
@@ -211,6 +233,22 @@ export const finalize = defineOp({
       if (!member || INACTIVE_STATUSES.has(member.status)) {
         if (member) await ctx.services.identity.cutAccess(member.userSourceId);
         throw new OpError(403, "This account is disabled. Ask an owner to reactivate it.");
+      }
+      // The provider vouches for the password step only: a member with two-factor authentication
+      // still enters their code, as after a password sign-in.
+      if (await ctx.services.identity.hasTwoFactor(member.userSourceId)) {
+        ctx.appendHeader(
+          "Set-Cookie",
+          await ctx.services.identity.startTwoFactorChallenge(
+            member.userSourceId,
+            oidcPublicOrigin(ctx.env, ctx.request),
+          ),
+        );
+        return {
+          ok: true as const,
+          userSourceId: member.userSourceId,
+          twoFactorRequired: true as const,
+        };
       }
       await ctx.startSession(member);
       ctx.services.recordEvent("auth.oidc_login", "auth-api", {

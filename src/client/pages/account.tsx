@@ -8,6 +8,7 @@ import { Link } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { ProfileSection } from "./settings";
 import { apiGet, apiSend, errorMessage } from "../lib/api";
+import { takeOidcError } from "../lib/oidc-error";
 import { useBusinessActions, useMyBusinesses } from "../lib/businesses";
 
 export function AccountPage() {
@@ -31,7 +32,7 @@ export function AccountPage() {
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const oidcFlag = params.get("oidc");
-    const oidcErr = params.get("oidcError");
+    const oidcErr = params.has("oidcError") ? takeOidcError() : null;
     if (oidcFlag === "linked") {
       setVerified("Your SSO account is now linked.");
       window.history.replaceState(null, "", "/account");
