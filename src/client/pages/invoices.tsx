@@ -188,6 +188,11 @@ import {
 import { exportCsv, parseCsv, readFileText } from "../lib/csv";
 import { defaultCurrency, formatDate, money, moneyWithCode } from "../lib/format";
 import { markInvoicePaid, recordBulkPayment } from "../lib/mark-paid";
+import {
+  invoiceMoreActions,
+  MARK_PAID_METHOD,
+  markPaidConfirmText,
+} from "./documents/invoice-more-actions";
 import { availableCredits, creditLabel, overpaymentCreditFor } from "../lib/credits";
 import {
   AGING_RANGES,
@@ -564,6 +569,25 @@ export function InvoicesPage() {
     },
   ];
 
+  // The selected invoices a payment can go on: something owed, and not a draft (#1018: a draft is
+  // sent, or marked sent, before it is paid). Says why when none can.
+  const payableRows = (selectedRows: InvoiceRow[]) => {
+    const owed = selectedRows.filter((inv) => Number(inv.outstanding ?? inv.amount ?? 0) > 0);
+    if (owed.length === 0) {
+      toast("The selected invoices have nothing outstanding", "default");
+      return [];
+    }
+    const payable = owed.filter((inv) => displayStatus(inv, today) !== "Draft");
+    const drafts = owed.length - payable.length;
+    if (payable.length === 0)
+      toast("Drafts can't be paid. Send them, or mark them as sent, first.", "default");
+    else if (drafts > 0)
+      toast(
+        `Skipping ${drafts} draft invoice(s): send them, or mark them as sent, first.`,
+        "default",
+      );
+    return payable;
+  };
   const bulkActions: BulkAction<InvoiceRow>[] = [
     {
       // FreshBooks: Bulk Actions → Edit and Duplicate, for one checked invoice.
@@ -705,11 +729,8 @@ export function InvoicesPage() {
         // Marking as paid records a payment for the outstanding balance; the server recomputes the
         // invoice's paid/outstanding/status from its payments. FreshBooks: up to 30 at once, with a
         // date and method.
-        const unpaid = selectedRows.filter((inv) => Number(inv.outstanding ?? inv.amount ?? 0) > 0);
-        if (unpaid.length === 0) {
-          toast("The selected invoices have nothing outstanding", "default");
-          return;
-        }
+        const unpaid = payableRows(selectedRows);
+        if (unpaid.length === 0) return;
         if (unpaid.length > MAX_MARK_PAID) {
           toast(`Mark up to ${MAX_MARK_PAID} invoices as paid at once`, "default");
           return;
@@ -723,11 +744,8 @@ export function InvoicesPage() {
       label: "Add Payments",
       icon: <CreditCard size={13} />,
       onClick: (selectedRows, clearSelection) => {
-        const unpaid = selectedRows.filter((inv) => Number(inv.outstanding ?? inv.amount ?? 0) > 0);
-        if (unpaid.length === 0) {
-          toast("The selected invoices have nothing outstanding", "default");
-          return;
-        }
+        const unpaid = payableRows(selectedRows);
+        if (unpaid.length === 0) return;
         if (unpaid.length > MAX_MARK_PAID) {
           toast(`Add payments to up to ${MAX_MARK_PAID} invoices at once`, "default");
           return;
@@ -2054,6 +2072,8 @@ export function InvoiceDetailPage() {
   const updateInvoice = useUpdateResource("invoices");
   const dupInvoice = useCreateResource<InvoiceRow>("invoices");
   const duplicating = useRef(false);
+  // Mark as Paid in progress: a second click does nothing until it's done.
+  const markingPaid = useRef(false);
   const attachments = useDocumentAttachments("invoice", invoiceId);
 
   const [showPayment, setShowPayment] = useState(false);
@@ -2345,6 +2365,43 @@ export function InvoiceDetailPage() {
     }, "Couldn't mark the invoice as bad debt");
   };
 
+  // FreshBooks' Mark as Paid (#1018): one click records the whole balance, today, by the method bulk
+  // Mark as Paid defaults to. The same path as the list's bulk Mark as Paid: it pays what the invoice
+  // owes now, so a second click (or a payment that landed meanwhile) records nothing more.
+  const markPaid = () => {
+    if (markingPaid.current || amountDue <= 0) return;
+    if (
+      !window.confirm(
+        markPaidConfirmText({
+          invoiceLabel: String(inv.invoiceNumber ?? inv.sourceId),
+          amount: money(amountDue, currency),
+          date: formatDate(today),
+          method: MARK_PAID_METHOD,
+        }),
+      )
+    )
+      return;
+    markingPaid.current = true;
+    return run(async () => {
+      try {
+        const result = await markInvoicePaid(apiSend, inv, {
+          date: today,
+          type: MARK_PAID_METHOD,
+          note: "Marked as paid",
+        });
+        refresh();
+        toast(
+          result.status === "paid"
+            ? `Recorded a payment of ${money(result.amount, currency)}`
+            : "This invoice is already paid",
+          "success",
+        );
+      } finally {
+        markingPaid.current = false;
+      }
+    }, "Couldn't mark the invoice as paid");
+  };
+
   const assign = (projectId: string) =>
     run(async () => {
       await updateInvoice.mutateAsync({
@@ -2357,6 +2414,24 @@ export function InvoiceDetailPage() {
     }, "Couldn't update the project");
 
   const isArchived = Number(inv.visibilityState ?? 0) === 2;
+  // A draft takes no payments (#1018): send it, or mark it sent, first.
+  const isDraft = st === "Draft";
+  const canRecordPayment = canRequest("POST", "/api/resources/payments") && !isDraft;
+  const moreActions = invoiceMoreActions({
+    status: st,
+    archived: isArchived,
+    outstanding: amountDue,
+    canRemind,
+    canChargeCard,
+    can: {
+      edit: canEditInvoice,
+      delete: canDeleteInvoice,
+      send: canSendInvoice,
+      create: canCreateInvoice,
+      createTemplate: canCreateTemplate,
+      recordPayment: canRecordPayment,
+    },
+  });
   const archive = async () => {
     if (await lifecycle.archive([inv])) navigate({ to: "/invoices" });
   };
@@ -2520,93 +2595,141 @@ export function InvoiceDetailPage() {
             style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}
           >
             <Dropdown label="More Actions">
-              {canCreateInvoice && (
-                <button onClick={duplicate}>
-                  <Copy size={15} /> Duplicate
-                </button>
-              )}
-              {/* FreshBooks' Make Recurring: a recurring template with this invoice's lines and client. */}
-              {canCreateTemplate && (
-                <button
-                  onClick={() =>
-                    navigate({
-                      to: "/recurring-templates/new",
-                      search: { fromInvoice: inv.sourceId },
-                    })
-                  }
-                >
-                  <RefreshCw size={15} /> Make Recurring
-                </button>
-              )}
-              <button onClick={() => setShowPayment(true)}>
-                <CreditCard size={15} /> Add a Payment
-              </button>
-              {canChargeCard && Number(inv.outstanding ?? 0) > 0 && st !== "Draft" ? (
-                <ChargeCardMenuItem
-                  invoiceSourceId={inv.sourceId}
-                  onOpen={() => setShowChargeCard(true)}
-                />
-              ) : null}
-              <button onClick={() => setShowApplyCredit(true)}>
-                <DollarSign size={15} /> Apply Credit
-              </button>
-              {canEditInvoice && st === "Draft" && !isArchived && (
-                <button onClick={() => setStatus("sent", "Marked as sent")}>
-                  <CheckCircle size={15} /> Mark as Sent
-                </button>
-              )}
-              {canSendInvoice && canRemind && !isArchived && (
-                <button onClick={sendReminder}>
-                  <Bell size={15} /> Send Reminder
-                </button>
-              )}
-              <button onClick={() => setShowPayment(true)}>
-                <CheckCircle size={15} /> Mark as Paid
-              </button>
-              {canEditInvoice && !isArchived && st !== "Draft" && amountDue > 0 && (
-                <button onClick={markBadDebt}>
-                  <Ban size={15} /> Mark as Bad Debt
-                </button>
-              )}
-              {canEditInvoice && !isArchived && (
-                <button onClick={() => setShowAssign(true)}>
-                  <FolderPlus size={15} /> Assign to Project
-                </button>
-              )}
-              {!isArchived && (
-                // Sharing marks a draft sent: an archived invoice refuses it until unarchived.
-                <button onClick={shareLink}>
-                  <Link2 size={15} /> Get Share Link
-                </button>
-              )}
-              <button onClick={openClientPortal}>
-                <Link2 size={15} /> Open Client Portal View ↗
-              </button>
-              <button onClick={() => window.print()}>
-                <Printer size={15} /> Print
-              </button>
-              <button onClick={viewAuditLog}>
-                <History size={15} /> View Audit Log
-              </button>
-              <button onClick={downloadPdf}>
-                <FileDown size={15} /> Download PDF
-              </button>
-              {(canEditInvoice || canDeleteInvoice) && <div className="sep" />}
-              {canEditInvoice &&
-                (isArchived ? (
-                  <button onClick={restore}>
-                    <RotateCcw size={15} /> Unarchive
-                  </button>
-                ) : (
-                  <button onClick={archive}>
-                    <Archive size={15} /> Archive
-                  </button>
-                ))}
-              {canDeleteInvoice && (
-                <button style={{ color: "var(--red)" }} onClick={remove}>
-                  <Trash2 size={15} /> Delete
-                </button>
-              )}
+              {/* FreshBooks' order (#1018): its items, then payments, then Freshbos' own. */}
+              {moreActions.map((item, i) => {
+                switch (item) {
+                  case "separator":
+                    return <div key={`sep-${i}`} className="sep" />;
+                  case "print":
+                    return (
+                      <button key={item} onClick={() => window.print()}>
+                        <Printer size={15} /> Print
+                      </button>
+                    );
+                  case "sendReminder":
+                    return (
+                      <button key={item} onClick={sendReminder}>
+                        <Bell size={15} /> Send Reminder
+                      </button>
+                    );
+                  case "sendByEmail":
+                    return (
+                      <button key={item} onClick={() => setShowEmail(true)}>
+                        <Mail size={15} /> Send by Email
+                      </button>
+                    );
+                  case "markSent":
+                    return (
+                      <button key={item} onClick={() => setStatus("sent", "Marked as sent")}>
+                        <CheckCircle size={15} /> Mark as Sent
+                      </button>
+                    );
+                  case "downloadPdf":
+                    return (
+                      <button key={item} onClick={downloadPdf}>
+                        <FileDown size={15} /> Download PDF
+                      </button>
+                    );
+                  case "archive":
+                    return (
+                      <button key={item} onClick={archive}>
+                        <Archive size={15} /> Archive
+                      </button>
+                    );
+                  case "unarchive":
+                    return (
+                      <button key={item} onClick={restore}>
+                        <RotateCcw size={15} /> Unarchive
+                      </button>
+                    );
+                  case "delete":
+                    return (
+                      <button key={item} style={{ color: "var(--red)" }} onClick={remove}>
+                        <Trash2 size={15} /> Delete
+                      </button>
+                    );
+                  case "shareLink":
+                    // Sharing marks a draft sent: an archived invoice refuses it until unarchived.
+                    return (
+                      <button key={item} onClick={shareLink}>
+                        <Link2 size={15} /> Get Share Link
+                      </button>
+                    );
+                  case "addPayment":
+                    return (
+                      <button key={item} onClick={() => setShowPayment(true)}>
+                        <CreditCard size={15} /> Add a Payment
+                      </button>
+                    );
+                  case "markPaid":
+                    return (
+                      <button key={item} onClick={markPaid}>
+                        <CheckCircle size={15} /> Mark as Paid
+                      </button>
+                    );
+                  case "chargeCard":
+                    return (
+                      <ChargeCardMenuItem
+                        key={item}
+                        invoiceSourceId={inv.sourceId}
+                        onOpen={() => setShowChargeCard(true)}
+                      />
+                    );
+                  case "applyCredit":
+                    return (
+                      <button key={item} onClick={() => setShowApplyCredit(true)}>
+                        <DollarSign size={15} /> Apply Credit
+                      </button>
+                    );
+                  case "duplicate":
+                    return (
+                      <button key={item} onClick={duplicate}>
+                        <Copy size={15} /> Duplicate
+                      </button>
+                    );
+                  case "assignProject":
+                    return (
+                      <button key={item} onClick={() => setShowAssign(true)}>
+                        <FolderPlus size={15} /> Assign to Project
+                      </button>
+                    );
+                  case "auditLog":
+                    return (
+                      <button key={item} onClick={viewAuditLog}>
+                        <History size={15} /> View Audit Log
+                      </button>
+                    );
+                  case "makeRecurring":
+                    // FreshBooks' Make Recurring: a recurring template with this invoice's lines and client.
+                    return (
+                      <button
+                        key={item}
+                        onClick={() =>
+                          navigate({
+                            to: "/recurring-templates/new",
+                            search: { fromInvoice: inv.sourceId },
+                          })
+                        }
+                      >
+                        <RefreshCw size={15} /> Make Recurring
+                      </button>
+                    );
+                  case "clientPortal":
+                    return (
+                      <button key={item} onClick={openClientPortal}>
+                        <Link2 size={15} /> Open Client Portal View ↗
+                      </button>
+                    );
+                  case "badDebt":
+                    return (
+                      <button key={item} onClick={markBadDebt}>
+                        <Ban size={15} /> Mark as Bad Debt
+                      </button>
+                    );
+                  default:
+                    return null;
+                }
+              })}
             </Dropdown>
 
             {isArchived && !canEditInvoice ? null : isArchived ? (
@@ -2833,23 +2956,27 @@ export function InvoiceDetailPage() {
             <h2 style={{ margin: 0, fontSize: 18 }}>
               All Payments For Invoice {inv.invoiceNumber ?? inv.sourceId}
             </h2>
-            <button
-              type="button"
-              className="ui-table-add-btn"
-              title="Add a Payment"
-              onClick={() => setShowPayment(true)}
-            >
-              <Plus size={16} />
-            </button>
+            {canRecordPayment ? (
+              <button
+                type="button"
+                className="ui-table-add-btn"
+                title="Add a Payment"
+                onClick={() => setShowPayment(true)}
+              >
+                <Plus size={16} />
+              </button>
+            ) : null}
           </div>
-          <div className="actions" style={{ display: "flex", gap: 8 }}>
-            <button type="button" className="btn sm" onClick={() => setShowApplyCredit(true)}>
-              Apply Credit
-            </button>
-            <button type="button" className="btn sm primary" onClick={() => setShowPayment(true)}>
-              <Plus size={14} /> Add a Payment
-            </button>
-          </div>
+          {canRecordPayment ? (
+            <div className="actions" style={{ display: "flex", gap: 8 }}>
+              <button type="button" className="btn sm" onClick={() => setShowApplyCredit(true)}>
+                Apply Credit
+              </button>
+              <button type="button" className="btn sm primary" onClick={() => setShowPayment(true)}>
+                <Plus size={14} /> Add a Payment
+              </button>
+            </div>
+          ) : null}
         </div>
         {invPayments.length > 0 ? (
           <div className="table-wrap">
@@ -2949,8 +3076,14 @@ export function InvoiceDetailPage() {
           </div>
         ) : (
           <div style={{ padding: "20px 24px", color: "var(--text-muted)", fontSize: 13.5 }}>
-            No payments recorded for this invoice yet. Click <strong>Add a Payment</strong> to
-            record one.
+            {isDraft ? (
+              <>This invoice is a draft. Send it, or mark it as sent, to record a payment.</>
+            ) : (
+              <>
+                No payments recorded for this invoice yet. Click <strong>Add a Payment</strong> to
+                record one.
+              </>
+            )}
           </div>
         )}
       </section>

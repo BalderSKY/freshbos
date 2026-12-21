@@ -441,7 +441,7 @@ describe("document and payment rules", () => {
 
   it("validates payments and refuses to delete invoices that have payments", async () => {
     const { call } = await setupOwner();
-    const inv = await createInvoice(call);
+    const inv = await createInvoice(call, { status: "sent" });
     const pay = (body: Record<string, unknown>) =>
       call("POST", "/api/resources/payments", "resources.create", { resource: "payments", body });
     expect((await pay({ invoiceSourceId: inv.sourceId, amount: 0 })).status).toBe(400);

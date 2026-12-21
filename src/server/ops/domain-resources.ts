@@ -24,6 +24,7 @@ import { diffValues } from "../../shared/audit-changes";
 import { bankConnections, bankTransactions, businessResources, clients } from "../../db/schema";
 import type { DatabaseClient } from "../../db/client";
 import {
+  assertInvoiceTakesPayments,
   createTypedResource,
   deleteTypedResource,
   executeResourceAction,
@@ -693,6 +694,8 @@ async function createResource(ctx: OpContext, input: z.infer<typeof CreateResour
     delete body.gateway;
     delete body.gateway_name;
     delete body.gatewayName;
+    // Send the invoice (or mark it sent) before recording a payment on it (#1018).
+    await asClientError(() => assertInvoiceTakesPayments(ctx.db, body));
   }
   if (resource === "estimates") assertProposalImagesReadable(ctx, body);
   if (resource === "invoices" || resource === "estimates") assertClientBillable(ctx.db, body);
