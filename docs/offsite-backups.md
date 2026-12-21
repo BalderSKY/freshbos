@@ -20,10 +20,12 @@ Each backup is a folder in the bucket:
 
 - `database.sql.enc`: the same `database.sql` as **Download backup** and `pnpm run backup`
   (every record, password hashes, bank credentials and Settings secrets), encrypted.
-- `manifest.json.enc`: when it was made and the row count of each table.
+- `manifest.json.enc`: when it was made, the row count of each table, and which files in `files/`
+  this backup needs.
 - `files/`: every file kept in your R2 bucket (receipts, attachments, logos, project files).
   A file is copied once and copied again only if it changes, so later backups are quick. Files
-  stay in `files/` when they're deleted in Freshbos, so older backups can still be restored.
+  deleted in Freshbos stay in `files/` while an older kept backup still needs them, and are pruned
+  automatically once the last backup that referenced them ages out.
 
 Freshbos keeps the number of backup folders you choose (14 by default) and deletes older ones.
 
@@ -54,8 +56,9 @@ Backups → Off-site backups, fill in the endpoint, region, bucket, a folder (op
 key, press **Test connection**, choose the passphrase, how often and how many copies to keep,
 and **Save** (it asks for your password).
 
-The key needs to put, list and delete objects in the bucket (and multipart uploads, for big
-files). It doesn't need to read them.
+The key needs to put, get, list and delete objects in the bucket (and multipart uploads, for big
+files). Getting manifests lets Freshbos prune copied files that no kept backup needs any more (if
+read access isn't granted, backups still run and pruning is skipped).
 
 The endpoint must be a public address (not a private network or `localhost`, except an
 `http://localhost` endpoint in development), and redirects aren't followed. **Test connection**
@@ -106,7 +109,7 @@ take both.
        },
        {
          "Effect": "Allow",
-         "Action": ["s3:PutObject", "s3:DeleteObject", "s3:AbortMultipartUpload"],
+         "Action": ["s3:PutObject", "s3:GetObject", "s3:DeleteObject", "s3:AbortMultipartUpload"],
          "Resource": "arn:aws:s3:::freshbos-backup/*"
        }
      ]

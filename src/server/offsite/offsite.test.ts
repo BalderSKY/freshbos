@@ -5,11 +5,17 @@
  */
 import { afterEach, describe, expect, it } from "vite-plus/test";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
-import { decryptBytes } from "./encryption";
-import { applyRetention, offsiteBackupPendingAt, runOffsiteBackupStep } from "./run";
+import { decryptBytes, encryptBytes, newBackupKey } from "./encryption";
+import {
+  applyRetention,
+  offsiteBackupPendingAt,
+  pruneUnusedFiles,
+  runOffsiteBackupStep,
+} from "./run";
 import { createS3Client } from "./s3-client";
 import {
   DAY_MS,
+  listCopiedKeys,
   readOffsiteConfig,
   readOffsiteState,
   saveOffsiteConfig,
@@ -30,7 +36,7 @@ function fakeS3() {
   const objects = new Map<string, Uint8Array>();
   const uploads = new Map<string, { key: string; parts: Map<number, Uint8Array> }>();
   const calls: string[] = [];
-  const state = { failWith: null as number | null, multipartsCompleted: 0 };
+  const state = { failWith: null as number | null, denyGet: false, multipartsCompleted: 0 };
   const fetch = async (input: string, init: RequestInit = {}) => {
     const url = new URL(input);
     const method = init.method ?? "GET";
@@ -102,6 +108,16 @@ function fakeS3() {
       return new Response(
         `<ListBucketResult>${keys.map((k) => `<Contents><Key>${k}</Key></Contents>`).join("")}<IsTruncated>false</IsTruncated></ListBucketResult>`,
       );
+    }
+    if (method === "GET") {
+      if (state.denyGet)
+        return new Response(
+          "<Error><Code>AccessDenied</Code><Message>Read not allowed</Message></Error>",
+          { status: 403 },
+        );
+      const data = objects.get(key);
+      if (!data) return new Response("<Error><Code>NoSuchKey</Code></Error>", { status: 404 });
+      return new Response(new Uint8Array(data));
     }
     return new Response("<Error><Code>NotImplemented</Code></Error>", { status: 501 });
   };
@@ -197,6 +213,7 @@ describe("off-site backup runs", () => {
       ),
     );
     expect(manifest.tables.length).toBeGreaterThan(10);
+    expect(manifest.fileKeys).toEqual(["receipts/a.pdf", "receipts/b.pdf"]);
     expect(
       new TextDecoder().decode(
         await decryptBytes(PASS, s3.objects.get("freshbos/files/receipts/a.pdf.enc")!),
@@ -332,6 +349,271 @@ describe("off-site backup runs", () => {
       "p/backups/someone-elses/notes.txt",
       "p/files/receipts/a.pdf.enc",
     ]);
+  });
+});
+
+describe("pruning unused copied files (#940)", () => {
+  async function deleteStoredFile(t: TestApp, key: string) {
+    t.sqlite.prepare("DELETE FROM files WHERE local_path = ?").run(key);
+    await t.backend.services.storage.delete?.(key);
+  }
+
+  const s3Files = (s3: ReturnType<typeof fakeS3>) =>
+    [...s3.objects.keys()]
+      .filter((k) => k.startsWith("freshbos/files/"))
+      .map((k) => k.slice("freshbos/files/".length, -".enc".length))
+      .sort();
+
+  it("keeps deleted files while a kept backup references them and prunes them once that backup ages out", async () => {
+    const t = await setUp();
+    const s3 = fakeS3();
+    for (const name of ["a", "b", "c"])
+      await addStoredFile(t, `receipts/${name}.pdf`, new TextEncoder().encode(`pdf-${name}`));
+    configure(t, { keepCopies: 2 });
+    const start = Date.parse("2026-12-20T02:00:00Z");
+
+    // Day 1: all three files backed up.
+    await step(t, s3, start);
+    expect(s3Files(s3)).toEqual(["receipts/a.pdf", "receipts/b.pdf", "receipts/c.pdf"]);
+    expect(listCopiedKeys(t.sqlite)).toEqual([
+      "receipts/a.pdf",
+      "receipts/b.pdf",
+      "receipts/c.pdf",
+    ]);
+
+    // Delete a.pdf, run Day 2: Day 1 is still kept, so a.pdf must stay.
+    await deleteStoredFile(t, "receipts/a.pdf");
+    await step(t, s3, start + DAY_MS);
+    expect(folders(s3)).toHaveLength(2);
+    expect(s3Files(s3)).toEqual(["receipts/a.pdf", "receipts/b.pdf", "receipts/c.pdf"]);
+    expect(listCopiedKeys(t.sqlite)).toEqual([
+      "receipts/a.pdf",
+      "receipts/b.pdf",
+      "receipts/c.pdf",
+    ]);
+
+    // Delete b.pdf, run Day 3: Day 1 ages out -> a.pdf is pruned, b.pdf stays (needed by Day 2),
+    // c.pdf stays (still active).
+    await deleteStoredFile(t, "receipts/b.pdf");
+    await step(t, s3, start + 2 * DAY_MS);
+    expect(folders(s3)).toHaveLength(2);
+    expect(s3Files(s3)).toEqual(["receipts/b.pdf", "receipts/c.pdf"]);
+    expect(listCopiedKeys(t.sqlite)).toEqual(["receipts/b.pdf", "receipts/c.pdf"]);
+
+    // Day 4: Day 2 ages out -> b.pdf is now pruned, c.pdf stays.
+    await step(t, s3, start + 3 * DAY_MS);
+    expect(folders(s3)).toHaveLength(2);
+    expect(s3Files(s3)).toEqual(["receipts/c.pdf"]);
+    expect(listCopiedKeys(t.sqlite)).toEqual(["receipts/c.pdf"]);
+
+    // Day 5: nothing deleted since last prune -> no manifest reads needed at all.
+    s3.calls.length = 0;
+    await step(t, s3, start + 4 * DAY_MS);
+    expect(s3.calls.filter((c) => c.includes("manifest.json.enc") && c.startsWith("GET "))).toEqual(
+      [],
+    );
+  });
+
+  it("skips pruning conservatively while any kept backup has a legacy manifest without fileKeys", async () => {
+    const t = await setUp();
+    const s3 = fakeS3();
+    await addStoredFile(t, "receipts/old.pdf", new TextEncoder().encode("old"));
+    await addStoredFile(t, "receipts/keep.pdf", new TextEncoder().encode("keep"));
+    configure(t, { keepCopies: 2 });
+    const start = Date.parse("2026-12-20T02:00:00Z");
+
+    await step(t, s3, start);
+    const [day1] = folders(s3);
+    // Replace Day 1's manifest with a legacy manifest (no fileKeys property).
+    const legacyKey = await newBackupKey(PASS);
+    const legacyManifest = {
+      source: "https://books.example.com",
+      appVersion: "legacy",
+      exportedAt: new Date(start).toISOString(),
+      tables: [],
+      rows: 0,
+      databaseFiles: 0,
+      filesFolder: "freshbos/files/",
+      encryption: "FBOSENC1 (decrypt with pnpm run decrypt-backup)",
+    };
+    s3.objects.set(
+      `freshbos/backups/${day1}/manifest.json.enc`,
+      await encryptBytes(legacyKey, new TextEncoder().encode(JSON.stringify(legacyManifest))),
+    );
+
+    // Delete old.pdf and run Day 2: Day 1 is still kept (legacy manifest), so nothing is pruned.
+    await deleteStoredFile(t, "receipts/old.pdf");
+    await step(t, s3, start + DAY_MS);
+    expect(s3Files(s3)).toEqual(["receipts/keep.pdf", "receipts/old.pdf"]);
+    expect(listCopiedKeys(t.sqlite)).toEqual(["receipts/keep.pdf", "receipts/old.pdf"]);
+    expect(readOffsiteState(t.sqlite).consecutiveFailures).toBe(0);
+
+    // Day 3: Day 1 ages out; all kept backups now carry fileKeys -> old.pdf is pruned.
+    await step(t, s3, start + 2 * DAY_MS);
+    expect(folders(s3)).not.toContain(day1);
+    expect(s3Files(s3)).toEqual(["receipts/keep.pdf"]);
+    expect(listCopiedKeys(t.sqlite)).toEqual(["receipts/keep.pdf"]);
+  });
+
+  it("skips pruning without failing the backup when a manifest can't be read or decrypted", async () => {
+    const t = await setUp();
+    const s3 = fakeS3();
+    await addStoredFile(t, "receipts/old.pdf", new TextEncoder().encode("old"));
+    await addStoredFile(t, "receipts/keep.pdf", new TextEncoder().encode("keep"));
+    configure(t, { keepCopies: 2 });
+    const start = Date.parse("2026-12-20T02:00:00Z");
+
+    await step(t, s3, start);
+    const [day1] = folders(s3);
+    // Encrypt Day 1's manifest with a different passphrase (e.g. from before a passphrase rotation).
+    const otherKey = await newBackupKey("a completely different passphrase");
+    s3.objects.set(
+      `freshbos/backups/${day1}/manifest.json.enc`,
+      await encryptBytes(otherKey, new TextEncoder().encode(JSON.stringify({ fileKeys: [] }))),
+    );
+
+    await deleteStoredFile(t, "receipts/old.pdf");
+    await step(t, s3, start + DAY_MS);
+    expect(readOffsiteState(t.sqlite).consecutiveFailures).toBe(0);
+    expect(readOffsiteState(t.sqlite).lastSuccessAt).toBe(new Date(start + DAY_MS).toISOString());
+    expect(s3Files(s3)).toEqual(["receipts/keep.pdf", "receipts/old.pdf"]);
+
+    // Day 3 with write-only credentials (GET returns 403): Day 1 ages out, backup still succeeds,
+    // pruning is safely skipped.
+    s3.state.denyGet = true;
+    await step(t, s3, start + 2 * DAY_MS);
+    expect(readOffsiteState(t.sqlite).consecutiveFailures).toBe(0);
+    expect(s3Files(s3)).toEqual(["receipts/keep.pdf", "receipts/old.pdf"]);
+
+    // Once GET is allowed again, pruning cleans up old.pdf on the next run.
+    s3.state.denyGet = false;
+    await step(t, s3, start + 3 * DAY_MS);
+    expect(s3Files(s3)).toEqual(["receipts/keep.pdf"]);
+    expect(listCopiedKeys(t.sqlite)).toEqual(["receipts/keep.pdf"]);
+  });
+
+  it("prunes in batches across runs when capped by batch size or time budget", async () => {
+    // Part A: batch size cap (pruneBatchSize)
+    const t = await setUp();
+    const s3 = fakeS3();
+    for (const n of [1, 2, 3, 4, 5])
+      await addStoredFile(t, `receipts/${n}.pdf`, new Uint8Array([n]));
+    await addStoredFile(t, "receipts/stay.pdf", new Uint8Array([99]));
+    configure(t, { keepCopies: 1 });
+    const start = Date.parse("2026-12-20T02:00:00Z");
+
+    await step(t, s3, start);
+    expect(s3Files(s3)).toHaveLength(6);
+
+    for (const n of [1, 2, 3, 4, 5]) await deleteStoredFile(t, `receipts/${n}.pdf`);
+
+    // Run 1 of Day 2: deletes 2 of 5 orphans and pauses without starting a new folder.
+    const day2 = start + DAY_MS;
+    const r1 = await step(t, s3, day2, { pruneBatchSize: 2 });
+    expect(r1.next).toBe(day2);
+    expect(readOffsiteState(t.sqlite).runFolder).not.toBeNull();
+    expect(readOffsiteState(t.sqlite).lastSuccessAt).toBe(new Date(start).toISOString());
+    expect(s3Files(s3)).toEqual([
+      "receipts/3.pdf",
+      "receipts/4.pdf",
+      "receipts/5.pdf",
+      "receipts/stay.pdf",
+    ]);
+    expect(listCopiedKeys(t.sqlite)).toEqual([
+      "receipts/3.pdf",
+      "receipts/4.pdf",
+      "receipts/5.pdf",
+      "receipts/stay.pdf",
+    ]);
+
+    // Run 2 of Day 2: deletes 2 more, still 1 backup folder.
+    const r2 = await step(t, s3, day2 + 1000, { pruneBatchSize: 2 });
+    expect(r2.next).toBe(day2 + 1000);
+    expect(readOffsiteState(t.sqlite).runFolder).not.toBeNull();
+    expect(folders(s3)).toHaveLength(1);
+    expect(s3Files(s3)).toEqual(["receipts/5.pdf", "receipts/stay.pdf"]);
+
+    // Run 3 of Day 2: deletes the last orphan and marks the backup complete.
+    const r3 = await step(t, s3, day2 + 2000, { pruneBatchSize: 2 });
+    expect(r3.next).toBe(day2 + 2000 + DAY_MS);
+    expect(readOffsiteState(t.sqlite).runFolder).toBeNull();
+    expect(readOffsiteState(t.sqlite).lastSuccessAt).toBe(new Date(day2 + 2000).toISOString());
+    expect(folders(s3)).toHaveLength(1);
+    expect(s3Files(s3)).toEqual(["receipts/stay.pdf"]);
+    expect(listCopiedKeys(t.sqlite)).toEqual(["receipts/stay.pdf"]);
+
+    // Part B: time budget cutoff (budgetMs)
+    for (const n of ["a", "b", "c", "d"])
+      await addStoredFile(t, `receipts/${n}.pdf`, new TextEncoder().encode(n));
+    const day3 = day2 + 2000 + DAY_MS;
+    await step(t, s3, day3);
+    for (const n of ["a", "b", "c", "d"]) await deleteStoredFile(t, `receipts/${n}.pdf`);
+
+    let clock = day3 + DAY_MS;
+    const paused = await runOffsiteBackupStep({
+      sqlite: t.sqlite,
+      storage: t.backend.services.storage,
+      fetch: s3.fetch,
+      recordEvent: () => {},
+      mirrorForBackup: async () => {},
+      source: "https://books.example.com",
+      appVersion: "test",
+      now: () => (clock += 60_000),
+      budgetMs: 180_000,
+    });
+    expect(paused).toBe(clock);
+    expect(readOffsiteState(t.sqlite).runFolder).not.toBeNull();
+    // Some orphaned files deleted, at least one still waiting for the next alarm.
+    expect(s3Files(s3).length).toBeGreaterThan(1);
+    expect(s3Files(s3).length).toBeLessThan(5);
+
+    // Next alarm with normal budget finishes pruning cleanly.
+    await step(t, s3, clock);
+    expect(readOffsiteState(t.sqlite).runFolder).toBeNull();
+    expect(folders(s3)).toHaveLength(1);
+    expect(s3Files(s3)).toEqual(["receipts/stay.pdf"]);
+    expect(listCopiedKeys(t.sqlite)).toEqual(["receipts/stay.pdf"]);
+  });
+
+  it("never deletes files still active in the live files table and handles missing S3 objects", async () => {
+    const t = await setUp();
+    const s3 = fakeS3();
+    await addStoredFile(t, "receipts/active.pdf", new TextEncoder().encode("active"));
+    await addStoredFile(t, "receipts/gone.pdf", new TextEncoder().encode("gone"));
+    configure(t, { keepCopies: 1 });
+    const start = Date.parse("2026-12-20T02:00:00Z");
+
+    await step(t, s3, start);
+    const [day1] = folders(s3);
+    // Even if the kept manifest lists zero files, active.pdf stays because it's in the live files table.
+    const key = await newBackupKey(PASS);
+    s3.objects.set(
+      `freshbos/backups/${day1}/manifest.json.enc`,
+      await encryptBytes(key, new TextEncoder().encode(JSON.stringify({ fileKeys: [] }))),
+    );
+    await deleteStoredFile(t, "receipts/gone.pdf");
+    // Simulate gone.pdf already missing from S3 (404 on DELETE): tracking row should still be cleared.
+    s3.objects.delete("freshbos/files/receipts/gone.pdf.enc");
+
+    const client = createS3Client(
+      {
+        endpoint: ENDPOINT,
+        region: "auto",
+        bucket: "books-backup",
+        accessKeyId: "AKIDEXAMPLE",
+        secretAccessKey: "secret-example-key",
+      },
+      s3.fetch,
+    );
+    const result = await pruneUnusedFiles({
+      sqlite: t.sqlite,
+      client,
+      prefix: "freshbos/",
+      passphrase: PASS,
+    });
+    expect(result).toEqual({ deleted: 1, done: true });
+    expect(s3Files(s3)).toEqual(["receipts/active.pdf"]);
+    expect(listCopiedKeys(t.sqlite)).toEqual(["receipts/active.pdf"]);
   });
 });
 

@@ -3,7 +3,12 @@
  * with SigV4 (./sigv4.ts) and sent with `fetch`. Path-style URLs (`<endpoint>/<bucket>/<key>`),
  * which AWS S3, Cloudflare R2, Backblaze B2, Wasabi and MinIO all take.
  */
-import { BodyTooLargeError, readBodyPrefix, readLimitedText } from "../request-body";
+import {
+  BodyTooLargeError,
+  readBodyPrefix,
+  readLimitedBytes,
+  readLimitedText,
+} from "../request-body";
 import { isIpv4, publicHostProblem, resolvedHostProblem } from "../webhooks/destination";
 import type { HostResolver } from "../webhooks/destination";
 import { sha256Hex, signRequest, uriEncode } from "./sigv4";
@@ -187,6 +192,16 @@ export function createS3Client(
   }
 
   return {
+    async getObject(key: string): Promise<Uint8Array> {
+      const res = await send("GET", key);
+      try {
+        return await readLimitedBytes(res, MAX_RESPONSE_BYTES);
+      } catch (err) {
+        if (err instanceof BodyTooLargeError)
+          throw new S3Error("The storage's answer was too large", res.status);
+        throw err;
+      }
+    },
     async putObject(key: string, body: Uint8Array): Promise<void> {
       await (await send("PUT", key, { body })).body?.cancel();
     },
