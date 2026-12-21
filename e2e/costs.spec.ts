@@ -144,6 +144,27 @@ test("grouped expense category menu shows Operating Expenses, COGS, and indented
   expect(saved).toMatchObject({ categorySourceId: sub.sourceId });
 });
 
+test("an open expense's heading shows its category's icon, and follows one chosen in the form", async ({
+  page,
+}) => {
+  const { data: categories } = await api(page, "GET", "/api/resources/expenseCategories");
+  const meals = categories.find((c: any) => c.category === "Meals & Entertainment");
+  const expense = await create(page, "expenses", {
+    vendor: uniq("Heading Icon Vendor"),
+    amount: "12.00",
+    date: "2026-03-05",
+    categorySourceId: meals.sourceId,
+  });
+  await page.goto(`/expenses/${expense.sourceId}`);
+  const drawer = page.getByRole("dialog");
+  const icon = drawer.locator(".cat-opt-icon").first();
+  await expect(icon).toHaveClass(/lucide-utensils/);
+  await drawer.getByRole("button", { name: /^Category/ }).click();
+  await page.getByRole("combobox", { name: "Search categories" }).fill("Travel");
+  await page.getByRole("option", { name: "Travel", exact: true }).first().click();
+  await expect(icon).toHaveClass(/lucide-plane/);
+});
+
 test("bill with lines and tax, then paid", async ({ page }) => {
   const tax = uniq("Bill Tax");
   await create(page, "taxes", { name: tax, amount: "10" });

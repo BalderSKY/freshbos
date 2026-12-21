@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ExpenseCategoryIcon } from "./expense-category-icon";
 import { ExpenseCategoryPicker, normalizeExpenseCategoryRows } from "./expense-category-picker";
+import { RecentReceiptCard } from "./kit/RecentCards";
 
 const SAMPLE = [
   { id: "1", name: "Travel", isCogs: false },
@@ -27,6 +28,24 @@ describe("ExpenseCategoryIcon", () => {
       <ExpenseCategoryIcon category="Other Expenses" isCogs={true} />,
     );
     expect(cogsOtherHtml).toContain("var(--cat-cogs-icon)");
+  });
+
+  it.each([
+    ["Travel", "#CBC540"],
+    ["Meals & Entertainment", "#4E7CD5"],
+    ["Cost of Goods Sold", "var(--cat-cogs-icon)"],
+    ["Our own category", "var(--text-muted)"],
+  ])("gives the receipt card of %s a stripe in its icon's color", (category, color) => {
+    const html = renderToStaticMarkup(
+      <RecentReceiptCard
+        category={category}
+        merchant="Airline"
+        date="Dec 21, 2026"
+        amountFormatted="$10.00"
+      />,
+    );
+    expect(html).toContain(`class="ui-portrait-topbar" style="background:${color}"`);
+    expect(html).toContain(`style="color:${color};flex:none"`);
   });
 });
 

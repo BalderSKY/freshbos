@@ -408,56 +408,6 @@ function formatBytes(bytes: number | null | undefined): string {
   return `${(b / (1024 * 1024)).toFixed(2)} MB`;
 }
 
-function categoryAccentColor(category: string): string {
-  const c = category.toLowerCase();
-  if (
-    c.includes("subscription") ||
-    c.includes("software") ||
-    c.includes("hosting") ||
-    c.includes("online")
-  )
-    return "var(--blue)";
-  if (
-    c.includes("meal") ||
-    c.includes("entertainment") ||
-    c.includes("food") ||
-    c.includes("coffee")
-  )
-    return "#f97316";
-  if (
-    c.includes("hardware") ||
-    c.includes("equipment") ||
-    c.includes("office") ||
-    c.includes("supplies")
-  )
-    return "#0d9488";
-  if (
-    c.includes("shipping") ||
-    c.includes("postage") ||
-    c.includes("courier") ||
-    c.includes("delivery")
-  )
-    return "#eab308";
-  if (
-    c.includes("car") ||
-    c.includes("truck") ||
-    c.includes("gas") ||
-    c.includes("travel") ||
-    c.includes("vehicle")
-  )
-    return "#6366f1";
-  if (
-    c.includes("rent") ||
-    c.includes("utilities") ||
-    c.includes("phone") ||
-    c.includes("internet")
-  )
-    return "#8b5cf6";
-  if (c.includes("fee") || c.includes("bank") || c.includes("stripe") || c.includes("accounting"))
-    return "#ec4899";
-  return "var(--blue)";
-}
-
 /** Add days to a YYYY-MM-DD date without timezone drift. */
 function addDaysISO(iso: string, days: number): string {
   const [y, m, d] = iso.split("-").map(Number);
@@ -1487,19 +1437,17 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
       {/* Recently Updated 4 Sawtooth Receipt Cards */}
       {recentExpenses.length > 0 && (
         <RecentCardsSection title="Recently Updated" storageKey="fb-recent-expenses-v2" allowHide>
-          {recentExpenses.map((e, idx) => {
+          {recentExpenses.map((e) => {
             const cat = expCategoryName(e, categoryMap);
             return (
               <RecentReceiptCard
                 key={expId(e)}
-                index={idx}
                 category={cat}
                 merchant={String(e.vendor ?? "Unknown Merchant")}
                 date={formatDate(e.date)}
                 amountFormatted={moneyWithCode(e.amount, expCurrency(e))}
                 taxFormatted={expTaxLabel(e)}
                 hasReceipt={expHasReceipt(e)}
-                accentColor={categoryAccentColor(cat)}
                 onClick={() => setActiveExpenseId(expId(e))}
               />
             );
@@ -2864,7 +2812,7 @@ function ExpenseDetailReceiptDrawer({
           >
             <CategoryIcon
               category={String(
-                detail?.category?.title ?? exp.category_name ?? "Uncategorized Expenses",
+                currentCatItem?.name ?? exp.category_name ?? "Uncategorized Expenses",
               )}
               isCogs={currentCatItem?.isCogs}
               parentCategory={currentCatParentName}

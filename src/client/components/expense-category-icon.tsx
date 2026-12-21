@@ -22,7 +22,7 @@ import {
   Utensils,
   Wrench,
 } from "lucide-react";
-import { expenseCategoryVisual } from "../../shared/expense-categories";
+import { expenseCategoryColor, expenseCategoryVisual } from "../../shared/expense-categories";
 import type { ExpenseCategoryIconKey } from "../../shared/expense-categories";
 
 type IconComponent = ComponentType<{
@@ -66,7 +66,7 @@ export function ExpenseCategoryIcon({
 }) {
   const visual = expenseCategoryVisual(category, { isCogs, parentCategory });
   const Icon = ICONS[visual.icon] ?? Tag;
-  const color = visual.isCogsDarkNeutral ? "var(--cat-cogs-icon)" : visual.color;
+  const color = expenseCategoryColor(category, { isCogs, parentCategory });
   return (
     <Icon
       size={size}
