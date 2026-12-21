@@ -157,6 +157,7 @@ import {
   retainerPeriodsWithUsage,
 } from "./retainer-usage";
 import { weekRange } from "../../shared/report-presets";
+import { entryHours } from "../../shared/time-rates";
 import {
   AUDIT_CHANGE_LABELS,
   AUDIT_CHANGE_TYPES,
@@ -6158,15 +6159,33 @@ function buildReport(
       };
       const timeStatus = TIME_STATUSES.find((s) => s === params.timeStatus) ?? null;
       const statusOf = (t: { billed: boolean | null; billable: boolean | null }) =>
-        t.billed ? "billed" : t.billable ? "unbilled" : "non-billable";
-      const allEntries = db
+        // No billable flag means billable, as unbilled time counts it everywhere else (#1011 review).
+        t.billed ? "billed" : t.billable !== false ? "unbilled" : "non-billable";
+      // The time this member may see at all, before the filters: a member who sees only their own
+      // time is offered, and named, only the projects and clients of that time (#1011 review).
+      const scopedEntries = db
         .select()
         .from(timeEntries)
         .all()
         .filter(entryVisible)
         .filter(ownEntry)
         // A running timer isn't logged time yet.
-        .filter((t) => !isRunningTimer(t))
+        .filter((t) => !isRunningTimer(t));
+      const seenProjects = ownTime
+        ? new Set([
+            ...scopedEntries.map((t) => t.projectSourceId ?? "").filter(Boolean),
+            ...ownTime.managedProjectIds,
+          ])
+        : null;
+      const seenClients = ownTime
+        ? new Set([
+            ...scopedEntries.map(clientOf).filter(Boolean),
+            ...Array.from(seenProjects!)
+              .map((pid) => projById.get(pid)?.clientSourceId ?? "")
+              .filter(Boolean),
+          ])
+        : null;
+      const allEntries = scopedEntries
         .filter((t) => !teamMember || memberIdOf(t.identitySourceId) === teamMember)
         .filter((t) => !onlyProject || t.projectSourceId === onlyProject)
         .filter(inChosenClients)
@@ -6200,9 +6219,17 @@ function buildReport(
       // Time in the report's currency only: each entry bills in its client's currency (else the
       // base currency), and amounts in different currencies are never added together (#352).
       const currencyOf = timeEntryCurrencyResolver(db);
-      const inPeriod = allEntries.filter((t) =>
-        inRange(t.localStartedAt || t.startedAt, period.start, period.end),
-      );
+      // An entry's day: its local start, else its start in the business's timezone (an evening's
+      // time stays on its own day and week, #1011 review).
+      const entryTimeZone = loadReportBusinessInfo(db).timezone || "UTC";
+      const dayOf = (t: { localStartedAt: string | null; startedAt: string | null }) => {
+        if (t.localStartedAt) return t.localStartedAt.slice(0, 10);
+        const at = t.startedAt ? utcInstant(t.startedAt) : null;
+        return at === null
+          ? (t.startedAt ?? "").slice(0, 10)
+          : localDateTimeISO(new Date(at), entryTimeZone).slice(0, 10);
+      };
+      const inPeriod = allEntries.filter((t) => inRange(dayOf(t), period.start, period.end));
       const entries = inPeriod
         .filter((t) => currencyOf(t) === currency.toUpperCase())
         .sort((a, b) => (b.startedAt ?? "").localeCompare(a.startedAt ?? ""));
@@ -6230,8 +6257,6 @@ function buildReport(
         const tsk = t.taskSourceId ? taskById.get(t.taskSourceId) : undefined;
         return srv?.name || tsk?.name || "—";
       };
-      const dayOf = (t: (typeof entries)[number]) =>
-        (t.localStartedAt || t.startedAt || "").slice(0, 10);
 
       /** Each entry's row (with what it adds to the totals). */
       const lines = entries.map((t) => {
@@ -6242,19 +6267,23 @@ function buildReport(
         // Time on a flat-rate project has no hourly value (the fixed price covers it).
         const { rate, source } = rates.rateFor(t);
         const billedValue = t.billed ? invoiced.get(t.sourceId) : undefined;
-        const val: number | string = !t.billable
+        // Unbilled time at what an invoice would charge: its rounded time (Settings → Time
+        // Tracking) as an invoice line in the currency's own decimals (#1011 review).
+        const billable = t.billable !== false;
+        const val: number | string = !billable
           ? 0
           : billedValue !== undefined
             ? roundAmount(billedValue)
             : source === "flat"
               ? "Flat rate"
               : rate > 0
-                ? timeEntryValue(secs, rate)
+                ? lineAmountIn(entryHours(rates.billedSeconds(secs)), rate, currency)
                 : "Rate not set";
         if (val === "Rate not set") unratedBillable += 1;
         const valueMinor = typeof val === "number" ? toMinor(val) : 0;
         const costRate = costsCount ? costRates.costRate(t.projectSourceId, t.identitySourceId) : 0;
-        const costMinor = costRate > 0 ? toMinor(timeEntryValue(secs, costRate)) : 0;
+        const costMinor =
+          costRate > 0 ? toMinor(lineAmountIn(entryHours(secs), costRate, baseCurrency)) : 0;
         addTo(total, secs, valueMinor, costMinor);
         addTo(byStatus.get(statusOf(t))!, secs, valueMinor, costMinor);
         const clientId = clientOf(t);
@@ -6267,10 +6296,10 @@ function buildReport(
           serviceLabel(t),
           // The whole note: it's the billing narrative, and the CSV export carries it (#975).
           t.note ?? "—",
-          t.billed ? "Billed" : t.billable ? "Billable" : "Non-Billable",
+          t.billed ? "Billed" : billable ? "Billable" : "Non-Billable",
           hrs,
         ];
-        if (showRate) cells.push(t.billable && source !== "flat" && rate > 0 ? rate : "—");
+        if (showRate) cells.push(billable && source !== "flat" && rate > 0 ? rate : "—");
         cells.push(val);
         if (showCostRate) cells.push(costRate > 0 ? costRate : "—");
         if (showCost) cells.push(costsCount ? fromMinor(costMinor) : "—");
@@ -6337,7 +6366,12 @@ function buildReport(
           }
           case "service": {
             const label = serviceLabel(t);
-            const key = t.serviceSourceId || t.taskSourceId || "";
+            // Services and tasks number their ids separately: service 1 isn't task 1.
+            const key = t.serviceSourceId
+              ? `service:${t.serviceSourceId}`
+              : t.taskSourceId
+                ? `task:${t.taskSourceId}`
+                : "";
             return {
               key,
               label: key ? label : "No service",
@@ -6420,14 +6454,22 @@ function buildReport(
         cells: sumCells(total, `${entries.length} entries`),
         kind: "total",
         currencySuffix: true,
+        // The whole report's total, in no group (a CSV's Group column).
+        pinned: true,
       });
 
-      const totalHours = round2(total.seconds / 3600);
+      // Rounded once, as the table's Hours are (#1011 review).
+      const totalHours = total.seconds / 3600;
       const totalValue = fromMinor(total.valueMinor);
       const chosenNames = Array.from(chosenClients).map((id) =>
-        id === INTERNAL_CLIENT ? "Internal" : clientName(id),
+        id === INTERNAL_CLIENT
+          ? "Internal"
+          : !seenClients || seenClients.has(id)
+            ? clientName(id)
+            : "Another client",
       );
       const projectOptions = allProjects
+        .filter((p) => !seenProjects || seenProjects.has(p.sourceId))
         // Deleted projects aren't offered (a link to one still filters).
         .filter((p) => Number((isRecord(p.rawJson) ? p.rawJson : {}).vis_state) !== 1)
         .map((p) => ({ value: p.sourceId, label: p.title || `Project ${p.sourceId}` }))
@@ -6456,7 +6498,13 @@ function buildReport(
               ? ` — ${teamMemberOptions.find((o) => o.value === teamMember)?.label ?? memberName(teamMember)}`
               : ""
           } (${currency})`,
-          onlyProject ? `Project: ${projById.get(onlyProject)?.title ?? onlyProject}` : "",
+          onlyProject
+            ? `Project: ${
+                !seenProjects || seenProjects.has(onlyProject)
+                  ? (projById.get(onlyProject)?.title ?? onlyProject)
+                  : "another project"
+              }`
+            : "",
           chosenNames.length ? `Clients: ${chosenNames.join(", ")}` : "",
           timeStatus ? `${TIME_STATUS_LABELS[timeStatus]} hours` : "",
         ]
@@ -6487,7 +6535,7 @@ function buildReport(
         rows,
         summaryCards: [
           { label: "Total Entries", value: entries.length },
-          { label: "Total Hours", value: `${totalHours.toFixed(1)}h` },
+          { label: "Total Hours", value: `${totalHours.toFixed(2)}h` },
           { label: "Billable Value", value: totalValue, isMoney: true },
           ...(showCost && costsCount
             ? [{ label: "Total Cost", value: fromMinor(total.costMinor), isMoney: true }]
