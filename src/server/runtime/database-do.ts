@@ -39,6 +39,7 @@ import { recurringPendingAt, runRecurringStep } from "../recurring/recurring";
 import { dohResolver } from "../webhooks/destination";
 import { deliverWebhooks, webhooksPendingAt } from "../webhooks/webhooks";
 import { offsiteBackupPendingAt, runOffsiteBackupStep } from "../offsite/run";
+import { offsiteRestorePendingAt, runOffsiteRestoreStep } from "../offsite/restore";
 import { runSecurityAlertsStep, securityAlertsPendingAt } from "../notifications/security-alerts";
 import { retainersPendingAt, runRetainersStep } from "../recurring/retainers";
 import { recordLockedSkips } from "../recurring/locked-skips";
@@ -252,6 +253,7 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
     pending = earliest(earliest(pending, this.agreementsAt()), this.stripeFeesAt());
     pending = earliest(pending, this.stripeCurrenciesAt());
     pending = earliest(pending, documentAlertsPendingAt({ db: this.db, sqlite }));
+    pending = earliest(pending, this.offsiteRestoreAt());
     pending = earliest(pending, this.offsiteBackupAt());
     pending = earliest(
       pending,
@@ -447,6 +449,15 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
     }
   }
 
+  /** When the next off-site file restore batch is due (#941), or null. Never throws. */
+  private offsiteRestoreAt(): number | null {
+    try {
+      return offsiteRestorePendingAt(this.sqlite!);
+    } catch {
+      return null;
+    }
+  }
+
   /** When the next off-site backup (or the rest of one) is due (#911), or null. Never throws. */
   private offsiteBackupAt(): number | null {
     try {
@@ -635,6 +646,19 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
       sqlite: this.sqlite!,
       recordEvent: this.services.recordEvent,
     });
+    // Off-site restore (#941): copy backed-up files back into R2 in batches before any new backup runs.
+    let offsiteRestoreAt: number | null = null;
+    try {
+      offsiteRestoreAt = await runOffsiteRestoreStep({
+        sqlite: this.sqlite!,
+        storage: this.services.storage,
+        fetch: this.services.fetch,
+        resolve: dohResolver(this.services.fetch ?? ((input, init) => fetch(input, init))),
+        recordEvent: this.services.recordEvent,
+      });
+    } catch (err) {
+      console.error(`[${APP_NAME}] Off-site restore step failed`, err);
+    }
     // Off-site backups (#911): a due backup, or the rest of one under way. Never throws; a failure
     // queues the owner's email, sent just below.
     let offsiteAt: number | null = null;
@@ -694,7 +718,7 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
     );
     const nextWithFees = earliest(
       earliest(earliest(next, earliest(stripeFeesAt, feeExpensesAt)), alertsAt),
-      earliest(offsiteAt, securityAt),
+      earliest(earliest(offsiteRestoreAt, offsiteAt), securityAt),
     );
     if (nextWithFees !== null) await this.scheduleAlarm(nextWithFees);
   }

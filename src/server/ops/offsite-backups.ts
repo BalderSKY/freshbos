@@ -14,24 +14,41 @@
  */
 import { z } from "zod";
 import { APP_VERSION } from "../../shared/version";
-import { isConfigured, offsiteBackupPendingAt, testOffsiteConnection } from "../offsite/run";
+import { createRestorePoint } from "../backups/restore-points";
+import {
+  collectFilesToRestore,
+  listOffsiteBackups,
+  restoreOffsiteDatabase,
+} from "../offsite/restore";
+import {
+  isConfigured,
+  offsiteBackupPendingAt,
+  s3ClientFor,
+  testOffsiteConnection,
+} from "../offsite/run";
 import { MIN_PASSPHRASE_LENGTH } from "../offsite/encryption";
+import { S3Error } from "../offsite/s3-client";
 import {
   normalizePrefix,
   patchOffsiteState,
   readOffsiteConfig,
+  readOffsiteRestoreStatus,
   readOffsiteState,
   saveOffsiteConfig,
   staleSince,
+  startOffsiteFileRestore,
 } from "../offsite/store";
 import type { OffsiteConfig } from "../offsite/store";
+import { perDatabase } from "../runtime/per-database";
+import { getPrimaryBusiness } from "../services/auth-service";
+import { forgetRestoredCaches } from "./admin-restore";
 import { FreshAuthInput, requireFreshAuth, requireOwner } from "./backups";
 import { dohResolver, publicHostProblem } from "../webhooks/destination";
 import { defineOp, OpError } from "./types";
 import type { OpContext } from "./types";
 
 /** An https:// endpoint (http:// only for a local one in development, e.g. MinIO). */
-function checkEndpoint(ctx: OpContext, endpoint: string): string {
+export function checkEndpoint(ctx: OpContext, endpoint: string): string {
   let url: URL;
   try {
     url = new URL(endpoint);
@@ -54,7 +71,7 @@ function checkEndpoint(ctx: OpContext, endpoint: string): string {
   return url.origin;
 }
 
-const DestinationFields = {
+export const DestinationFields = {
   endpoint: z.string().trim().min(1, "Enter the endpoint").max(300),
   region: z
     .string()
@@ -92,6 +109,37 @@ export const OffsiteSaveInput = FreshAuthInput.extend({
 
 export const OffsiteTestInput = z.object(DestinationFields);
 
+export const OffsiteRestoreInput = FreshAuthInput.extend({
+  /** Folder name under `<prefix>backups/`, e.g. `freshbos-2026-12-20T02-00-00-000Z`. */
+  folder: z.string().trim().min(1, "Choose a backup to restore").max(200),
+  passphrase: z.string().min(1, "Enter the backup passphrase").max(500),
+});
+
+/** Prevents two off-site restores from running simultaneously on the same database. */
+const restoreRunningOf = perDatabase<{ on: boolean }>(() => ({ on: false }));
+
+function hasDestination(config: OffsiteConfig | null): config is OffsiteConfig {
+  return Boolean(
+    config && config.endpoint && config.bucket && config.accessKeyId && config.secretAccessKeySet,
+  );
+}
+
+function savedS3Client(ctx: OpContext) {
+  const config = readOffsiteConfig(ctx.sqlite);
+  if (!hasDestination(config)) {
+    throw new OpError(409, "Set up an off-site backup destination first");
+  }
+  if (!config.secretAccessKey) {
+    throw new OpError(
+      400,
+      "The saved secret access key can't be read (was SETTINGS_ENCRYPTION_KEY changed?). Enter it again in Settings → Backups.",
+    );
+  }
+  const fetchImpl = ctx.services.fetch ?? ((input, init) => fetch(input, init));
+  const client = s3ClientFor(config, fetchImpl, dohResolver(fetchImpl));
+  return { config, client };
+}
+
 function publicConfig(config: OffsiteConfig | null) {
   if (!config) return null;
   const { secretAccessKey: _secret, passphrase: _passphrase, ...rest } = config;
@@ -128,6 +176,7 @@ function statusOf(ctx: OpContext) {
     running: state.runFolder ? { since: state.runStartedAt, files: state.runFiles ?? 0 } : null,
     nextRunAt: next === null ? null : new Date(next).toISOString(),
     staleSince: staleSince(config, state),
+    restore: readOffsiteRestoreStatus(ctx.sqlite),
     minPassphraseLength: MIN_PASSPHRASE_LENGTH,
   };
 }
@@ -272,5 +321,93 @@ export const health = defineOp({
       schedule: config?.schedule ?? null,
       appVersion: APP_VERSION,
     };
+  },
+});
+
+/** GET /api/backups/offsite/list: backup folders in the saved destination, newest first (#941). */
+export const list = defineOp({
+  access: "session",
+  run: async (ctx) => {
+    requireOwner(ctx);
+    const { config, client } = savedS3Client(ctx);
+    try {
+      const backups = await listOffsiteBackups(client, config.pathPrefix);
+      return { ok: true as const, backups };
+    } catch (err) {
+      if (err instanceof S3Error) {
+        throw new OpError(502, `Couldn't list backups in storage: ${err.message}`);
+      }
+      throw err;
+    }
+  },
+});
+
+/**
+ * POST /api/backups/offsite/restore `{ password, code?, folder, passphrase }`: restores a backup
+ * directly from the saved off-site bucket (#941), saving a restore point first and queuing R2
+ * files to copy back in batches via the Durable Object alarm.
+ */
+export const restore = defineOp({
+  access: "session",
+  input: OffsiteRestoreInput,
+  run: async (ctx, input) => {
+    const { userSourceId } = await requireFreshAuth(ctx, input);
+    const lock = restoreRunningOf(ctx.sqlite);
+    if (lock.on) throw new OpError(409, "A restore is already in progress.");
+    lock.on = true;
+    try {
+      const { config, client } = savedS3Client(ctx);
+      const result = await restoreOffsiteDatabase({
+        sqlite: ctx.sqlite,
+        client,
+        pathPrefix: config.pathPrefix,
+        folder: input.folder,
+        passphrase: input.passphrase,
+        createRestorePoint: () =>
+          createRestorePoint(
+            ctx.sqlite,
+            "before_restore",
+            `Before restoring off-site backup ${input.folder}`,
+            APP_VERSION,
+          ),
+      });
+      await forgetRestoredCaches(ctx.services);
+      const biz = getPrimaryBusiness(ctx.db);
+      if (biz?.name) await ctx.services.identity.setBusinessName(biz.name);
+
+      const files = collectFilesToRestore(ctx.sqlite, result.manifestFileKeys);
+      const restoreStatus = startOffsiteFileRestore(ctx.sqlite, {
+        folder: input.folder.trim().replaceAll(/^\/+|\/+$/g, ""),
+        endpoint: config.endpoint,
+        region: config.region,
+        bucket: config.bucket,
+        pathPrefix: config.pathPrefix,
+        accessKeyId: config.accessKeyId,
+        secretAccessKey: config.secretAccessKey!,
+        passphrase: input.passphrase,
+        files,
+      });
+      if (files.length > 0) await ctx.services.scheduleAlarm?.(Date.now());
+
+      ctx.services.recordEvent("backup.offsite_restored", "backups", {
+        userSourceId,
+        folder: restoreStatus.folder,
+        tables: result.tables,
+        rows: result.rows,
+        restorePointId: result.restorePointId,
+        queuedFiles: files.length,
+      });
+      return {
+        ok: true as const,
+        tables: result.tables,
+        rows: result.rows,
+        migrated: result.migrated,
+        restorePointId: result.restorePointId,
+        queuedFiles: files.length,
+        restore: restoreStatus,
+      };
+    } finally {
+      lock.on = false;
+    }
   },
 });

@@ -9,7 +9,7 @@
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { CloudUpload } from "lucide-react";
+import { CloudUpload, RefreshCw, RotateCcw } from "lucide-react";
 import { APP_NAME, REPO_URL } from "../../shared/app-info";
 import { ApiError, apiGet, apiSend, errorMessage } from "../lib/api";
 import { DecimalInput } from "../components/decimal-input";
@@ -17,7 +17,27 @@ import { Modal } from "../components/form-bits";
 import { useToast } from "../components/toast";
 
 export const OFFSITE_KEY = ["backups-offsite"] as const;
+const OFFSITE_LIST_KEY = ["backups-offsite-list"] as const;
 const DOCS_URL = `${REPO_URL}/blob/main/docs/offsite-backups.md`;
+
+type OffsiteRestoreStatus = {
+  status: "running" | "completed" | "failed";
+  folder: string | null;
+  totalFiles: number;
+  restoredFiles: number;
+  missingFiles: number;
+  failedFiles: number;
+  bytesRestored: number;
+  startedAt: string | null;
+  updatedAt: string | null;
+  completedAt: string | null;
+  lastError: string | null;
+};
+
+type OffsiteBackupItem = {
+  folder: string;
+  createdAt: string | null;
+};
 
 type OffsiteStatus = {
   config: {
@@ -46,6 +66,7 @@ type OffsiteStatus = {
   running: { since: string | null; files: number } | null;
   nextRunAt: string | null;
   staleSince: string | null;
+  restore: OffsiteRestoreStatus | null;
   minPassphraseLength: number;
 };
 
@@ -102,14 +123,28 @@ export function OffsiteBackupsSection({ twoFactorRequired }: { twoFactorRequired
   const { data, error } = useQuery({
     queryKey: OFFSITE_KEY,
     queryFn: () => apiGet<OffsiteStatus>("/api/backups/offsite"),
-    // While a backup runs, check on it.
-    refetchInterval: (q) => (q.state.data?.running ? 10_000 : false),
+    // While a backup or file restore runs, check on it.
+    refetchInterval: (q) =>
+      q.state.data?.restore?.status === "running" ? 5_000 : q.state.data?.running ? 10_000 : false,
+  });
+  const canListBackups = Boolean(
+    data?.config?.endpoint &&
+    data.config.bucket &&
+    data.config.accessKeyId &&
+    data.config.secretAccessKeySet &&
+    data.config.secretAccessKeyReadable,
+  );
+  const backupsList = useQuery({
+    queryKey: [...OFFSITE_LIST_KEY, data?.config?.updatedAt ?? null],
+    queryFn: () => apiGet<{ backups: OffsiteBackupItem[] }>("/api/backups/offsite/list"),
+    enabled: canListBackups,
   });
   const [form, setForm] = useState<Form>(EMPTY);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null);
   const [confirming, setConfirming] = useState(false);
   const [running, setRunning] = useState(false);
+  const [restoreTarget, setRestoreTarget] = useState<OffsiteBackupItem | null>(null);
 
   // Filled from the saved settings when they load or are saved (not at every refresh).
   const savedAt = data?.config?.updatedAt ?? null;
@@ -214,6 +249,8 @@ export function OffsiteBackupsSection({ twoFactorRequired }: { twoFactorRequired
           {errorMessage(error, "Couldn't load off-site backups.")}
         </div>
       ) : null}
+
+      {data?.restore ? <RestoreProgressBanner restore={data.restore} /> : null}
 
       {data && c ? (
         <div
@@ -460,6 +497,91 @@ export function OffsiteBackupsSection({ twoFactorRequired }: { twoFactorRequired
         </div>
       </form>
 
+      {canListBackups ? (
+        <div
+          style={{
+            display: "grid",
+            gap: 10,
+            paddingTop: 12,
+            borderTop: "1px solid var(--border)",
+            fontSize: 13.5,
+          }}
+        >
+          <div
+            style={{
+              display: "flex",
+              flexWrap: "wrap",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 8,
+            }}
+          >
+            <div>
+              <strong>Copies in this bucket</strong>
+              <p className="muted" style={{ margin: "2px 0 0", fontSize: 12.5 }}>
+                Restore any off-site copy directly from here, without the command line.
+              </p>
+            </div>
+            <button
+              type="button"
+              className="btn btn-secondary sm"
+              disabled={backupsList.isFetching}
+              onClick={() => void backupsList.refetch()}
+              style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
+            >
+              <RefreshCw size={13} /> {backupsList.isFetching ? "Refreshing…" : "Refresh"}
+            </button>
+          </div>
+          {backupsList.error ? (
+            <div className="notice warn" role="alert">
+              {errorMessage(backupsList.error, "Couldn't list off-site backups.")}
+            </div>
+          ) : backupsList.isLoading ? (
+            <p className="muted" style={{ margin: 0 }}>
+              Loading backups from storage…
+            </p>
+          ) : (backupsList.data?.backups.length ?? 0) === 0 ? (
+            <p className="muted" style={{ margin: 0 }}>
+              No off-site backups found in this bucket yet.
+            </p>
+          ) : (
+            <div style={{ display: "grid", gap: 8 }}>
+              {backupsList.data!.backups.map((b) => (
+                <div
+                  key={b.folder}
+                  style={{
+                    display: "flex",
+                    flexWrap: "wrap",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: 12,
+                    padding: "10px 12px",
+                    border: "1px solid var(--border)",
+                    borderRadius: 8,
+                  }}
+                >
+                  <div style={{ display: "grid", gap: 2, minWidth: 0 }}>
+                    <strong>{b.createdAt ? when(b.createdAt) : b.folder}</strong>
+                    <span className="muted" style={{ fontSize: 12.5, wordBreak: "break-all" }}>
+                      {b.folder}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    disabled={data?.restore?.status === "running"}
+                    onClick={() => setRestoreTarget(b)}
+                    style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
+                  >
+                    <RotateCcw size={13} /> Restore
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      ) : null}
+
       {confirming ? (
         <SaveDialog
           twoFactorRequired={twoFactorRequired}
@@ -474,6 +596,7 @@ export function OffsiteBackupsSection({ twoFactorRequired }: { twoFactorRequired
           onSaved={(status) => {
             queryClient.setQueryData(OFFSITE_KEY, status);
             void queryClient.invalidateQueries({ queryKey: ["backups-offsite-health"] });
+            void queryClient.invalidateQueries({ queryKey: OFFSITE_LIST_KEY });
             setConfirming(false);
             toast(
               form.enabled ? "Saved. The first backup starts in a moment." : "Saved.",
@@ -482,7 +605,196 @@ export function OffsiteBackupsSection({ twoFactorRequired }: { twoFactorRequired
           }}
         />
       ) : null}
+
+      {restoreTarget ? (
+        <RestoreOffsiteDialog
+          backup={restoreTarget}
+          twoFactorRequired={twoFactorRequired}
+          onClose={() => setRestoreTarget(null)}
+        />
+      ) : null}
     </section>
+  );
+}
+
+function RestoreProgressBanner({ restore }: { restore: OffsiteRestoreStatus }) {
+  const handled = restore.restoredFiles + restore.missingFiles + restore.failedFiles;
+  if (restore.status === "running") {
+    return (
+      <div className="notice" role="status" style={{ fontSize: 13.5 }}>
+        <strong>
+          Restoring files{restore.folder ? ` (${restore.folder})` : ""}: {handled} /{" "}
+          {restore.totalFiles}
+        </strong>
+        {restore.bytesRestored > 0 ? ` · ${size(restore.bytesRestored)} copied` : ""}
+        {restore.missingFiles > 0 ? ` · ${restore.missingFiles} missing` : ""}
+        {restore.failedFiles > 0 ? ` · ${restore.failedFiles} failed` : ""}
+      </div>
+    );
+  }
+  if (restore.status === "failed") {
+    return (
+      <div className="notice warn" role="alert" style={{ fontSize: 13.5 }}>
+        <strong>File restore failed</strong>
+        {restore.folder ? ` (${restore.folder})` : ""}:{" "}
+        {restore.lastError ??
+          `${restore.failedFiles} of ${restore.totalFiles} files couldn't be copied.`}
+      </div>
+    );
+  }
+  if (restore.totalFiles === 0) return null;
+  const extras = [
+    restore.bytesRestored > 0 ? size(restore.bytesRestored) : "",
+    restore.missingFiles > 0 ? `${restore.missingFiles} missing in storage` : "",
+    restore.failedFiles > 0 ? `${restore.failedFiles} failed` : "",
+  ].filter(Boolean);
+  return (
+    <div
+      className={restore.failedFiles > 0 || restore.missingFiles > 0 ? "notice warn" : "notice"}
+      role="status"
+      style={{ fontSize: 13.5 }}
+    >
+      Restored {restore.restoredFiles} of {restore.totalFiles} files
+      {restore.folder ? ` from ${restore.folder}` : ""}
+      {extras.length ? ` (${extras.join(" · ")})` : ""}.
+    </div>
+  );
+}
+
+function RestoreOffsiteDialog({
+  backup,
+  twoFactorRequired,
+  onClose,
+}: {
+  backup: OffsiteBackupItem;
+  twoFactorRequired: boolean;
+  onClose: () => void;
+}) {
+  const toast = useToast();
+  const [passphrase, setPassphrase] = useState("");
+  const [password, setPassword] = useState("");
+  const [code, setCode] = useState("");
+  const [needsCode, setNeedsCode] = useState(twoFactorRequired);
+  const [understood, setUnderstood] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      const result = await apiSend<{ rows: number; queuedFiles: number }>(
+        "/api/backups/offsite/restore",
+        "POST",
+        {
+          folder: backup.folder,
+          passphrase,
+          password,
+          ...(needsCode && code ? { code: code.trim() } : {}),
+        },
+      );
+      toast(
+        result.queuedFiles > 0
+          ? `Restored ${result.rows} rows (${result.queuedFiles} files restoring in the background). Sign in again.`
+          : `Restored ${result.rows} rows. Sign in again.`,
+        "success",
+      );
+      window.setTimeout(() => window.location.assign("/"), 1500);
+    } catch (err) {
+      const body = err instanceof ApiError ? (err.body as Record<string, unknown> | null) : null;
+      if (body?.twoFactorRequired) setNeedsCode(true);
+      setError(errorMessage(err, "Couldn't restore the backup."));
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Modal
+      title="Restore from off-site backup"
+      onClose={busy ? () => {} : onClose}
+      footer={
+        <>
+          <button type="button" className="btn" onClick={onClose} disabled={busy}>
+            Cancel
+          </button>
+          <button
+            type="submit"
+            form="offsite-restore-confirm"
+            className="btn primary"
+            disabled={
+              busy || !understood || !passphrase || !password || (needsCode && !code.trim())
+            }
+          >
+            {busy ? "Restoring…" : "Restore backup"}
+          </button>
+        </>
+      }
+    >
+      <form
+        id="offsite-restore-confirm"
+        onSubmit={submit}
+        style={{ display: "grid", gap: 12, fontSize: 13.5, lineHeight: 1.5 }}
+      >
+        <p style={{ margin: 0, color: "var(--danger-text)" }}>
+          Every record of this business is replaced with{" "}
+          <strong>{backup.createdAt ? when(backup.createdAt) : backup.folder}</strong> (
+          <code>{backup.folder}</code>). People who sign in to this business only are signed out and
+          get their passwords, two-factor and access tokens from the backup; anyone who also belongs
+          to another business keeps their sign-in as it is. A restore point is saved first, your
+          off-site backup settings stay as they are, and uploaded files are copied back in the
+          background.
+        </p>
+        <label style={{ display: "flex", gap: 8, alignItems: "flex-start" }}>
+          <input
+            type="checkbox"
+            checked={understood}
+            onChange={(e) => setUnderstood(e.target.checked)}
+            disabled={busy}
+          />
+          <span>I understand this replaces the data in {APP_NAME}.</span>
+        </label>
+        <label style={{ display: "grid", gap: 4 }}>
+          <span>Backup passphrase</span>
+          <input
+            className="input"
+            type="password"
+            autoComplete="off"
+            value={passphrase}
+            onChange={(e) => setPassphrase(e.target.value)}
+            disabled={busy}
+          />
+        </label>
+        <label style={{ display: "grid", gap: 4 }}>
+          <span>Your password</span>
+          <input
+            className="input"
+            type="password"
+            autoComplete="current-password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            disabled={busy}
+          />
+        </label>
+        {needsCode ? (
+          <label style={{ display: "grid", gap: 4 }}>
+            <span>Code from your authenticator app, or a backup code</span>
+            <input
+              className="input"
+              autoComplete="one-time-code"
+              value={code}
+              onChange={(e) => setCode(e.target.value)}
+              disabled={busy}
+            />
+          </label>
+        ) : null}
+        {error ? (
+          <div className="notice warn" role="alert">
+            {error}
+          </div>
+        ) : null}
+      </form>
+    </Modal>
   );
 }
 

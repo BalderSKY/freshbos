@@ -9,7 +9,14 @@ import { openSealedSecret, sealSecret } from "../security/secret-box";
 
 export const OFFSITE_CONFIG_TABLE = "offsite_backup_config";
 export const OFFSITE_FILES_TABLE = "offsite_backup_files";
-export const OFFSITE_TABLES = [OFFSITE_CONFIG_TABLE, OFFSITE_FILES_TABLE];
+export const OFFSITE_RESTORE_STATE_TABLE = "offsite_restore_state";
+export const OFFSITE_RESTORE_FILES_TABLE = "offsite_restore_files";
+export const OFFSITE_TABLES = [
+  OFFSITE_CONFIG_TABLE,
+  OFFSITE_FILES_TABLE,
+  OFFSITE_RESTORE_STATE_TABLE,
+  OFFSITE_RESTORE_FILES_TABLE,
+];
 
 const DDL = `
 CREATE TABLE IF NOT EXISTS ${OFFSITE_CONFIG_TABLE} (
@@ -45,6 +52,34 @@ CREATE TABLE IF NOT EXISTS ${OFFSITE_FILES_TABLE} (
   size INTEGER NOT NULL,
   etag TEXT,
   uploaded_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS ${OFFSITE_RESTORE_STATE_TABLE} (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  status TEXT NOT NULL DEFAULT 'idle',
+  folder TEXT,
+  endpoint TEXT NOT NULL DEFAULT '',
+  region TEXT NOT NULL DEFAULT 'auto',
+  bucket TEXT NOT NULL DEFAULT '',
+  path_prefix TEXT NOT NULL DEFAULT '',
+  access_key_id TEXT NOT NULL DEFAULT '',
+  secret_access_key TEXT NOT NULL DEFAULT '',
+  passphrase TEXT NOT NULL DEFAULT '',
+  total_files INTEGER NOT NULL DEFAULT 0,
+  restored_files INTEGER NOT NULL DEFAULT 0,
+  missing_files INTEGER NOT NULL DEFAULT 0,
+  failed_files INTEGER NOT NULL DEFAULT 0,
+  bytes_restored INTEGER NOT NULL DEFAULT 0,
+  started_at TEXT,
+  updated_at TEXT,
+  completed_at TEXT,
+  last_error TEXT
+);
+CREATE TABLE IF NOT EXISTS ${OFFSITE_RESTORE_FILES_TABLE} (
+  key TEXT PRIMARY KEY,
+  content_type TEXT NOT NULL DEFAULT 'application/octet-stream',
+  status TEXT NOT NULL DEFAULT 'pending',
+  attempts INTEGER NOT NULL DEFAULT 0,
+  last_error TEXT
 );
 `;
 
@@ -316,4 +351,285 @@ export function staleSince(
   if (!Number.isFinite(from)) return null;
   const due = from + SCHEDULE_MS[config.schedule] + STALE_MARGIN_MS[config.schedule];
   return now > due ? new Date(from).toISOString() : null;
+}
+
+// ---------------------------------------------------------------------------
+// Off-site file restore state (#941)
+// ---------------------------------------------------------------------------
+
+export type OffsiteRestoreStatusValue = "idle" | "running" | "completed" | "failed";
+
+/** Public progress of an off-site file restore (never includes secrets). */
+export type OffsiteRestoreStatus = {
+  status: Exclude<OffsiteRestoreStatusValue, "idle">;
+  folder: string | null;
+  totalFiles: number;
+  restoredFiles: number;
+  missingFiles: number;
+  failedFiles: number;
+  bytesRestored: number;
+  startedAt: string | null;
+  updatedAt: string | null;
+  completedAt: string | null;
+  lastError: string | null;
+};
+
+/** Internal restore job (includes opened S3 secret and passphrase while status === "running"). */
+export type OffsiteRestoreJob = OffsiteRestoreStatus & {
+  endpoint: string;
+  region: string;
+  bucket: string;
+  pathPrefix: string;
+  accessKeyId: string;
+  secretAccessKey: string | null;
+  passphrase: string | null;
+};
+
+export type PendingRestoreFile = {
+  key: string;
+  contentType: string;
+  attempts: number;
+};
+
+function restoreRow(sqlite: SqliteDatabase): Row | null {
+  ensureOffsiteTables(sqlite);
+  return (
+    (sqlite.prepare(`SELECT * FROM ${OFFSITE_RESTORE_STATE_TABLE} WHERE id = 1`).get() as Row) ??
+    null
+  );
+}
+
+export function readOffsiteRestoreStatus(sqlite: SqliteDatabase): OffsiteRestoreStatus | null {
+  const r = restoreRow(sqlite);
+  if (!r || r.status === "idle") return null;
+  const status =
+    r.status === "running" || r.status === "completed" || r.status === "failed" ? r.status : null;
+  if (!status) return null;
+  return {
+    status,
+    folder: str(r.folder),
+    totalFiles: Number(r.total_files ?? 0),
+    restoredFiles: Number(r.restored_files ?? 0),
+    missingFiles: Number(r.missing_files ?? 0),
+    failedFiles: Number(r.failed_files ?? 0),
+    bytesRestored: Number(r.bytes_restored ?? 0),
+    startedAt: str(r.started_at),
+    updatedAt: str(r.updated_at),
+    completedAt: str(r.completed_at),
+    lastError: str(r.last_error),
+  };
+}
+
+export function readOffsiteRestoreJob(sqlite: SqliteDatabase): OffsiteRestoreJob | null {
+  const r = restoreRow(sqlite);
+  const pub = readOffsiteRestoreStatus(sqlite);
+  if (!r || !pub) return null;
+  const secret = str(r.secret_access_key) ?? "";
+  const passphrase = str(r.passphrase) ?? "";
+  return {
+    ...pub,
+    endpoint: str(r.endpoint) ?? "",
+    region: str(r.region) || "auto",
+    bucket: str(r.bucket) ?? "",
+    pathPrefix: str(r.path_prefix) ?? "",
+    accessKeyId: str(r.access_key_id) ?? "",
+    secretAccessKey: secret ? openSealedSecret(secret) : null,
+    passphrase: passphrase ? openSealedSecret(passphrase) : null,
+  };
+}
+
+/**
+ * Starts (or immediately completes, when `files` is empty) an off-site file restore job.
+ * Destination credentials and the backup passphrase are sealed with SETTINGS_ENCRYPTION_KEY while
+ * copying runs, and wiped once the restore completes or fails.
+ */
+export function startOffsiteFileRestore(
+  sqlite: SqliteDatabase,
+  input: {
+    folder: string;
+    endpoint: string;
+    region: string;
+    bucket: string;
+    pathPrefix: string;
+    accessKeyId: string;
+    secretAccessKey: string;
+    passphrase: string;
+    files: Array<{ key: string; contentType: string }>;
+  },
+  now = new Date(),
+): OffsiteRestoreStatus {
+  ensureOffsiteTables(sqlite);
+  const iso = now.toISOString();
+  const empty = input.files.length === 0;
+  const prefix = normalizePrefix(input.pathPrefix);
+  sqlite.transaction(() => {
+    sqlite.prepare(`DELETE FROM ${OFFSITE_RESTORE_FILES_TABLE}`).run();
+    sqlite
+      .prepare(
+        `INSERT INTO ${OFFSITE_RESTORE_STATE_TABLE} (
+           id, status, folder, endpoint, region, bucket, path_prefix,
+           access_key_id, secret_access_key, passphrase,
+           total_files, restored_files, missing_files, failed_files, bytes_restored,
+           started_at, updated_at, completed_at, last_error
+         ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 0, 0, ?, ?, ?, NULL)
+         ON CONFLICT(id) DO UPDATE SET
+           status = excluded.status,
+           folder = excluded.folder,
+           endpoint = excluded.endpoint,
+           region = excluded.region,
+           bucket = excluded.bucket,
+           path_prefix = excluded.path_prefix,
+           access_key_id = excluded.access_key_id,
+           secret_access_key = excluded.secret_access_key,
+           passphrase = excluded.passphrase,
+           total_files = excluded.total_files,
+           restored_files = 0,
+           missing_files = 0,
+           failed_files = 0,
+           bytes_restored = 0,
+           started_at = excluded.started_at,
+           updated_at = excluded.updated_at,
+           completed_at = excluded.completed_at,
+           last_error = NULL`,
+      )
+      .run(
+        empty ? "completed" : "running",
+        input.folder,
+        input.endpoint,
+        input.region || "auto",
+        input.bucket,
+        prefix,
+        input.accessKeyId,
+        empty ? "" : sealSecret(input.secretAccessKey),
+        empty ? "" : sealSecret(input.passphrase),
+        input.files.length,
+        iso,
+        iso,
+        empty ? iso : null,
+      );
+    const insertFile = sqlite.prepare(
+      `INSERT OR IGNORE INTO ${OFFSITE_RESTORE_FILES_TABLE} (key, content_type, status, attempts, last_error)
+       VALUES (?, ?, 'pending', 0, NULL)`,
+    );
+    for (const file of input.files) {
+      insertFile.run(file.key, file.contentType || "application/octet-stream");
+    }
+  })();
+  return readOffsiteRestoreStatus(sqlite)!;
+}
+
+export function listPendingRestoreFiles(
+  sqlite: SqliteDatabase,
+  limit: number,
+): PendingRestoreFile[] {
+  ensureOffsiteTables(sqlite);
+  return (
+    sqlite
+      .prepare(
+        `SELECT key, content_type, attempts FROM ${OFFSITE_RESTORE_FILES_TABLE}
+         WHERE status = 'pending' ORDER BY key LIMIT ?`,
+      )
+      .all(limit) as Array<{ key: string; content_type: string; attempts: number }>
+  ).map((r) => ({
+    key: r.key,
+    contentType: r.content_type || "application/octet-stream",
+    attempts: Number(r.attempts ?? 0),
+  }));
+}
+
+export function countPendingRestoreFiles(sqlite: SqliteDatabase): number {
+  ensureOffsiteTables(sqlite);
+  const row = sqlite
+    .prepare(`SELECT COUNT(*) AS n FROM ${OFFSITE_RESTORE_FILES_TABLE} WHERE status = 'pending'`)
+    .get() as { n: number };
+  return Number(row?.n ?? 0);
+}
+
+export function recordRestoreFileOutcome(
+  sqlite: SqliteDatabase,
+  key: string,
+  outcome:
+    | { status: "done"; bytes: number }
+    | { status: "missing" }
+    | { status: "failed"; error: string }
+    | { status: "retry"; error: string },
+  now = new Date(),
+): void {
+  ensureOffsiteTables(sqlite);
+  const iso = now.toISOString();
+  sqlite.transaction(() => {
+    if (outcome.status === "done") {
+      sqlite
+        .prepare(
+          `UPDATE ${OFFSITE_RESTORE_FILES_TABLE} SET status = 'done', attempts = attempts + 1, last_error = NULL WHERE key = ?`,
+        )
+        .run(key);
+      sqlite
+        .prepare(
+          `UPDATE ${OFFSITE_RESTORE_STATE_TABLE}
+           SET restored_files = restored_files + 1, bytes_restored = bytes_restored + ?, updated_at = ?
+           WHERE id = 1`,
+        )
+        .run(outcome.bytes, iso);
+    } else if (outcome.status === "missing") {
+      sqlite
+        .prepare(
+          `UPDATE ${OFFSITE_RESTORE_FILES_TABLE} SET status = 'missing', attempts = attempts + 1, last_error = NULL WHERE key = ?`,
+        )
+        .run(key);
+      sqlite
+        .prepare(
+          `UPDATE ${OFFSITE_RESTORE_STATE_TABLE}
+           SET missing_files = missing_files + 1, updated_at = ?
+           WHERE id = 1`,
+        )
+        .run(iso);
+    } else if (outcome.status === "failed") {
+      const msg = outcome.error.slice(0, 500);
+      sqlite
+        .prepare(
+          `UPDATE ${OFFSITE_RESTORE_FILES_TABLE} SET status = 'failed', attempts = attempts + 1, last_error = ? WHERE key = ?`,
+        )
+        .run(msg, key);
+      sqlite
+        .prepare(
+          `UPDATE ${OFFSITE_RESTORE_STATE_TABLE}
+           SET failed_files = failed_files + 1, last_error = ?, updated_at = ?
+           WHERE id = 1`,
+        )
+        .run(msg, iso);
+    } else {
+      const msg = outcome.error.slice(0, 500);
+      sqlite
+        .prepare(
+          `UPDATE ${OFFSITE_RESTORE_FILES_TABLE} SET attempts = attempts + 1, last_error = ? WHERE key = ?`,
+        )
+        .run(msg, key);
+      sqlite
+        .prepare(
+          `UPDATE ${OFFSITE_RESTORE_STATE_TABLE} SET last_error = ?, updated_at = ? WHERE id = 1`,
+        )
+        .run(msg, iso);
+    }
+  })();
+}
+
+/** Finalizes the restore job and wipes its temporary sealed credentials. */
+export function finishOffsiteFileRestore(
+  sqlite: SqliteDatabase,
+  status: "completed" | "failed",
+  error: string | null = null,
+  now = new Date(),
+): void {
+  ensureOffsiteTables(sqlite);
+  const iso = now.toISOString();
+  sqlite
+    .prepare(
+      `UPDATE ${OFFSITE_RESTORE_STATE_TABLE}
+       SET status = ?, secret_access_key = '', passphrase = '',
+           updated_at = ?, completed_at = ?,
+           last_error = COALESCE(?, last_error)
+       WHERE id = 1`,
+    )
+    .run(status, iso, iso, error ? error.slice(0, 500) : null);
 }
