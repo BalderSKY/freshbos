@@ -67,6 +67,8 @@ import { exportCsv, parseCsv, readFileText } from "../lib/csv";
 import { defaultCurrency, formatDate, money, moneyWithCode } from "../lib/format";
 import { validateExpenseListSearch } from "../lib/expense-search";
 import type { ExpenseListSearch } from "../lib/expense-search";
+import { AGING_RANGES } from "../lib/bill-search";
+import type { BillListSearch, BillStatusFilter } from "../lib/bill-search";
 import { useBusinessProfile, useToday } from "../lib/business";
 import { fromMinor, toMinor } from "../../shared/business";
 import {
@@ -447,6 +449,7 @@ type BillCols = {
   vendorSourceId?: string | null;
   outstandingAmount?: string | null;
   paidAmount?: string | null;
+  visibilityState?: number | null;
 };
 
 function billCurrency(b: GenericRow): string {
@@ -4547,7 +4550,23 @@ function UploadReceiptToExpenseModal({
 
 // ─── 2. BILLS PAGE (/bills) ───────────────────────────────────
 
-type BillListParams = { view: "active" | "archived" | "deleted"; status?: string };
+type BillListParams = {
+  view: "active" | "archived" | "deleted";
+  status?: string;
+  vendor?: string;
+  aging?: string;
+  from?: string;
+  to?: string;
+  currency?: string;
+};
+
+const BILL_STATUS_LABELS: Record<BillStatusFilter, string> = {
+  unpaid: "Unpaid",
+  overdue: "Overdue",
+  partial: "Partial",
+  paid: "Paid",
+  draft: "Draft",
+};
 
 /** What GET /api/bills/list answers (src/server/ops/domain-list-pages-documents.ts). */
 type BillsPageData = {
@@ -4556,6 +4575,8 @@ type BillsPageData = {
   total: number;
   /** Open bills per currency, in cents (src/shared/bill-list.ts). */
   totals: { outstanding: Record<string, number>; overdue: Record<string, number> };
+  /** Currencies present across all bills (for the Currency filter). */
+  currencies?: string[];
   /** Stored payments that pay no bill (#257), and the open bills to link them to. */
   review: { payments: GenericRow[]; bills: GenericRow[] };
 };
@@ -4630,7 +4651,51 @@ export function BillsPage() {
   // The saved bill open in the Edit Bill form.
   const [editingBill, setEditingBill] = useState<GenericRow | null>(null);
   const [activeBill, setActiveBill] = useState<GenericRow | null>(null);
-  const [statusFilter, setStatusFilter] = useState("");
+
+  // Filters live in the URL (validated by /bills validateSearch), so Accounts Payable Aging can
+  // link directly to a vendor's bills or aging bucket and filters survive a reload (#991).
+  const search = useSearch({ from: "/bills" });
+  const setSearch = (patch: Partial<BillListSearch>) =>
+    navigate({
+      to: "/bills",
+      search: (prev: BillListSearch) => {
+        const next: Record<string, unknown> = { ...prev, ...patch };
+        for (const key of Object.keys(next))
+          if (next[key] === undefined || next[key] === "") delete next[key];
+        return next as BillListSearch;
+      },
+      replace: true,
+    });
+  const tableUrlState = useMemo(
+    () => ({
+      q: search.q,
+      sort: search.sort,
+      dir: search.dir,
+      page: search.page,
+      per: search.per,
+      view: search.view,
+    }),
+    [search.q, search.sort, search.dir, search.page, search.per, search.view],
+  );
+  const vendorFilter = search.vendor ?? "";
+  const statusFilter = search.status ?? "";
+  const agingFilter = search.aging ?? "";
+  const agingLabel = AGING_RANGES.find((r) => r.key === agingFilter)?.label ?? "";
+  const fromFilter = search.from ?? "";
+  const toFilter = search.to ?? "";
+  const currencyFilter = search.currency ?? "";
+  const hasActiveFilters = Boolean(
+    vendorFilter || statusFilter || agingFilter || fromFilter || toFilter || currencyFilter,
+  );
+  const clearAllFilters = () =>
+    setSearch({
+      vendor: undefined,
+      status: undefined,
+      aging: undefined,
+      from: undefined,
+      to: undefined,
+      currency: undefined,
+    });
 
   // Payment recording state
   const [payAmount, setPayAmount] = useState("");
@@ -4642,8 +4707,13 @@ export function BillsPage() {
   // (src/server/ops/domain-list-pages-documents.ts, src/shared/bill-list.ts): never every bill.
   const [tableQuery, setTableQuery] = useState<ListServerQuery | null>(null);
   const listParams: BillListParams = {
-    view: tableQuery?.view ?? "active",
+    view: tableQuery?.view ?? search.view ?? "active",
     status: statusFilter || undefined,
+    vendor: vendorFilter || undefined,
+    aging: agingFilter || undefined,
+    from: fromFilter || undefined,
+    to: toFilter || undefined,
+    currency: currencyFilter || undefined,
   };
   const billsPage = useQuery({
     // Under ["resources", "bills"], so every bill change refreshes it.
@@ -4654,6 +4724,18 @@ export function BillsPage() {
     placeholderData: (previous) => previous,
   });
   const pageData = billsPage.data;
+  const usedCurrencies = useMemo(() => {
+    const set = new Set<string>([baseCurrency.toUpperCase(), ...(pageData?.currencies ?? [])]);
+    if (currencyFilter) set.add(currencyFilter.toUpperCase());
+    return Array.from(set).sort();
+  }, [baseCurrency, pageData?.currencies, currencyFilter]);
+  const vendorOptions = useMemo(
+    () =>
+      [...(vendorsQuery.data ?? [])]
+        .map((v) => ({ id: v.sourceId, name: String(v.title ?? v.sourceId) }))
+        .sort((a, b) => a.name.localeCompare(b.name)),
+    [vendorsQuery.data],
+  );
   /** Every bill matching the list's filters, as the few fields it filters on. */
   const allMatching = () =>
     apiGet<{ data: { rows: GenericRow[] } }>(
@@ -4735,6 +4817,13 @@ export function BillsPage() {
             <div className="ui-cell-primary">{billVendorName(b)}</div>
             <div className="ui-cell-sub">
               {String(raw.bill_number ?? b.sourceNumber ?? b.sourceId)}
+              {/* Archived bills still owed show in the unpaid/overdue/aging drill-down (#991). */}
+              {Number((b as unknown as BillCols).visibilityState ?? 0) === 2 &&
+                listParams.view === "active" && (
+                  <span style={{ marginLeft: 6 }}>
+                    <StatusBadge status="Archived" />
+                  </span>
+                )}
             </div>
           </div>
         );
@@ -4873,23 +4962,55 @@ export function BillsPage() {
           Manage your unpaid Bills here ⤵
         </div>
 
-        <div style={{ textAlign: "center" }}>
+        <button
+          type="button"
+          onClick={() =>
+            setSearch({
+              status: statusFilter === "overdue" ? undefined : "overdue",
+              aging: undefined,
+            })
+          }
+          style={{
+            textAlign: "center",
+            background: statusFilter === "overdue" ? "var(--accent-soft)" : "transparent",
+            border: "none",
+            borderRadius: 8,
+            padding: "10px 16px",
+            cursor: "pointer",
+          }}
+        >
           <div style={{ fontSize: 34, fontWeight: 700, color: "var(--accent)" }}>
             {formatCurrencyTotals(kpis.overdue, baseCurrency)}
           </div>
           <div style={{ fontSize: 13, color: "var(--text-muted)", marginTop: 2 }}>overdue</div>
-        </div>
+        </button>
 
         <div style={{ width: 1, height: 48, background: "var(--surface-muted)" }} />
 
-        <div style={{ textAlign: "center" }}>
+        <button
+          type="button"
+          onClick={() =>
+            setSearch({
+              status: statusFilter === "unpaid" ? undefined : "unpaid",
+              aging: undefined,
+            })
+          }
+          style={{
+            textAlign: "center",
+            background: statusFilter === "unpaid" ? "var(--accent-soft)" : "transparent",
+            border: "none",
+            borderRadius: 8,
+            padding: "10px 16px",
+            cursor: "pointer",
+          }}
+        >
           <div style={{ fontSize: 34, fontWeight: 700, color: "var(--accent)" }}>
             {formatCurrencyTotals(kpis.outstanding, baseCurrency)}
           </div>
           <div style={{ fontSize: 13, color: "var(--text-muted)", marginTop: 2 }}>
             total outstanding
           </div>
-        </div>
+        </button>
       </div>
 
       {/* Onboarding Banner */}
@@ -4925,6 +5046,44 @@ export function BillsPage() {
         }}
       />
 
+      {/* Active URL filter chips (e.g. when opened from Accounts Payable Aging, #991) */}
+      {hasActiveFilters && (
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            flexWrap: "wrap",
+            gap: 8,
+            marginBottom: 12,
+          }}
+        >
+          {vendorFilter && (
+            <span className="badge blue">
+              Vendor: {vendorNameById.get(vendorFilter) || vendorFilter}
+            </span>
+          )}
+          {agingFilter && <span className="badge blue">{agingLabel} overdue</span>}
+          {statusFilter && (
+            <span className="badge blue">
+              Status: {BILL_STATUS_LABELS[statusFilter] ?? statusFilter}
+            </span>
+          )}
+          {currencyFilter && <span className="badge blue">Currency: {currencyFilter}</span>}
+          {(fromFilter || toFilter) && (
+            <span className="badge blue">
+              {fromFilter && toFilter
+                ? `Issued ${formatDate(fromFilter)} – ${formatDate(toFilter)}`
+                : fromFilter
+                  ? `Issued from ${formatDate(fromFilter)}`
+                  : `Issued up to ${formatDate(toFilter)}`}
+            </span>
+          )}
+          <button type="button" className="btn ghost sm" onClick={clearAllFilters}>
+            Clear filters
+          </button>
+        </div>
+      )}
+
       {/* Bills Table */}
       <DataTable<GenericRow>
         title="All Bills"
@@ -4940,7 +5099,26 @@ export function BillsPage() {
           total: pageData?.total ?? 0,
           onQueryChange: setTableQuery,
           selectAll: allMatching,
-          filters: { status: listParams.status },
+          filters: {
+            status: listParams.status,
+            vendor: listParams.vendor,
+            aging: listParams.aging,
+            from: listParams.from,
+            to: listParams.to,
+            currency: listParams.currency,
+          },
+        }}
+        urlState={{
+          values: tableUrlState,
+          onChange: (next) =>
+            void setSearch({
+              q: next.q,
+              sort: next.sort,
+              dir: next.dir,
+              page: next.page,
+              per: next.per,
+              view: next.view,
+            }),
         }}
         onRowClick={(b) => {
           setActiveBill(b);
@@ -4951,24 +5129,110 @@ export function BillsPage() {
         selectable
         searchPlaceholder="Search bills"
         advancedSearchContent={
-          <div style={{ display: "flex", gap: 12, alignItems: "end" }}>
-            <div className="field" style={{ width: 220 }}>
-              <label htmlFor="expense-adv-bill-status">Bill Status</label>
-              <select
-                id="expense-adv-bill-status"
-                className="select"
-                value={statusFilter}
-                onChange={(e) => setStatusFilter(e.target.value)}
-              >
-                <option value="">All Statuses</option>
-                <option value="unpaid">Unpaid</option>
-                <option value="partial">Partial</option>
-                <option value="paid">Paid</option>
-              </select>
+          <div>
+            <div
+              className="adv-grid"
+              style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 12 }}
+            >
+              <div className="field">
+                <label htmlFor="expense-adv-bill-vendor">Vendor</label>
+                <select
+                  id="expense-adv-bill-vendor"
+                  className="select"
+                  value={vendorFilter}
+                  onChange={(e) => setSearch({ vendor: e.target.value || undefined })}
+                >
+                  <option value="">All Vendors</option>
+                  {vendorOptions.map((v) => (
+                    <option key={v.id} value={v.id}>
+                      {v.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="field">
+                <label htmlFor="expense-adv-bill-status">Bill Status</label>
+                <select
+                  id="expense-adv-bill-status"
+                  className="select"
+                  value={statusFilter}
+                  onChange={(e) => {
+                    const next = (e.target.value || undefined) as BillStatusFilter | undefined;
+                    setSearch({
+                      status: next,
+                      ...(next === "paid" || next === "draft" ? { aging: undefined } : {}),
+                    });
+                  }}
+                >
+                  <option value="">All Statuses</option>
+                  <option value="unpaid">Unpaid</option>
+                  <option value="overdue">Overdue</option>
+                  <option value="partial">Partial</option>
+                  <option value="paid">Paid</option>
+                  <option value="draft">Draft</option>
+                </select>
+              </div>
+              <div className="field">
+                <label htmlFor="expense-adv-bill-aging">Aging (Days Overdue)</label>
+                <select
+                  id="expense-adv-bill-aging"
+                  className="select"
+                  value={agingFilter}
+                  onChange={(e) =>
+                    setSearch({
+                      aging: (e.target.value || undefined) as BillListSearch["aging"],
+                      ...(e.target.value && (statusFilter === "paid" || statusFilter === "draft")
+                        ? { status: undefined }
+                        : {}),
+                    })
+                  }
+                >
+                  <option value="">All Ages</option>
+                  {AGING_RANGES.map((r) => (
+                    <option key={r.key} value={r.key}>
+                      {r.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="field">
+                <label htmlFor="expense-adv-bill-currency">Currency</label>
+                <select
+                  id="expense-adv-bill-currency"
+                  className="select"
+                  value={currencyFilter}
+                  onChange={(e) => setSearch({ currency: e.target.value || undefined })}
+                >
+                  <option value="">All Currencies</option>
+                  {usedCurrencies.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="field">
+                <label>Issued Date From</label>
+                <DatePicker
+                  aria-label="Issued Date From"
+                  value={fromFilter}
+                  onChange={(v) => setSearch({ from: v || undefined })}
+                />
+              </div>
+              <div className="field">
+                <label>Issued Date To</label>
+                <DatePicker
+                  aria-label="Issued Date To"
+                  value={toFilter}
+                  onChange={(v) => setSearch({ to: v || undefined })}
+                />
+              </div>
             </div>
-            <button type="button" className="btn" onClick={() => setStatusFilter("")}>
-              Reset
-            </button>
+            <div className="toolbar" style={{ marginTop: 12, justifyContent: "flex-end" }}>
+              <button type="button" className="btn" onClick={clearAllFilters}>
+                Reset all
+              </button>
+            </div>
           </div>
         }
         onEditRow={(b) => setEditingBill(b)}
@@ -5016,7 +5280,11 @@ export function BillsPage() {
         }
         resourceLabel="Bills"
         showArchivedToggle
-        emptyMessage="No bills found. Click '+ New Bill' to record a vendor bill."
+        emptyMessage={
+          tableQuery?.search || hasActiveFilters || listParams.view !== "active"
+            ? undefined
+            : "No bills found. Click '+ New Bill' to record a vendor bill."
+        }
       />
 
       {/* New Bill and Edit Bill: the same form as /bills/new */}

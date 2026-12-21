@@ -586,3 +586,25 @@ export function billsOutstandingAsOf(
   }
   return out;
 }
+
+/**
+ * Bills in `currency` with a valid payment dated after `asOf` (#991): Accounts Payable Aging
+ * doesn't subtract future-dated payments yet, while the Bills list already counts them, so a
+ * vendor with one has no drill-down links (matching Accounts Aging's `changedLater` rule).
+ */
+export function billsWithLaterPayments(
+  db: DatabaseClient,
+  currency: string,
+  baseCurrency: string,
+  asOf: string,
+): Set<string> {
+  const later = new Set<string>();
+  const rows = billsById(db);
+  for (const p of db.select().from(billPayments).all()) {
+    if (p.visibilityState === 1 || !p.billSourceId || !p.date) continue;
+    if ((p.currencyCode || baseCurrency).toUpperCase() !== currency) continue;
+    if (billPaymentProblem(p, rows.get(p.billSourceId), baseCurrency) !== null) continue;
+    if (day(p.date) > asOf) later.add(p.billSourceId);
+  }
+  return later;
+}
