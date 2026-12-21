@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
   clockString,
+  entryLocalStart,
   entryStartMinutes,
+  entryStartMs,
   parseClockTime,
   parseDurationInput,
   startEndToEntry,
@@ -48,6 +50,49 @@ describe("entryStartMinutes", () => {
     expect(entryStartMinutes("2026-03-02T09:15:00")).toBe(555);
     expect(entryStartMinutes("2026-03-02T14:15:00Z", "America/New_York")).toBe(555);
     expect(entryStartMinutes("2026-03-02")).toBeNull();
+  });
+  it("entryLocalStart converts an instant to the business's wall clock and keeps a local time", () => {
+    expect(entryLocalStart("2026-12-21T01:30:00Z", "America/New_York")).toBe("2026-12-20T20:30:00");
+    expect(entryLocalStart("2026-12-21T04:30:00Z", "America/New_York")).toBe("2026-12-20T23:30:00");
+    expect(entryLocalStart("2026-12-21T05:00:00Z", "America/New_York")).toBe("2026-12-21T00:00:00");
+    expect(entryLocalStart("2026-12-21T05:15:00Z", "America/New_York")).toBe("2026-12-21T00:15:00");
+    expect(entryLocalStart("2026-12-20T14:30:00Z", "Asia/Tokyo")).toBe("2026-12-20T23:30:00");
+    expect(entryLocalStart("2026-12-20T15:00:00Z", "Asia/Tokyo")).toBe("2026-12-21T00:00:00");
+    expect(entryLocalStart("2026-12-20T15:15:00Z", "Asia/Tokyo")).toBe("2026-12-21T00:15:00");
+    expect(entryLocalStart("2026-12-21T01:30:00.000Z", "America/New_York")).toBe(
+      "2026-12-20T20:30:00",
+    );
+    expect(entryLocalStart("2026-07-01T20:30:00-04:00", "America/New_York")).toBe(
+      "2026-07-01T20:30:00",
+    );
+    expect(entryLocalStart("2026-12-20T18:30:00", "America/New_York")).toBe("2026-12-20T18:30:00");
+    expect(entryLocalStart("2026-12-20", "America/New_York")).toBe("2026-12-20");
+    expect(entryLocalStart("2026-12-21T01:30:00Z", "Not/AZone")).toBe("2026-12-21T01:30:00");
+  });
+  it("entryStartMs reads a local time in the business timezone, across clock changes", () => {
+    const ny = "America/New_York";
+    expect(entryStartMs("2026-12-20T18:30:00", ny)).toBe(Date.parse("2026-12-20T23:30:00Z"));
+    expect(entryStartMs("2026-12-20T23:30:00", ny)).toBe(Date.parse("2026-12-21T04:30:00Z"));
+    expect(entryStartMs("2026-12-21T00:15:00", ny)).toBe(Date.parse("2026-12-21T05:15:00Z"));
+    expect(entryStartMs("2026-12-21T00:15:00", "Asia/Tokyo")).toBe(
+      Date.parse("2026-12-20T15:15:00Z"),
+    );
+    expect(entryStartMs("2026-07-01T20:30:00", ny)).toBe(Date.parse("2026-07-02T00:30:00Z"));
+    // Clocks go forward at 2 AM on Mar 8 and back at 2 AM on Nov 1, 2026.
+    expect(entryStartMs("2026-03-08T01:59:00", ny)).toBe(Date.parse("2026-03-08T06:59:00Z"));
+    expect(entryStartMs("2026-03-08T03:00:00", ny)).toBe(Date.parse("2026-03-08T07:00:00Z"));
+    expect(entryStartMs("2026-11-01T03:00:00", ny)).toBe(Date.parse("2026-11-01T08:00:00Z"));
+    expect(entryStartMs("2026-04-05T03:30:00", "Australia/Sydney")).toBe(
+      Date.parse("2026-04-04T17:30:00Z"),
+    );
+    expect(entryStartMs("2026-10-04T03:30:00", "Australia/Sydney")).toBe(
+      Date.parse("2026-10-03T16:30:00Z"),
+    );
+    expect(entryStartMs("2026-12-20T18:30:00.250", ny)).toBe(
+      Date.parse("2026-12-20T23:30:00.250Z"),
+    );
+    expect(entryStartMs("2026-12-21T01:30:00Z", ny)).toBe(Date.parse("2026-12-21T01:30:00Z"));
+    expect(entryStartMs("2026-12-20T18:30:00", "UTC")).toBe(Date.parse("2026-12-20T18:30:00Z"));
   });
   it("clockString wraps past midnight", () => {
     expect(clockString(555)).toBe("09:15");

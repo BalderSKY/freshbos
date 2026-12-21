@@ -101,6 +101,55 @@ export function startEndToEntry(
   return { startedAt: `${date}T${clockString(s)}:00`, duration: (e - s) * 60 };
 }
 
+/** A start stored as a UTC or offset instant ("…Z", "…-05:00"), not a local time. */
+export function isInstant(startedAt: string): boolean {
+  return /(Z|[+-]\d{2}:?\d{2})$/.test(startedAt);
+}
+
+/**
+ * An entry's start as local_started_at keeps it: wall-clock YYYY-MM-DDTHH:mm:ss in the business
+ * timezone. An instant is converted (8:30 PM Eastern stays on its day, though UTC is past midnight);
+ * a local time is kept as it is.
+ */
+export function entryLocalStart(startedAt: string, timeZone = "UTC"): string {
+  if (!isInstant(startedAt)) return startedAt;
+  const d = new Date(startedAt);
+  if (Number.isNaN(d.getTime())) return startedAt.replace(/Z$/, "");
+  const format = (tz: string) => {
+    const parts = new Intl.DateTimeFormat("en-CA", {
+      timeZone: tz,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hourCycle: "h23",
+    }).formatToParts(d);
+    const get = (t: string) => parts.find((p) => p.type === t)?.value ?? "00";
+    return `${get("year")}-${get("month")}-${get("day")}T${get("hour")}:${get("minute")}:${get("second")}`;
+  };
+  try {
+    return format(timeZone);
+  } catch {
+    return format("UTC");
+  }
+}
+
+/** The moment (ms) an entry started: a local time is read in the business timezone. */
+export function entryStartMs(startedAt: string, timeZone = "UTC"): number {
+  if (isInstant(startedAt)) return Date.parse(startedAt);
+  const wall = Date.parse(`${startedAt}Z`);
+  if (Number.isNaN(wall)) return Date.parse(startedAt);
+  // The zone's offset (whole minutes) at a moment; found again at the first answer, in case a
+  // clock change falls in between.
+  const offsetAt = (t: number) =>
+    Math.round(
+      (Date.parse(`${entryLocalStart(new Date(t).toISOString(), timeZone)}Z`) - t) / 60_000,
+    ) * 60_000;
+  return wall - offsetAt(wall - offsetAt(wall));
+}
+
 /**
  * The wall-clock start of an entry (minutes after midnight) in the business timezone. Entries typed
  * by hand store a local time ("2026-03-02T09:30:00"); a timer stores UTC ("…Z"), converted here.
@@ -111,7 +160,7 @@ export function entryStartMinutes(
 ): number | null {
   const v = String(startedAt ?? "");
   if (v.length < 16) return null;
-  if (/(Z|[+-]\d{2}:?\d{2})$/.test(v)) {
+  if (isInstant(v)) {
     const t = Date.parse(v);
     if (Number.isNaN(t)) return null;
     try {
