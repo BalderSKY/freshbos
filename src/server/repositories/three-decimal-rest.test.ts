@@ -209,6 +209,36 @@ describe("three-decimal currencies keep their fils (#460)", () => {
     }
   });
 
+  it("leaves late fees out of a percentage deposit on the PDF, as Checkout does", async () => {
+    const app = await kwdApp();
+    const client = (
+      await app.request("POST", "/api/resources/clients", {
+        organization: "Acme Inc.",
+        currencyCode: "KWD",
+      })
+    ).json.data.sourceId;
+    const { sourceId } = (
+      await app.request("POST", "/api/resources/invoices", {
+        clientSourceId: client,
+        currencyCode: "KWD",
+        status: "sent",
+        createDate: "2026-03-01",
+        depositPercent: 25,
+        lines: [
+          { name: "Work", qty: 1, unitCost: "10.000" },
+          { name: "Late Fee", qty: 1, unitCost: "4.000", lateFee: true },
+        ],
+      })
+    ).json.data;
+    // 25% of 10.000 is 2.500 (not 3.500 of 14.000 including the late fee).
+    const html = renderInvoicePdfHtml(app.db, sourceId) ?? "";
+    const pdf = readablePdf(generateInvoicePdfBuffer(app.db, sourceId)!);
+    for (const doc of [html, pdf]) {
+      expect(doc).toContain("2.500");
+      expect(doc).not.toContain("3.500");
+    }
+  });
+
   it("refuses a credit's new amount that differs by a few fils, like any other", async () => {
     const app = await kwdApp();
     const client = (

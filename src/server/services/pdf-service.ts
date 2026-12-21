@@ -77,7 +77,7 @@ import {
 import type { ClientStatement } from "../../shared/client-statement";
 import type { ReportTable } from "../../shared/report-export";
 import type { InstallmentStatus } from "../../shared/payment-schedule";
-import { invoiceSchedule } from "../repositories/payment-schedule";
+import { invoiceLateFeeMinor, invoiceSchedule } from "../repositories/payment-schedule";
 import { splitInvoicePayments } from "../../shared/overpayment";
 
 /** Escape a value for HTML text and attribute contexts. Every interpolated value must go through this. */
@@ -1023,7 +1023,12 @@ function invoicePaperParts(db: DatabaseClient, sourceId: string): PaperParts | n
           <td class="val">${esc(fmtMoney(totalAmount, currency))}</td>
         </tr>
         ${(() => {
-          const d = depositOf(rawObj, totalAmount, currency);
+          const d = depositOf(
+            rawObj,
+            totalAmount,
+            currency,
+            invoiceLateFeeMinor(db, effectiveSourceId),
+          );
           return d
             ? `<tr>
                 <td class="label">${esc(depositLabel(d))}</td>
@@ -3127,10 +3132,10 @@ function depositOf(
   raw: Record<string, unknown>,
   total: number,
   currencyCode: string,
+  lateFeeMinor = 0,
 ): { amount: number; percent: number } | null {
-  const { percent, amountMinor } = requestedDepositMinor(raw, currencyMinor(total, currencyCode), {
-    currencyCode,
-  });
+  const baseMinor = currencyMinor(total, currencyCode) - lateFeeMinor;
+  const { percent, amountMinor } = requestedDepositMinor(raw, baseMinor, { currencyCode });
   if (amountMinor <= 0) return null;
   return { amount: Number(formatCurrencyMinor(amountMinor, currencyCode)), percent };
 }
@@ -3410,7 +3415,12 @@ function renderInvoicePdfBuffer(
   pdf.end();
   pdf.y -= 19;
 
-  const invDeposit = depositOf(rawObj, totalAmount, currency);
+  const invDeposit = depositOf(
+    rawObj,
+    totalAmount,
+    currency,
+    invoiceLateFeeMinor(db, effectiveSourceId),
+  );
   if (invDeposit) {
     pdf.begin("TR");
     pdf.drawText(depositLabel(invDeposit), labelX, pdf.y, {
