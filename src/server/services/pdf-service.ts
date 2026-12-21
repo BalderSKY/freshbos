@@ -2465,15 +2465,14 @@ class PdfDocumentBuilder {
       objects.push(...rest);
     });
 
-    // Image XObjects (the logo). Stream bytes go in as a "binary" string, one char per byte.
+    // Image XObjects (the logo, a proposal's photos). Their bytes are kept apart until the end: as
+    // text, a few phone photos would take several times their size in memory.
     const imageRefs: string[] = [];
+    const imageBytes = new Map<number, Uint8Array>();
     for (const [i, img] of this.images.entries()) {
-      let bin = "";
-      for (let off = 0; off < img.data.length; off += 0x8000) {
-        bin += String.fromCharCode(...img.data.subarray(off, off + 0x8000));
-      }
+      imageBytes.set(objects.length, img.data);
       objects.push(
-        `<< /Type /XObject /Subtype /Image /Width ${img.width} /Height ${img.height} /ColorSpace ${img.colorSpace} /BitsPerComponent 8 /Filter ${img.filter}${img.extra ? ` ${img.extra}` : ""} /Length ${img.data.length} >>\nstream\n${bin}\nendstream`,
+        `<< /Type /XObject /Subtype /Image /Width ${img.width} /Height ${img.height} /ColorSpace ${img.colorSpace} /BitsPerComponent 8 /Filter ${img.filter}${img.extra ? ` ${img.extra}` : ""} /Length ${img.data.length} >>\nstream\n`,
       );
       imageRefs.push(`/Im${i + 1} ${objects.length} 0 R`);
     }
@@ -2563,15 +2562,25 @@ class PdfDocumentBuilder {
     objects[0] = `<< /Type /Catalog /Pages 2 0 R /Lang ${pdfTextString(lang)} /MarkInfo << /Marked true >> /StructTreeRoot ${structRootId} 0 R /ViewerPreferences << /DisplayDocTitle true >> /Metadata ${metadataId} 0 R >>`;
     objects[1] = `<< /Type /Pages /Kids [${pageObjIds.map((id) => `${id} 0 R`).join(" ")}] /Count ${pageObjIds.length} >>`;
 
-    const chunks: string[] = ["%PDF-1.7\n%âãÏÓ\n"];
+    const chunks: Uint8Array[] = [];
     const offsets: number[] = [0];
-    let currentOffset = Buffer.byteLength(chunks[0], "binary");
+    let currentOffset = 0;
+    const add = (part: string | Uint8Array) => {
+      const bytes = typeof part === "string" ? Buffer.from(part, "latin1") : part;
+      chunks.push(bytes);
+      currentOffset += bytes.byteLength;
+    };
+    add("%PDF-1.7\n%âãÏÓ\n");
 
     for (let i = 0; i < objects.length; i++) {
       offsets.push(currentOffset);
-      const objStr = `${i + 1} 0 obj\n${objects[i]}\nendobj\n`;
-      chunks.push(objStr);
-      currentOffset += Buffer.byteLength(objStr, "binary");
+      add(`${i + 1} 0 obj\n${objects[i]}`);
+      const image = imageBytes.get(i);
+      if (image) {
+        add(image);
+        add("\nendstream");
+      }
+      add("\nendobj\n");
     }
 
     const xrefOffset = currentOffset;
@@ -2587,8 +2596,8 @@ class PdfDocumentBuilder {
       "%%EOF\n",
     );
 
-    chunks.push(xrefLines.join("\n"));
-    return Buffer.from(chunks.join(""), "binary");
+    add(xrefLines.join("\n"));
+    return Buffer.concat(chunks);
   }
 }
 
