@@ -39,7 +39,7 @@ import { isDiscountableLine } from "../../shared/late-payments";
 import { lineAmountIn, moneyScale, percentOfMinor } from "../../shared/money";
 import { loadPrepaymentRule, uniqueTaxesByName } from "./account-mapping";
 import type { TaxRules } from "./account-mapping";
-import { billTaxBases, billTaxedNetMinor, billTaxes } from "./bill-tax";
+import { billTaxBases, billTaxedNetMinor, billTaxes, isTaxAtRate } from "./bill-tax";
 import { loadReportBusinessInfo } from "./business-info";
 
 export type TaxLineSource = "invoice" | "credit-note" | "other-income" | "expense" | "bill";
@@ -470,7 +470,7 @@ export function expenseTaxLines(
         rate: t.rate,
         owedMinor: -t.amountMinor,
         // An explicit amount can cover only part of an aggregate expense.
-        taxableMinor: percentOfMinor(base, t.rate) === t.amountMinor ? base : null,
+        taxableMinor: isTaxAtRate(t.amountMinor, base, t.rate, currency) ? base : null,
         docTaxedMinor: net,
         lineKey: `expense:${e.sourceId}`,
       });

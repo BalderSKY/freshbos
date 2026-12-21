@@ -6311,6 +6311,8 @@ function billMoneyFromBody(
   const billScale = moneyScale(currency);
   const toMinor = (v: number) => toMinorAt(v, billScale);
   const fromMinor = (m: number) => fromMinorAt(m, billScale);
+  // Rate × Qty rounded once to what the currency keeps (whole yen for JPY), as an invoice line is.
+  const lineMinor = (qty: string, rate: string) => toMinor(lineAmountIn(qty, rate, currency));
   const allConfigured = uniqueTaxesByName(
     db
       .select({
@@ -6334,6 +6336,7 @@ function billMoneyFromBody(
       subtotalMinor,
       taxMinor,
       requested,
+      currency,
     );
     if ("choices" in picked)
       throw Object.assign(
@@ -6411,7 +6414,9 @@ function billMoneyFromBody(
     for (const [i, t] of taxes.entries()) {
       if (i === 1 && compounded) t.baseMinor = amountMinor + taxes[0].minor;
       const rate = t.percent ?? configuredRate(t.name);
-      t.minor = t.explicitMinor ?? (rate ? percentOfMinor(t.baseMinor, rate) : 0);
+      t.minor =
+        t.explicitMinor ??
+        (rate ? roundMinorToCurrency(percentOfMinor(t.baseMinor, rate), currency) : 0);
     }
     return { taxes, compounded };
   };
@@ -6429,10 +6434,13 @@ function billMoneyFromBody(
       const choices = first
         ? pool.filter((c) => c.name?.trim().toLowerCase() !== first!.toLowerCase())
         : pool;
-      const picked = pickBillTax(choices, t.baseMinor, t.minor, {
-        name: t.name,
-        percent: t.percent,
-      });
+      const picked = pickBillTax(
+        choices,
+        t.baseMinor,
+        t.minor,
+        { name: t.name, percent: t.percent },
+        currency,
+      );
       if ("choices" in picked)
         throw Object.assign(
           httpError(
@@ -6482,11 +6490,11 @@ function billMoneyFromBody(
         if (!Number.isFinite(q) || q < 0)
           throw httpError(400, `${label} quantity must be a number`);
         // The rate keeps up to UNIT_COST_DECIMALS (12.345 stays 12.345), the same rule the form and
-        // invoice lines use; only the line amount is rounded to the cent.
+        // invoice lines use; only the line amount is rounded.
         const r = present(rateIn) ? checkedRate(rateIn, `${label} rate`) : 0;
         quantity = String(q);
         unitCost = formatUnitCost(normalizeUnitCost(r));
-        amountMinor = lineAmountMinor(quantity, unitCost, billScale);
+        amountMinor = lineMinor(quantity, unitCost);
         if (amountMinor >= toMinor(MAX_RECORD_AMOUNT)) throw httpError(400, "Amount is too large");
       } else {
         const amountIn = l.amount ?? l.subtotal;
@@ -6594,7 +6602,7 @@ function billMoneyFromBody(
   const keepRate =
     prevQty !== null &&
     prevRate !== null &&
-    lineAmountMinor(prevQty, prevRate, billScale) === subtotalMinor;
+    lineMinor(prevQty, prevRate) === roundMinorToCurrency(subtotalMinor, currency);
   const lines = [
     {
       description: notes ?? category,

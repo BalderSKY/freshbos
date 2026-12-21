@@ -93,6 +93,62 @@ test("bill with lines and tax, then paid", async ({ page }) => {
   const bill = bills.find((b: any) => b.vendorSourceId === vendorRow.sourceId);
   expect(bill).toMatchObject({ amount: "108.00", paidAmount: "108.00", status: "paid" });
   expect(bill.rawJson.tax_amount.amount).toBe("8.00");
+
+  // Changing only the notes doesn't send the lines, so the amounts can't move.
+  const save = async () => {
+    const put = page.waitForRequest(
+      (r) => r.method() === "PUT" && r.url().includes("/api/resources/bills/"),
+    );
+    await page.getByRole("button", { name: "Save Bill" }).click();
+    await expect(page.getByRole("dialog", { name: /^Edit Bill/ })).toBeHidden();
+    return (await put).postDataJSON();
+  };
+  await row.click();
+  await page.getByRole("button", { name: "Edit Bill" }).click();
+  await page.getByRole("dialog").getByLabel("Notes").fill("Paid by check");
+  const noteOnly = await save();
+  expect(noteOnly).toMatchObject({ notes: "Paid by check" });
+  expect(noteOnly).not.toHaveProperty("lines");
+  await row.click();
+  await page.getByRole("button", { name: "Edit Bill" }).click();
+  await lines.getByRole("textbox", { name: "Qty" }).nth(0).fill("3");
+  expect((await save()).lines).toHaveLength(2);
+});
+
+test("JPY bill with typed tax reopens and saves in Edit Bill", async ({ page }) => {
+  const tax = uniq("JP GST");
+  await create(page, "taxes", { name: tax, amount: "5" });
+  const vendor = uniq("Tokyo Supplier");
+  const vendorRow = await create(page, "billVendors", { name: vendor, currencyCode: "JPY" });
+  const bill = await create(page, "bills", {
+    vendorSourceId: vendorRow.sourceId,
+    billNumber: uniq("JP-TYPED"),
+    issueDate: "2026-03-01",
+    dueDate: "2026-03-15",
+    currencyCode: "JPY",
+    lines: [{ quantity: "1", unitCost: "1502", taxName: tax, taxAmount: "80" }],
+  });
+
+  await page.goto("/bills");
+  await page.getByRole("row").filter({ hasText: vendor }).click();
+  await page.getByRole("button", { name: "Edit Bill" }).click();
+  const dialog = page.getByRole("dialog", { name: /^Edit Bill/ });
+  const taxInput = dialog.getByRole("textbox", { name: "Tax amount", exact: true });
+  await expect(taxInput).toHaveValue("¥80");
+  await expect(taxInput).not.toHaveAttribute("aria-invalid", "true");
+  await expect(taxInput).toHaveAttribute("placeholder", "75");
+  await expect(
+    dialog.getByRole("textbox", { name: "Second tax amount", exact: true }),
+  ).toHaveAttribute("placeholder", "0");
+  await dialog.getByLabel("Notes").fill("Note only");
+  const put = page.waitForRequest(
+    (r) => r.method() === "PUT" && r.url().includes(`/api/resources/bills/${bill.sourceId}`),
+  );
+  await dialog.getByRole("button", { name: "Save Bill" }).click();
+  await expect(dialog).toBeHidden();
+  const body = (await put).postDataJSON();
+  expect(body).toMatchObject({ notes: "Note only" });
+  expect(body).not.toHaveProperty("lines");
 });
 
 /** #717 a pasted amount with too many decimals stays in the field, refused, and the total still shows. */
