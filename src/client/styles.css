@@ -3806,17 +3806,18 @@ table.report tr.indent td:first-child {
   .ui-paper-sheet .ui-paper-footer {
     margin-top: 20px;
   }
-  /* Keep totals, signature/acceptance, header blocks, and individual table rows from splitting mid-block across pages (#1088). */
+  /* Keep totals, signature/acceptance, header blocks, and payment schedule rows from splitting mid-block across pages (#1088). */
   .ui-paper-totals-wrap,
   .ui-paper-totals,
   .ui-paper-signature,
   .ui-paper-top,
   .ui-paper-meta-grid,
-  .ui-paper-lines-table tr,
   .ui-paper-table tr {
     break-inside: avoid;
     page-break-inside: avoid;
   }
+  /* A line item's name, description and taxes stay together, but a long description can run on to the next page: moved whole, the item would leave most of a page empty. */
+  .ui-paper-lines-table td > div:not(:last-child),
   .ui-paper-label,
   .ui-paper-proposal-heading {
     break-after: avoid;
@@ -3825,6 +3826,10 @@ table.report tr.indent td:first-child {
   /* An invoice's or estimate's page prints the document alone, as its PDF does: not the open More Actions menu, banners, attachments, conversation or payments. */
   .doc-view > :not(:has(.ui-paper-sheet)) {
     display: none !important;
+  }
+  /* The gap below the sheet on screen would print a blank last page when the sheet ends near the bottom of a page. */
+  .doc-view > :has(.ui-paper-sheet) {
+    margin-bottom: 0 !important;
   }
 }
 
