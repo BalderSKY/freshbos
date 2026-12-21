@@ -3176,6 +3176,11 @@ body:has(.ui-floating-timer:not(.ui-floating-timer-popout)) main.content {
 }
 /* An open expense: the same two columns, each scrolling by itself. On narrow screens the details and
    then the receipt scroll as one page under the title and buttons. */
+.expense-detail-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
 .expense-detail-body {
   flex: 1;
   display: grid;
@@ -3209,6 +3214,12 @@ body:has(.ui-floating-timer:not(.ui-floating-timer-popout)) main.content {
 @media (max-width: 640px) {
   .expense-detail-pair {
     grid-template-columns: minmax(0, 1fr);
+  }
+  /* Under the title, which keeps the close button beside it. */
+  .expense-detail-actions {
+    order: 1;
+    flex: 1 0 100%;
+    flex-wrap: wrap;
   }
 }
 @media (max-width: 480px) {
