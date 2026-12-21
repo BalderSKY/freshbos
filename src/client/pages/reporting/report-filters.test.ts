@@ -127,3 +127,16 @@ describe("Profitability Details Show team members filter (#1007)", () => {
     });
   });
 });
+
+describe("Profit and Loss Breakdown filter (#1003)", () => {
+  it("declares Breakdown as By Account (default) / By Transaction type", () => {
+    const field = reportFilters("profit-loss").fields.find((f) => fieldParam(f) === "breakdown");
+    expect(field).toEqual({
+      kind: "select",
+      param: "breakdown",
+      label: "Breakdown",
+      allLabel: "By Account",
+      options: [{ value: "transactionType", label: "By Transaction type" }],
+    });
+  });
+});

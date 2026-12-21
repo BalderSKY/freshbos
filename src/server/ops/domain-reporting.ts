@@ -200,6 +200,8 @@ export const ReportInput = z.object({
   entryNumber: z.string().max(100).optional(),
   /** Profitability Details: "yes" adds a per-team-member labour breakdown under each project (#1007). */
   showTeamMembers: reportParam,
+  /** Profit and Loss: "transactionType" groups rows by source document type (#1003). */
+  breakdown: reportParam,
   /** Audit Log: the previous page's `nextCursor`, for older events. */
   cursor: z.string().max(300).optional(),
 });

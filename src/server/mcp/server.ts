@@ -349,6 +349,12 @@ const TOOLS: ToolDef[] = [
           description:
             'Reports with a Group By option: the grouping (ignored by the others). Accounts Aging and Accounts Payable Aging: "overdue" (default, days past due) or "outstanding" (days since issue). Profit and Loss and Revenue by Client: Break Down Totals by "month", "quarter", "year" or "total". Expense Report: "category" (default), "merchant", "source", "client" or "project". Time Entry Details: member, client, project, service or week. Profitability Summary: "project" (default) or "client"',
         },
+        breakdown: {
+          type: "string",
+          enum: ["account", "transactionType"],
+          description:
+            'Profit and Loss: "account" (default, by account and expense category) or "transactionType" (grouped by source document type)',
+        },
         percentOfIncome: {
           type: "string",
           enum: ["show"],

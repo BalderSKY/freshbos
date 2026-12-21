@@ -249,7 +249,17 @@ const PROJECT_FIELD: ReportFilterField = {
 export const REPORT_FILTERS: Record<string, ReportFilterDecl> = {
   "profit-loss": {
     quickFilters: INCOME_QUICK_FILTERS,
-    fields: [BREAK_DOWN_TOTALS, ...COMPARISON_FIELDS],
+    fields: [
+      {
+        kind: "select",
+        param: "breakdown",
+        label: "Breakdown",
+        allLabel: "By Account",
+        options: [{ value: "transactionType", label: "By Transaction type" }],
+      },
+      BREAK_DOWN_TOTALS,
+      ...COMPARISON_FIELDS,
+    ],
   },
   "revenue-by-client": {
     quickFilters: INCOME_QUICK_FILTERS,

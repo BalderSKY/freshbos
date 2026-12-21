@@ -145,3 +145,11 @@ it("keeps showTeamMembers=yes and drops other values (#1007)", () => {
   expect(validateReportSearch({ showTeamMembers: "no" })).toEqual({});
   expect(validateReportSearch({ showTeamMembers: "maybe" })).toEqual({});
 });
+
+it("keeps breakdown=transactionType and drops other values (#1003)", () => {
+  expect(validateReportSearch({ breakdown: "transactionType" })).toEqual({
+    breakdown: "transactionType",
+  });
+  expect(validateReportSearch({ breakdown: "account" })).toEqual({});
+  expect(validateReportSearch({ breakdown: "bogus" })).toEqual({});
+});
