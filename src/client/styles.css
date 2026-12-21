@@ -4126,13 +4126,59 @@ input[data-refused]:focus {
 .notif-row {
   border-bottom: 1px solid var(--border);
 }
+.notif-row.unread {
+  background: var(--accent-soft);
+}
+.notif-row-main {
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+}
 .menu button.notif-item {
   display: flex;
+  flex: 1;
+  min-width: 0;
+  width: auto;
   flex-direction: column;
   align-items: flex-start;
   gap: 2px;
   border-radius: 0;
-  padding: 10px 12px;
+  padding: 10px 8px 10px 12px;
+}
+.menu button.notif-read-toggle {
+  width: auto;
+  flex: 0 0 auto;
+  min-width: 28px;
+  min-height: 28px;
+  padding: 0;
+  margin: 7px 6px 0 0;
+  justify-content: center;
+  border-radius: 999px;
+}
+.menu button.notif-read-toggle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.notif-dot,
+.notif-status-dot {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 999px;
+  flex: 0 0 auto;
+}
+.notif-read-toggle.is-unread .notif-dot,
+.notif-status-dot.is-unread {
+  background: var(--accent);
+}
+.notif-read-toggle.is-read .notif-dot,
+.notif-status-dot.is-read {
+  border: 1.5px solid var(--border-strong);
+  background: transparent;
+}
+.notif-read-toggle.is-read:hover .notif-dot,
+.notif-read-toggle.is-read:focus-visible .notif-dot {
+  border-color: var(--accent);
 }
 /* "Follow-up" or "Send a thank you" under a notification (#570). */
 .menu button.notif-action {
@@ -4143,8 +4189,17 @@ input[data-refused]:focus {
   color: var(--accent);
   font-weight: 600;
 }
-.menu button.notif-item.unread {
-  background: var(--accent-soft);
+.notif-foot {
+  border-top: 1px solid var(--border);
+  padding-top: 4px;
+  margin-top: 2px;
+}
+.menu a.notif-view-all {
+  justify-content: center;
+  font-weight: 600;
+  font-size: 13px;
+  color: var(--accent);
+  padding: 8px 12px;
 }
 .notif-title {
   font-weight: 700;
@@ -4156,6 +4211,95 @@ input[data-refused]:focus {
 }
 .notif-when {
   font-size: 11.5px;
+}
+
+/* Full /notifications page (#694). */
+.notif-page-card {
+  padding: 0;
+  overflow: hidden;
+}
+.notif-page-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.notif-page-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  border-bottom: 1px solid var(--border);
+  transition: background 0.12s ease;
+}
+.notif-page-row:last-child {
+  border-bottom: 0;
+}
+.notif-page-row.unread {
+  background: var(--accent-soft);
+}
+.notif-page-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 14px 16px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+.notif-page-main:hover {
+  background: var(--surface-muted);
+}
+.notif-page-row.unread .notif-page-main:hover {
+  background: var(--row-hover);
+}
+.notif-page-main:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.notif-page-main .notif-status-dot {
+  margin-top: 5px;
+}
+.notif-page-body {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.notif-page-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 14px 0 0;
+  flex-shrink: 0;
+}
+.notif-page-toggle {
+  white-space: nowrap;
+}
+.notif-page-more {
+  display: flex;
+  justify-content: center;
+  padding: 14px 16px;
+  border-top: 1px solid var(--border);
+}
+@media (pointer: coarse) {
+  .menu button.notif-read-toggle {
+    min-width: 36px;
+    min-height: 36px;
+  }
+}
+@media (max-width: 640px) {
+  .notif-page-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0;
+  }
+  .notif-page-actions {
+    padding: 0 16px 12px 37px;
+    flex-wrap: wrap;
+  }
 }
 
 /* Router fallback screens: render errors, 404 and no-access (components/route-status.tsx) */

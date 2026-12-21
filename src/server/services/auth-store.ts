@@ -971,6 +971,19 @@ export function markNotificationsRead(
   }
 }
 
+export function markNotificationsUnread(
+  sqlite: SqlLike,
+  userSourceId: string,
+  eventIds: number[],
+): void {
+  const stmt = sqlite.prepare(
+    "DELETE FROM notification_reads WHERE user_source_id = ? AND event_id = ?",
+  );
+  for (const id of eventIds) {
+    if (Number.isInteger(id)) stmt.run(userSourceId, id);
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Stripe event idempotency
 // ---------------------------------------------------------------------------

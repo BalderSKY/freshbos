@@ -93,6 +93,7 @@ export const domainOps = {
   "emails.send": activity.sendEmailOp,
   "notifications.list": activity.listNotifications,
   "notifications.markRead": activity.markRead,
+  "notifications.setRead": activity.setNotificationRead,
   "notifications.markSeen": activity.markSeen,
   "notifications.preferences": activity.getPreferences,
   "notifications.updatePreferences": activity.updatePreferences,

@@ -52,6 +52,14 @@ import { BusinessSwitcher } from "./business-switcher";
 import { useDebouncedValue } from "../lib/use-debounced-value";
 import { shortcutIgnoredFor } from "../lib/shortcut-target";
 import { formatDate, money as formatMoney } from "../lib/format";
+import {
+  markNotificationsReadApi,
+  relativeTime,
+  setNotificationReadState,
+  splitInternalLink,
+  toNotification,
+} from "../lib/notifications";
+import type { NotificationItem, NotificationsResponse } from "../lib/notifications";
 import { timezoneOptions } from "../lib/locale-options";
 import { MIN_PASSWORD_LENGTH, passwordProblem, useSession } from "../lib/session";
 import type { SessionHandle, SessionPermissions, SessionUser } from "../lib/session";
@@ -884,61 +892,54 @@ function NavGroup({
   );
 }
 
-type NotificationItem = {
-  id: string;
-  title: string;
-  message: string;
-  createdAt: string;
-  to: string;
-  read: boolean;
-  /** A follow-up on the item: "Follow-up", "Send a thank you" (#570). */
-  action: { label: string; to: string } | null;
-};
-
-type NotificationsResponse = {
-  seenAt?: string;
-  data?: Array<Record<string, unknown>>;
-  notifications?: Array<Record<string, unknown>>;
-};
-
-function relativeTime(iso: string): string {
-  if (!iso) return "";
-  const t = new Date(
-    iso.includes("T") || iso.includes(" ") ? iso.replace(" ", "T") : iso,
-  ).getTime();
-  if (Number.isNaN(t)) return "";
-  const diffSec = Math.round((t - Date.now()) / 1000);
-  const abs = Math.abs(diffSec);
-  const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
-  if (abs < 60) return rtf.format(diffSec, "second");
-  if (abs < 3600) return rtf.format(Math.round(diffSec / 60), "minute");
-  if (abs < 86400) return rtf.format(Math.round(diffSec / 3600), "hour");
-  if (abs < 86400 * 30) return rtf.format(Math.round(diffSec / 86400), "day");
-  return formatDate(new Date(t).toISOString());
-}
-
-/** Only allow in-app links from notification payloads. */
-function safeInternalPath(value: unknown): string {
-  const s = typeof value === "string" ? value : "";
-  return s.startsWith("/") && !s.startsWith("//") ? s : "/";
-}
-
-function toNotification(raw: Record<string, unknown>, idx: number): NotificationItem {
-  return {
-    id: String(raw.id ?? `notif-${idx}`),
-    title: String(raw.title ?? ""),
-    message: String(raw.message ?? raw.text ?? ""),
-    createdAt: String(raw.createdAt ?? raw.date ?? ""),
-    to: safeInternalPath(raw.linkUrl ?? raw.to ?? raw.href),
-    read: raw.read === true,
-    action:
-      raw.action && typeof raw.action === "object"
-        ? {
-            label: String((raw.action as Record<string, unknown>).label ?? ""),
-            to: safeInternalPath((raw.action as Record<string, unknown>).linkUrl),
-          }
-        : null,
-  };
+/** A single row inside the top-bar notification bell menu (#694). */
+export function BellNotificationRow({
+  item: n,
+  toggling = false,
+  onOpen,
+  onToggleRead,
+}: {
+  item: NotificationItem;
+  toggling?: boolean;
+  onOpen: (target: NotificationItem) => void;
+  onToggleRead: (target: NotificationItem) => void;
+}) {
+  const titleId = useId();
+  return (
+    <div className={`notif-row ${n.read ? "" : "unread"}`}>
+      <div className="notif-row-main">
+        <button type="button" className="notif-item" onClick={() => onOpen(n)}>
+          <span id={titleId} className="notif-title">
+            {n.title}
+          </span>
+          {n.message ? <span className="notif-msg">{n.message}</span> : null}
+          {n.createdAt ? (
+            <span className="faint notif-when">{relativeTime(n.createdAt)}</span>
+          ) : null}
+        </button>
+        <button
+          type="button"
+          className={`notif-read-toggle ${n.read ? "is-read" : "is-unread"}`}
+          aria-label={n.read ? "Mark as unread" : "Mark as read"}
+          aria-describedby={titleId}
+          title={n.read ? "Mark as unread" : "Mark as read"}
+          disabled={toggling}
+          onClick={() => onToggleRead(n)}
+        >
+          <span className="notif-dot" aria-hidden="true" />
+        </button>
+      </div>
+      {n.action ? (
+        <button
+          type="button"
+          className="btn ghost sm notif-action"
+          onClick={() => onOpen({ ...n, to: n.action!.to })}
+        >
+          {n.action.label}
+        </button>
+      ) : null}
+    </div>
+  );
 }
 
 function amountOf(row: Record<string, unknown>): { value: unknown; currency: string | undefined } {
@@ -1015,14 +1016,20 @@ function TopBar({
     return Array.isArray(list) ? list.map(toNotification) : [];
   }, [notificationsQuery.data]);
 
-  const unreadCount = notifications.filter((n) => !n.read).length;
+  const unreadCount =
+    notificationsQuery.data?.unreadCount ?? notifications.filter((n) => !n.read).length;
   // The red count is of notifications that came in since the bell was last opened: opening it clears
   // the count, and the items stay unread (bold) until clicked or "Mark all as read", as in FreshBooks.
   // The mark is kept on the account, so opening the bell on one device clears it on all (#595).
   const [openedAt, setOpenedAt] = useState("");
+  const [togglingIds, setTogglingIds] = useState<Set<string>>(() => new Set());
   const serverSeenAt = notificationsQuery.data?.seenAt ?? "";
   const seenAt = openedAt > serverSeenAt ? openedAt : serverSeenAt;
-  const newCount = notifications.filter((n) => !n.read && n.createdAt > seenAt).length;
+  const newCount =
+    openedAt > serverSeenAt
+      ? notifications.filter((n) => !n.read && n.createdAt > seenAt).length
+      : (notificationsQuery.data?.unseenCount ??
+        notifications.filter((n) => !n.read && n.createdAt > seenAt).length);
   const openNotifications = () => {
     const opening = open !== "notifications";
     setOpen(opening ? "notifications" : null);
@@ -1031,8 +1038,8 @@ function TopBar({
         (max, n) => (n.createdAt > max ? n.createdAt : max),
         seenAt,
       );
-      setOpenedAt(latest);
-      void apiSend("/api/notifications/seen", "POST", { at: latest }).catch(() => {
+      setOpenedAt(latest || new Date().toISOString());
+      void apiSend("/api/notifications/seen", "POST", { at: latest || undefined }).catch(() => {
         // Not saved: the count comes back on the next load, nothing else is lost.
       });
     }
@@ -1040,10 +1047,26 @@ function TopBar({
 
   const markRead = async (body: { ids?: string[]; all?: boolean }) => {
     try {
-      await apiSend("/api/notifications/mark-read", "POST", body);
+      await markNotificationsReadApi(body);
       await queryClient.invalidateQueries({ queryKey: ["notifications"] });
     } catch (err) {
       toast(`Couldn't update notifications: ${errorMessage(err)}`, "error");
+    }
+  };
+
+  const toggleRead = async (n: NotificationItem) => {
+    setTogglingIds((prev) => new Set(prev).add(n.id));
+    try {
+      await setNotificationReadState(n.id, !n.read);
+      await queryClient.invalidateQueries({ queryKey: ["notifications"] });
+    } catch (err) {
+      toast(`Couldn't update notification: ${errorMessage(err)}`, "error");
+    } finally {
+      setTogglingIds((prev) => {
+        const next = new Set(prev);
+        next.delete(n.id);
+        return next;
+      });
     }
   };
 
@@ -1051,8 +1074,8 @@ function TopBar({
     setOpen(null);
     if (!n.read) void markRead({ ids: [n.id] });
     // A follow-up's link carries what to open, e.g. "/invoices/inv-1?email=thanks".
-    const [path, query] = n.to.split("?");
-    navigate({ to: path, search: query ? Object.fromEntries(new URLSearchParams(query)) : {} });
+    const { path, search: queryParams } = splitInternalLink(n.to);
+    navigate({ to: path, search: queryParams });
   };
 
   useEffect(() => {
@@ -1412,30 +1435,20 @@ function TopBar({
                 <div className="notif-empty">You're all caught up.</div>
               ) : (
                 notifications.map((n) => (
-                  <div key={n.id} className="notif-row">
-                    <button
-                      type="button"
-                      className={`notif-item ${n.read ? "" : "unread"}`}
-                      onClick={() => handleNotificationClick(n)}
-                    >
-                      <span className="notif-title">{n.title}</span>
-                      {n.message ? <span className="notif-msg">{n.message}</span> : null}
-                      {n.createdAt ? (
-                        <span className="faint notif-when">{relativeTime(n.createdAt)}</span>
-                      ) : null}
-                    </button>
-                    {n.action ? (
-                      <button
-                        type="button"
-                        className="btn ghost sm notif-action"
-                        onClick={() => handleNotificationClick({ ...n, to: n.action!.to })}
-                      >
-                        {n.action.label}
-                      </button>
-                    ) : null}
-                  </div>
+                  <BellNotificationRow
+                    key={n.id}
+                    item={n}
+                    toggling={togglingIds.has(n.id)}
+                    onOpen={handleNotificationClick}
+                    onToggleRead={(item) => void toggleRead(item)}
+                  />
                 ))
               )}
+            </div>
+            <div className="notif-foot">
+              <Link to="/notifications" className="notif-view-all" onClick={() => setOpen(null)}>
+                View all notifications
+              </Link>
             </div>
           </div>
         )}
