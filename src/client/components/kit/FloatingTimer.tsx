@@ -886,7 +886,7 @@ export function FloatingTimer({ popout = false }: { popout?: boolean } = {}) {
               border: 0,
               color: "#fff",
               cursor: "pointer",
-              padding: 2,
+              padding: 5,
             }}
             title="Pop out the timer into its own window"
             aria-label="Pop out timer"
@@ -901,7 +901,7 @@ export function FloatingTimer({ popout = false }: { popout?: boolean } = {}) {
               border: 0,
               color: "#fff",
               cursor: "pointer",
-              padding: 2,
+              padding: 5,
             }}
             title="Minimize"
             onClick={() => setState((prev) => ({ ...prev, minimized: true }))}
@@ -915,7 +915,7 @@ export function FloatingTimer({ popout = false }: { popout?: boolean } = {}) {
               border: 0,
               color: "#fff",
               cursor: "pointer",
-              padding: 2,
+              padding: 5,
             }}
             title="Close timer (tracked time is kept)"
             onClick={() => {

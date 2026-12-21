@@ -75,3 +75,14 @@ test("a project's invoice opens with Enter", async ({ page }) => {
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(new RegExp(`/invoices/${invoice.sourceId}$`));
 });
+
+test("the timer's header buttons are at least 24 px each way", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Help" }).click();
+  await page.getByRole("button", { name: "Open timer" }).click();
+  for (const name of ["Pop out timer", "Minimize", "Close timer (tracked time is kept)"]) {
+    const box = await page.getByRole("button", { name, exact: true }).boundingBox();
+    expect(box?.width, name).toBeGreaterThanOrEqual(24);
+    expect(box?.height, name).toBeGreaterThanOrEqual(24);
+  }
+});

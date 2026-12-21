@@ -2410,6 +2410,10 @@ table.ui-table tbody tr {
   position: relative;
   transition: background 0.08s;
 }
+/* Inside the row: .table-wrap cuts off a ring drawn around it. */
+table.tbl tbody tr:focus-visible {
+  outline-offset: -2px;
+}
 table.tbl tbody tr:hover,
 table.tbl tbody tr.selected,
 table.ui-table tbody tr:hover,

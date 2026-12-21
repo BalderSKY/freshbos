@@ -1871,7 +1871,7 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
         quickAddTitle="New Expense"
         dashedAddRow={
           !showInlineNew
-            ? { label: "+ New Expense", onClick: () => setShowInlineNew(true) }
+            ? { label: "New Expense", onClick: () => setShowInlineNew(true) }
             : undefined
         }
         noticeBanner={
