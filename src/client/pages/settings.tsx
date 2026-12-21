@@ -1340,9 +1340,10 @@ export function SettingsDetailPage() {
   const { data: taxesRaw = [], isLoading: taxesLoading } =
     useResourceList<Record<string, unknown>>("taxes");
   // Settings → Time Tracking → Default services for new projects.
-  const { data: serviceOptions = [] } = useResourceList("services", undefined, {
+  const servicesQuery = useResourceList("services", undefined, {
     enabled: section === "time-tracking",
   });
+  const serviceOptions = servicesQuery.data ?? [];
   const createTax = useCreateResource("taxes");
   const updateTax = useUpdateResource("taxes");
   const deleteTax = useDeleteResource("taxes");
@@ -3135,6 +3136,9 @@ export function SettingsDetailPage() {
                 legend="Default services for new projects"
                 emptyLabel="None selected"
                 services={serviceOptions}
+                loading={servicesQuery.isPending}
+                loadError={servicesQuery.data ? undefined : servicesQuery.error}
+                onRetry={() => void servicesQuery.refetch()}
                 value={(Array.isArray(form.defaultProjectServiceIds)
                   ? (form.defaultProjectServiceIds as unknown[])
                   : []

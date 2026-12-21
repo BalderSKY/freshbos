@@ -71,7 +71,7 @@ import {
   startEndToEntry,
 } from "../../shared/time-entry-times";
 import { isFlatRateProject } from "../../shared/time-rates";
-import { servicesForProject } from "./ops/project-services";
+import { noServiceLabel, servicesForProject } from "./ops/project-services";
 import { CalendarButton, DatePicker } from "../components/date-input";
 import { rangePresetOptions, TIME_RANGE_PRESETS } from "../../shared/report-presets";
 
@@ -1128,9 +1128,7 @@ export function TimeTrackingPage() {
           value={newServiceId}
           onChange={(e) => setNewServiceId(e.target.value)}
         >
-          <option value="">
-            {(servicesQuery.data ?? []).length === 0 ? "No services yet" : "No service"}
-          </option>
+          <option value="">{noServiceLabel(servicesQuery)}</option>
           {servicesForProject(
             servicesQuery.data ?? [],
             projectById(newProjectId),
