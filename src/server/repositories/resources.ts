@@ -10044,6 +10044,29 @@ function updateTypedResourceImpl(
       if (invoiceNumber && invoiceNumber !== existing.invoiceNumber)
         assertDocumentNumberFree(db, "invoices", invoiceNumber, sourceId);
 
+      // Payments and applied credits stay in their own currency, so the invoice can only go back to it.
+      const storedCurrency = String(existing.currencyCode);
+      const invPayments = existing.payments as Array<{
+        currencyCode: string | null;
+        gateway?: unknown;
+        fromCredit?: unknown;
+      }>;
+      const paidIn =
+        currency.toUpperCase() === storedCurrency.toUpperCase()
+          ? undefined
+          : invPayments
+              .map((p) => p.currencyCode || storedCurrency)
+              .find((c) => c.toUpperCase() !== currency.toUpperCase());
+      if (paidIn) {
+        const hasOnline = invPayments.some((p) => onlinePaymentGateway(p));
+        throw httpError(
+          400,
+          hasOnline
+            ? `This invoice has payments in ${paidIn.toUpperCase()}, so its currency can't change. Online payments can't be deleted, so make a new invoice.`
+            : `This invoice has payments in ${paidIn.toUpperCase()}, so its currency can't change. Delete the payments first, or make a new invoice.`,
+        );
+      }
+
       const hasLinesUpdate = Array.isArray(body.lines);
       const hasDiscountTotal = setsDiscountTotal(body, existing, currency);
       const hasDiscountUpdate =

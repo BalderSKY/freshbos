@@ -1195,6 +1195,8 @@ export interface PaperDocumentEditorProps {
    * deposit are read-only and say why; notes, terms and dates stay editable.
    */
   linesLockedReason?: string;
+  /** Why the currency can't change (an invoice with payments): read-only, and says why. */
+  currencyLockedReason?: string;
   /**
    * Edit Client (#519): saves the chosen client's details and returns them; the document shows the
    * new name and address. Throw to report a failure. Without it there's no Edit Client.
@@ -1244,6 +1246,7 @@ export function PaperDocumentEditor({
   onClientChange,
   onOnlinePaymentsChange,
   linesLockedReason,
+  currencyLockedReason,
   onUpdateClient,
   onCreateTax,
   saveControl,
@@ -2077,7 +2080,8 @@ export function PaperDocumentEditor({
                             onClick={() => {
                               clientSeeded.current = true;
                               setSelectedClient(c);
-                              if (c.currencyCode) setCurrencyCode(c.currencyCode);
+                              if (c.currencyCode && !currencyLockedReason)
+                                setCurrencyCode(c.currencyCode);
                               setClientPickerOpen(false);
                             }}
                             style={{
@@ -3642,6 +3646,8 @@ export function PaperDocumentEditor({
                     aria-label="Currency"
                     style={{ height: 32, fontSize: 12.5, width: "100%", maxWidth: "100%" }}
                     value={currencyCode}
+                    disabled={Boolean(currencyLockedReason)}
+                    aria-describedby={currencyLockedReason ? "ui-paper-currency-locked" : undefined}
                     onChange={(e) => {
                       currencyPicked.current = true;
                       setCurrencyCode(e.target.value);
@@ -3653,6 +3659,14 @@ export function PaperDocumentEditor({
                       </option>
                     ))}
                   </select>
+                  {currencyLockedReason ? (
+                    <div
+                      id="ui-paper-currency-locked"
+                      style={{ fontSize: 11.5, color: "#475569", marginTop: 4 }}
+                    >
+                      {currencyLockedReason}
+                    </div>
+                  ) : null}
                 </div>
               </div>
             ) : null}
