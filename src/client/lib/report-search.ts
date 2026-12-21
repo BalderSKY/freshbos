@@ -69,6 +69,10 @@ export type ReportSearch = {
   view?: string;
   /** Expense Report: "internal" (expenses with no client) or "clients" (with any client). */
   limitTo?: string;
+  /** Time Entry Details: Hours / Statuses (billed, unbilled, non-billable). */
+  timeStatus?: string;
+  /** Customize Report: the extra columns shown, comma-separated. */
+  columns?: string;
   /** Sortable headers: the column key the rows are sorted by, and which way. */
   sort?: string;
   order?: "asc" | "desc";
@@ -100,6 +104,8 @@ export const REPORT_FILTER_PARAMS = {
   view: /^details$/,
   limitTo: /^(internal|clients)$/,
   project: /^[\w.-]{1,100}$/,
+  timeStatus: /^(billed|unbilled|non-billable)$/,
+  columns: /^[\w-]+(,[\w-]+){0,19}$/,
 } as const satisfies Partial<Record<keyof ReportSearch, RegExp>>;
 export type ReportFilterParam = keyof typeof REPORT_FILTER_PARAMS;
 
@@ -186,6 +192,10 @@ export function validateReportSearch(search: Record<string, unknown>): ReportSea
     const value = str(search[key]);
     if (value && REPORT_FILTER_PARAMS[key].test(value)) out[key] = value;
   }
+  const timeStatus = str(search.timeStatus);
+  if (timeStatus && REPORT_FILTER_PARAMS.timeStatus.test(timeStatus)) out.timeStatus = timeStatus;
+  const columns = str(search.columns, 400);
+  if (columns && REPORT_FILTER_PARAMS.columns.test(columns)) out.columns = columns;
   const sort = str(search.sort, 60);
   if (sort && /^[\w-]+$/.test(sort)) {
     out.sort = sort;

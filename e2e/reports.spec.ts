@@ -524,3 +524,55 @@ test("Team Utilization: one team member, their Utilization Rate and time by clie
   await main.getByRole("row").filter({ hasText: project.title }).getByRole("cell").nth(1).click();
   await expect(page).toHaveURL(new RegExp(`/projects/${project.sourceId}`));
 });
+
+// #975: Time Entry Details' Group By, Limit To and Customize Report, and its client links.
+test("Time Entry Details: group by client, limit to unbilled hours, add the cost columns", async ({
+  page,
+}) => {
+  const client = await createClient(page);
+  const note = uniq("Billable design");
+  const other = uniq("Non-billable admin");
+  await create(page, "timeEntries", {
+    isLogged: true,
+    duration: 2 * 3600,
+    billable: true,
+    note,
+    startedAt: `${today()}T12:00:00`,
+    clientSourceId: client.sourceId,
+  });
+  await create(page, "timeEntries", {
+    isLogged: true,
+    duration: 3600,
+    billable: false,
+    note: other,
+    startedAt: `${today()}T12:00:00`,
+    clientSourceId: client.sourceId,
+  });
+
+  await page.goto(`/reports/time-entry-details?preset=thisMonth&clients=${client.sourceId}`);
+  const main = page.getByRole("main");
+  await expect(main).toContainText(note);
+  await expect(main).toContainText(other);
+  await page.getByRole("button", { name: "Report Settings" }).click();
+  const drawer = page.getByRole("dialog", { name: "Report Settings" });
+  await drawer.getByLabel("Group By").selectOption({ label: "Client" });
+  await drawer.getByLabel("Hours / Statuses").selectOption({ label: "Unbilled" });
+  await drawer.getByLabel("Total Cost").check();
+  await drawer.getByRole("button", { name: "Apply" }).click();
+  await expect(page).toHaveURL(/groupBy=client/);
+  await expect(page).toHaveURL(/timeStatus=unbilled/);
+  await expect(page).toHaveURL(/columns=cost/);
+  await expect(main).toContainText(note);
+  await expect(main).not.toContainText(other);
+  await expect(main).toContainText(`Total for ${client.organization}`);
+  await expect(main.getByRole("columnheader", { name: "Total Cost" })).toBeVisible();
+  await expect(main).toContainText("Unbilled");
+
+  // The client cell opens the client.
+  await main
+    .getByRole("row")
+    .filter({ hasText: note })
+    .getByRole("link", { name: client.organization })
+    .click();
+  await expect(page).toHaveURL(new RegExp(`/clients/${client.sourceId}`));
+});

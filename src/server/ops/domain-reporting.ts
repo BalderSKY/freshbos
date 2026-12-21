@@ -182,6 +182,10 @@ export const ReportInput = z.object({
   view: reportParam,
   /** Expense Report: "internal" or "clients" (#965). */
   limitTo: reportParam,
+  /** Time Entry Details: Hours / Statuses, "billed", "unbilled" or "non-billable" (#975). */
+  timeStatus: reportParam,
+  /** Customize Report: extra columns, comma-separated (Time Entry Details: rate, cost-rate, cost). */
+  columns: z.string().max(400).optional(),
   /** Audit Log: the previous page's `nextCursor`, for older events. */
   cursor: z.string().max(300).optional(),
 });
@@ -215,8 +219,11 @@ function runReportFor(
       : null;
   // Members who see only their own expenses see only those (and their own trips).
   const ownExpenses = scope.expenses === "own" ? { ownerIds: scope.ownerIds } : null;
+  // Team rates (Time Entry Details' Billable Rate and Cost columns) are for owners and admins, as
+  // Team Members shows them (#935).
+  const seesRates = sessionOf(ctx).member.permissions.capabilities.canEditTeamRoles === true;
   return withRequestCache(db, () =>
-    runReport(db, type, params, { allowClient, ownTime, ownExpenses }),
+    runReport(db, type, params, { allowClient, ownTime, ownExpenses, seesRates }),
   );
 }
 

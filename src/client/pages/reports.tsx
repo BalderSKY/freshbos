@@ -67,7 +67,7 @@ type ReportRow = {
   href?: string;
   /**
    * Where each cell opens, by cell index. On a `clickable` row, its amounts (an aging bucket's
-   * invoices, #967); otherwise a link on the cell's text (a client, an invoice number, #969).
+   * invoices, #967); otherwise a link on the cell's text (a client, an invoice number, #969; a time entry's project, #975).
    */
   cellHrefs?: Array<string | null>;
   pinned?: boolean;
@@ -111,6 +111,10 @@ type Report = {
   taxes?: Array<{ value: string; label: string }>;
   /** Choices for the report's own filters that come from its data (Item Sales' items, #966). */
   filterOptions?: Record<string, Array<{ value: string; label: string }>>;
+  /** Time Entry Details: the projects it can be filtered to (#975). */
+  projects?: Array<{ value: string; label: string }>;
+  /** Time Entry Details: Customize Report offers the rate and cost columns (#975). */
+  rateColumns?: boolean;
   generatedAt: string;
 };
 
@@ -1156,14 +1160,15 @@ function ReportDetailView() {
   // Audit Log only: one record's changes, when opened from an invoice's View Audit Log.
   const appliedRecord = reportId === "audit-log" ? (search.record ?? "") : "";
   // Time Entry Details and the profitability reports only: one project, as from its Reports tab.
-  const appliedProject = [
+  // A report with a Project filter in its drawer keeps it with the other filters instead.
+  const projectReport = [
     "time-entry-details",
     "project-profitability",
     "profitability-summary",
     "profitability-details",
-  ].includes(reportId)
-    ? (search.project ?? "")
-    : "";
+  ].includes(reportId);
+  const projectIsField = filters.fields.some((f) => fieldParam(f) === "project");
+  const appliedProject = projectReport && !projectIsField ? (search.project ?? "") : "";
   // Sortable headers (#962): the column and direction, kept in the URL.
   const sortKey = filters.sortable ? (search.sort ?? "") : "";
   const sortOrder: SortDirection = search.order === "desc" ? "desc" : "asc";
@@ -1641,7 +1646,7 @@ function ReportDetailView() {
                 </button>
               </div>
             ) : null}
-            {appliedProject ? (
+            {projectReport && search.project ? (
               <div className="no-print" style={{ fontSize: 13 }}>
                 <button
                   type="button"

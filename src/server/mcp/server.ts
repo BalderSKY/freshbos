@@ -340,12 +340,12 @@ const TOOLS: ToolDef[] = [
         clients: {
           type: "string",
           description:
-            "Reports with a Clients filter (recurring-revenue, recurring-revenue-details, …): the clients' sourceIds, comma-separated (ignored by the others)",
+            'Reports with a Clients filter (recurring-revenue, recurring-revenue-details, …): the clients\' sourceIds, comma-separated (ignored by the others). Time Entry Details: "internal" is time for no client',
         },
         groupBy: {
           type: "string",
           description:
-            'Reports with a Group By option: the grouping (ignored by the others). Accounts Aging and Accounts Payable Aging: "overdue" (default, days past due) or "outstanding" (days since issue). Profit and Loss and Revenue by Client: Break Down Totals by "month", "quarter", "year" or "total". Expense Report: "category" (default), "merchant", "source", "client" or "project"',
+            'Reports with a Group By option: the grouping (ignored by the others). Accounts Aging and Accounts Payable Aging: "overdue" (default, days past due) or "outstanding" (days since issue). Profit and Loss and Revenue by Client: Break Down Totals by "month", "quarter", "year" or "total". Expense Report: "category" (default), "merchant", "source", "client" or "project". Time Entry Details: member, client, project, service or week',
         },
         percentOfIncome: {
           type: "string",
@@ -363,6 +363,16 @@ const TOOLS: ToolDef[] = [
           enum: ["outstanding"],
           description:
             "Revenue by Client: what is still owed on the period's invoices (FreshBooks' Total Outstanding) instead of revenue",
+        },
+        timeStatus: {
+          type: "string",
+          enum: ["billed", "unbilled", "non-billable"],
+          description: "Time Entry Details: only billed, unbilled or non-billable time",
+        },
+        columns: {
+          type: "string",
+          description:
+            "Time Entry Details: extra columns, comma-separated: rate (Billable Rate), cost-rate, cost (Total Cost). Owners and admins only.",
         },
         client: {
           type: "string",
