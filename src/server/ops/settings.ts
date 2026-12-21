@@ -14,6 +14,7 @@ import { lateFeeProblem, normalizeRemindersSettings } from "../../shared/late-pa
 import { isValidFiscalYearEnd, parseFiscalYearEndMonth } from "../../shared/fiscal-year";
 import {
   emailSetupProblem,
+  emailTransportNeedsOwnerReview,
   parseAddress,
   resolveEmailTransportConfig,
 } from "../services/email-service";
@@ -119,6 +120,8 @@ export const getAll = defineOp({
       problem: emailProblem,
       /** The provider mail goes through: EMAIL_PROVIDER (Worker variable) or the saved setting. */
       activeProvider: resolveEmailTransportConfig(db).provider,
+      /** True when a business sending setup wasn't saved/confirmed by an owner yet (#953). */
+      transportNeedsOwnerReview: emailTransportNeedsOwnerReview(db),
     };
     const stripe = getStripeStatus({ db, env });
     const paypal = getPayPalStatus({ db });
@@ -186,6 +189,13 @@ export const getSection = defineOp({
     const all = readSettings(db) as Record<string, unknown>;
     if (section === "reminders") return normalizeRemindersSettings(all.reminders);
     if (section === "time-tracking") return withDefaultHourlyRate(db, all[section]);
+    if (section === "emails") {
+      const redacted = redactSettings(Object.hasOwn(all, section) ? all[section] : {});
+      return {
+        ...(isRecord(redacted) ? redacted : {}),
+        transportNeedsOwnerReview: emailTransportNeedsOwnerReview(db),
+      };
+    }
     return redactSettings(Object.hasOwn(all, section) ? all[section] : {});
   },
 });
@@ -463,14 +473,37 @@ export const updateSection = defineOp({
     // to change: that mail also carries sign-in links for the business's people, so whoever
     // controls it could read them (src/server/services/account-mail.ts). Admins still edit the
     // templates, reply-to and signature. The page saves the whole section: unchanged values pass.
-    if (section === "emails" && !Array.isArray(body) && auth.member.role !== "owner") {
+    if (section === "emails" && !Array.isArray(body)) {
+      // Server-managed / computed fields: clients can't spoof who last changed the transport.
+      const {
+        transportChangedByRole: _ignoredRole,
+        transportChangedByUserId: _ignoredUserId,
+        transportNeedsOwnerReview: _ignoredReview,
+        configured: _ignoredConfigured,
+        problem: _ignoredProblem,
+        activeProvider: _ignoredActiveProvider,
+        ...clean
+      } = body;
+      body = clean;
       const changed = changedEmailTransportFields(ctx.db, body);
-      if (changed.length)
+      if (auth.member.role !== "owner" && changed.length)
         throw new OpError(
           403,
           "Only an owner can change how this business sends email (provider, server, API key and From address).",
           { fields: changed },
         );
+      // Record which role and user saved the sending setup whenever sending fields change, or when
+      // an Owner saves Settings → Email to confirm a pre-existing / non-owner setup (#953).
+      if (
+        changed.length > 0 ||
+        (auth.member.role === "owner" && emailTransportNeedsOwnerReview(ctx.db))
+      ) {
+        body = {
+          ...body,
+          transportChangedByRole: auth.member.role,
+          transportChangedByUserId: auth.userSourceId,
+        };
+      }
     }
     // Email templates (Settings → Email → Email templates): only known types, checked, trimmed.
     if (section === "emails" && !Array.isArray(body) && body.templates !== undefined) {
@@ -568,7 +601,14 @@ export const updateSection = defineOp({
       data:
         section === "time-tracking"
           ? withDefaultHourlyRate(ctx.db, redactSettings(data))
-          : redactSettings(data),
+          : section === "emails"
+            ? {
+                ...(isRecord(redactSettings(data))
+                  ? (redactSettings(data) as Record<string, unknown>)
+                  : {}),
+                transportNeedsOwnerReview: emailTransportNeedsOwnerReview(ctx.db),
+              }
+            : redactSettings(data),
     };
   },
 });
