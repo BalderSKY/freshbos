@@ -10,7 +10,7 @@ import { allFreshBooksEndpoints } from "../shared/freshbooks-endpoints";
 import { refOrNull, sourceId } from "./context";
 import type { ImportContext } from "./context";
 import { normalizeEstimateStatus, normalizeInvoiceStatus } from "./index";
-import { importRecordBatch, recordSourceExport } from "./records";
+import { importDeletedRecords, importRecordBatch, recordSourceExport } from "./records";
 
 let sqlite: Database.Database | undefined;
 afterEach(() => {
@@ -141,6 +141,59 @@ describe("starter expense categories", () => {
       sqlite!.prepare("SELECT category_source_id AS c FROM expenses WHERE source_id = '900'").get(),
     ).toEqual({ c: "5003" });
   });
+});
+
+describe("the category that comes with an expense", () => {
+  const rent = { id: 4, categoryid: 4, category: "Rent", vis_state: 0 };
+  const expense = (id: number) => ({
+    id,
+    expenseid: id,
+    categoryid: 4,
+    vendor: "Example Properties",
+    amount: { amount: "10.00", code: "USD" },
+    date: "2026-01-02",
+    category: rent,
+  });
+  const categories = () =>
+    sqlite!.prepare("SELECT source_id AS id, category FROM expense_categories").all();
+  const importInto = (c: ImportContext, mode: "merge" | "refresh", endpoint: string, raw: object) =>
+    importRecordBatch(c, { exportId: "x", mode }, endpoint, [raw]);
+
+  it("leaves a category renamed here alone, unless the import overwrites", () => {
+    const c = ctx();
+    importInto(c, "merge", "expenses", expense(77));
+    expect(categories()).toEqual([{ id: "4", category: "Rent" }]);
+    c.sqlite.prepare("UPDATE expense_categories SET category = 'Studio rent'").run();
+    // A new expense in FreshBooks, on a later import.
+    expect(importInto(c, "merge", "expenses", expense(78))).toMatchObject({ imported: 1 });
+    expect(categories()).toEqual([{ id: "4", category: "Studio rent" }]);
+    const gone = importDeletedRecords(c, { exportId: "x" }, "expenses", [
+      { ...expense(77), vis_state: 1 },
+    ]);
+    expect(gone.deleted).toHaveLength(1);
+    expect(categories()).toEqual([{ id: "4", category: "Studio rent" }]);
+    importInto(c, "refresh", "expenses", expense(78));
+    expect(categories()).toEqual([{ id: "4", category: "Rent" }]);
+  });
+
+  it.each(["merge", "refresh"] as const)(
+    "doesn't replace a category made here with the same id, and the clash is reported (%s)",
+    (mode) => {
+      const c = ctx();
+      c.sqlite
+        .prepare(
+          "INSERT INTO expense_categories (source_id, category, is_cogs, raw_json) VALUES ('4', 'My own category', 0, '{}')",
+        )
+        .run();
+      expect(importInto(c, mode, "expenses", expense(77))).toMatchObject({ imported: 1 });
+      expect(categories()).toEqual([{ id: "4", category: "My own category" }]);
+      // The expense keeps the category FreshBooks gave it in its own record.
+      expect(sqlite!.prepare("SELECT raw_json AS raw FROM expenses").get()).toMatchObject({
+        raw: expect.stringContaining('"category":"Rent"'),
+      });
+      expect(importInto(c, mode, "expenseCategories", rent)).toMatchObject({ conflicts: ["4"] });
+    },
+  );
 });
 
 describe("a record that can't be saved", () => {

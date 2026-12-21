@@ -201,6 +201,17 @@ export function importRecordBatch(
     return Boolean(lockDate && d && d <= lockDate);
   };
 
+  const localCategory = sqlite.prepare(
+    "SELECT 1 FROM expense_categories WHERE source_id = ? LIMIT 1",
+  );
+  /** Whether an expense's category is written: as in its own step, not over one made or kept here. */
+  const writesCategory = (category: JsonRecord) => {
+    const id = sourceId(category);
+    if (previous.get("expenseCategories", id)) return !skipExisting;
+    foldSeededExpenseCategory(ctx, category);
+    return !localCategory.get(id);
+  };
+
   const importOne = (raw: unknown, result: BatchResult) => {
     if (!isRecord(raw)) return;
     const id = sourceId(raw);
@@ -246,10 +257,12 @@ export function importRecordBatch(
     const meta = { exportId: options.exportId, importedAt: ctx.importedAt };
     upsertSourceRecord(sqlite, meta, endpointId, raw);
     importDomainRecord(ctx, endpointId, raw);
-    // importExpense also writes the expense's category. Record it as imported, or the later
-    // expenseCategories step finds the row without a source record and reports it as a conflict.
-    if (endpointId === "expenses" && isRecord(raw.category))
+    // An expense brings its category along. Record it as imported, or the later expenseCategories
+    // step finds the row without a source record and reports it as a conflict.
+    if (endpointId === "expenses" && isRecord(raw.category) && writesCategory(raw.category)) {
       upsertSourceRecord(sqlite, meta, "expenseCategories", raw.category);
+      importDomainRecord(ctx, "expenseCategories", raw.category);
+    }
     upsertBusinessResource(sqlite, endpointId, raw);
     if (!NORMALIZED_ONLY.has(endpointId)) upsertGeneric(sqlite, endpointId, raw);
     result.imported += 1;

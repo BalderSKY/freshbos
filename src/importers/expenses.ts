@@ -128,7 +128,6 @@ export function importExpense(ctx: ImportContext, raw: JsonRecord) {
       rawJson: JSON.stringify(raw),
     });
 
-  if (isRecord(raw.category)) importExpenseCategory(ctx, raw.category);
   // include[]=expense_profile: the recurring expense this one was created from.
   if (isRecord(raw.expense_profile))
     importExpenseProfile(ctx, {
