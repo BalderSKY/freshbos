@@ -128,7 +128,6 @@ export function importExpense(ctx: ImportContext, raw: JsonRecord) {
       rawJson: JSON.stringify(raw),
     });
 
-  if (isRecord(raw.category)) importExpenseCategory(ctx, raw.category);
   // include[]=expense_profile: the recurring expense this one was created from.
   if (isRecord(raw.expense_profile))
     importExpenseProfile(ctx, {
@@ -316,7 +315,7 @@ function moveCategoryReferences(ctx: ImportContext, from: string, to: string) {
  * Only untouched seeded rows (a starter name, never imported) are changed; categories the owner
  * created or renamed are left alone, and a real clash is still reported by the import.
  */
-export function foldSeededExpenseCategory(ctx: ImportContext, raw: JsonRecord): void {
+export function foldSeededExpenseCategory(ctx: ImportContext, raw: JsonRecord): boolean {
   const categorySourceId = sourceId(raw);
   const name = stringOrNull(raw.category);
   const seeded = (
@@ -330,13 +329,30 @@ export function foldSeededExpenseCategory(ctx: ImportContext, raw: JsonRecord): 
       )
       .all() as Array<{ sourceId: string; category: string | null }>
   ).filter((row) => row.category && SEEDED_CATEGORY_NAMES.has(normalizeCategoryName(row.category)));
-  if (seeded.length === 0) return;
+  if (seeded.length === 0) return false;
 
   const sameId = seeded.find((row) => row.sourceId === categorySourceId);
   const sameName = name
     ? seeded.find((row) => normalizeCategoryName(row.category!) === normalizeCategoryName(name))
     : undefined;
-  if (sameName?.sourceId === categorySourceId) return; // the upsert turns it into the import
+  if (sameName?.sourceId === categorySourceId) return true; // the upsert turns it into the import
+  // A category created or renamed here sits on this id: don't fold another starter row into it.
+  if (
+    !sameId &&
+    ctx.sqlite
+      .prepare(
+        `SELECT 1 FROM expense_categories c
+         WHERE c.source_id = ?
+           AND NOT EXISTS (
+             SELECT 1 FROM source_records r
+             WHERE r.endpoint_id = 'expenseCategories' AND r.source_id = c.source_id
+           )
+         LIMIT 1`,
+      )
+      .get(categorySourceId)
+  ) {
+    return false;
+  }
 
   if (sameId) {
     // Another starter category sits on the FreshBooks id: give it the next free id.
@@ -356,6 +372,7 @@ export function foldSeededExpenseCategory(ctx: ImportContext, raw: JsonRecord): 
     moveCategoryReferences(ctx, sameName.sourceId, categorySourceId);
     ctx.sqlite.prepare("DELETE FROM expense_categories WHERE source_id = ?").run(sameName.sourceId);
   }
+  return false;
 }
 
 export function importExpenseCategory(ctx: ImportContext, raw: JsonRecord) {
