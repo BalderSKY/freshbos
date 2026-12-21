@@ -5013,11 +5013,78 @@ main.content:focus {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 20px;
 }
+.settings-page-frame {
+  max-width: 1120px;
+  margin: 0 auto;
+  padding-bottom: 48px;
+}
+.settings-standalone-solo {
+  max-width: 820px;
+  min-width: 0;
+  padding-bottom: 48px;
+}
+.settings-page-title {
+  font-size: 26px;
+  font-weight: 700;
+  color: var(--text);
+  margin: 0;
+}
 .settings-detail-layout {
   display: grid;
   grid-template-columns: 230px minmax(0, 1fr);
   gap: 24px;
   align-items: start;
+}
+.settings-section-nav {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.settings-section-nav > button {
+  text-align: left;
+  padding: 9px 12px;
+  border-radius: 6px;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font-weight: 500;
+  font-size: 13px;
+  cursor: pointer;
+}
+.settings-section-nav > button[aria-current="page"] {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 700;
+}
+.settings-detail-stack {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
+}
+.mcp-copy-btn {
+  min-width: 94px;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.offsite-provider-group {
+  display: inline-grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  justify-self: start;
+  gap: 8px;
+  max-width: 100%;
+}
+.offsite-provider-group > button.btn {
+  justify-content: center;
+  font-weight: 600;
+}
+.services-bulk-btn {
+  min-width: 84px;
+  justify-content: center;
 }
 .settings-detail-body {
   padding: 24px;

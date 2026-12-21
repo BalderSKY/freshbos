@@ -10,9 +10,8 @@
  * Changing the provider turns it off again (server side, src/server/settings-store.ts).
  */
 import { useEffect, useMemo, useState } from "react";
-import { Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, Check, FlaskConical, Play, Sparkles, X } from "lucide-react";
+import { Check, FlaskConical, Play, Sparkles, X } from "lucide-react";
 import { APP_NAME } from "../../shared/app-info";
 import { apiGet, apiSend, errorMessage, useResourceList } from "../lib/api";
 import type { GenericRow } from "../lib/api";
@@ -21,6 +20,7 @@ import { FreeTextCombobox } from "../components/inputs";
 import type { Option } from "../components/inputs";
 import { EXPENSE_CATEGORY_CHANGE_KEYS } from "../lib/expense-query-keys";
 import { useToast } from "../components/toast";
+import { SettingsPageFrame } from "./settings/settings-nav";
 
 type ProviderInfo = {
   id: string;
@@ -328,7 +328,16 @@ export function AiSettingsPage() {
     if (rows.length) toast(`Accepted ${rows.length} suggestion(s)`, "success");
   };
 
-  if (statusQuery.isLoading || settingsQuery.isLoading) return <Loading />;
+  if (statusQuery.isLoading || settingsQuery.isLoading)
+    return (
+      <SettingsPageFrame
+        section="ai"
+        title="AI Categorization"
+        description="Categorize expenses the rules can't place, with a decision model that picks from your own categories."
+      >
+        <Loading />
+      </SettingsPageFrame>
+    );
   const status = statusQuery.data;
   const suggestions = suggestionsQuery.data ?? [];
   const savedProvider = settingsQuery.data?.provider ?? "";
@@ -349,24 +358,11 @@ export function AiSettingsPage() {
         : "the AI provider";
 
   return (
-    <div style={{ maxWidth: 900, display: "grid", gap: 20 }}>
-      <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-        <Link
-          to="/settings"
-          className="btn btn-secondary"
-          style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
-        >
-          <ArrowLeft size={14} /> Settings
-        </Link>
-        <div>
-          <h1 style={{ margin: 0, fontSize: 22 }}>AI Categorization</h1>
-          <p className="muted" style={{ margin: "2px 0 0", fontSize: 13.5 }}>
-            Categorize expenses the rules can't place, with a decision model that picks from your
-            own categories.
-          </p>
-        </div>
-      </div>
-
+    <SettingsPageFrame
+      section="ai"
+      title="AI Categorization"
+      description="Categorize expenses the rules can't place, with a decision model that picks from your own categories."
+    >
       {error ? (
         <div className="notice warn" role="alert">
           {error}
@@ -893,6 +889,6 @@ export function AiSettingsPage() {
           </section>
         </>
       ) : null}
-    </div>
+    </SettingsPageFrame>
   );
 }
