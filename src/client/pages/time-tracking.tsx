@@ -1250,8 +1250,11 @@ export function TimeTrackingPage() {
   );
 
   const handleExportCsv = async () => {
-    // Every entry (the member's, when one is picked), as the few fields the server lists.
-    const every = await fetchAllTimeEntries(memberFilter);
+    // Every entry (the member's, when one is picked), as the few fields the server lists. From the
+    // All view, the ones its search, filters and dates match, in its order.
+    const every = await (view === "All"
+      ? fetchAllTimeEntries(memberFilter, allTable, allDateRange)
+      : fetchAllTimeEntries(memberFilter));
     exportCsv(
       "time-entries",
       every.map((e) => ({
@@ -1262,7 +1265,7 @@ export function TimeTrackingPage() {
         service: e.serviceName,
         note: e.note,
         durationHMM: formatHMM(e.duration),
-        hoursDecimal: (e.duration / 3600).toFixed(2),
+        hoursDecimal: (e.duration / 3600).toFixed(4),
         status: e.billed ? "Billed" : e.billable ? "Unbilled" : "Non-Billable",
       })),
     );
