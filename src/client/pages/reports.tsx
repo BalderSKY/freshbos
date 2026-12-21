@@ -31,6 +31,7 @@ import { NotFoundScreen } from "../components/route-status";
 import { moneyDecimals } from "../../shared/money";
 import { reportCsvRows, reportFileName, sortReportRows } from "../../shared/report-export";
 import type { SortDirection } from "../../shared/report-export";
+import { joinEncodedValues } from "../../shared/report-multi-value";
 import { DialogBox } from "../components/form-bits";
 import {
   applyQuickFilter,
@@ -1168,7 +1169,10 @@ function ReportDetailView() {
   const appliedFilters: Partial<Record<ReportFilterParam, string>> = {};
   for (const field of filters.fields) {
     const param = fieldParam(field);
-    const value = search[param];
+    // Item Sales (#1002): keep legacy single-item `?item=` links working as `items`.
+    const value =
+      search[param] ??
+      (param === "items" && search.item ? joinEncodedValues([search.item]) : undefined);
     if (value) appliedFilters[param] = value;
   }
   // General Ledger only: one account, when opened from the Chart of Accounts.

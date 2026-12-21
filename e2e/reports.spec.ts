@@ -449,15 +449,17 @@ test("Retainer Summary: a client's period, its hours used and its time by projec
   await expect(drawer.getByLabel("Period")).toContainText("(current)");
 });
 
-// #969: Payments Collected's Clients and Payment Method filters, and its client links.
+// #969, #996: Payments Collected's Clients and multi-select Payment Method filters, and its client links.
 test("Payments Collected filters by client and payment method", async ({ page }) => {
   const method = uniq("Barter");
+  const secondMethod = uniq("Wire");
   const acme = await createClient(page, uniq("Paying Client"));
   const other = await createClient(page, uniq("Other Client"));
   for (const [client, amount, type] of [
     [acme, 40, method],
     [acme, 60, "Check"],
     [other, 25, method],
+    [other, 35, secondMethod],
   ] as const) {
     const invoice = await createInvoice(page, client.sourceId, amount, {
       createDate: today(),
@@ -476,13 +478,24 @@ test("Payments Collected filters by client and payment method", async ({ page })
   await page.getByRole("button", { name: "Report Settings" }).click();
   const drawer = page.getByRole("dialog", { name: "Report Settings" });
   await expect(drawer.getByLabel("Payment For")).toBeVisible();
+  // Add two payment methods as chips, remove one, then re-add both (#996).
   await drawer.getByLabel("Payment Method").selectOption({ label: method });
+  await drawer.getByLabel("Payment Method").selectOption({ label: secondMethod });
+  const chips = drawer.getByRole("list", { name: "Chosen payment method" });
+  await expect(chips).toContainText(method);
+  await expect(chips).toContainText(secondMethod);
+  await chips.getByRole("button", { name: `Remove ${secondMethod}` }).click();
+  await expect(chips).not.toContainText(secondMethod);
+  await drawer.getByLabel("Payment Method").selectOption({ label: secondMethod });
   await drawer.getByLabel("Currency").selectOption({ label: "All Currencies" });
   await drawer.getByRole("button", { name: "Apply" }).click();
   await expect(page).toHaveURL(/paymentMethod=/);
   await expect(page).toHaveURL(/allCurrencies=1/);
   const main = page.getByRole("main");
   await expect(main).toContainText(other.organization);
+  await expect(main.getByRole("row").filter({ hasText: secondMethod })).toHaveCount(1);
+  // Check (not chosen) is excluded for acme.
+  await expect(main.getByRole("row").filter({ hasText: acme.organization })).toHaveCount(1);
 
   await page.goto(
     `/reports/payments-collected?preset=thisYear&clients=${acme.sourceId}&paymentMethod=${encodeURIComponent(method)}`,
@@ -493,6 +506,76 @@ test("Payments Collected filters by client and payment method", async ({ page })
   await expect(main).not.toContainText(other.organization);
   await row.getByRole("link", { name: acme.organization }).click();
   await expect(page).toHaveURL(new RegExp(`/clients/${acme.sourceId}`));
+});
+
+// #1002: multi-select Items (including names with commas) on Item Sales and Invoice Status on Invoice Details.
+test("Item Sales and Invoice Details support multi-select Items and Invoice Status", async ({
+  page,
+}) => {
+  const client = await createClient(page, uniq("Multi Client"));
+  const commaItem = `${uniq("Design")}, Print`;
+  const secondItem = uniq("Hosting");
+  const skippedItem = uniq("Consulting");
+  const paid = await createInvoice(page, client.sourceId, 150, {
+    createDate: today(),
+    dueDate: today(),
+    lines: [
+      { name: commaItem, qty: 1, unitCost: 100 },
+      { name: secondItem, qty: 1, unitCost: 50 },
+    ],
+  });
+  await create(page, "payments", {
+    invoiceSourceId: paid.sourceId,
+    amount: 150,
+    date: today(),
+    type: "Bank Transfer",
+  });
+  const overdue = await createInvoice(page, client.sourceId, 90, {
+    createDate: "2025-01-01",
+    dueDate: "2025-01-02",
+    lines: [{ name: skippedItem, qty: 1, unitCost: 90 }],
+  });
+  const draft = await createInvoice(page, client.sourceId, 40, {
+    status: "draft",
+    createDate: today(),
+    lines: [{ name: skippedItem, qty: 1, unitCost: 40 }],
+  });
+
+  // Item Sales: pick two items (one with a comma in its name), verify chips and filtered rows.
+  await page.goto(`/reports/item-sales?start=2025-01-01&end=${today()}&clients=${client.sourceId}`);
+  const main = page.getByRole("main");
+  await expect(main).toContainText(skippedItem);
+  await page.getByRole("button", { name: "Report Settings" }).click();
+  const drawer = page.getByRole("dialog", { name: "Report Settings" });
+  await drawer.getByLabel("Items").selectOption({ label: commaItem });
+  await drawer.getByLabel("Items").selectOption({ label: secondItem });
+  const itemChips = drawer.getByRole("list", { name: "Chosen items" });
+  await expect(itemChips).toContainText(commaItem);
+  await expect(itemChips).toContainText(secondItem);
+  await drawer.getByRole("button", { name: "Apply" }).click();
+  await expect(page).toHaveURL(/items=/);
+  await expect(main).toContainText(commaItem);
+  await expect(main).toContainText(secondItem);
+  await expect(main).not.toContainText(skippedItem);
+
+  // Invoice Details: pick Paid and Overdue, verify chips, remove one and re-add, verify filtered invoices.
+  await page.goto(
+    `/reports/invoice-details?start=2025-01-01&end=${today()}&clients=${client.sourceId}`,
+  );
+  await page.getByRole("button", { name: "Report Settings" }).click();
+  await drawer.getByLabel("Invoice Status").selectOption({ label: "Paid" });
+  await drawer.getByLabel("Invoice Status").selectOption({ label: "Overdue" });
+  const statusChips = drawer.getByRole("list", { name: "Chosen invoice status" });
+  await expect(statusChips).toContainText("Paid");
+  await expect(statusChips).toContainText("Overdue");
+  await statusChips.getByRole("button", { name: "Remove Overdue" }).click();
+  await expect(statusChips).not.toContainText("Overdue");
+  await drawer.getByLabel("Invoice Status").selectOption({ label: "Overdue" });
+  await drawer.getByRole("button", { name: "Apply" }).click();
+  await expect(page).toHaveURL(/invoiceStatus=paid(%2C|,)overdue/);
+  await expect(main).toContainText(`#${paid.invoiceNumber}`);
+  await expect(main).toContainText(`#${overdue.invoiceNumber}`);
+  await expect(main).not.toContainText(`#${draft.invoiceNumber}`);
 });
 
 // #974: Team Utilization's Team Member filter, Utilization Rate and client/project breakdown.

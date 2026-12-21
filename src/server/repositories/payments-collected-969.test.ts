@@ -105,6 +105,19 @@ describe("Payments Collected filters (#969)", () => {
     expect(r.paymentMethods?.map((m) => m.value)).toEqual(["Check", "Credit Card"]);
   });
 
+  it("Payment Method (#996): matches any of several comma-separated methods, any case", async () => {
+    const { db, acme, invoice, pay } = await setup();
+    pay(invoice(acme.sourceId, 50), 50, "Cash", "2024-03-15");
+    const r = runReport(db, "payments-collected", {
+      ...YEAR,
+      paymentMethod: "cash, credit card",
+    });
+    expect(card(r, "Total Collected")).toBe(250);
+    expect(lines(r).map((x) => x.cells[3])).toEqual(["Cash", "Credit Card"]);
+    // Every method in the period stays selectable, whichever are chosen.
+    expect(r.paymentMethods?.map((m) => m.value)).toEqual(["Cash", "Check", "Credit Card"]);
+  });
+
   it("links the client and the invoice number", async () => {
     const { db, acme } = await setup();
     const r = runReport(db, "payments-collected", { ...YEAR, clients: acme.sourceId });

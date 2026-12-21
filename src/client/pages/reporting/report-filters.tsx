@@ -17,6 +17,8 @@
  *       { kind: "groupBy", options: [{ value: "client", label: "Client" }] }, // ?groupBy=client
  *       { kind: "select", param: "paymentFor", label: "Payment For", allLabel: "All Payments",
  *         options: [{ value: "invoice", label: "Invoices" }] },    // ?paymentFor=invoice
+ *       { kind: "multiSelect", param: "invoiceStatus", label: "Invoice Status",
+ *         allLabel: "All Statuses", options: [...] },              // ?invoiceStatus=paid,overdue
  *       { kind: "text", param: "entryNumber", label: "Entry Number" }, // ?entryNumber=INV-1
  *       { kind: "toggles", param: "columns", label: "Customize Report",
  *         options: [{ value: "rate", label: "Billable Rate" }] },  // ?columns=rate (checkboxes)
@@ -49,6 +51,7 @@ import type { AsOfPresetKey, PresetOption, RangePresetKey } from "../../../share
 import { isAsOfReport, usesAccountingMethod } from "./report-modes";
 import { DEFAULT_RANGE_PRESET } from "./report-period";
 import { AUDIT_CHANGE_TYPES } from "../../../shared/audit-filters";
+import { joinEncodedValues, splitEncodedValues } from "../../../shared/report-multi-value";
 import type { PeriodMode, ReportPeriod } from "./report-period";
 
 export type FilterOption = { value: string; label: string };
@@ -90,6 +93,22 @@ export type ReportFilterField =
       allLabel?: string;
       /** Built from the report, and the drawer's other choices (Period follows Client). */
       options: Options;
+    }
+  /**
+   * Any number of choices from a list: chosen values as removable chips, plus a select to add
+   * another. None chosen means all (`allLabel`). Values are comma-joined by default; `parse` and
+   * `format` can encode values that may contain commas (#996, #1002).
+   */
+  | {
+      kind: "multiSelect";
+      param: ReportFilterParam;
+      label: string;
+      allLabel: string;
+      addLabel?: string;
+      options: Options;
+      parse?: (value: string) => string[];
+      format?: (values: string[]) => string;
+      caseInsensitive?: boolean;
     }
   /**
    * Any number of clients (FreshBooks' Clients filter): ?clients=id1,id2. None = all clients.
@@ -253,11 +272,13 @@ export const REPORT_FILTERS: Record<string, ReportFilterDecl> = {
     fields: [
       { kind: "clients" },
       {
-        kind: "select",
+        kind: "multiSelect",
         param: "paymentMethod",
         label: "Payment Method",
         allLabel: "All Methods of Payment",
+        addLabel: "Add another method…",
         options: (report) => report?.paymentMethods ?? [],
+        caseInsensitive: true,
       },
       {
         kind: "select",
@@ -346,16 +367,19 @@ export const REPORT_FILTERS: Record<string, ReportFilterDecl> = {
       },
     ],
   },
-  // FreshBooks' Item Sales and Invoice Details filters (#966).
+  // FreshBooks' Item Sales and Invoice Details filters (#966, #1002).
   "item-sales": {
     fields: [
       { kind: "clients" },
       {
-        kind: "select",
-        param: "item",
+        kind: "multiSelect",
+        param: "items",
         label: "Items",
         allLabel: "All Items",
-        options: (report) => report?.filterOptions?.item ?? [],
+        addLabel: "Add another item…",
+        options: (report) => report?.filterOptions?.items ?? report?.filterOptions?.item ?? [],
+        parse: splitEncodedValues,
+        format: joinEncodedValues,
       },
       {
         kind: "select",
@@ -381,10 +405,11 @@ export const REPORT_FILTERS: Record<string, ReportFilterDecl> = {
       },
       { kind: "clients" },
       {
-        kind: "select",
+        kind: "multiSelect",
         param: "invoiceStatus",
         label: "Invoice Status",
         allLabel: "All Statuses (except Draft)",
+        addLabel: "Add another status…",
         options: [
           { value: "draft", label: "Draft" },
           { value: "sent", label: "Sent" },
@@ -575,7 +600,10 @@ export function reportFilters(reportId: string): ResolvedReportFilters {
 
 /** The URL param a field sets. */
 export function fieldParam(field: ReportFilterField): ReportFilterParam {
-  return field.kind === "select" || field.kind === "toggles" || field.kind === "text"
+  return field.kind === "select" ||
+    field.kind === "multiSelect" ||
+    field.kind === "toggles" ||
+    field.kind === "text"
     ? field.param
     : field.kind;
 }
@@ -761,8 +789,127 @@ export function GroupBySelect({
 }
 
 /** "id1,id2" ⇄ ["id1", "id2"]. */
-export const splitIds = (value: string): string[] => value.split(",").filter(Boolean);
+export const splitIds = (value: string): string[] =>
+  value
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
 export const joinIds = (ids: string[]): string => Array.from(new Set(ids)).join(",");
+
+/**
+ * Any number of choices from a list: the chosen values as removable chips, and a select to add
+ * another. None chosen means all (`allLabel`).
+ */
+export function MultiSelectField({
+  id,
+  label,
+  value,
+  onChange,
+  options,
+  allLabel,
+  addLabel = "Add another…",
+  parse = splitIds,
+  format = joinIds,
+  caseInsensitive = false,
+}: {
+  id: string;
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  options: FilterOption[];
+  allLabel: string;
+  addLabel?: string;
+  parse?: (value: string) => string[];
+  format?: (values: string[]) => string;
+  caseInsensitive?: boolean;
+}) {
+  const norm = (s: string) => (caseInsensitive ? s.toLowerCase() : s);
+  const chosen: string[] = [];
+  const chosenNorm = new Set<string>();
+  for (const v of parse(value)) {
+    const key = norm(v);
+    if (!chosenNorm.has(key)) {
+      chosenNorm.add(key);
+      chosen.push(v);
+    }
+  }
+  const labelOf = (v: string) => options.find((o) => norm(o.value) === norm(v))?.label ?? v;
+  const remaining = options.filter((o) => !chosenNorm.has(norm(o.value)));
+  const allChosen = chosen.length > 0 && remaining.length === 0;
+  return (
+    <div>
+      <FilterLabel htmlFor={id}>{label}</FilterLabel>
+      {chosen.length > 0 && (
+        <ul
+          aria-label={`Chosen ${label.toLowerCase()}`}
+          style={{
+            listStyle: "none",
+            margin: "0 0 8px",
+            padding: 0,
+            display: "flex",
+            flexWrap: "wrap",
+            gap: 6,
+          }}
+        >
+          {chosen.map((v) => {
+            const name = labelOf(v);
+            return (
+              <li
+                key={norm(v)}
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 4,
+                  padding: "3px 4px 3px 10px",
+                  borderRadius: 999,
+                  background: "var(--accent-soft)",
+                  fontSize: 12.5,
+                }}
+              >
+                <span>{name}</span>
+                <button
+                  type="button"
+                  aria-label={`Remove ${name}`}
+                  onClick={() => onChange(format(chosen.filter((x) => norm(x) !== norm(v))))}
+                  style={{
+                    background: "none",
+                    border: 0,
+                    padding: 2,
+                    cursor: "pointer",
+                    color: "var(--text-muted)",
+                    display: "inline-flex",
+                  }}
+                >
+                  <X size={13} aria-hidden="true" />
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      <select
+        id={id}
+        className="input"
+        value=""
+        disabled={allChosen}
+        onChange={(e) => {
+          const picked = e.target.value;
+          if (picked && !chosenNorm.has(norm(picked))) onChange(format([...chosen, picked]));
+        }}
+        style={{ width: "100%" }}
+      >
+        <option value="">
+          {chosen.length === 0 ? allLabel : allChosen ? "All selected" : addLabel}
+        </option>
+        {remaining.map((o) => (
+          <option key={o.value} value={o.value}>
+            {o.label}
+          </option>
+        ))}
+      </select>
+    </div>
+  );
+}
 
 /**
  * Clients (FreshBooks: single or multi-select): the chosen clients as removable chips, and a
@@ -985,6 +1132,21 @@ export function ReportFilterFieldView({
           onChange={onChange}
           allLabel={field.allLabel}
           options={optionsOf(field.options, report, draft)}
+        />
+      );
+    case "multiSelect":
+      return (
+        <MultiSelectField
+          id={`report-${field.param}`}
+          label={field.label}
+          value={value}
+          onChange={onChange}
+          allLabel={field.allLabel}
+          addLabel={field.addLabel}
+          options={optionsOf(field.options, report, draft)}
+          parse={field.parse}
+          format={field.format}
+          caseInsensitive={field.caseInsensitive}
         />
       );
   }
