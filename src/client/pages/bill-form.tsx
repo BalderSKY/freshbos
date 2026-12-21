@@ -46,8 +46,8 @@ import { documentRef, OriginalDocument } from "./document-inbox";
 import type { InboxItem } from "./document-inbox";
 import { DecimalInput } from "../components/decimal-input";
 import {
-  formatCurrencyMinor,
   moneyScale,
+  moneyText,
   QTY_DECIMALS,
   storedMoney,
   UNIT_COST_DECIMALS,
@@ -324,7 +324,7 @@ export function useBillForm({
     (l) => unknownTax(l.taxName, l.taxAmount) || unknownTax(l.taxName2, l.taxAmount2),
   );
   const major = (minor: number) => fromMinor(minor, scale);
-  const zeroText = formatCurrencyMinor(0, cur);
+  const zeroText = moneyText(0, cur);
 
   const selectedVendor = useMemo(
     () =>
@@ -775,7 +775,7 @@ export function useBillForm({
                     unknownTax(l.taxName, l.taxAmount)
                       ? "—"
                       : autoTax[0]
-                        ? formatCurrencyMinor(autoTax[0], cur)
+                        ? moneyText(major(autoTax[0]), cur)
                         : zeroText
                   }
                   value={l.taxAmount}
@@ -790,7 +790,7 @@ export function useBillForm({
                       unknownTax(l.taxName2, l.taxAmount2)
                         ? "—"
                         : autoTax[1]
-                          ? formatCurrencyMinor(autoTax[1], cur)
+                          ? moneyText(major(autoTax[1]), cur)
                           : zeroText
                     }
                     value={l.taxAmount2}
