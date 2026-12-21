@@ -73,6 +73,8 @@
   --text-muted-dark: #9aa4b2;
   --text-faint-light: #5f6e82;
   --text-faint-dark: #8e99a8;
+  --cat-cogs-icon-light: #000000;
+  --cat-cogs-icon-dark: #e2e8f0;
 
   --green-light: #36a803;
   --green-dark: #6ee787;
@@ -191,6 +193,7 @@
   --text-secondary: var(--text-secondary-light);
   --text-muted: var(--text-muted-light);
   --text-faint: var(--text-faint-light);
+  --cat-cogs-icon: var(--cat-cogs-icon-light);
 
   --green: var(--green-light);
   --green-soft: var(--green-soft-light);
@@ -287,6 +290,7 @@
     --text-secondary: var(--text-secondary-dark);
     --text-muted: var(--text-muted-dark);
     --text-faint: var(--text-faint-dark);
+    --cat-cogs-icon: var(--cat-cogs-icon-dark);
     --green: var(--green-dark);
     --green-soft: var(--green-soft-dark);
     --green-text: var(--green-text-dark);
@@ -382,6 +386,7 @@
     --text-secondary: light-dark(var(--text-secondary-light), var(--text-secondary-dark));
     --text-muted: light-dark(var(--text-muted-light), var(--text-muted-dark));
     --text-faint: light-dark(var(--text-faint-light), var(--text-faint-dark));
+    --cat-cogs-icon: light-dark(var(--cat-cogs-icon-light), var(--cat-cogs-icon-dark));
     --green: light-dark(var(--green-light), var(--green-dark));
     --green-soft: light-dark(var(--green-soft-light), var(--green-soft-dark));
     --green-text: light-dark(var(--green-text-light), var(--green-text-dark));
@@ -2783,6 +2788,7 @@ table.ui-table tbody tr:focus-within .ui-row-hover-pill,
   --text-secondary: var(--text-secondary-light);
   --text-muted: var(--text-muted-light);
   --text-faint: var(--text-faint-light);
+  --cat-cogs-icon: var(--cat-cogs-icon-light);
   --ui-navy: var(--ui-navy-light);
   --accent: var(--accent-light);
   --accent-hover: var(--accent-hover-light);
@@ -3677,6 +3683,66 @@ body:has(.ui-floating-timer:not(.ui-floating-timer-popout)) main.content {
   letter-spacing: 0.04em;
   color: var(--text-faint);
   font-weight: 700;
+}
+
+/* Grouped expense category picker (#1179) */
+.ctl-pop--above {
+  top: auto;
+  bottom: calc(100% + 4px);
+}
+.cat-picker-pop {
+  min-width: 240px;
+  max-height: 320px;
+}
+.cat-picker--compact .ctl-trigger {
+  min-height: 34px;
+  padding: 0 10px;
+  font-size: 13px;
+}
+.cat-trigger-val {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.cat-trigger-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cat-group-block + .cat-group-block {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border-subtle);
+}
+.cat-group-heading {
+  padding: 6px 10px 4px;
+  color: var(--text-muted);
+}
+.cat-opt {
+  min-block-size: 32px;
+  padding: 6px 10px;
+}
+.cat-opt--main {
+  font-weight: 500;
+}
+.cat-opt--sub {
+  padding-left: 34px;
+  font-weight: 400;
+}
+.cat-opt--sub.selected {
+  font-weight: 600;
+}
+.cat-opt-label {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+@media (forced-colors: active) {
+  .ctl-opt.active,
+  .ctl-opt.selected {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
 }
 
 /* toggle switch */
@@ -4923,6 +4989,17 @@ input[data-refused]:focus {
   grid-template-columns: minmax(0, 1fr);
   gap: 6px;
 }
+.category-manage-group {
+  margin: 14px 0 6px;
+  font-size: 11.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+  font-weight: 700;
+}
+.category-manage-group:first-of-type {
+  margin-top: 2px;
+}
 .category-manage-row {
   display: flex;
   align-items: center;
@@ -4932,6 +5009,10 @@ input[data-refused]:focus {
   border: 1px solid var(--border-subtle);
   border-radius: 6px;
   background: var(--surface-subtle);
+}
+.category-manage-row--sub {
+  margin-left: 26px;
+  background: var(--surface);
 }
 
 /* Bills → bill detail: summary and Record Payment side by side, stacked on phones. */

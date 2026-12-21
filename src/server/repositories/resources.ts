@@ -7276,27 +7276,43 @@ function checkedMarkup(value: unknown): string {
   return String(n);
 }
 
-/** A trimmed, non-empty expense category name that no other live category uses (case-insensitive). */
+/**
+ * A trimmed, non-empty expense category name that no other live sibling in the same group uses
+ * (case-insensitive). Same-name categories are allowed under different main categories or in
+ * different top-level groups (Operating Expenses vs Cost of Goods Sold, #1179), while
+ * Uncategorized Expenses stays unique across the whole business (#430, #687).
+ */
 function checkedCategoryName(
   db: DatabaseClient,
   value: unknown,
   selfSourceId: string | null,
+  scope: { parentSourceId: string | null; isCogs: boolean; checkUncategorized?: boolean },
 ): string {
   const name = String(value ?? "").trim();
   if (!name) throw httpError(400, "Enter a category name");
   if (name.length > 100) throw httpError(400, "Category names can be at most 100 characters");
+  const normalizedParent = scope.parentSourceId || null;
   const clash = db
-    .select({ sourceId: expenseCategories.sourceId })
+    .select({
+      sourceId: expenseCategories.sourceId,
+      parentSourceId: expenseCategories.parentSourceId,
+      isCogs: expenseCategories.isCogs,
+    })
     .from(expenseCategories)
     .where(
       sql`lower(trim(${expenseCategories.category})) = ${name.toLowerCase()} and coalesce(${expenseCategories.visibilityState}, 0) <> 1`,
     )
     .all()
-    .find((r) => r.sourceId !== selfSourceId);
+    .find((r) => {
+      if (r.sourceId === selfSourceId) return false;
+      const rowParent = r.parentSourceId || null;
+      if (normalizedParent !== null) return rowParent === normalizedParent;
+      return rowParent === null && Boolean(r.isCogs) === Boolean(scope.isCogs);
+    });
   if (clash) throw httpError(409, `A category named "${name}" already exists`);
   // One Uncategorized Expenses category (#430, #687): "Uncategorised", "uncategorized expense"…
   // would be a second one that pickers fold away and reports merge into the first.
-  if (isUncategorizedName(name)) {
+  if (scope.checkUncategorized !== false && isUncategorizedName(name)) {
     const other = db
       .select({
         sourceId: expenseCategories.sourceId,
@@ -8655,13 +8671,33 @@ function createTypedResourceImpl(
       // IDs are always generated server-side; client-supplied IDs are ignored.
       const sourceId = nextNumericSourceId(db, expenseCategories);
       const numId = Number(sourceId) || 0;
-      const category = checkedCategoryName(db, body.category ?? body.name ?? body.title, null);
+      const parentSourceId = str(body.parentSourceId ?? body.parentid);
+      const parentRow = parentSourceId
+        ? db
+            .select({ isCogs: expenseCategories.isCogs })
+            .from(expenseCategories)
+            .where(
+              and(
+                eq(expenseCategories.sourceId, parentSourceId),
+                sql`coalesce(${expenseCategories.visibilityState}, 0) <> 1`,
+              ),
+            )
+            .get()
+        : undefined;
+      const isCogs =
+        (body.isCogs ?? body.is_cogs) !== undefined
+          ? Boolean(body.isCogs ?? body.is_cogs)
+          : Boolean(parentRow?.isCogs ?? false);
+      const category = checkedCategoryName(db, body.category ?? body.name ?? body.title, null, {
+        parentSourceId,
+        isCogs,
+      });
       const rawJson = {
         id: numId,
         categoryid: numId,
         category,
-        parentid: body.parentSourceId ? Number(body.parentSourceId) : null,
-        is_cogs: Boolean(body.isCogs ?? body.is_cogs ?? false),
+        parentid: parentSourceId ? Number(parentSourceId) || parentSourceId : null,
+        is_cogs: isCogs,
         is_editable: true,
         transaction_posted: false,
         created_at: nowFb,
@@ -8679,10 +8715,10 @@ function createTypedResourceImpl(
           sourceId,
           category,
           accountSourceId: accountSourceId ?? null,
-          parentSourceId: str(body.parentSourceId ?? body.parentid),
+          parentSourceId,
           createdAt: nowFb,
           updatedAt: nowFb,
-          isCogs: Boolean(body.isCogs ?? body.is_cogs ?? false),
+          isCogs,
           isEditable: true,
           transactionPosted: false,
           visibilityState: 0,
@@ -11233,31 +11269,50 @@ function updateTypedResourceImpl(
 
     case "expenseCategories": {
       // Rename, hide (visibilityState 2) or show again (0). Deleting goes through DELETE.
-      const category =
-        (body.category ?? body.name ?? body.title) !== undefined
-          ? checkedCategoryName(db, body.category ?? body.name ?? body.title, sourceId)
-          : (existing.category as string | null);
       const visibilityState =
         requestedVis !== undefined
           ? requestedVis
           : ((existing.visibilityState as number | null) ?? 0);
       if (![0, 2].includes(visibilityState))
         throw httpError(400, "visibilityState must be 0 (shown) or 2 (hidden)");
+      const parentProvided = body.parentSourceId !== undefined || body.parentid !== undefined;
+      const parentSourceId = parentProvided
+        ? str(body.parentSourceId ?? body.parentid)
+        : ((existing.parentSourceId as string | null) ?? null);
+      if (parentSourceId && parentSourceId === sourceId)
+        throw httpError(400, "A category cannot be its own parent");
       const isCogs =
         (body.isCogs ?? body.is_cogs) !== undefined
           ? Boolean(body.isCogs ?? body.is_cogs)
           : Boolean(existing.isCogs);
+      const nameProvided = (body.category ?? body.name ?? body.title) !== undefined;
+      const scopeChanged =
+        parentSourceId !== ((existing.parentSourceId as string | null) ?? null) ||
+        isCogs !== Boolean(existing.isCogs);
+      const category =
+        nameProvided || scopeChanged
+          ? checkedCategoryName(
+              db,
+              nameProvided ? (body.category ?? body.name ?? body.title) : existing.category,
+              sourceId,
+              { parentSourceId, isCogs, checkUncategorized: nameProvided },
+            )
+          : (existing.category as string | null);
       const accountSourceId = mappedAccountFromBody(db, body, "expense");
       db.update(expenseCategories)
         .set({
           category,
           visibilityState,
           isCogs,
+          ...(parentProvided ? { parentSourceId } : {}),
           ...(accountSourceId !== undefined ? { accountSourceId } : {}),
           updatedAt: nowFb,
           rawJson: {
             ...prevRaw,
             category,
+            ...(parentProvided
+              ? { parentid: parentSourceId ? Number(parentSourceId) || parentSourceId : null }
+              : {}),
             is_cogs: isCogs,
             vis_state: visibilityState,
             updated_at: nowFb,

@@ -73,9 +73,7 @@ test("an expense in a hidden category still shows it, and keeps it when saved", 
 
   await page.goto(`/expenses/${sourceId}`);
   const dialog = page.getByRole("dialog");
-  await expect(dialog.getByLabel("Category", { exact: true }).locator("option:checked")).toHaveText(
-    name,
-  );
+  await expect(dialog.getByLabel("Category", { exact: true })).toHaveText(name);
   await dialog.getByLabel("Description / Notes").fill("Client workshop");
   await dialog.getByRole("button", { name: "Save Changes" }).click();
   await expect(page.getByText("Expense updated")).toBeVisible();
@@ -92,6 +90,58 @@ test("an expense in a hidden category still shows it, and keeps it when saved", 
     await page.goto(path);
     await expect(page.getByRole("button", { name: `Category ${name}` }), path).toBeVisible();
   }
+});
+
+test("grouped expense category menu shows Operating Expenses, COGS, and indented subcategories (#1179)", async ({
+  page,
+}) => {
+  const vendor = uniq("Grouped Cat Vendor");
+  const parentName = uniq("Workshop Travel");
+  const subName = uniq("Rail Pass");
+  const parent = await create(page, "expenseCategories", {
+    title: parentName,
+    category: parentName,
+  });
+  const sub = await create(page, "expenseCategories", {
+    title: subName,
+    category: subName,
+    parentSourceId: parent.sourceId,
+  });
+
+  await page.goto("/expenses/new");
+  await page.getByRole("combobox", { name: "Merchant / Vendor *" }).fill(vendor);
+  await page
+    .getByRole("textbox", { name: /^Total \(tax included\)|^Subtotal \/ Amount/ })
+    .fill("42.50");
+
+  // Open the grouped Category picker and verify Operating Expenses + Cost of Goods Sold groups.
+  await page.getByRole("button", { name: /^Category / }).click();
+  const listbox = page.getByRole("listbox");
+  await expect(listbox.getByRole("group", { name: "Operating Expenses" })).toBeVisible();
+  await expect(listbox.getByRole("group", { name: "Cost of Goods Sold" })).toBeVisible();
+
+  // Search for the subcategory: both its parent and the indented subcategory appear under Operating Expenses.
+  await page.getByRole("combobox", { name: "Search categories" }).fill(subName);
+  const opGroup = listbox.getByRole("group", { name: "Operating Expenses" });
+  const mainOpt = opGroup.getByRole("option", { name: parentName, exact: true });
+  await expect(mainOpt).toBeVisible();
+  await expect(mainOpt).toHaveClass(/cat-opt--main/);
+  const subOpt = opGroup.getByRole("option", { name: new RegExp(`^${subName}`) });
+  await expect(subOpt).toHaveClass(/cat-opt--sub/);
+  await subOpt.click();
+
+  await expect(page.getByRole("button", { name: `Category ${subName}` })).toBeVisible();
+  await page.getByRole("button", { name: "Save Expense" }).click();
+  const duplicate = page.getByRole("dialog", { name: "Possible duplicate expense" });
+  await expect(async () => {
+    if (await duplicate.isVisible())
+      await duplicate.getByRole("button", { name: "Save anyway" }).click();
+    await expect(page).toHaveURL(/\/expenses(\/\d+)?$/, { timeout: 1000 });
+  }).toPass();
+
+  const { data: expenses } = await api(page, "GET", "/api/resources/expenses");
+  const saved = expenses.find((e: any) => e.vendor === vendor);
+  expect(saved).toMatchObject({ categorySourceId: sub.sourceId });
 });
 
 test("bill with lines and tax, then paid", async ({ page }) => {
