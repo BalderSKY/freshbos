@@ -536,10 +536,18 @@ export function checkApiEndpointPermission(
     };
   }
 
-  // Merging two clients moves every record of one onto the other and deletes it; taking away a
-  // client team member's portal access: owners and admins only.
+  // Merging two clients moves every record of one onto the other and deletes it; dismissing the
+  // possible-duplicate notice uses the same permission; taking away a client team member's portal
+  // access: owners and admins only.
   if (/^\/api\/clients\/[^/]+\/merge$/.test(pathname))
     return adminWithModule(perms, "clients", "Clients", "Only owners and admins can merge clients");
+  if (/^\/api\/clients\/[^/]+\/dismiss-duplicates$/.test(pathname))
+    return adminWithModule(
+      perms,
+      "clients",
+      "Clients",
+      "Only owners and admins can dismiss duplicate client notices",
+    );
   if (isMutation && /^\/api\/clients\/[^/]+\/portal-team(\/|$)/.test(pathname))
     return adminWithModule(
       perms,

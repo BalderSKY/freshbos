@@ -291,6 +291,14 @@ describe("Audit Log review (#1012)", () => {
     expect(matched.cells[2]).toBe("—");
     // A merge is in both clients' history.
     expect(events(run({ clients: globexId }))).toContain("clients.merged");
+    // Dismissing a possible-duplicate notice appears under client edits for that client.
+    event("clients.duplicates_dismissed", {
+      clientSourceId: globexId,
+      dismissedSourceIds: [acmeId],
+    });
+    expect(events(run({ clients: globexId, entryType: "client", changeType: "edit" }))).toContain(
+      "clients.duplicates_dismissed",
+    );
   });
 
   it("finds a line edit's invoice when the change doesn't name it", () => {

@@ -801,6 +801,12 @@ function buildNotification(
       title = "Clients merged";
       message = `${p.mergedClientName || "A client"} was merged into ${p.clientName || "another client"}.`;
       linkUrl = entitySourceId ? `/clients/${entitySourceId}` : "/clients";
+    } else if (ev.type === "clients.duplicates_dismissed") {
+      entityType = "client";
+      entitySourceId = stringOrNull(p.clientSourceId);
+      title = "Possible duplicate dismissed";
+      message = `${p.clientName || "A client"} was marked as not a duplicate.`;
+      linkUrl = entitySourceId ? `/clients/${entitySourceId}` : "/clients";
     } else if (
       ev.type === "client_portal.team_invited" ||
       ev.type === "client_portal.team_removed"

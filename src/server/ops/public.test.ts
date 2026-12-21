@@ -993,6 +993,52 @@ describe("Stripe webhook for checkout links", () => {
       t.db.select().from(payments).where(eq(payments.clientSourceId, deleted)).all(),
     ).toHaveLength(0);
   });
+
+  it("re-flags a dismissed checkout-link client when a later sale arrives with the same email", async () => {
+    const t = await setup({ stripeSecretKey: "sk_test_x", stripeWebhookSecret: "whsec_test" });
+    t.db
+      .insert(checkoutLinks)
+      .values({ sourceId: "cl-m", name: "Workshop", amount: "40.00", rawJson: {} })
+      .run();
+    const existing = String(
+      (
+        createTypedResource(t.db, "clients", {
+          organization: "Acme Inc.",
+          email: "jane@example.com",
+        }) as Record<string, unknown>
+      ).sourceId,
+    );
+    t.signOut();
+
+    const first = await linkSale(t, 10, "Jane@Example.com");
+    expect(first).toBeTruthy();
+    expect(first).not.toBe(existing);
+    const row = (id: string) => t.db.select().from(clients).where(eq(clients.sourceId, id)).get()!;
+    expect(row(first!).rawJson).toMatchObject({
+      checkout_link_client: true,
+      possible_duplicates: [existing],
+    });
+
+    // Staff dismisses the possible-duplicate notice.
+    await t.signInAs("admin");
+    const dismissed = await t.run(
+      "clients.dismissDuplicates",
+      { sourceId: first! },
+      "POST",
+      `/api/clients/${first}/dismiss-duplicates`,
+    );
+    expect(dismissed.ok, JSON.stringify(dismissed)).toBe(true);
+    expect(row(first!).rawJson).not.toHaveProperty("possible_duplicates");
+    expect(row(first!).rawJson).toMatchObject({ checkout_link_client: true });
+
+    // A later checkout-link sale with the same email reuses the checkout-link client and flags it again.
+    t.signOut();
+    expect(await linkSale(t, 11, "jane@example.com")).toBe(first);
+    expect(row(first!).rawJson).toMatchObject({
+      checkout_link_client: true,
+      possible_duplicates: [existing],
+    });
+  });
 });
 
 describe("Stripe Checkout for an invoice", () => {

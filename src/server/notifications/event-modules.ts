@@ -38,6 +38,7 @@ export function moduleForEvent(type: string, payload: Record<string, unknown>): 
   if (
     type === "client_portal.login" ||
     type === "clients.merged" ||
+    type === "clients.duplicates_dismissed" ||
     type === "client_portal.team_invited" ||
     type === "client_portal.team_removed"
   )

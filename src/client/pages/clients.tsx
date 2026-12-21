@@ -1,7 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useEstimateWording } from "../lib/estimate-wording";
 import { LinkedAgreements } from "../components/linked-agreements";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import {
   Archive,
@@ -78,7 +78,13 @@ import { fetchClientsNamed, useClientsByIds } from "../lib/client-picker";
 import { clientCsvRow } from "../lib/client-csv";
 import { ClientCreditBar, ClientCreditsPanel } from "./client-credits";
 import { SavedCardBar } from "./saved-card";
-import { MergeClientsModal, PortalTeamPanel, useCanMergeClients } from "./client-merge";
+import {
+  dismissDuplicatesPath,
+  MergeClientsModal,
+  PortalTeamPanel,
+  useCanDismissDuplicates,
+  useCanMergeClients,
+} from "./client-merge";
 import { useToast } from "../components/toast";
 import { useCanRequest } from "../lib/can";
 import { emailGreetingName, errorMessage } from "../lib/api";
@@ -295,6 +301,7 @@ type SentEmailItem = {
 export function ClientsPage() {
   const w = useEstimateWording();
   const navigate = useNavigate();
+  const qc = useQueryClient();
   const toast = useToast();
   const baseCurrency = useBaseCurrency();
 
@@ -1354,6 +1361,7 @@ export function ClientDetailPage() {
   const w = useEstimateWording();
   const { clientId } = useParams({ from: "/clients/$clientId" });
   const navigate = useNavigate();
+  const qc = useQueryClient();
   const toast = useToast();
   const can = useCanRequest();
   // Employees see the clients they work with, read-only: no edits to the client or its contacts.
@@ -1366,7 +1374,9 @@ export function ClientDetailPage() {
   const canSeeStatements = canSeeRevenue;
   const [invitingToPortal, setInvitingToPortal] = useState(false);
   const canMerge = useCanMergeClients();
+  const canDismissDuplicates = useCanDismissDuplicates();
   const [mergeOpen, setMergeOpen] = useState(false);
+  const [dismissingDuplicates, setDismissingDuplicates] = useState(false);
 
   const { data, isLoading } = useResource<ClientRow>("clients", clientId);
   // Only this client's records, never every record of large books (#488).
@@ -1709,6 +1719,21 @@ export function ClientDetailPage() {
       );
     }
   };
+  const dismissPossibleDuplicates = async () => {
+    setDismissingDuplicates(true);
+    try {
+      await apiSend(dismissDuplicatesPath(effectiveClientId), "POST");
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ["resource", "clients"] }),
+        qc.invalidateQueries({ queryKey: ["resources", "clients"] }),
+      ]);
+      toast("Dismissed possible duplicate notice", "success");
+    } catch (err) {
+      toast(errorMessage(err, "Couldn't dismiss the notice"), "error");
+    } finally {
+      setDismissingDuplicates(false);
+    }
+  };
 
   return (
     <>
@@ -1755,18 +1780,39 @@ export function ClientDetailPage() {
             ))}
             , but payers' emails aren't verified. If they're the same client, merge this one into
             it.{" "}
-            {canMerge
-              ? possibleDuplicates.map((c) => (
+            {canMerge || canDismissDuplicates ? (
+              <span
+                style={{
+                  display: "inline-flex",
+                  flexWrap: "wrap",
+                  gap: 6,
+                  verticalAlign: "middle",
+                }}
+              >
+                {canMerge
+                  ? possibleDuplicates.map((c) => (
+                      <button
+                        key={c.sourceId}
+                        type="button"
+                        className="btn sm"
+                        onClick={() => setMergeIntoId(c.sourceId)}
+                      >
+                        Merge into {clientDisplayName(c)}
+                      </button>
+                    ))
+                  : null}
+                {canDismissDuplicates ? (
                   <button
-                    key={c.sourceId}
                     type="button"
                     className="btn sm"
-                    onClick={() => setMergeIntoId(c.sourceId)}
+                    disabled={dismissingDuplicates}
+                    onClick={() => void dismissPossibleDuplicates()}
                   >
-                    Merge into {clientDisplayName(c)}
+                    {dismissingDuplicates ? "Dismissing…" : "Not a duplicate"}
                   </button>
-                ))
-              : null}
+                ) : null}
+              </span>
+            ) : null}
           </div>
         ) : null}
 
