@@ -32,7 +32,7 @@ import {
   sendAccountEmail,
 } from "../services/account-mail";
 import { getBusinessProfile, isValidTimezone } from "../settings-store";
-import { deleteSubscriptionByEndpoint, deleteUserSubscriptions } from "../notifications/push";
+import { stopPush } from "../notifications/push";
 import { buildSessionPayload, emailLinkBase, INACTIVE_STATUSES, toSessionUser } from "./session";
 import { accessItems, markAccessReview } from "./access-review";
 import { businessLinkParam, nonPrimaryBusinessId } from "../business-context";
@@ -381,6 +381,35 @@ export function requestInfo(ctx: OpContext) {
   };
 }
 
+/**
+ * Stops push notifications in every business the person belongs to, as their sign-in is shared by
+ * them: one browser's (`endpoint`, on sign-out), or all of theirs (their password changed). A
+ * business that can't be reached never fails the sign-out or the password change.
+ */
+async function stopPushEverywhere(
+  ctx: OpContext,
+  userSourceId: string,
+  endpoint: string | null = null,
+): Promise<void> {
+  stopPush(ctx.db, userSourceId, endpoint);
+  const { identity } = ctx.services;
+  try {
+    const others = await identity.otherBusinessesOf(userSourceId);
+    const stopped = await Promise.allSettled(
+      others.map(async (businessId) => {
+        const business = await identity.directory.resolveBusiness(businessId);
+        if (business) await ctx.services.stopPushIn?.(business.doName, userSourceId, endpoint);
+      }),
+    );
+    for (const result of stopped) if (result.status === "rejected") throw result.reason;
+  } catch (err) {
+    console.warn(
+      `[${APP_NAME}] Couldn't stop push notifications in another business:`,
+      err instanceof Error ? err.message : err,
+    );
+  }
+}
+
 export const LogoutInput = z.object({
   pushEndpoint: z.string().trim().max(2048).nullable().optional(),
 });
@@ -404,7 +433,7 @@ export const logout = defineOp({
           })
         )?.userId ??
         null;
-      if (userId) deleteSubscriptionByEndpoint(ctx.db, userId, pushEndpoint);
+      if (userId) await stopPushEverywhere(ctx, userId, pushEndpoint);
     }
     // Revoke whatever token was sent, even when its member has since been disabled.
     const raw = parseSessionTokenFromHeaders({
@@ -623,7 +652,7 @@ export const resetPassword = defineOp({
       join: joining,
     });
     markHasPassword(sqlite, member.userSourceId);
-    deleteUserSubscriptions(db, member.userSourceId);
+    await stopPushEverywhere(ctx, member.userSourceId);
     if (viaInvite) activateInvitedMember(db, member.userSourceId);
     else await afterPasswordChange(ctx, member, "reset");
     // With two-factor authentication on, a reset link alone doesn't sign in: the member signs in
@@ -824,7 +853,7 @@ export const changePassword = defineOp({
       keepToken: auth.token,
     });
     markHasPassword(sqlite, auth.userSourceId);
-    deleteUserSubscriptions(ctx.db, auth.userSourceId);
+    await stopPushEverywhere(ctx, auth.userSourceId);
     await afterPasswordChange(ctx, auth.member, "changed");
     ctx.services.recordEvent("auth.change_password", "auth-api", {
       userSourceId: auth.userSourceId,
@@ -1019,7 +1048,7 @@ export const updateProfile = defineOp({
         keepToken: auth.token,
       });
       markHasPassword(sqlite, auth.userSourceId);
-      deleteUserSubscriptions(db, auth.userSourceId);
+      await stopPushEverywhere(ctx, auth.userSourceId);
       await afterPasswordChange(ctx, updated, "changed");
     }
     // One profile across the person's businesses (#729): kept in the directory, and the route
@@ -1079,7 +1108,7 @@ export const adminSetPassword = defineOp({
       join: member.status === "Invited",
     });
     markHasPassword(ctx.sqlite, member.userSourceId);
-    deleteUserSubscriptions(ctx.db, member.userSourceId);
+    await stopPushEverywhere(ctx, member.userSourceId);
     if (member.status === "Invited") activateInvitedMember(ctx.db, member.userSourceId);
     if (hadPassword || member.status !== "Invited") {
       await afterPasswordChange(ctx, member, "admin");

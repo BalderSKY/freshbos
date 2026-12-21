@@ -20,7 +20,7 @@ import { booksChanged, enableBooksCache } from "../repositories/request-cache";
 import { baselineAllInventory } from "../repositories/inventory";
 import { refreshAfterFreshBooksDeletions } from "../freshbooks/deleted-records";
 import { connect } from "cloudflare:sockets";
-import { DurableObject } from "cloudflare:workers";
+import { DurableObject, exports } from "cloudflare:workers";
 import { createWorkerSqliteDatabase, ensureWorkerSchema } from "../../db/d1-adapter";
 import type { DatabaseClient, SqliteDatabase } from "../../db/d1-adapter";
 import { schemaStatus } from "../../db/migrations";
@@ -33,7 +33,7 @@ import {
   deliverNotificationEmails,
   notificationsPendingAt,
 } from "../notifications/notification-emails";
-import { deliverPushNotifications, pushesPendingAt } from "../notifications/push";
+import { deliverPushNotifications, pushesPendingAt, stopPush } from "../notifications/push";
 import { documentAlertsPendingAt, runDocumentAlertsStep } from "../notifications/document-alerts";
 import { recurringPendingAt, runRecurringStep } from "../recurring/recurring";
 import { dohResolver } from "../webhooks/destination";
@@ -244,6 +244,10 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
       defer: (task) => this.ctx.waitUntil(task),
       directory: this.directory(),
       businessDoName: this.doName,
+      stopPushIn: async (doName, userSourceId, endpoint) => {
+        const businesses = exports.FreshbosDatabaseDO;
+        await businesses.get(businesses.idFromName(doName)).stopPush(userSourceId, endpoint);
+      },
     });
 
     // Resume background work after a restart or deploy: re-arm the alarm if a job is still active.
@@ -803,6 +807,15 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
   async receiveReceiptEmail(email: InboundReceiptEmail): Promise<IngestResult> {
     if (this.recovery) return { ok: false, reason: RECOVERY_MESSAGE };
     return ingestReceiptEmail(this.services, email);
+  }
+
+  /**
+   * Workers RPC from another business's object: the person signed out there (`endpoint` is that
+   * browser's push subscription) or their password changed (null: all of theirs).
+   */
+  async stopPush(userSourceId: string, endpoint: string | null): Promise<void> {
+    if (this.recovery) return;
+    stopPush(this.db, userSourceId, endpoint);
   }
 
   /** Workers RPC for /api/recovery (src/routes/api/recovery.ts): GET with no input, POST with input. */

@@ -11,6 +11,7 @@ import { businessRuntimeEnv, createServices, prepareDatabase } from "./app-conte
 import type { AppDeps, RuntimeEnv } from "./app-context";
 import type { FileStorage } from "./file-storage";
 import { configureSecretKey } from "./security/secret-box";
+import { stopPush } from "./notifications/push";
 import { configureEmailRuntime } from "./services/email-service";
 import { createSqliteFileStorage } from "./storage/sqlite-file-storage";
 import { startFetch } from "./start-test-harness";
@@ -128,6 +129,8 @@ export function createTestApp(
     defer: options.defer,
     directory: directory.client,
     businessDoName: doName,
+    stopPushIn: async (name, userSourceId, endpoint) =>
+      stopPush(world.backends.get(name)!.services.db, userSourceId, endpoint),
   };
   configureEmailRuntime({ runtime: env.runtime, env: env.vars });
   // Process-wide, like the Durable Object's startup: an app without the key really has no encryption.
