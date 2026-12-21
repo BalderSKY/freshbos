@@ -2555,16 +2555,18 @@ function ExpenseDetailReceiptDrawer({
   const [notes, setNotes] = useState(String(exp.notes ?? ""));
   const [categorySourceId, setCategorySourceId] = useState(String(exp.category_source_id ?? ""));
   // One "Uncategorized Expenses" choice (#430): an expense in an Uncategorized category keeps it.
-  const pickerCategories = useMemo(
-    () =>
-      foldUncategorized(
-        categoryOptions,
-        (c) => c.name,
-        (c) => c.id,
-        String(exp.category_source_id ?? ""),
-      ),
-    [categoryOptions, exp.category_source_id],
-  );
+  // The expense's own category is a choice too when it's hidden.
+  const pickerCategories = useMemo(() => {
+    const id = String(exp.category_source_id ?? "");
+    const name = String(detail?.category?.category ?? "");
+    const missing = name && !categoryOptions.some((c) => c.id === id);
+    return foldUncategorized(
+      missing ? [...categoryOptions, { id, name }] : categoryOptions,
+      (c) => c.name,
+      (c) => c.id,
+      id,
+    );
+  }, [categoryOptions, exp.category_source_id, detail?.category]);
   const [clientSourceId, setClientSourceId] = useState(String(exp.client_source_id ?? ""));
   const [projectSourceId, setProjectSourceId] = useState(String(exp.project_source_id ?? ""));
   const [isPersonal, setIsPersonal] = useState(Boolean(exp.is_personal ?? exp.isPersonal));
