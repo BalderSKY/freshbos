@@ -620,6 +620,8 @@ function listRowAsExpense(r: ExpenseListRow): ExpenseRow {
     date: r.date,
     client_source_id: r.clientSourceId,
     billable: r.billable,
+    is_personal: r.isPersonal ? 1 : 0,
+    isPersonal: r.isPersonal,
     has_receipt: r.hasReceipt,
     visibility_state: r.visibilityState,
     category_name: r.categoryName,
@@ -791,6 +793,7 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
   // FreshBooks starts a new expense in the currency of the last one.
   const [newCurrency, setNewCurrency] = useState(() => lastExpenseCurrency(""));
   const [newBillable, setNewBillable] = useState(false);
+  const [newIsPersonal, setNewIsPersonal] = useState(false);
   const [newReceiptFile, setNewReceiptFile] = useState<File | null>(null);
   const inlineFileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -945,6 +948,7 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
       amount: amountNum,
       currency,
       billable: newBillable,
+      isPersonal: newIsPersonal,
       tax: taxObj ? { name: taxObj.name, percent: taxObj.percent } : null,
       taxAmount: taxNum,
       taxInclusive: newTaxInclusive,
@@ -998,6 +1002,7 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
     setNewClientId("");
     setNewProjectId("");
     setNewBillable(false);
+    setNewIsPersonal(false);
     setNewReceiptFile(null);
     setShowInlineNew(false);
   }
@@ -1038,6 +1043,7 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
       clientSourceId: newClientId,
       projectSourceId: newProjectId,
       billable: newBillable,
+      isPersonal: newIsPersonal,
       receipt,
     });
     navigate({ to: "/expenses/new", search: { draft: true } });
@@ -1136,6 +1142,7 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
         tax: storedMoney(expTaxAmount(e), expCurrency(e)),
         currency: expCurrency(e),
         billable: e.billable ? "yes" : "no",
+        personal: (e.is_personal ?? e.isPersonal) ? "yes" : "no",
         status: expenseTableVisibility(e) === 0 ? "active" : "archived",
         source: expSourceLabel(e),
         has_receipt: expHasReceipt(e) ? "yes" : "no",
@@ -1245,6 +1252,7 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
                   {money(e.amount, expCurrency(e))} {expCurrency(e)}
                 </span>
                 {e.billable ? <StatusBadge status="Billable" /> : null}
+                {(e.is_personal ?? e.isPersonal) ? <StatusBadge status="Personal" /> : null}
               </NarrowRowSummary>
             </div>
           </div>
@@ -1329,6 +1337,7 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
         const hasRec = expHasReceipt(e);
         const taxLbl = expTaxLabel(e);
         const billable = Boolean(e.billable);
+        const isPersonal = Boolean(e.is_personal ?? e.isPersonal);
         return (
           <div
             style={{ display: "flex", alignItems: "center", justifyContent: "flex-end", gap: 10 }}
@@ -1359,9 +1368,18 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
                 {money(e.amount, expCurrency(e))} {expCurrency(e)}
               </div>
               {taxLbl && <div className="ui-cell-sub">{taxLbl}</div>}
-              {billable && (
-                <div style={{ marginTop: 2 }}>
-                  <StatusBadge status="Billable" />
+              {(billable || isPersonal) && (
+                <div
+                  style={{
+                    marginTop: 2,
+                    display: "inline-flex",
+                    gap: 4,
+                    justifyContent: "flex-end",
+                    flexWrap: "wrap",
+                  }}
+                >
+                  {billable && <StatusBadge status="Billable" />}
+                  {isPersonal && <StatusBadge status="Personal" />}
                 </div>
               )}
             </div>
@@ -1758,6 +1776,23 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
                   onChange={(e) => setNewBillable(e.target.checked)}
                 />
                 Billable to client
+              </label>
+
+              <label
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 6,
+                  fontSize: 13,
+                  cursor: "pointer",
+                }}
+              >
+                <input
+                  type="checkbox"
+                  checked={newIsPersonal}
+                  onChange={(e) => setNewIsPersonal(e.target.checked)}
+                />
+                Personal expense
               </label>
 
               <input
@@ -2520,6 +2555,7 @@ function ExpenseDetailReceiptDrawer({
   );
   const [clientSourceId, setClientSourceId] = useState(String(exp.client_source_id ?? ""));
   const [projectSourceId, setProjectSourceId] = useState(String(exp.project_source_id ?? ""));
+  const [isPersonal, setIsPersonal] = useState(Boolean(exp.is_personal ?? exp.isPersonal));
   const fieldId = useId();
   const idFor = (name: string) => `${fieldId}-${name}`;
   const projectChoices = useMemo(
@@ -2543,6 +2579,7 @@ function ExpenseDetailReceiptDrawer({
       setCategorySourceId(String(e.category_source_id ?? ""));
       setClientSourceId(String(e.client_source_id ?? ""));
       setProjectSourceId(String(e.project_source_id ?? ""));
+      setIsPersonal(Boolean(e.is_personal ?? e.isPersonal));
     }
   }, [detail]);
 
@@ -2651,6 +2688,7 @@ function ExpenseDetailReceiptDrawer({
           categorySourceId: categorySourceId || null,
           clientSourceId: clientSourceId || null,
           projectSourceId: projectSourceId || null,
+          isPersonal,
           ...taxPatch,
         },
       });
@@ -2997,6 +3035,27 @@ function ExpenseDetailReceiptDrawer({
                   </option>
                 ))}
               </select>
+            </div>
+
+            <div className="field">
+              <label
+                htmlFor={idFor("is-personal")}
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 8,
+                  fontSize: 13,
+                  cursor: "pointer",
+                }}
+              >
+                <input
+                  id={idFor("is-personal")}
+                  type="checkbox"
+                  checked={isPersonal}
+                  onChange={(e) => setIsPersonal(e.target.checked)}
+                />
+                Personal expense (excluded from Profit &amp; Loss and Dashboard Spending)
+              </label>
             </div>
 
             <RecordChangeHistory resource="expenses" sourceId={sourceId} version={detail ?? null} />

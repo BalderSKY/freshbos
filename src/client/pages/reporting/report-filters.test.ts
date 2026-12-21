@@ -6,6 +6,7 @@ import {
   fieldParam,
   isQuickFilterActive,
   MultiSelectField,
+  ReportFilterFieldView,
   reportFilters,
 } from "./report-filters";
 import { joinEncodedValues, splitEncodedValues } from "../../../shared/report-multi-value";
@@ -138,5 +139,39 @@ describe("Profit and Loss Breakdown filter (#1003)", () => {
       allLabel: "By Account",
       options: [{ value: "transactionType", label: "By Transaction type" }],
     });
+  });
+});
+
+describe("Expense Report Exclude Personal Expenses filter (#1008)", () => {
+  it("declares excludePersonal as a checkbox field and renders checked/unchecked", () => {
+    const field = reportFilters("expense-report").fields.find(
+      (f) => fieldParam(f) === "excludePersonal",
+    );
+    expect(field).toEqual({
+      kind: "checkbox",
+      param: "excludePersonal",
+      label: "Exclude Personal Expenses",
+    });
+    const offHtml = renderToStaticMarkup(
+      createElement(ReportFilterFieldView, {
+        field: field!,
+        value: "",
+        onChange: () => {},
+        report: undefined,
+      }),
+    );
+    expect(offHtml).toContain("Exclude Personal Expenses");
+    expect(offHtml).toContain('type="checkbox"');
+    expect(offHtml).not.toContain("checked");
+
+    const onHtml = renderToStaticMarkup(
+      createElement(ReportFilterFieldView, {
+        field: field!,
+        value: "1",
+        onChange: () => {},
+        report: undefined,
+      }),
+    );
+    expect(onHtml).toContain("checked");
   });
 });

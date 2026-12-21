@@ -700,7 +700,7 @@ function expenseListRows(ctx: OpContext): ExpenseListRow[] {
     .prepare(
       `SELECT
          e.source_id, e.vendor, e.notes, e.amount, e.currency_code, e.date, e.client_source_id,
-         e.billable, e.has_receipt, coalesce(e.visibility_state, 0) AS vis,
+         e.billable, e.is_personal, e.has_receipt, coalesce(e.visibility_state, 0) AS vis,
          coalesce(
            nullif(c.category, ''),
            nullif(cast(${raw("$.category_name")} AS text), ''),
@@ -726,6 +726,7 @@ function expenseListRows(ctx: OpContext): ExpenseListRow[] {
     date: string | null;
     client_source_id: string | null;
     billable: number | null;
+    is_personal: number | null;
     has_receipt: number | null;
     vis: number;
     category_name: string | null;
@@ -748,6 +749,7 @@ function expenseListRows(ctx: OpContext): ExpenseListRow[] {
         : e.category_name,
     categoryParent: e.category_parent ?? "",
     billable: Boolean(e.billable),
+    isPersonal: Boolean(e.is_personal),
     hasReceipt: Boolean(e.has_receipt) || Boolean(e.any_receipt),
     visibilityState: Number(e.vis ?? 0),
   }));

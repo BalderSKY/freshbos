@@ -259,6 +259,7 @@ export const CreateExpenseBody = z.object({
   clientSourceId: z.string().max(300).nullable().optional(),
   projectSourceId: z.string().max(300).nullable().optional(),
   billable: z.boolean().optional(),
+  isPersonal: z.boolean().optional(),
   markupPercent: z
     .union([z.string().max(32), z.number()])
     .nullable()

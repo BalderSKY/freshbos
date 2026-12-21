@@ -338,6 +338,8 @@ export type Params = {
   view?: string;
   /** Expense Report's Limit To (#965): "internal" (no client) or "clients" (any client). */
   limitTo?: string;
+  /** Expense Report: "1" (or "true") omits personal expenses (#1008). */
+  excludePersonal?: string;
   /** Time Entry Details: Hours / Statuses, "billed", "unbilled" or "non-billable" (#975). */
   timeStatus?: string;
   /** Customize Report: extra columns to show, comma-separated (Time Entry Details: rate, cost-rate, cost). */
@@ -2424,6 +2426,8 @@ function buildReport(
 
       // Categories as they were on each expense's date: a locked period keeps its settings (#170).
       const categoriesAt = loadCategoriesAt(db);
+      // Personal expenses tracked on a mixed card or bank account are excluded from Profit & Loss,
+      // matching FreshBooks (#1008) and the ledger (where they post to Owner's Equity).
       const periodExpenses = db
         .select({
           sourceId: expenses.sourceId,
@@ -2432,6 +2436,7 @@ function buildReport(
           currencyCode: expenses.currencyCode,
           date: expenses.date,
           isCogs: expenses.isCogs,
+          isPersonal: expenses.isPersonal,
           visibilityState: expenses.visibilityState,
         })
         .from(expenses)
@@ -2441,6 +2446,7 @@ function buildReport(
         .filter(
           (e) =>
             e.visibilityState !== 1 &&
+            !e.isPersonal &&
             (e.currencyCode || baseCurrency).toUpperCase() === currency &&
             inRange(e.date, period.start, period.end),
         );
@@ -4504,10 +4510,15 @@ function buildReport(
       const limitTo =
         params.limitTo === "internal" || params.limitTo === "clients" ? params.limitTo : null;
       const projectId = params.project?.trim() || null;
+      const excludePersonal =
+        params.excludePersonal === "1" ||
+        params.excludePersonal === "true" ||
+        params.excludePersonal === "yes";
 
       const periodExps = ownedBy(visible(db.select().from(expenses).all())).filter(
         (e) =>
           e.visibilityState !== 1 &&
+          (!excludePersonal || !e.isPersonal) &&
           (e.currencyCode || baseCurrency).toUpperCase() === currency &&
           inRange(e.date, period.start, period.end) &&
           inChosenClients(e.clientSourceId) &&
@@ -4575,7 +4586,8 @@ function buildReport(
       // The list has no Limit To, Project or several clients, so with those the rows don't link.
       const chosen = chosenClients();
       const oneClient = chosen?.size === 1 ? [...chosen][0] : null;
-      const listLinks = !limitTo && !projectId && (!chosen || oneClient !== null);
+      const listLinks =
+        !limitTo && !projectId && !excludePersonal && (!chosen || oneClient !== null);
       const listHref = (
         filter: Record<string, string>,
         from = period.start,
@@ -7150,7 +7162,9 @@ function buildReport(
         toMinor(expenseCost(n(e.amount), expenseTaxMinor.get(e.sourceId) ?? 0, currency));
       const allExpenses = visible(db.select().from(expenses).all()).filter(
         (e) =>
-          e.visibilityState !== 1 && (e.currencyCode || baseCurrency).toUpperCase() === currency,
+          e.visibilityState !== 1 &&
+          !e.isPersonal &&
+          (e.currencyCode || baseCurrency).toUpperCase() === currency,
       );
       const periodExps = allExpenses.filter((e) => upTo(e.date));
       const periodInvs = getInvoiceData().invoices.filter(

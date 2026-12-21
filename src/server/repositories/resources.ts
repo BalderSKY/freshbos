@@ -3858,6 +3858,8 @@ export function summarizeDashboard(
   // Loss widget's Total Expenses.
   const curOf = (c: string | null | undefined) => (c || baseCurrency).toUpperCase();
   const recoverableTaxMinor = loadRecoverableExpenseTaxMinor(db, biz.expenseTaxRecoverable);
+  // Personal expenses tracked on a mixed card or account are excluded from Dashboard Spending,
+  // matching FreshBooks and Profit & Loss (#1008).
   const undeletedExpenses = ifSees("expenses", () =>
     db
       .select({
@@ -3867,11 +3869,15 @@ export function summarizeDashboard(
         amount: expenses.amount,
         date: expenses.date,
         categorySourceId: expenses.categorySourceId,
+        isPersonal: expenses.isPersonal,
       })
       .from(expenses)
       .where(sql`coalesce(${expenses.visibilityState}, 0) <> 1`)
       .all()
-      .filter((r) => !options.allowClient || options.allowClient(r.clientSourceId ?? null)),
+      .filter(
+        (r) =>
+          !r.isPersonal && (!options.allowClient || options.allowClient(r.clientSourceId ?? null)),
+      ),
   );
   const periodExpensesAll = undeletedExpenses
     .filter((e) => inSelectedYear(e.date))
@@ -8317,6 +8323,7 @@ function createTypedResourceImpl(
       const taxAmt1 = amounts.taxes[0].amount;
       const taxAmt2 = amounts.taxes[1].amount;
 
+      const isPersonal = Boolean(body.isPersonal ?? body.is_personal ?? false);
       const rawJson = {
         id: numId,
         expenseid: numId,
@@ -8334,6 +8341,7 @@ function createTypedResourceImpl(
         billable,
         is_cogs: Boolean(catRow?.isCogs),
         isduplicate: false,
+        is_personal: isPersonal,
         from_bulk_import: fromBulkImport,
         has_receipt: false,
         include_receipt: false,
@@ -8376,6 +8384,7 @@ function createTypedResourceImpl(
           hasReceipt: false,
           isCogs: Boolean(catRow?.isCogs),
           isDuplicate: Boolean(body.isDuplicate ?? body.isduplicate ?? false),
+          isPersonal,
           fromBulkImport,
           updatedAt: nowFb,
           visibilityState: 0,
@@ -10651,6 +10660,10 @@ function updateTypedResourceImpl(
         (body.isDuplicate ?? body.isduplicate) !== undefined
           ? Boolean(body.isDuplicate ?? body.isduplicate)
           : Boolean(existing.isDuplicate);
+      const isPersonal =
+        (body.isPersonal ?? body.is_personal) !== undefined
+          ? Boolean(body.isPersonal ?? body.is_personal)
+          : Boolean(existing.isPersonal);
       const visibilityState =
         requestedVis !== undefined
           ? requestedVis
@@ -10817,6 +10830,7 @@ function updateTypedResourceImpl(
         status,
         markup_percent: markupPercent,
         isduplicate: isDuplicate,
+        is_personal: isPersonal,
         vis_state: visibilityState,
         updated: nowFb,
       };
@@ -10844,6 +10858,7 @@ function updateTypedResourceImpl(
           status,
           markupPercent,
           isDuplicate,
+          isPersonal,
           visibilityState,
           ...(compounded !== undefined ? { compoundedTax: compounded } : {}),
           updatedAt: nowFb,

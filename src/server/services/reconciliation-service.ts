@@ -903,6 +903,7 @@ export type BankExpenseChoices = {
   clientSourceId?: string | null;
   projectSourceId?: string | null;
   billable?: boolean;
+  isPersonal?: boolean;
   markupPercent?: string | number | null;
 };
 
@@ -1029,6 +1030,7 @@ function expenseEdits(c: BankExpenseChoices): Record<string, unknown> {
   if (c.clientSourceId !== undefined) out.clientSourceId = c.clientSourceId || null;
   if (c.projectSourceId !== undefined) out.projectSourceId = c.projectSourceId || null;
   if (c.billable !== undefined) out.billable = c.billable;
+  if (c.isPersonal !== undefined) out.isPersonal = c.isPersonal;
   if (c.markupPercent !== undefined && c.markupPercent !== null)
     out.markupPercent = c.markupPercent;
   return out;

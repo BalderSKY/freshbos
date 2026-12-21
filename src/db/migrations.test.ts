@@ -552,4 +552,18 @@ describe("migrateDatabase", () => {
     expect(vendorCols).toContain("default_tax2");
     expect(tableColumns(sqlite).taxes).toContain("visibility_state");
   });
+
+  it("adds nullable is_personal column on expenses and is safe to re-run (migration 63)", () => {
+    sqlite = new Database(":memory:");
+    migrateDatabase(sqlite);
+    expect(tableColumns(sqlite).expenses).toContain("is_personal");
+    sqlite.exec(`
+      INSERT INTO expenses (source_id, vendor, amount, raw_json) VALUES ('e1', 'Example Shop', '10.00', '{}');
+      DELETE FROM schema_migrations WHERE id = 63;
+    `);
+    expect(migrateDatabase(sqlite)).toEqual(["63_expense_is_personal"]);
+    expect(sqlite.prepare("SELECT is_personal FROM expenses WHERE source_id = 'e1'").get()).toEqual(
+      { is_personal: null },
+    );
+  });
 });

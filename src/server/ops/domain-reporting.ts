@@ -186,6 +186,8 @@ export const ReportInput = z.object({
   view: reportParam,
   /** Expense Report: "internal" or "clients" (#965). */
   limitTo: reportParam,
+  /** Expense Report: "1" (or "true") omits personal expenses (#1008). */
+  excludePersonal: reportParam,
   /** Time Entry Details: Hours / Statuses, "billed", "unbilled" or "non-billable" (#975). */
   timeStatus: reportParam,
   /** Customize Report: extra columns, comma-separated (Time Entry Details: rate, cost-rate, cost). */
