@@ -1416,6 +1416,8 @@ type PublicCheckoutLink = Raw & {
   business?: Raw;
   /** Settings → Payment Options → Accept tips. */
   allowTips?: boolean;
+  /** Whether Stripe is set up and can charge the link's currency. */
+  onlinePayment?: { available?: boolean };
 };
 
 export function PublicCheckoutPage() {
@@ -1585,7 +1587,7 @@ export function PublicCheckoutPage() {
           </div>
         </div>
 
-        {state === "unavailable" ? (
+        {state === "unavailable" || link.onlinePayment?.available === false ? (
           <div className="card pad" style={{ padding: 20, fontSize: 14 }}>
             <strong>Online payment isn't available for this link.</strong>
             <div style={{ marginTop: 6 }}>{contactLine(company, documentTranslator("en"))}</div>
