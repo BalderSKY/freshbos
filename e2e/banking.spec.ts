@@ -274,3 +274,23 @@ test("deleting a reconciliation in progress goes back to the list without fetchi
   await expect(page.getByText("Reconciliation not found")).toHaveCount(0);
   expect(refused).toEqual([]);
 });
+
+test("a bank account shows its balance only when one was given", async ({ page }) => {
+  const unknown = uniq("No Balance");
+  const zero = uniq("Zero Balance");
+  await create(page, "bankConnections", { institutionName: "Example Bank", accountName: unknown });
+  await create(page, "bankConnections", {
+    institutionName: "Example Bank",
+    accountName: zero,
+    balance: 0,
+  });
+  await page.goto("/banking");
+  const card = (name: string) => page.locator("section.card").filter({ hasText: name });
+  await expect(card(zero)).toContainText("Balance $0.00");
+  await expect(card(unknown)).toContainText("0 transactions");
+  await expect(card(unknown)).not.toContainText("Balance $");
+  // Accounting → Your Bank Accounts shows it the same way.
+  await page.goto("/accounting");
+  await expect(page.getByRole("row", { name: new RegExp(zero) })).toContainText("$0.00");
+  await expect(page.getByRole("row", { name: new RegExp(unknown) })).not.toContainText("$0.00");
+});

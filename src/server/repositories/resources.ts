@@ -456,6 +456,19 @@ function withSafeRaw<T extends { rawJson?: unknown }>(row: T): T {
   return { ...row, rawJson: stripCredentialKeys(row.rawJson ?? {}) };
 }
 
+/**
+ * A bank account as every reader gets it. One added by hand before its balance could be left out was
+ * saved with 0.00, in the column and in raw_json, whether or not that was entered. Nothing tells that
+ * zero from a real one, so it reads as unknown. A feed's zero, or a statement's, is real.
+ */
+function bankConnectionRow(row: typeof bankConnections.$inferSelect) {
+  const safe = withSafeRaw(row);
+  if (!isRecord(safe.rawJson) || safe.rawJson.provider === "simplefin") return safe;
+  const { balance: addedWith, ...rawJson } = safe.rawJson;
+  if (addedWith === undefined || Number(addedWith) !== 0 || Number(row.balance) !== 0) return safe;
+  return { ...safe, balance: null, rawJson };
+}
+
 /** A client language from a request: a supported document language code, or the cleaned value as sent. */
 function clientLanguage(value: unknown): string | null {
   if (typeof value !== "string" || !value.trim()) return null;
@@ -3189,7 +3202,7 @@ function listResourcesUnpaged(
     case "bankConnections": {
       const rows = db.select().from(bankConnections).orderBy(asc(bankConnections.id)).all();
       return applyCommonFilters(
-        rows.map(withSafeRaw).map((r) => ({
+        rows.map(bankConnectionRow).map((r) => ({
           ...r,
           title: r.accountName || r.institutionName,
           amount: r.balance,
@@ -3660,7 +3673,7 @@ export function getResource(db: DatabaseClient, resource: ResourceName, sourceId
         .from(bankConnections)
         .where(eq(bankConnections.sourceId, sourceId))
         .get();
-      return row ? withSafeRaw(row) : undefined;
+      return row ? bankConnectionRow(row) : undefined;
     }
     case "bankTransactions": {
       const row = db
@@ -4034,7 +4047,7 @@ export function summarizeDashboard(
     : emptyUnbilledTime(db, currency);
 
   const bankConnectionsRows = ifSees("bankConnections", () =>
-    db.select().from(bankConnections).all().map(withSafeRaw),
+    db.select().from(bankConnections).all().map(bankConnectionRow),
   );
 
   return {

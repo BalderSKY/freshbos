@@ -141,7 +141,6 @@ async function postJson<T = Record<string, unknown>>(path: string, body: unknown
 
 function toConnection(row: Row): BankConnection {
   const raw = (row.rawJson ?? {}) as Record<string, unknown>;
-  const balanceRaw = row.balance ?? raw.balance;
   return {
     sourceId: str(row.sourceId),
     institutionName: str(row.institutionName ?? raw.institution_name) || "Bank account",
@@ -149,8 +148,8 @@ function toConnection(row: Row): BankConnection {
     accountMask: str(row.accountMask ?? raw.account_mask),
     accountType: str(row.accountType ?? raw.account_type),
     currencyCode: str(row.currencyCode ?? raw.currency_code),
-    balance:
-      balanceRaw === null || balanceRaw === undefined || balanceRaw === "" ? null : num(balanceRaw),
+    // None when nobody gave one: the copy in raw_json can be older than the account's own.
+    balance: row.balance == null || row.balance === "" ? null : num(row.balance),
     status: str(row.status ?? raw.status) || "unknown",
     provider: str(raw.provider) || "manual",
     lastSyncedAt: str(row.lastSyncedAt ?? raw.last_synced_at) || null,

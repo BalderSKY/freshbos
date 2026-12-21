@@ -360,6 +360,18 @@ function manualAccountStatus(value: unknown, fallback: string): string {
   return status;
 }
 
+/**
+ * A bank account's balance from a request: null when none is given, which isn't a balance of zero.
+ * In the account's currency's decimals: a KWD balance keeps its fils (#460).
+ */
+function givenBalance(value: unknown, currencyCode: string | null): string | null {
+  const text = stringOrNull(value)?.trim();
+  if (!text) return null;
+  const balance = Number(text);
+  if (!Number.isFinite(balance)) throw new OpError(400, "balance must be a number");
+  return storedMoney(balance, currencyCode);
+}
+
 function createBankConnection(
   ctx: OpContext,
   body: Record<string, unknown>,
@@ -375,11 +387,7 @@ function createBankConnection(
   const currencyCode = (
     stringOrNull(body.currencyCode ?? body.currency_code) ?? defaultCurrency
   ).toUpperCase();
-  // In the account's currency's decimals: a KWD balance keeps its fils (#460).
-  const balance = storedMoney(
-    body.balance !== undefined ? Number(body.balance) || 0 : 0,
-    currencyCode,
-  );
+  const balance = givenBalance(body.balance, currencyCode);
   const status = manualAccountStatus(body.status, "manual");
   const ledgerAccount = body.accountSourceId ?? body.account_source_id;
   if (ledgerAccount) requirePermission(ctx, "POST", "/api/resources/journalEntryAccounts");
@@ -388,6 +396,7 @@ function createBankConnection(
     ledgerAccount,
     isCreditAccount(accountType),
   );
+  // No balance here: a zero in raw_json marks an account from before it could be unknown (bankConnectionRow).
   const rawJson = {
     source_id: sourceId,
     institution_name: institutionName,
@@ -395,7 +404,6 @@ function createBankConnection(
     account_mask: accountMask,
     account_type: accountType,
     currency_code: currencyCode,
-    balance,
     status,
   };
   const isNew = !ctx.db
@@ -935,7 +943,7 @@ async function updateResource(ctx: OpContext, input: z.infer<typeof UpdateResour
         currencyCode,
         balance:
           body.balance !== undefined
-            ? storedMoney(Number(body.balance) || 0, currencyCode)
+            ? givenBalance(body.balance, currencyCode)
             : stringOrNull(existingRecord.balance),
         status,
         accountSourceId,
