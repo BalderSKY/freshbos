@@ -1403,7 +1403,7 @@ export function TimeTrackingPage() {
         if (newSec <= 0) {
           if (
             !window.confirm(
-              `Delete the ${formatHMM(currentSec)} entry on ${formatDayLabel(dayISO)}?`,
+              `Delete the ${formatHMM(currentSec)} entry on ${formatDayLabel(dayISO)}? This cannot be undone.`,
             )
           ) {
             clearDraft();
@@ -2211,7 +2211,10 @@ export function TimeTrackingPage() {
                               title="Delete entry"
                               onClick={async (ev) => {
                                 ev.stopPropagation();
-                                if (!window.confirm("Delete this time entry?")) return;
+                                if (
+                                  !window.confirm("Delete this time entry? This cannot be undone.")
+                                )
+                                  return;
                                 try {
                                   await deleteEntry.mutateAsync(e.sourceId);
                                   toast("Time entry deleted", "success");
@@ -3184,7 +3187,7 @@ export function TimeTrackingPage() {
                     );
                     return;
                   }
-                  if (!window.confirm("Delete this time entry?")) return;
+                  if (!window.confirm("Delete this time entry? This cannot be undone.")) return;
                   try {
                     await deleteEntry.mutateAsync(e.sourceId);
                     toast("Time entry deleted", "success");

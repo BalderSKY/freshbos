@@ -3,10 +3,10 @@
 // signers, audit trail, countersignature and signed PDF. API: /api/agreements (ops/agreements.ts).
 import { useEstimateWording } from "../lib/estimate-wording";
 import { UnsavedChangesGuard, useUnsavedChanges } from "../components/unsaved-changes";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Navigate, useNavigate, useParams } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, FileSignature, Plus, Trash2 } from "lucide-react";
+import { ArrowLeft, FileSignature, Plus, RotateCcw, Trash2 } from "lucide-react";
 import {
   AGREEMENT_MERGE_FIELDS,
   AGREEMENT_STATUS_LABELS,
@@ -16,7 +16,7 @@ import type { AgreementStatus } from "../../shared/agreements";
 import { DOCUMENT_LANGUAGE_NAMES, DOCUMENT_LANGUAGES } from "../../shared/document-i18n";
 import { FolderSubTabs } from "../components/kit";
 import { RichTextEditor, RichTextView } from "../components/kit/RichText";
-import { DecimalField, Field, Modal, TextField } from "../components/form-bits";
+import { DecimalField, Field, Modal, TextField, focusFirstInvalid } from "../components/form-bits";
 import { DatePicker, MoneyInput, Select, Toggle } from "../components/inputs";
 import type { Option } from "../components/inputs";
 import { SignaturePad, signatureProblem } from "../components/signature-pad";
@@ -46,6 +46,7 @@ type AgreementListRow = {
   completedAt: string | null;
   expiresOn: string | null;
   createdAt: string;
+  deletedAt?: string | null;
 };
 
 type Signer = {
@@ -115,6 +116,7 @@ type Template = {
   title: string;
   bodyHtml: string;
   updatedAt: string;
+  deletedAt?: string | null;
 };
 
 const SIGNER_STATUS_LABELS: Record<string, string> = {
@@ -154,8 +156,12 @@ function useTemplates() {
 
 export function AgreementsPage() {
   const navigate = useNavigate();
+  const qc = useQueryClient();
+  const toast = useToast();
   const can = useCanRequest();
   const [tab, setTab] = useState<"agreements" | "templates">("agreements");
+  const [showDeleted, setShowDeleted] = useState(false);
+  const [restoringId, setRestoringId] = useState<string | null>(null);
   const [status, setStatus] = useState("");
   // ?client=<id> (from a client's Agreements tab) opens the list filtered to that client.
   const [client, setClient] = useState(() =>
@@ -167,9 +173,23 @@ export function AgreementsPage() {
     queryKey: ["agreements"],
     queryFn: () => apiGet<{ data: AgreementListRow[] }>("/api/agreements").then((r) => r.data),
   });
+  const deletedAgreements = useQuery({
+    enabled: tab === "agreements" && showDeleted,
+    queryKey: ["agreements", "deleted"],
+    queryFn: () =>
+      apiGet<{ data: AgreementListRow[] }>("/api/agreements?deleted=1").then((r) => r.data),
+  });
   const templates = useTemplates();
+  const deletedTemplates = useQuery({
+    enabled: tab === "templates" && showDeleted,
+    queryKey: ["agreement-templates", "deleted"],
+    queryFn: () =>
+      apiGet<{ data: Template[] }>("/api/agreements/templates?deleted=1").then((r) => r.data),
+  });
   const [editing, setEditing] = useState<Template | "new" | null>(null);
   const canCreate = can("POST", "/api/agreements");
+  const canRestoreAgreement = can("POST", "/api/agreements/x/restore");
+  const canRestoreTemplate = can("POST", "/api/agreements/templates/x/restore");
   const rows = (list.data ?? []).filter(
     (r) => (!status || r.status === status) && (!client || r.clientSourceId === client),
   );
@@ -180,6 +200,37 @@ export function AgreementsPage() {
         .map((r) => [r.clientSourceId!, r.clientName ?? r.clientSourceId!]),
     ),
   ].sort((a, b) => a[1].localeCompare(b[1]));
+
+  const restoreAgreement = async (row: AgreementListRow) => {
+    setRestoringId(row.sourceId);
+    try {
+      await apiSend(`/api/agreements/${encodeURIComponent(row.sourceId)}/restore`, "POST", {});
+      await qc.invalidateQueries({ queryKey: ["agreements"] });
+      await qc.invalidateQueries({ queryKey: ["agreement", row.sourceId] });
+      toast(`Restored ${row.agreementNumber}`, "success");
+    } catch (err) {
+      toast(errorMessage(err), "error");
+    } finally {
+      setRestoringId(null);
+    }
+  };
+
+  const restoreTemplate = async (row: Template) => {
+    setRestoringId(row.sourceId);
+    try {
+      await apiSend(
+        `/api/agreements/templates/${encodeURIComponent(row.sourceId)}/restore`,
+        "POST",
+        {},
+      );
+      await qc.invalidateQueries({ queryKey: ["agreement-templates"] });
+      toast(`Restored "${row.name}"`, "success");
+    } catch (err) {
+      toast(errorMessage(err), "error");
+    } finally {
+      setRestoringId(null);
+    }
+  };
 
   return (
     <>
@@ -210,130 +261,264 @@ export function AgreementsPage() {
           { value: "templates", label: "Templates", count: templates.data?.length ?? 0 },
         ]}
         value={tab}
-        onChange={(v) => setTab(v as "agreements" | "templates")}
+        onChange={(v) => {
+          setTab(v as "agreements" | "templates");
+          setShowDeleted(false);
+        }}
       />
       {tab === "agreements" ? (
-        <div className="card">
-          <div style={{ padding: "12px 16px", display: "flex", gap: 8, alignItems: "center" }}>
-            <label htmlFor="agreement-status" className="muted" style={{ fontSize: 13 }}>
-              Status
-            </label>
-            <select
-              id="agreement-status"
-              className="input"
-              style={{ width: 220 }}
-              value={status}
-              onChange={(e) => setStatus(e.target.value)}
+        showDeleted ? (
+          <div className="card">
+            <div
+              style={{
+                padding: "12px 16px",
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                gap: 8,
+              }}
             >
-              <option value="">All</option>
-              {Object.entries(AGREEMENT_STATUS_LABELS).map(([k, v]) => (
-                <option key={k} value={k}>
-                  {v}
-                </option>
-              ))}
-            </select>
-            <label
-              htmlFor="agreement-client"
-              className="muted"
-              style={{ fontSize: 13, marginLeft: 8 }}
-            >
-              Client
-            </label>
-            <select
-              id="agreement-client"
-              className="input"
-              style={{ width: 240 }}
-              value={client}
-              onChange={(e) => setClient(e.target.value)}
-            >
-              <option value="">All clients</option>
-              {client && !clientOptions.some(([id]) => id === client) ? (
-                <option value={client}>This client</option>
-              ) : null}
-              {clientOptions.map(([id, name]) => (
-                <option key={id} value={id}>
-                  {name}
-                </option>
-              ))}
-            </select>
+              <strong>Deleted agreements</strong>
+              <button type="button" className="btn ghost sm" onClick={() => setShowDeleted(false)}>
+                Back to active agreements
+              </button>
+            </div>
+            {deletedAgreements.isLoading ? (
+              <Loading />
+            ) : (
+              <DataTable<AgreementListRow>
+                rows={deletedAgreements.data ?? []}
+                rowKey={(r) => r.sourceId}
+                emptyMessage="No deleted agreements."
+                columns={[
+                  { key: "number", header: "Number", render: (r) => r.agreementNumber },
+                  { key: "title", header: "Title", render: (r) => r.title },
+                  { key: "client", header: "Client", render: (r) => r.clientName ?? "—" },
+                  {
+                    key: "status",
+                    header: "Status",
+                    render: (r) => <StatusBadge status={statusLabel(r.status)} />,
+                  },
+                  {
+                    key: "deleted",
+                    header: "Deleted",
+                    render: (r) => (r.deletedAt ? formatDate(r.deletedAt) : "—"),
+                  },
+                  ...(canRestoreAgreement
+                    ? [
+                        {
+                          key: "actions",
+                          header: "",
+                          render: (r: AgreementListRow) => (
+                            <button
+                              type="button"
+                              className="btn sm"
+                              disabled={restoringId === r.sourceId}
+                              onClick={() => void restoreAgreement(r)}
+                            >
+                              <RotateCcw size={13} />{" "}
+                              {restoringId === r.sourceId ? "Restoring…" : "Restore"}
+                            </button>
+                          ),
+                        },
+                      ]
+                    : []),
+                ]}
+              />
+            )}
           </div>
-          {list.isLoading ? (
+        ) : (
+          <>
+            <div className="card">
+              <div style={{ padding: "12px 16px", display: "flex", gap: 8, alignItems: "center" }}>
+                <label htmlFor="agreement-status" className="muted" style={{ fontSize: 13 }}>
+                  Status
+                </label>
+                <select
+                  id="agreement-status"
+                  className="input"
+                  style={{ width: 220 }}
+                  value={status}
+                  onChange={(e) => setStatus(e.target.value)}
+                >
+                  <option value="">All</option>
+                  {Object.entries(AGREEMENT_STATUS_LABELS).map(([k, v]) => (
+                    <option key={k} value={k}>
+                      {v}
+                    </option>
+                  ))}
+                </select>
+                <label
+                  htmlFor="agreement-client"
+                  className="muted"
+                  style={{ fontSize: 13, marginLeft: 8 }}
+                >
+                  Client
+                </label>
+                <select
+                  id="agreement-client"
+                  className="input"
+                  style={{ width: 240 }}
+                  value={client}
+                  onChange={(e) => setClient(e.target.value)}
+                >
+                  <option value="">All clients</option>
+                  {client && !clientOptions.some(([id]) => id === client) ? (
+                    <option value={client}>This client</option>
+                  ) : null}
+                  {clientOptions.map(([id, name]) => (
+                    <option key={id} value={id}>
+                      {name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              {list.isLoading ? (
+                <Loading />
+              ) : (
+                <DataTable<AgreementListRow>
+                  rows={rows}
+                  rowKey={(r) => r.sourceId}
+                  onRowClick={(r) =>
+                    void navigate({
+                      to: "/agreements/$agreementId",
+                      params: { agreementId: r.sourceId },
+                    })
+                  }
+                  emptyMessage="No agreements yet. Create one, or start from a template."
+                  columns={[
+                    {
+                      key: "number",
+                      header: "Number",
+                      sortable: true,
+                      sortValue: (r) => r.agreementNumber,
+                      render: (r) => (
+                        <a
+                          href={`/agreements/${encodeURIComponent(r.sourceId)}`}
+                          onClick={(e) => e.preventDefault()}
+                        >
+                          {r.agreementNumber}
+                        </a>
+                      ),
+                    },
+                    {
+                      key: "title",
+                      header: "Title",
+                      sortable: true,
+                      sortValue: (r) => r.title,
+                      render: (r) => r.title,
+                    },
+                    { key: "client", header: "Client", render: (r) => r.clientName ?? "—" },
+                    {
+                      key: "status",
+                      header: "Status",
+                      sortable: true,
+                      sortValue: (r) => r.status,
+                      render: (r) => <StatusBadge status={statusLabel(r.status)} />,
+                    },
+                    {
+                      key: "signed",
+                      header: "Signed",
+                      render: (r) =>
+                        r.signersTotal ? `${r.signersSigned} of ${r.signersTotal}` : "—",
+                    },
+                    {
+                      key: "sent",
+                      header: "Sent",
+                      sortable: true,
+                      sortValue: (r) => r.sentAt ?? "",
+                      render: (r) => (r.sentAt ? formatDate(r.sentAt) : "—"),
+                    },
+                  ]}
+                />
+              )}
+            </div>
+            <div style={{ display: "flex", justifyContent: "center", marginTop: 12 }}>
+              <button type="button" className="btn ghost sm" onClick={() => setShowDeleted(true)}>
+                View deleted agreements
+              </button>
+            </div>
+          </>
+        )
+      ) : showDeleted ? (
+        <div className="card">
+          <div
+            style={{
+              padding: "12px 16px",
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "center",
+              gap: 8,
+            }}
+          >
+            <strong>Deleted templates</strong>
+            <button type="button" className="btn ghost sm" onClick={() => setShowDeleted(false)}>
+              Back to active templates
+            </button>
+          </div>
+          {deletedTemplates.isLoading ? (
             <Loading />
           ) : (
-            <DataTable<AgreementListRow>
-              rows={rows}
+            <DataTable<Template>
+              rows={deletedTemplates.data ?? []}
               rowKey={(r) => r.sourceId}
-              onRowClick={(r) =>
-                void navigate({
-                  to: "/agreements/$agreementId",
-                  params: { agreementId: r.sourceId },
-                })
-              }
-              emptyMessage="No agreements yet. Create one, or start from a template."
+              emptyMessage="No deleted templates."
               columns={[
+                { key: "name", header: "Template", render: (r) => r.name },
+                { key: "title", header: "Agreement title", render: (r) => r.title },
                 {
-                  key: "number",
-                  header: "Number",
-                  sortable: true,
-                  sortValue: (r) => r.agreementNumber,
-                  render: (r) => (
-                    <a
-                      href={`/agreements/${encodeURIComponent(r.sourceId)}`}
-                      onClick={(e) => e.preventDefault()}
-                    >
-                      {r.agreementNumber}
-                    </a>
-                  ),
+                  key: "deleted",
+                  header: "Deleted",
+                  render: (r) => (r.deletedAt ? formatDate(r.deletedAt) : "—"),
                 },
-                {
-                  key: "title",
-                  header: "Title",
-                  sortable: true,
-                  sortValue: (r) => r.title,
-                  render: (r) => r.title,
-                },
-                { key: "client", header: "Client", render: (r) => r.clientName ?? "—" },
-                {
-                  key: "status",
-                  header: "Status",
-                  sortable: true,
-                  sortValue: (r) => r.status,
-                  render: (r) => <StatusBadge status={statusLabel(r.status)} />,
-                },
-                {
-                  key: "signed",
-                  header: "Signed",
-                  render: (r) => (r.signersTotal ? `${r.signersSigned} of ${r.signersTotal}` : "—"),
-                },
-                {
-                  key: "sent",
-                  header: "Sent",
-                  sortable: true,
-                  sortValue: (r) => r.sentAt ?? "",
-                  render: (r) => (r.sentAt ? formatDate(r.sentAt) : "—"),
-                },
+                ...(canRestoreTemplate
+                  ? [
+                      {
+                        key: "actions",
+                        header: "",
+                        render: (r: Template) => (
+                          <button
+                            type="button"
+                            className="btn sm"
+                            disabled={restoringId === r.sourceId}
+                            onClick={() => void restoreTemplate(r)}
+                          >
+                            <RotateCcw size={13} />{" "}
+                            {restoringId === r.sourceId ? "Restoring…" : "Restore"}
+                          </button>
+                        ),
+                      },
+                    ]
+                  : []),
               ]}
             />
           )}
         </div>
       ) : (
-        <div className="card">
-          {templates.isLoading ? (
-            <Loading />
-          ) : (
-            <DataTable<Template>
-              rows={templates.data ?? []}
-              rowKey={(r) => r.sourceId}
-              onRowClick={(r) => (canCreate ? setEditing(r) : undefined)}
-              emptyMessage="No templates yet. A template is agreement text you reuse, with merge fields such as {{client.name}}."
-              columns={[
-                { key: "name", header: "Template", render: (r) => r.name },
-                { key: "title", header: "Agreement title", render: (r) => r.title },
-                { key: "updated", header: "Updated", render: (r) => formatDate(r.updatedAt) },
-              ]}
-            />
-          )}
-        </div>
+        <>
+          <div className="card">
+            {templates.isLoading ? (
+              <Loading />
+            ) : (
+              <DataTable<Template>
+                rows={templates.data ?? []}
+                rowKey={(r) => r.sourceId}
+                onRowClick={(r) => (canCreate ? setEditing(r) : undefined)}
+                emptyMessage="No templates yet. A template is agreement text you reuse, with merge fields such as {{client.name}}."
+                columns={[
+                  { key: "name", header: "Template", render: (r) => r.name },
+                  { key: "title", header: "Agreement title", render: (r) => r.title },
+                  { key: "updated", header: "Updated", render: (r) => formatDate(r.updatedAt) },
+                ]}
+              />
+            )}
+          </div>
+          <div style={{ display: "flex", justifyContent: "center", marginTop: 12 }}>
+            <button type="button" className="btn ghost sm" onClick={() => setShowDeleted(true)}>
+              View deleted templates
+            </button>
+          </div>
+        </>
       )}
       {editing ? (
         <TemplateModal
@@ -386,10 +571,20 @@ function TemplateModal({ template, onClose }: { template: Template | null; onClo
   const [title, setTitle] = useState(template?.title ?? "");
   const [body, setBody] = useState(template?.bodyHtml ?? "");
   const [busy, setBusy] = useState(false);
+  const [nameError, setNameError] = useState<string | null>(null);
   const [error, setError] = useState("");
   const unknown = unknownMergeFields(`${title} ${body}`);
 
+  useEffect(() => {
+    if (name.trim()) setNameError(null);
+  }, [name]);
+
   const save = async () => {
+    if (!name.trim()) {
+      setNameError("Enter a template name.");
+      focusFirstInvalid();
+      return;
+    }
     setBusy(true);
     setError("");
     try {
@@ -406,7 +601,13 @@ function TemplateModal({ template, onClose }: { template: Template | null; onClo
     }
   };
   const remove = async () => {
-    if (!template || !window.confirm(`Delete the template "${template.name}"?`)) return;
+    if (
+      !template ||
+      !window.confirm(
+        `Delete the template "${template.name}"? You can restore it later from Deleted templates.`,
+      )
+    )
+      return;
     try {
       await apiSend(`/api/agreements/templates/${encodeURIComponent(template.sourceId)}`, "DELETE");
       await qc.invalidateQueries({ queryKey: ["agreement-templates"] });
@@ -443,7 +644,13 @@ function TemplateModal({ template, onClose }: { template: Template | null; onClo
       }
     >
       <div style={{ display: "grid", gap: 12 }}>
-        <TextField label="Template name" value={name} onChange={setName} required />
+        <TextField
+          label="Template name"
+          value={name}
+          onChange={setName}
+          required
+          error={nameError}
+        />
         <TextField
           label="Agreement title"
           value={title}
@@ -600,9 +807,14 @@ function AgreementEditor({ existing }: { existing: AgreementDetail | null }) {
   usePageTitle(existing ? `Edit ${existing.agreementNumber}` : "New Agreement");
   const [d, setD] = useState<Draft>(() => (existing ? draftFrom(existing) : EMPTY_DRAFT));
   const [busy, setBusy] = useState(false);
+  const [titleError, setTitleError] = useState<string | null>(null);
   const [error, setError] = useState("");
   const set = <K extends keyof Draft>(key: K, value: Draft[K]) =>
     setD((p) => ({ ...p, [key]: value }));
+
+  useEffect(() => {
+    if (d.title.trim()) setTitleError(null);
+  }, [d.title]);
 
   const templates = useTemplates();
   const projects = useResourceList<GenericRow>("projects");
@@ -660,6 +872,11 @@ function AgreementEditor({ existing }: { existing: AgreementDetail | null }) {
   const unsaved = useUnsavedChanges(d);
   const save = (andSend: boolean) => unsaved.whileSaving(() => saveNow(andSend));
   const saveNow = async (andSend: boolean): Promise<boolean> => {
+    if (!d.title.trim()) {
+      setTitleError("Enter an agreement title.");
+      focusFirstInvalid();
+      return false;
+    }
     setBusy(true);
     setError("");
     try {
@@ -802,7 +1019,13 @@ function AgreementEditor({ existing }: { existing: AgreementDetail | null }) {
                 />
               </Field>
             ) : null}
-            <TextField label="Title" value={d.title} onChange={(v) => set("title", v)} required />
+            <TextField
+              label="Title"
+              value={d.title}
+              onChange={(v) => set("title", v)}
+              required
+              error={titleError}
+            />
             <Field label="Agreement text" full>
               <RichTextEditor
                 value={d.bodyHtml}
@@ -1183,7 +1406,12 @@ export function AgreementDetailPage() {
                 className="btn"
                 aria-label="Delete agreement"
                 onClick={async () => {
-                  if (!window.confirm(`Delete ${a.agreementNumber}?`)) return;
+                  if (
+                    !window.confirm(
+                      `Delete ${a.agreementNumber}? You can restore it later from Deleted agreements.`,
+                    )
+                  )
+                    return;
                   try {
                     await apiSend(base, "DELETE");
                     await qc.invalidateQueries({ queryKey: ["agreements"] });

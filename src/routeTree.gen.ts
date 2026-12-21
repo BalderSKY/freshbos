@@ -214,6 +214,7 @@ import { Route as ApiAgreementsSourceIdDuplicateRouteImport } from "./routes/api
 import { Route as ApiAgreementsSourceIdPdfRouteImport } from "./routes/api/agreements/$sourceId/pdf"
 import { Route as ApiAgreementsSourceIdRemindRouteImport } from "./routes/api/agreements/$sourceId/remind"
 import { Route as ApiAgreementsSourceIdResendCompletionRouteImport } from "./routes/api/agreements/$sourceId/resend-completion"
+import { Route as ApiAgreementsSourceIdRestoreRouteImport } from "./routes/api/agreements/$sourceId/restore"
 import { Route as ApiAgreementsSourceIdSendRouteImport } from "./routes/api/agreements/$sourceId/send"
 import { Route as ApiAgreementsSourceIdVoidRouteImport } from "./routes/api/agreements/$sourceId/void"
 import { Route as ApiAgreementsTemplatesTemplateIdRouteImport } from "./routes/api/agreements/templates/$templateId"
@@ -307,6 +308,7 @@ import { Route as ApiTeamMembersSourceIdResetPasswordRouteImport } from "./route
 import { Route as ApiWebhooksPaypalBusinessIdRouteImport } from "./routes/api/webhooks/paypal/$businessId"
 import { Route as ApiWebhooksPlaidBusinessIdRouteImport } from "./routes/api/webhooks/plaid/$businessId"
 import { Route as ApiWebhooksStripeBusinessIdRouteImport } from "./routes/api/webhooks/stripe/$businessId"
+import { Route as ApiAgreementsTemplatesTemplateIdRestoreRouteImport } from "./routes/api/agreements/templates/$templateId/restore"
 import { Route as ApiBackupsOffsiteGoogleCallbackRouteImport } from "./routes/api/backups/offsite/google/callback"
 import { Route as ApiBackupsOffsiteGoogleConnectRouteImport } from "./routes/api/backups/offsite/google/connect"
 import { Route as ApiBackupsOffsiteGoogleDisconnectRouteImport } from "./routes/api/backups/offsite/google/disconnect"
@@ -1427,6 +1429,12 @@ const ApiAgreementsSourceIdResendCompletionRoute =
     path: "/resend-completion",
     getParentRoute: () => ApiAgreementsSourceIdRoute,
   } as any)
+const ApiAgreementsSourceIdRestoreRoute =
+  ApiAgreementsSourceIdRestoreRouteImport.update({
+    id: "/restore",
+    path: "/restore",
+    getParentRoute: () => ApiAgreementsSourceIdRoute,
+  } as any)
 const ApiAgreementsSourceIdSendRoute =
   ApiAgreementsSourceIdSendRouteImport.update({
     id: "/send",
@@ -1960,6 +1968,12 @@ const ApiWebhooksStripeBusinessIdRoute =
     id: "/$businessId",
     path: "/$businessId",
     getParentRoute: () => ApiWebhooksStripeRoute,
+  } as any)
+const ApiAgreementsTemplatesTemplateIdRestoreRoute =
+  ApiAgreementsTemplatesTemplateIdRestoreRouteImport.update({
+    id: "/restore",
+    path: "/restore",
+    getParentRoute: () => ApiAgreementsTemplatesTemplateIdRoute,
   } as any)
 const ApiBackupsOffsiteGoogleCallbackRoute =
   ApiBackupsOffsiteGoogleCallbackRouteImport.update({
@@ -2540,9 +2554,10 @@ export interface FileRoutesByFullPath {
   "/api/agreements/$sourceId/pdf": typeof ApiAgreementsSourceIdPdfRoute
   "/api/agreements/$sourceId/remind": typeof ApiAgreementsSourceIdRemindRoute
   "/api/agreements/$sourceId/resend-completion": typeof ApiAgreementsSourceIdResendCompletionRoute
+  "/api/agreements/$sourceId/restore": typeof ApiAgreementsSourceIdRestoreRoute
   "/api/agreements/$sourceId/send": typeof ApiAgreementsSourceIdSendRoute
   "/api/agreements/$sourceId/void": typeof ApiAgreementsSourceIdVoidRoute
-  "/api/agreements/templates/$templateId": typeof ApiAgreementsTemplatesTemplateIdRoute
+  "/api/agreements/templates/$templateId": typeof ApiAgreementsTemplatesTemplateIdRouteWithChildren
   "/api/apps/expense-categorizer/run": typeof ApiAppsExpenseCategorizerRunRoute
   "/api/apps/expense-categorizer/stats": typeof ApiAppsExpenseCategorizerStatsRoute
   "/api/apps/expense-categorizer/test": typeof ApiAppsExpenseCategorizerTestRoute
@@ -2633,6 +2648,7 @@ export interface FileRoutesByFullPath {
   "/api/webhooks/paypal/$businessId": typeof ApiWebhooksPaypalBusinessIdRoute
   "/api/webhooks/plaid/$businessId": typeof ApiWebhooksPlaidBusinessIdRoute
   "/api/webhooks/stripe/$businessId": typeof ApiWebhooksStripeBusinessIdRoute
+  "/api/agreements/templates/$templateId/restore": typeof ApiAgreementsTemplatesTemplateIdRestoreRoute
   "/api/backups/offsite/google/callback": typeof ApiBackupsOffsiteGoogleCallbackRoute
   "/api/backups/offsite/google/connect": typeof ApiBackupsOffsiteGoogleConnectRoute
   "/api/backups/offsite/google/disconnect": typeof ApiBackupsOffsiteGoogleDisconnectRoute
@@ -2902,9 +2918,10 @@ export interface FileRoutesByTo {
   "/api/agreements/$sourceId/pdf": typeof ApiAgreementsSourceIdPdfRoute
   "/api/agreements/$sourceId/remind": typeof ApiAgreementsSourceIdRemindRoute
   "/api/agreements/$sourceId/resend-completion": typeof ApiAgreementsSourceIdResendCompletionRoute
+  "/api/agreements/$sourceId/restore": typeof ApiAgreementsSourceIdRestoreRoute
   "/api/agreements/$sourceId/send": typeof ApiAgreementsSourceIdSendRoute
   "/api/agreements/$sourceId/void": typeof ApiAgreementsSourceIdVoidRoute
-  "/api/agreements/templates/$templateId": typeof ApiAgreementsTemplatesTemplateIdRoute
+  "/api/agreements/templates/$templateId": typeof ApiAgreementsTemplatesTemplateIdRouteWithChildren
   "/api/apps/expense-categorizer/run": typeof ApiAppsExpenseCategorizerRunRoute
   "/api/apps/expense-categorizer/stats": typeof ApiAppsExpenseCategorizerStatsRoute
   "/api/apps/expense-categorizer/test": typeof ApiAppsExpenseCategorizerTestRoute
@@ -2995,6 +3012,7 @@ export interface FileRoutesByTo {
   "/api/webhooks/paypal/$businessId": typeof ApiWebhooksPaypalBusinessIdRoute
   "/api/webhooks/plaid/$businessId": typeof ApiWebhooksPlaidBusinessIdRoute
   "/api/webhooks/stripe/$businessId": typeof ApiWebhooksStripeBusinessIdRoute
+  "/api/agreements/templates/$templateId/restore": typeof ApiAgreementsTemplatesTemplateIdRestoreRoute
   "/api/backups/offsite/google/callback": typeof ApiBackupsOffsiteGoogleCallbackRoute
   "/api/backups/offsite/google/connect": typeof ApiBackupsOffsiteGoogleConnectRoute
   "/api/backups/offsite/google/disconnect": typeof ApiBackupsOffsiteGoogleDisconnectRoute
@@ -3265,9 +3283,10 @@ export interface FileRoutesById {
   "/api/agreements/$sourceId/pdf": typeof ApiAgreementsSourceIdPdfRoute
   "/api/agreements/$sourceId/remind": typeof ApiAgreementsSourceIdRemindRoute
   "/api/agreements/$sourceId/resend-completion": typeof ApiAgreementsSourceIdResendCompletionRoute
+  "/api/agreements/$sourceId/restore": typeof ApiAgreementsSourceIdRestoreRoute
   "/api/agreements/$sourceId/send": typeof ApiAgreementsSourceIdSendRoute
   "/api/agreements/$sourceId/void": typeof ApiAgreementsSourceIdVoidRoute
-  "/api/agreements/templates/$templateId": typeof ApiAgreementsTemplatesTemplateIdRoute
+  "/api/agreements/templates/$templateId": typeof ApiAgreementsTemplatesTemplateIdRouteWithChildren
   "/api/apps/expense-categorizer/run": typeof ApiAppsExpenseCategorizerRunRoute
   "/api/apps/expense-categorizer/stats": typeof ApiAppsExpenseCategorizerStatsRoute
   "/api/apps/expense-categorizer/test": typeof ApiAppsExpenseCategorizerTestRoute
@@ -3358,6 +3377,7 @@ export interface FileRoutesById {
   "/api/webhooks/paypal/$businessId": typeof ApiWebhooksPaypalBusinessIdRoute
   "/api/webhooks/plaid/$businessId": typeof ApiWebhooksPlaidBusinessIdRoute
   "/api/webhooks/stripe/$businessId": typeof ApiWebhooksStripeBusinessIdRoute
+  "/api/agreements/templates/$templateId/restore": typeof ApiAgreementsTemplatesTemplateIdRestoreRoute
   "/api/backups/offsite/google/callback": typeof ApiBackupsOffsiteGoogleCallbackRoute
   "/api/backups/offsite/google/connect": typeof ApiBackupsOffsiteGoogleConnectRoute
   "/api/backups/offsite/google/disconnect": typeof ApiBackupsOffsiteGoogleDisconnectRoute
@@ -3629,6 +3649,7 @@ export interface FileRouteTypes {
     | "/api/agreements/$sourceId/pdf"
     | "/api/agreements/$sourceId/remind"
     | "/api/agreements/$sourceId/resend-completion"
+    | "/api/agreements/$sourceId/restore"
     | "/api/agreements/$sourceId/send"
     | "/api/agreements/$sourceId/void"
     | "/api/agreements/templates/$templateId"
@@ -3722,6 +3743,7 @@ export interface FileRouteTypes {
     | "/api/webhooks/paypal/$businessId"
     | "/api/webhooks/plaid/$businessId"
     | "/api/webhooks/stripe/$businessId"
+    | "/api/agreements/templates/$templateId/restore"
     | "/api/backups/offsite/google/callback"
     | "/api/backups/offsite/google/connect"
     | "/api/backups/offsite/google/disconnect"
@@ -3991,6 +4013,7 @@ export interface FileRouteTypes {
     | "/api/agreements/$sourceId/pdf"
     | "/api/agreements/$sourceId/remind"
     | "/api/agreements/$sourceId/resend-completion"
+    | "/api/agreements/$sourceId/restore"
     | "/api/agreements/$sourceId/send"
     | "/api/agreements/$sourceId/void"
     | "/api/agreements/templates/$templateId"
@@ -4084,6 +4107,7 @@ export interface FileRouteTypes {
     | "/api/webhooks/paypal/$businessId"
     | "/api/webhooks/plaid/$businessId"
     | "/api/webhooks/stripe/$businessId"
+    | "/api/agreements/templates/$templateId/restore"
     | "/api/backups/offsite/google/callback"
     | "/api/backups/offsite/google/connect"
     | "/api/backups/offsite/google/disconnect"
@@ -4353,6 +4377,7 @@ export interface FileRouteTypes {
     | "/api/agreements/$sourceId/pdf"
     | "/api/agreements/$sourceId/remind"
     | "/api/agreements/$sourceId/resend-completion"
+    | "/api/agreements/$sourceId/restore"
     | "/api/agreements/$sourceId/send"
     | "/api/agreements/$sourceId/void"
     | "/api/agreements/templates/$templateId"
@@ -4446,6 +4471,7 @@ export interface FileRouteTypes {
     | "/api/webhooks/paypal/$businessId"
     | "/api/webhooks/plaid/$businessId"
     | "/api/webhooks/stripe/$businessId"
+    | "/api/agreements/templates/$templateId/restore"
     | "/api/backups/offsite/google/callback"
     | "/api/backups/offsite/google/connect"
     | "/api/backups/offsite/google/disconnect"
@@ -6162,6 +6188,13 @@ declare module "@tanstack/react-router" {
       preLoaderRoute: typeof ApiAgreementsSourceIdResendCompletionRouteImport
       parentRoute: typeof ApiAgreementsSourceIdRoute
     }
+    "/api/agreements/$sourceId/restore": {
+      id: "/api/agreements/$sourceId/restore"
+      path: "/restore"
+      fullPath: "/api/agreements/$sourceId/restore"
+      preLoaderRoute: typeof ApiAgreementsSourceIdRestoreRouteImport
+      parentRoute: typeof ApiAgreementsSourceIdRoute
+    }
     "/api/agreements/$sourceId/send": {
       id: "/api/agreements/$sourceId/send"
       path: "/send"
@@ -6813,6 +6846,13 @@ declare module "@tanstack/react-router" {
       preLoaderRoute: typeof ApiWebhooksStripeBusinessIdRouteImport
       parentRoute: typeof ApiWebhooksStripeRoute
     }
+    "/api/agreements/templates/$templateId/restore": {
+      id: "/api/agreements/templates/$templateId/restore"
+      path: "/restore"
+      fullPath: "/api/agreements/templates/$templateId/restore"
+      preLoaderRoute: typeof ApiAgreementsTemplatesTemplateIdRestoreRouteImport
+      parentRoute: typeof ApiAgreementsTemplatesTemplateIdRoute
+    }
     "/api/backups/offsite/google/callback": {
       id: "/api/backups/offsite/google/callback"
       path: "/google/callback"
@@ -7256,6 +7296,7 @@ interface ApiAgreementsSourceIdRouteChildren {
   ApiAgreementsSourceIdPdfRoute: typeof ApiAgreementsSourceIdPdfRoute
   ApiAgreementsSourceIdRemindRoute: typeof ApiAgreementsSourceIdRemindRoute
   ApiAgreementsSourceIdResendCompletionRoute: typeof ApiAgreementsSourceIdResendCompletionRoute
+  ApiAgreementsSourceIdRestoreRoute: typeof ApiAgreementsSourceIdRestoreRoute
   ApiAgreementsSourceIdSendRoute: typeof ApiAgreementsSourceIdSendRoute
   ApiAgreementsSourceIdVoidRoute: typeof ApiAgreementsSourceIdVoidRoute
 }
@@ -7267,6 +7308,7 @@ const ApiAgreementsSourceIdRouteChildren: ApiAgreementsSourceIdRouteChildren = {
   ApiAgreementsSourceIdRemindRoute: ApiAgreementsSourceIdRemindRoute,
   ApiAgreementsSourceIdResendCompletionRoute:
     ApiAgreementsSourceIdResendCompletionRoute,
+  ApiAgreementsSourceIdRestoreRoute: ApiAgreementsSourceIdRestoreRoute,
   ApiAgreementsSourceIdSendRoute: ApiAgreementsSourceIdSendRoute,
   ApiAgreementsSourceIdVoidRoute: ApiAgreementsSourceIdVoidRoute,
 }
@@ -7276,14 +7318,29 @@ const ApiAgreementsSourceIdRouteWithChildren =
     ApiAgreementsSourceIdRouteChildren,
   )
 
+interface ApiAgreementsTemplatesTemplateIdRouteChildren {
+  ApiAgreementsTemplatesTemplateIdRestoreRoute: typeof ApiAgreementsTemplatesTemplateIdRestoreRoute
+}
+
+const ApiAgreementsTemplatesTemplateIdRouteChildren: ApiAgreementsTemplatesTemplateIdRouteChildren =
+  {
+    ApiAgreementsTemplatesTemplateIdRestoreRoute:
+      ApiAgreementsTemplatesTemplateIdRestoreRoute,
+  }
+
+const ApiAgreementsTemplatesTemplateIdRouteWithChildren =
+  ApiAgreementsTemplatesTemplateIdRoute._addFileChildren(
+    ApiAgreementsTemplatesTemplateIdRouteChildren,
+  )
+
 interface ApiAgreementsTemplatesRouteChildren {
-  ApiAgreementsTemplatesTemplateIdRoute: typeof ApiAgreementsTemplatesTemplateIdRoute
+  ApiAgreementsTemplatesTemplateIdRoute: typeof ApiAgreementsTemplatesTemplateIdRouteWithChildren
 }
 
 const ApiAgreementsTemplatesRouteChildren: ApiAgreementsTemplatesRouteChildren =
   {
     ApiAgreementsTemplatesTemplateIdRoute:
-      ApiAgreementsTemplatesTemplateIdRoute,
+      ApiAgreementsTemplatesTemplateIdRouteWithChildren,
   }
 
 const ApiAgreementsTemplatesRouteWithChildren =

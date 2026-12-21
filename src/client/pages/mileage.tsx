@@ -86,7 +86,12 @@ export function MileagePage() {
   const clientMap = useClientNames(useMemo(() => rows.map((t) => t.client_source_id), [rows]));
 
   async function remove(t: MileageTrip) {
-    if (!window.confirm("Delete this trip and its expense?")) return;
+    if (
+      !window.confirm(
+        "Delete this trip and its expense? The trip cannot be undone. You can still restore the expense from the deleted expenses list.",
+      )
+    )
+      return;
     try {
       await apiSend(`/api/expenses/mileage/${encodeURIComponent(t.source_id)}`, "DELETE");
       await qc.invalidateQueries({ queryKey: TRIPS_KEY });

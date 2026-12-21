@@ -1844,7 +1844,10 @@ export function ProjectDetailPage() {
                               className="btn ghost sm"
                               title="Delete time entry"
                               onClick={async () => {
-                                if (!window.confirm("Delete this time entry?")) return;
+                                if (
+                                  !window.confirm("Delete this time entry? This cannot be undone.")
+                                )
+                                  return;
                                 try {
                                   await deleteTimeEntry.mutateAsync(t.sourceId);
                                   toast("Time entry deleted", "success");

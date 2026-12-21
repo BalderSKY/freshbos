@@ -24,7 +24,7 @@
  * Signer emails carry the signing link, so they go straight through the transport; the copy kept
  * in the client's email history has the link left out.
  */
-import { and, asc, eq, inArray, isNull, or } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, isNull, or } from "drizzle-orm";
 import type { DatabaseClient } from "../../db/client";
 import type { SqliteDatabase } from "../../db/d1-adapter";
 import {
@@ -158,11 +158,19 @@ const EMAIL_RE = /^[^\s@<>(),;:"]+@[^\s@<>(),;:"]+\.[^\s@<>(),;:"]+$/;
 // Reading
 // ---------------------------------------------------------------------------
 
-export function loadAgreement(db: DatabaseClient, sourceId: string): AgreementRow | undefined {
+export function loadAgreement(
+  db: DatabaseClient,
+  sourceId: string,
+  opts: { includeDeleted?: boolean } = {},
+): AgreementRow | undefined {
   return db
     .select()
     .from(agreements)
-    .where(and(eq(agreements.sourceId, sourceId), isNull(agreements.deletedAt)))
+    .where(
+      opts.includeDeleted
+        ? eq(agreements.sourceId, sourceId)
+        : and(eq(agreements.sourceId, sourceId), isNull(agreements.deletedAt)),
+    )
     .get();
 }
 
@@ -418,20 +426,21 @@ export async function contentIntact(
 
 export type TemplateInput = { name?: unknown; title?: unknown; bodyHtml?: unknown };
 
-function cleanTitle(value: unknown, fallback: string): string {
-  const t = String(value ?? "")
+function cleanTitle(value: unknown): string {
+  return String(value ?? "")
     .replaceAll(/[\u0000-\u001f]/g, " ")
     .trim()
     .slice(0, MAX_TITLE);
-  return t || fallback;
 }
 
-export function listTemplates(db: DatabaseClient) {
+export function listTemplates(db: DatabaseClient, opts: { deleted?: boolean } = {}) {
   return db
     .select()
     .from(agreementTemplates)
-    .where(isNull(agreementTemplates.deletedAt))
-    .orderBy(asc(agreementTemplates.name))
+    .where(
+      opts.deleted ? isNotNull(agreementTemplates.deletedAt) : isNull(agreementTemplates.deletedAt),
+    )
+    .orderBy(opts.deleted ? desc(agreementTemplates.deletedAt) : asc(agreementTemplates.name))
     .all();
 }
 
@@ -442,8 +451,9 @@ export function saveTemplate(
   actor: Actor,
 ) {
   const now = nowIso();
-  const name = cleanTitle(input.name, "Untitled template");
-  const title = cleanTitle(input.title, name);
+  const name = cleanTitle(input.name);
+  if (!name) throw new AgreementError(400, "Enter a template name.");
+  const title = cleanTitle(input.title) || name;
   const bodyHtml = sanitizeRichText(input.bodyHtml ?? "", {
     allowFileId: (id) => storedFileExists(db, id),
   });
@@ -483,6 +493,22 @@ export function deleteTemplate(db: DatabaseClient, sourceId: string) {
     .where(and(eq(agreementTemplates.sourceId, sourceId), isNull(agreementTemplates.deletedAt)))
     .run() as { changes?: number; rowsAffected?: number };
   return res;
+}
+
+export function restoreTemplate(db: DatabaseClient, sourceId: string) {
+  const existing = db
+    .select()
+    .from(agreementTemplates)
+    .where(eq(agreementTemplates.sourceId, sourceId))
+    .get();
+  if (!existing) throw new AgreementError(404, "Template not found");
+  if (existing.deletedAt === null) return existing;
+  const now = nowIso();
+  db.update(agreementTemplates)
+    .set({ deletedAt: null, updatedAt: now })
+    .where(eq(agreementTemplates.sourceId, sourceId))
+    .run();
+  return { ...existing, deletedAt: null, updatedAt: now };
 }
 
 // ---------------------------------------------------------------------------
@@ -605,7 +631,11 @@ function nextAgreementNumber(db: DatabaseClient): string {
 /** The fields of a draft from the request, checked. Only the keys given change. */
 function draftValues(db: DatabaseClient, input: AgreementInput): Partial<AgreementRow> {
   const out: Partial<AgreementRow> = {};
-  if ("title" in input) out.title = cleanTitle(input.title, "Agreement");
+  if ("title" in input) {
+    const title = cleanTitle(input.title);
+    if (!title) throw new AgreementError(400, "Enter an agreement title.");
+    out.title = title;
+  }
   if ("bodyHtml" in input)
     out.bodyHtml = sanitizeRichText(input.bodyHtml ?? "", {
       allowFileId: (id) => storedFileExists(db, id),
@@ -736,9 +766,11 @@ export function createAgreement(db: DatabaseClient, input: AgreementInput, actor
     throw new AgreementError(400, "Template not found");
   const values = draftValues(db, {
     ...input,
-    title: input.title ?? template?.title,
+    title: input.title !== undefined ? input.title : template?.title,
     bodyHtml: input.bodyHtml ?? template?.bodyHtml ?? "",
   });
+  if (!values.title) throw new AgreementError(400, "Enter an agreement title.");
+  const title = values.title;
   assertLinksMatchClient(db, {
     clientSourceId: values.clientSourceId ?? null,
     projectSourceId: values.projectSourceId ?? null,
@@ -755,7 +787,7 @@ export function createAgreement(db: DatabaseClient, input: AgreementInput, actor
         ...values,
         sourceId,
         agreementNumber: nextAgreementNumber(db),
-        title: values.title ?? "Agreement",
+        title,
         bodyHtml: values.bodyHtml ?? "",
         status: "draft",
         createdBy: actor.userSourceId ?? null,
@@ -808,6 +840,18 @@ export function deleteAgreement(
   setAgreement(db, sourceId, { deletedAt: nowIso() });
   for (const s of loadSigners(db, sourceId))
     revokePublicToken(sqlite, "agreement_signer", s.sourceId);
+}
+
+/**
+ * Restores a soft-deleted agreement. Deleting only allows draft, voided, declined or expired
+ * agreements and revokes their signers' public tokens; restoring clears `deletedAt` without
+ * re-enabling revoked links (a restored draft generates fresh signing links when sent).
+ */
+export function restoreAgreement(db: DatabaseClient, sourceId: string): AgreementRow {
+  const row = loadAgreement(db, sourceId, { includeDeleted: true });
+  if (!row) throw new AgreementError(404, "Agreement not found");
+  if (row.deletedAt !== null) setAgreement(db, sourceId, { deletedAt: null });
+  return requireAgreement(db, sourceId);
 }
 
 /** A new draft with the same text, links and signers (for one that was voided, declined or expired). */
@@ -1155,6 +1199,7 @@ export async function sendAgreement(deps: AgreementDeps, sourceId: string, actor
   const { db } = deps;
   const row = requireAgreement(db, sourceId);
   if (row.status !== "draft") throw new AgreementError(409, "This agreement was already sent.");
+  if (!cleanTitle(row.title)) throw new AgreementError(400, "Enter an agreement title.");
   const signers = loadSigners(db, sourceId);
   if (signers.length === 0) throw new AgreementError(400, "Add at least one signer first.");
   const today = businessToday(loadReportBusinessInfo(db));

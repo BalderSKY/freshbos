@@ -697,8 +697,11 @@ export function paperDocToApiBody(
  * One required field's error: `check(ok, message)` clears it when ok, else shows the message on
  * the field (tied to it by Field), moves focus there and stops the save with that message.
  */
-function useFieldError() {
+function useFieldError(valid?: boolean) {
   const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    if (valid) setError(null);
+  }, [valid]);
   const check = (ok: boolean, message: string) => {
     if (ok) {
       setError(null);
@@ -2033,6 +2036,22 @@ function ClientForm({
   const toast = useToast();
   const [f, setF] = useState<ClientValues>(initial);
   const [errors, setErrors] = useState<ClientFormErrors>({});
+  useEffect(() => {
+    setErrors((prev) => {
+      if (!prev.name && !prev.email && !prev.paymentTermsDays) return prev;
+      const current = clientFormErrors(f);
+      const next: ClientFormErrors = {};
+      if (prev.name && current.name) next.name = current.name;
+      if (prev.email && current.email) next.email = current.email;
+      if (prev.paymentTermsDays && current.paymentTermsDays)
+        next.paymentTermsDays = current.paymentTermsDays;
+      return next.name === prev.name &&
+        next.email === prev.email &&
+        next.paymentTermsDays === prev.paymentTermsDays
+        ? prev
+        : next;
+    });
+  }, [f]);
   const businessTermsDays = useBusinessProfile().paymentTermsDays;
   const set =
     <K extends keyof ClientValues>(k: K) =>
@@ -2793,6 +2812,12 @@ function ExpenseForm({
   const [f, setF] = useState<ExpenseValues>(initial);
   // The field the last failed save was about: its message is shown on (and tied to) that field.
   const [problem, setProblem] = useState<ReturnType<typeof expenseFieldProblem>>(null);
+  useEffect(() => {
+    if (!problem) return;
+    const current = expenseFieldProblem(f, allowZero);
+    if (!current || current.field !== problem.field) setProblem(null);
+    else if (current.message !== problem.message) setProblem(current);
+  }, [f, allowZero, problem]);
   const fieldError = (field: ExpenseProblemField) =>
     problem?.field === field ? problem.message : null;
   const [uploading, setUploading] = useState(false);
@@ -4007,7 +4032,6 @@ function StockFields({
 export function ItemFormPage() {
   const navigate = useNavigate();
   const toast = useToast();
-  const [nameError, checkName] = useFieldError();
   const create = useCreateResource("items");
   const { canCreateTax, createTax } = useInlineCreateTax();
   const [creatingTaxSlot, setCreatingTaxSlot] = useState<1 | 2 | null>(null);
@@ -4019,6 +4043,7 @@ export function ItemFormPage() {
     taxSourceId: "",
     tax2SourceId: "",
   });
+  const [nameError, checkName] = useFieldError(Boolean(f.name.trim()));
   const [stock, setStock] = useState<StockValues>(NO_STOCK);
   const set = (k: keyof typeof f) => (v: string | boolean) => setF((s) => ({ ...s, [k]: v }));
   const taxesQuery = useResourceList<GenericRow>("taxes");
@@ -4343,8 +4368,6 @@ export function projectSavedMessage(saved: string, res: unknown): [string, "succ
 export function ProjectFormPage() {
   const navigate = useNavigate();
   const toast = useToast();
-  const [nameError, checkName] = useFieldError();
-  const [flatRateError, checkFlatRate] = useFieldError();
   const create = useCreateResource("projects");
 
   const initialProjectType = useMemo(() => {
@@ -4375,6 +4398,11 @@ export function ProjectFormPage() {
     due_date: "",
     description: "",
   });
+  const flat = f.project_type === "fixed_price";
+  const [nameError, checkName] = useFieldError(Boolean(f.title.trim()));
+  const [flatRateError, checkFlatRate] = useFieldError(
+    !flat || (Number.isFinite(Number(f.fixed_price)) && Number(f.fixed_price) > 0),
+  );
   const [applyToRetainer, setApplyToRetainer] = useState(false);
   const [managerId, setManagerId] = useState<string | null>(null);
   const [clientAccess, setClientAccess] = useState(false);
@@ -4545,7 +4573,6 @@ export function ProjectFormPage() {
 export function VendorFormPage() {
   const navigate = useNavigate();
   const toast = useToast();
-  const [nameError, checkName] = useFieldError();
   const create = useCreateResource("billVendors");
   const taxesQuery = useResourceList<GenericRow>("taxes");
   const { canCreateTax, createTax } = useInlineCreateTax();
@@ -4561,6 +4588,8 @@ export function VendorFormPage() {
     defaultTax1: "",
     defaultTax2: "",
   });
+  const [nameError, checkName] = useFieldError(Boolean(f.name.trim()));
+  const [emailError, checkEmail] = useFieldError(!f.email.trim() || isValidEmail(f.email));
   const set = (k: keyof typeof f) => (v: string) => setF((s) => ({ ...s, [k]: v }));
   const baseTaxOptions: Option[] = (taxesQuery.data ?? [])
     .map((t) => {
@@ -4602,6 +4631,10 @@ export function VendorFormPage() {
         onCancel={() => navigate({ to: "/vendors" })}
         onSave={guardSave(toast, async () => {
           checkName(Boolean(f.name.trim()), "Enter the vendor name.");
+          checkEmail(
+            !f.email.trim() || isValidEmail(f.email),
+            "Enter a valid email address, like jane@example.com.",
+          );
           await create.mutateAsync({
             ...f,
             name: f.name.trim(),
@@ -4630,7 +4663,13 @@ export function VendorFormPage() {
             value={f.contactName}
             onChange={set("contactName")}
           />
-          <TextField label="Email" value={f.email} onChange={set("email")} type="email" />
+          <TextField
+            label="Email"
+            value={f.email}
+            onChange={set("email")}
+            type="email"
+            error={emailError}
+          />
           <TextField label="Phone" value={f.phone} onChange={set("phone")} />
           <TextField
             label="Website"
@@ -4723,8 +4762,6 @@ export function ProjectEditPage() {
   const canInviteClient = canRequest("POST", "/api/clients/client/portal-invite");
   const currentUserId = useCurrentUser().id;
   const toast = useToast();
-  const [nameError, checkName] = useFieldError();
-  const [flatRateError, checkFlatRate] = useFieldError();
   const { data, isLoading, error } = useResource<GenericRow>("projects", projectId);
   const update = useUpdateResource("projects");
   const [f, setF] = useState({
@@ -4757,6 +4794,14 @@ export function ProjectEditPage() {
   // The rate or price as loaded, and in which currency: a client in another currency doesn't
   // silently relabel it (USD 80/hr is not KWD 80/hr, #682).
   const [loadedRates, setLoadedRates] = useState({ rate: "", fixed_price: "" });
+  const checkEditPrice = needsPositiveFlatPrice(f.project_type, f.fixed_price, {
+    type: loaded.type,
+    fixedPrice: loadedRates.fixed_price,
+  });
+  const [nameError, checkName] = useFieldError(Boolean(f.title.trim()));
+  const [flatRateError, checkFlatRate] = useFieldError(
+    !checkEditPrice || (Number.isFinite(Number(f.fixed_price)) && Number(f.fixed_price) > 0),
+  );
   const [keepRate, setKeepRate] = useState(false);
   const oldClientRow = useResource<GenericRow>("clients", loaded.client || undefined).data?.data;
   const newClientRow = useResource<GenericRow>("clients", f.client_id || undefined).data?.data;
@@ -5042,7 +5087,6 @@ export function ItemEditPage() {
   const { itemId } = useParams({ from: "/items/$itemId/edit" });
   const navigate = useNavigate();
   const toast = useToast();
-  const [nameError, checkName] = useFieldError();
   const { data, isLoading, error } = useResource<GenericRow>("items", itemId);
   const update = useUpdateResource("items");
   const { canCreateTax, createTax } = useInlineCreateTax();
@@ -5055,6 +5099,7 @@ export function ItemEditPage() {
     taxSourceId: "",
     tax2SourceId: "",
   });
+  const [nameError, checkName] = useFieldError(Boolean(f.name.trim()));
   const [stock, setStock] = useState<StockValues>(NO_STOCK);
   const [ready, setReady] = useState(false);
   const taxesQuery = useResourceList<GenericRow>("taxes");
@@ -5231,7 +5276,7 @@ export function TeamMemberModal({ onClose }: { onClose: () => void }) {
   const create = useCreateResource("businessMemberships");
   const toast = useToast();
   const [f, setF] = useState({ name: "", email: "", role: "Employee" });
-  const [emailError, checkEmail] = useFieldError();
+  const [emailError, checkEmail] = useFieldError(isValidEmail(f.email));
   const set = (k: keyof typeof f) => (v: string) => setF((s) => ({ ...s, [k]: v }));
   const save = guardSave(toast, async () => {
     checkEmail(isValidEmail(f.email), "Enter a valid email address.");
@@ -5322,8 +5367,8 @@ export function paymentMethodFilterOptions(
   return out;
 }
 
-/** Returns an error message for an invalid payment amount, or null. Overpayment needs confirmation. */
-function validatePaymentAmount(
+/** Pure field-level check for a payment amount, without the overpayment confirm prompt. */
+function paymentAmountFieldProblem(
   amount: string,
   outstanding: number,
   currency?: string,
@@ -5335,6 +5380,18 @@ function validatePaymentAmount(
   // (a pre-#459 JPY or UGX fraction only when it is exactly what's owed, #508).
   const problem = settleAmountProblem(amount, currency, [outstanding]);
   if (problem) return `${problem}.`;
+  return null;
+}
+
+/** Returns an error message for an invalid payment amount, or null. Overpayment needs confirmation. */
+function validatePaymentAmount(
+  amount: string,
+  outstanding: number,
+  currency?: string,
+): string | null {
+  const fieldProblem = paymentAmountFieldProblem(amount, outstanding, currency);
+  if (fieldProblem) return fieldProblem;
+  const n = Number(amount);
   if (outstanding > 0 && n > outstanding + 0.0001) {
     const ok = window.confirm(
       `This payment (${money(n, currency)}) is more than the ${money(outstanding, currency)} outstanding. Record it anyway?`,
@@ -5394,6 +5451,17 @@ export function AddPaymentPickerModal({ onClose }: { onClose: () => void }) {
   useEffect(() => setDate(today), [today]);
   const [type, setType] = useState("Bank Transfer");
   const [amountError, setAmountError] = useState<string | null>(null);
+  useEffect(() => {
+    if (
+      amountError &&
+      !paymentAmountFieldProblem(
+        amount,
+        Number(sel?.outstanding ?? 0),
+        sel?.currencyCode ?? undefined,
+      )
+    )
+      setAmountError(null);
+  }, [amount, amountError, sel?.outstanding, sel?.currencyCode]);
   const [notes, setNotes] = useState("");
   const [notifyClient, setNotifyClient] = useState(false);
   const save = async () => {
@@ -5692,6 +5760,10 @@ export function PaymentModal({
         ? moneyText(startAmount, currency)
         : "",
   );
+  useEffect(() => {
+    if (amountError && !paymentAmountFieldProblem(amount, outstanding, currency))
+      setAmountError(null);
+  }, [amount, amountError, outstanding, currency]);
   const prefillHint =
     !payment && prefill && prefill.amount > 0
       ? prefill.kind === "deposit"

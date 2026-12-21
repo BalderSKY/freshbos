@@ -134,7 +134,12 @@ export function ClientCreditsPanel({
   }
 
   const deleteRefund = async (c: GenericRow, refundId: string) => {
-    if (!window.confirm("Delete this refund? The amount goes back on the client's credit.")) return;
+    if (
+      !window.confirm(
+        "Delete this refund? The amount goes back on the client's credit. This cannot be undone.",
+      )
+    )
+      return;
     try {
       await apiSend(`/api/resources/creditNotes/${c.sourceId}/actions/delete_refund`, "POST", {
         refundId,
