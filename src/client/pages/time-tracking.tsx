@@ -71,6 +71,7 @@ import {
 import { isFlatRateProject } from "../../shared/time-rates";
 import { servicesForProject } from "./ops/project-services";
 import { CalendarButton, DatePicker } from "../components/date-input";
+import { rangePresetOptions, TIME_RANGE_PRESETS } from "../../shared/report-presets";
 
 type ViewMode = "Day" | "Week" | "Month" | "All";
 
@@ -288,6 +289,7 @@ type TimeEntriesSummary = {
   latestBefore: string | null;
   memberIds: string[];
   hasEntries: boolean;
+  unbilledSeconds?: number;
 };
 
 function timeEntriesUrl(params: Record<string, string | undefined>): string {
@@ -359,26 +361,30 @@ function useTimeEntriesSummary(member: string) {
 
 const TIME_SORT_KEYS = new Set(["date", "clientProject", "serviceNote", "durationStatus"]);
 
-function timeTableParams(member: string, table: ListServerQuery | null) {
+type TimeDateRange = { from: string; to: string };
+
+function timeTableParams(member: string, table: ListServerQuery | null, range?: TimeDateRange) {
   return {
     member,
     q: table?.search,
     status: table?.filters.status,
     project: table?.filters.project,
+    from: range?.from || undefined,
+    to: range?.to || undefined,
     ...(table?.sortKey && TIME_SORT_KEYS.has(table.sortKey)
       ? { sort: table.sortKey, dir: table.sortDir === 1 ? "asc" : "desc" }
       : {}),
   };
 }
 
-function useTimeEntriesPage(member: string, table: ListServerQuery | null) {
+function useTimeEntriesPage(member: string, table: ListServerQuery | null, range: TimeDateRange) {
   return useQuery({
-    queryKey: ["resources", "timeEntries", "page", member, table],
+    queryKey: ["resources", "timeEntries", "page", member, table, range],
     enabled: table !== null,
     queryFn: () =>
       apiGet<{ data: TimeEntriesSummary & { rows: GenericRow[]; total: number } }>(
         timeEntriesUrl({
-          ...timeTableParams(member, table),
+          ...timeTableParams(member, table, range),
           offset: String(((table?.page ?? 1) - 1) * (table?.pageSize ?? 30)),
           limit: String(table?.pageSize ?? 30),
         }),
@@ -391,9 +397,10 @@ function useTimeEntriesPage(member: string, table: ListServerQuery | null) {
 function fetchAllTimeEntries(
   member: string,
   table: ListServerQuery | null = null,
+  range?: TimeDateRange,
 ): Promise<TimeEntryListRow[]> {
   return apiGet<{ data: { rows: TimeEntryListRow[] } }>(
-    timeEntriesUrl({ ...timeTableParams(member, table), all: "1" }),
+    timeEntriesUrl({ ...timeTableParams(member, table, range), all: "1" }),
   ).then((r) => r.data.rows);
 }
 
@@ -461,8 +468,41 @@ export function TimeTrackingPage() {
   const retryWindow = () => void entriesQuery.refetch();
   /** A total, or "—" while the entries it adds up are loading or couldn't be loaded. */
   const totalText = (sec: number) => (windowFailed || windowPending ? "—" : formatHMM(sec));
+  const [allDateFrom, setAllDateFrom] = useState("");
+  const [allDateTo, setAllDateTo] = useState("");
+  const [dateFilterOpen, setDateFilterOpen] = useState(false);
+  const [draftDateFrom, setDraftDateFrom] = useState("");
+  const [draftDateTo, setDraftDateTo] = useState("");
+  const dateFilterMenuRef = useMenuDismiss(dateFilterOpen, () => setDateFilterOpen(false));
+  const datePresets = useMemo(
+    () =>
+      rangePresetOptions(TIME_RANGE_PRESETS, today, {
+        fiscalStartMonth: business.fiscalYearStartMonth,
+        fiscalStartDay: business.fiscalYearStartDay,
+        weekStart,
+      }),
+    [today, business.fiscalYearStartMonth, business.fiscalYearStartDay, weekStart],
+  );
+  const matchingDatePreset = (from: string, to: string) => {
+    if (!from && !to) return "allTime";
+    return datePresets.find((p) => p.value !== "allTime" && p.start === from && p.end === to)
+      ?.value;
+  };
+  const allDateRange = useMemo(
+    () => ({ from: allDateFrom, to: allDateTo }),
+    [allDateFrom, allDateTo],
+  );
+  const allDateButtonLabel = useMemo(() => {
+    if (!allDateFrom && !allDateTo) return "All Dates";
+    const preset = datePresets.find(
+      (p) => p.value !== "allTime" && p.start === allDateFrom && p.end === allDateTo,
+    );
+    if (preset) return preset.label;
+    return `${allDateFrom || "Start"} – ${allDateTo || "End"}`;
+  }, [allDateFrom, allDateTo, datePresets]);
+  const draftDateInvalid = Boolean(draftDateFrom && draftDateTo && draftDateFrom > draftDateTo);
   const [allTable, setAllTable] = useState<ListServerQuery | null>(null);
-  const listQuery = useTimeEntriesPage(memberFilter, allTable);
+  const listQuery = useTimeEntriesPage(memberFilter, allTable, allDateRange);
   const [moreActionsOpen, setMoreActionsOpen] = useState(false);
   const moreActionsMenuRef = useMenuDismiss(moreActionsOpen, () => setMoreActionsOpen(false));
 
@@ -1503,6 +1543,7 @@ export function TimeTrackingPage() {
       key: "date",
       header: "Team Member",
       subHeader: "Date",
+      width: 220,
       sortable: true,
       sortValue: (e) => entryDateISO(e),
       render: (e) => (
@@ -1511,33 +1552,31 @@ export function TimeTrackingPage() {
     },
     {
       key: "clientProject",
-      header: "Client",
-      subHeader: "Project",
+      header: "Client / Project / Service / Note",
       sortable: true,
       // Client, then project, as the server sorts it (sortTimeEntryList).
       sortValue: (e) =>
         `${resolveClientName(e).toLowerCase()}\u0000${resolveProjectName(e).toLowerCase()}`,
-      render: (e) => (
-        <StackedCell primary={resolveClientName(e)} secondary={resolveProjectName(e)} primaryHref />
-      ),
-    },
-    {
-      key: "serviceNote",
-      header: "Service",
-      subHeader: "Note",
-      sortable: true,
-      sortValue: (e) => resolveServiceName(e).toLowerCase(),
-      render: (e) => (
-        <StackedCell
-          primary={resolveServiceName(e)}
-          secondary={<span className="tt-note">{entryNote(e) || "—"}</span>}
-        />
-      ),
+      render: (e) => {
+        const note = entryNote(e);
+        return (
+          <div style={{ minWidth: 220 }}>
+            <div style={{ fontWeight: 600, color: "var(--ui-navy)" }}>
+              {resolveClientName(e)} — {resolveProjectName(e)}
+            </div>
+            <div className="cell-sub tt-note">
+              <strong>{resolveServiceName(e)}</strong>
+              {note ? ` · ${note}` : ""}
+            </div>
+          </div>
+        );
+      },
     },
     {
       key: "durationStatus",
       header: "Time",
       subHeader: "Status",
+      width: 180,
       num: true,
       sortable: true,
       sortValue: (e) => entryDurationSec(e),
@@ -2729,10 +2768,166 @@ export function TimeTrackingPage() {
           server={{
             total: listQuery.data?.total ?? 0,
             onQueryChange: setAllTable,
-            filters: { member: memberFilter },
+            filters: { member: memberFilter, from: allDateFrom, to: allDateTo },
             selectAll: async () =>
-              (await fetchAllTimeEntries(memberFilter, allTable)).map(listRowAsEntry),
+              (await fetchAllTimeEntries(memberFilter, allTable, allDateRange)).map(listRowAsEntry),
           }}
+          headerRightExtra={
+            <div ref={dateFilterMenuRef} style={{ position: "relative" }}>
+              <button
+                type="button"
+                className="btn sm"
+                style={{
+                  borderRadius: 999,
+                  height: 36,
+                  padding: "0 14px",
+                  borderColor: allDateFrom || allDateTo ? "var(--accent)" : "var(--border-strong)",
+                  background: allDateFrom || allDateTo ? "var(--accent-soft)" : "var(--surface)",
+                  color: allDateFrom || allDateTo ? "var(--accent)" : "var(--text)",
+                }}
+                aria-expanded={dateFilterOpen}
+                aria-haspopup="dialog"
+                onClick={() => {
+                  if (!dateFilterOpen) {
+                    setDraftDateFrom(allDateFrom);
+                    setDraftDateTo(allDateTo);
+                  }
+                  setDateFilterOpen((v) => !v);
+                }}
+                title="Filter by date range"
+              >
+                <Calendar size={14} aria-hidden="true" />
+                <span>{allDateButtonLabel}</span>
+                <ChevronDown size={13} aria-hidden="true" />
+              </button>
+              {dateFilterOpen && (
+                <div
+                  className="card"
+                  role="dialog"
+                  aria-label="Filter by date range"
+                  style={{
+                    position: "absolute",
+                    zIndex: 80,
+                    left: 0,
+                    top: "calc(100% + 6px)",
+                    width: 290,
+                    maxWidth: "calc(100vw - 32px)",
+                    padding: 14,
+                    boxShadow: "var(--shadow-pop)",
+                  }}
+                >
+                  <div className="field" style={{ marginBottom: 10 }}>
+                    <label htmlFor="all-time-date-preset">Date Range</label>
+                    <select
+                      id="all-time-date-preset"
+                      className="select"
+                      value={matchingDatePreset(draftDateFrom, draftDateTo) ?? "custom"}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        if (val === "allTime") {
+                          setDraftDateFrom("");
+                          setDraftDateTo("");
+                          return;
+                        }
+                        const opt = datePresets.find((p) => p.value === val);
+                        if (opt) {
+                          setDraftDateFrom(opt.start);
+                          setDraftDateTo(opt.end);
+                        }
+                      }}
+                    >
+                      {datePresets
+                        .filter((p) => p.value === "allTime")
+                        .map((p) => (
+                          <option key={p.value} value={p.value}>
+                            {p.label}
+                          </option>
+                        ))}
+                      {datePresets
+                        .filter((p) => p.value !== "allTime")
+                        .map((p) => (
+                          <option key={p.value} value={p.value}>
+                            {p.label}
+                          </option>
+                        ))}
+                      <option value="custom">Custom</option>
+                    </select>
+                  </div>
+                  <div className="field" style={{ marginBottom: 8 }}>
+                    <label htmlFor="all-time-date-from">Start Date</label>
+                    <DatePicker
+                      id="all-time-date-from"
+                      value={draftDateFrom}
+                      onChange={(v) => setDraftDateFrom(v)}
+                    />
+                  </div>
+                  <div className="field" style={{ marginBottom: 10 }}>
+                    <label htmlFor="all-time-date-to">End Date</label>
+                    <DatePicker
+                      id="all-time-date-to"
+                      value={draftDateTo}
+                      onChange={(v) => setDraftDateTo(v)}
+                    />
+                  </div>
+                  {draftDateInvalid ? (
+                    <div
+                      role="alert"
+                      style={{ color: "var(--red)", fontSize: 12, marginBottom: 10 }}
+                    >
+                      Start date must be on or before end date.
+                    </div>
+                  ) : null}
+                  <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
+                    <button
+                      type="button"
+                      className="btn sm"
+                      style={{ width: "auto" }}
+                      onClick={() => {
+                        setDraftDateFrom("");
+                        setDraftDateTo("");
+                        setAllDateFrom("");
+                        setAllDateTo("");
+                        setDateFilterOpen(false);
+                      }}
+                    >
+                      Clear
+                    </button>
+                    <button
+                      type="button"
+                      className="btn primary sm"
+                      style={{ width: "auto" }}
+                      disabled={draftDateInvalid}
+                      onClick={() => {
+                        setAllDateFrom(draftDateFrom);
+                        setAllDateTo(draftDateTo);
+                        setDateFilterOpen(false);
+                      }}
+                    >
+                      Apply
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          }
+          tableFooter={
+            <div
+              style={{
+                background: "var(--surface-muted)",
+                borderTop: "1px solid var(--border-strong)",
+                borderBottom: "1px solid var(--border-strong)",
+                padding: "12px 14px",
+                textAlign: "right",
+                fontSize: 14,
+                color: "var(--ui-navy)",
+              }}
+            >
+              Total Unbilled:{" "}
+              {listQuery.data && !listQuery.isPlaceholderData && !listQuery.isError
+                ? formatHMM(listQuery.data.unbilledSeconds ?? 0)
+                : "—"}
+            </div>
+          }
           onRowClick={startEditEntry}
           onEditRow={(e) => startEditEntry(e)}
           searchPlaceholder="Search note, client, or project"

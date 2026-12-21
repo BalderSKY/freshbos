@@ -25,7 +25,11 @@ import {
   sortOnlineTx,
 } from "../../shared/online-payment-list";
 import type { OnlineTx } from "../../shared/online-payment-list";
-import { filterTimeEntryList, sortTimeEntryList } from "../../shared/time-entry-list";
+import {
+  dayTimeTotals,
+  filterTimeEntryList,
+  sortTimeEntryList,
+} from "../../shared/time-entry-list";
 import type { TimeEntryListRow } from "../../shared/time-entry-list";
 import { inJsonArray } from "../../db/sql-lists";
 import {
@@ -927,7 +931,11 @@ export const timeEntriesPage = defineOp({
       input.sort ?? "date",
       input.dir === "asc" ? 1 : -1,
     );
-    if (input.all) return { data: { rows: matching, total: matching.length } };
+    // Unbilled total across every matching entry (the All list pages on the server).
+    const { unbilledSec: unbilledSeconds } = dayTimeTotals(
+      matching.map((e) => ({ seconds: e.duration, billed: e.billed, billable: e.billable })),
+    );
+    if (input.all) return { data: { rows: matching, total: matching.length, unbilledSeconds } };
     const offset = input.offset ?? 0;
     const page = matching.slice(offset, offset + (input.limit ?? 30)).map((r) => r.sourceId);
     let latest = "";
@@ -941,6 +949,7 @@ export const timeEntriesPage = defineOp({
       data: {
         rows: timeEntryListRowsByIds(ctx.db, page),
         total: matching.length,
+        unbilledSeconds,
         latestDate: latest || null,
         latestBefore: latestBefore || null,
         // Everyone whose time is listed (a former member too), for "Hours Logged By".

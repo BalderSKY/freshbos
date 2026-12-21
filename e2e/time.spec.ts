@@ -315,6 +315,15 @@ test.describe("on a phone", () => {
     const box = await retry.boundingBox();
     expect(box!.x + box!.width).toBeLessThanOrEqual(390);
   });
+
+  test("All's date range opens on screen", async ({ page }) => {
+    await page.goto("/time-tracking");
+    await page.getByRole("tab", { name: "All" }).click();
+    await page.getByRole("button", { name: /All Dates/ }).click();
+    await expect(page.getByRole("dialog", { name: "Filter by date range" })).toBeInViewport({
+      ratio: 1,
+    });
+  });
 });
 
 test("pending timer Add ignores a second Enter and recovers after failure", async ({ page }) => {
@@ -443,4 +452,96 @@ test("a Week cell the server refuses shows its saved hours again", async ({ page
   await cell.press("Tab");
   await expect(page.getByText(/Could not save time: Refused for the test/)).toBeVisible();
   await expect(cell).toHaveValue("1:00");
+});
+
+test("All view shows wide rows, date range filter, and full-match unbilled total", async ({
+  page,
+}) => {
+  const client = await createClient(page);
+  const project = await create(page, "projects", {
+    title: uniq("All view redesign"),
+    clientSourceId: client.sourceId,
+    projectType: "hourly_rate",
+    billingMethod: "project_rate",
+    rateAmount: 100,
+  });
+  const svc = await create(page, "services", { name: uniq("Design") });
+  const tag = uniq("allview");
+  // Two unbilled entries this month (2:00 + 1:30 = 3:30) plus one older month (4:00) and one
+  // non-billable this month (1:00). Total unbilled = 7:30; this month = 3:30.
+  const now = new Date();
+  const thisMonth = `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, "0")}`;
+  const prev = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 15));
+  const lastMonth = `${prev.getUTCFullYear()}-${String(prev.getUTCMonth() + 1).padStart(2, "0")}`;
+  for (const [date, duration, billable, label] of [
+    [`${thisMonth}-10`, 7200, true, `${tag} recent A`],
+    [`${thisMonth}-11`, 5400, true, `${tag} recent B`],
+    [`${thisMonth}-12`, 3600, false, `${tag} internal`],
+    [`${lastMonth}-15`, 14400, true, `${tag} older`],
+  ] as const) {
+    await create(page, "timeEntries", {
+      clientSourceId: client.sourceId,
+      projectSourceId: project.sourceId,
+      serviceSourceId: svc.sourceId,
+      note: label,
+      duration,
+      billable,
+      billed: false,
+      isLogged: true,
+      startedAt: `${date}T12:00:00`,
+    });
+  }
+
+  await page.goto("/time-tracking");
+  await page.getByRole("tab", { name: "All" }).click();
+
+  // Wide single column combines Client / Project / Service / Note (3 data columns + checkbox).
+  await expect(
+    page.getByRole("columnheader", { name: /Client \/ Project \/ Service \/ Note/ }),
+  ).toBeVisible();
+  await expect(page.locator("table.ui-table thead th")).toHaveCount(4);
+
+  // Search narrows both rows and the server-computed unbilled total.
+  await page.getByPlaceholder("Search note, client, or project").fill(tag);
+  await expect(page.getByText("Total Unbilled: 7:30")).toBeVisible();
+  const row = page.getByRole("row").filter({ hasText: `${tag} recent A` });
+  await expect(row).toContainText(client.organization);
+  await expect(row).toContainText(project.title);
+  await expect(row).toContainText(svc.name);
+
+  // Date range button beside Search filters by last month preset and updates the unbilled total.
+  await page.getByRole("button", { name: /All Dates/ }).click();
+  await page.getByLabel("Date Range", { exact: true }).selectOption("lastMonth");
+  await page
+    .getByRole("dialog", { name: "Filter by date range" })
+    .getByRole("button", { name: "Apply" })
+    .click();
+  await expect(page.getByText("Total Unbilled: 4:00")).toBeVisible();
+  await expect(page.getByRole("row").filter({ hasText: `${tag} older` })).toBeVisible();
+  await expect(page.getByRole("row").filter({ hasText: `${tag} recent A` })).toHaveCount(0);
+
+  // Switch to this month preset: non-billable entry is excluded from Total Unbilled.
+  await page.getByRole("button", { name: /Last Month/ }).click();
+  await page.getByLabel("Date Range", { exact: true }).selectOption("thisMonth");
+  await page
+    .getByRole("dialog", { name: "Filter by date range" })
+    .getByRole("button", { name: "Apply" })
+    .click();
+  await expect(page.getByText("Total Unbilled: 3:30")).toBeVisible();
+  await expect(page.getByRole("row").filter({ hasText: `${tag} recent B` })).toBeVisible();
+  await expect(page.getByRole("row").filter({ hasText: `${tag} older` })).toHaveCount(0);
+
+  // Sorting keeps working.
+  await page.getByRole("button", { name: /^Time/ }).click();
+  await expect(page.getByRole("columnheader", { name: /^Time/ })).toHaveAttribute(
+    "aria-sort",
+    /ascending|descending/,
+  );
+
+  // Status filter works together with date range and updates Total Unbilled.
+  await page.getByRole("button", { name: "Advanced Search" }).click();
+  await page.getByLabel("Billing Status").selectOption("Non-Billable");
+  await page.getByRole("button", { name: "Apply" }).click();
+  await expect(page.getByText("Total Unbilled: 0:00")).toBeVisible();
+  await expect(page.getByRole("row").filter({ hasText: `${tag} internal` })).toBeVisible();
 });

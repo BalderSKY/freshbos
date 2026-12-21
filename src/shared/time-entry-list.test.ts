@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { dayTimeTotals, sortTimeEntryList } from "./time-entry-list";
+import { dayTimeTotals, filterTimeEntryList, sortTimeEntryList } from "./time-entry-list";
 import type { TimeEntryListRow } from "./time-entry-list";
 
 const entry = (over: Partial<TimeEntryListRow>): TimeEntryListRow => ({
@@ -65,5 +65,29 @@ describe("dayTimeTotals", () => {
       billedSec: 0,
       unbilledSec: 0,
     });
+  });
+});
+
+describe("filterTimeEntryList: date range", () => {
+  it("filters entries inclusively by from and to dates", () => {
+    const rows = [
+      entry({ sourceId: "a", date: "2026-01-31" }),
+      entry({ sourceId: "b", date: "2026-02-01" }),
+      entry({ sourceId: "c", date: "2026-02-15" }),
+      entry({ sourceId: "d", date: "2026-02-28" }),
+      entry({ sourceId: "e", date: "2026-03-01" }),
+    ];
+    expect(
+      filterTimeEntryList(rows, { from: "2026-02-01", to: "2026-02-28" }).map((r) => r.sourceId),
+    ).toEqual(["b", "c", "d"]);
+    expect(filterTimeEntryList(rows, { from: "2026-02-15" }).map((r) => r.sourceId)).toEqual([
+      "c",
+      "d",
+      "e",
+    ]);
+    expect(filterTimeEntryList(rows, { to: "2026-02-01" }).map((r) => r.sourceId)).toEqual([
+      "a",
+      "b",
+    ]);
   });
 });
