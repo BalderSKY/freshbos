@@ -44,7 +44,13 @@ import type { TimeEntryListRow } from "../../shared/time-entry-list";
 import { LoadError, Loading, StatusBadge, useMenuDismiss } from "../components/ui";
 import { useToast } from "../components/toast";
 import { exportCsv } from "../lib/csv";
-import { defaultLocale, formatDate, formatDuration, formatHMM } from "../lib/format";
+import {
+  defaultLocale,
+  formatDate,
+  formatDayLabel,
+  formatDuration,
+  formatHMM,
+} from "../lib/format";
 import { useBusinessProfile, useToday } from "../lib/business";
 import { FEEDBACK_URL } from "../../shared/app-info";
 import { projectsForClient } from "./ops/projects";
@@ -250,15 +256,6 @@ function getWeekDays(
       dayName: names[i],
       dayNum: cur.getDate(),
     };
-  });
-}
-
-function formatDayLabel(iso: string): string {
-  const d = parseISODate(iso);
-  return d.toLocaleDateString(defaultLocale() || undefined, {
-    weekday: "short",
-    month: "short",
-    day: "numeric",
   });
 }
 
