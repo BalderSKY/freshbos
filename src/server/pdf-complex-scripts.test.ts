@@ -385,6 +385,15 @@ describe("documents", () => {
     await expect(pdf()).rejects.toThrow("unreachable");
     expect(drawn((await pdf())!)).toContain(reversed("شركة الأمل"));
   });
+
+  it("cuts a long document number on a statement between graphemes", async () => {
+    const db = await setup("Acme", ["x"]);
+    db.update(invoices)
+      .set({ invoiceNumber: `${"x".repeat(30)}ที่abc` })
+      .run();
+    const pdf = (await pdfWithFonts(() => generateClientStatementPdfBuffer(db, "c1")))!;
+    expect(drawn(pdf)).toContain(`Invoice #${"x".repeat(30)}ที่`);
+  });
 });
 
 describe("documents without these scripts", () => {

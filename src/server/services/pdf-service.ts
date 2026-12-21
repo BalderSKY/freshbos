@@ -3880,7 +3880,9 @@ function renderClientStatementPdfBuffer(
           maxWidth: col.date[1],
           tag: "TD",
         });
-        pdf.drawText(label.slice(0, 40), col.document[0], pdf.y, {
+        // By grapheme, so a letter keeps its vowel signs and an emoji isn't cut in half.
+        const shown = Array.from(new Intl.Segmenter().segment(label), (g) => g.segment);
+        pdf.drawText(shown.slice(0, 40).join(""), col.document[0], pdf.y, {
           fontSize: 9.5,
           bold: true,
           color: INK_RGB,
