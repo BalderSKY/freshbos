@@ -426,6 +426,99 @@ describe("editing time entries", () => {
     expect(proj(db, p.sourceId).loggedDuration).toBe(3600);
   });
 
+  // Was a bug: "No project" in the Day form (projectSourceId: null) said saved but kept the project.
+  describe("null takes off the client, project, service or task", () => {
+    const FIELDS = [
+      ["clientSourceId", "client_id"],
+      ["projectSourceId", "project_id"],
+      ["serviceSourceId", "service_id"],
+      ["taskSourceId", "task_id"],
+    ] as const;
+    function seed() {
+      const db = setup({ defaultHourlyRate: 100 });
+      const c = create(db, "clients", { organization: "Acme Inc." });
+      const refs = {
+        clientSourceId: c.sourceId,
+        projectSourceId: create(db, "projects", { title: "Website", clientSourceId: c.sourceId })
+          .sourceId,
+        serviceSourceId: create(db, "services", { name: "Design" }).sourceId,
+        taskSourceId: create(db, "tasks", { name: "Wireframes" }).sourceId,
+      };
+      const id = (changes: Record<string, unknown> = {}) =>
+        entry(db, { ...refs, ...changes, duration: 3600 }).sourceId as string;
+      // A client can be taken off only where no client's project keeps it.
+      const refsFor = (field: string) =>
+        field === "clientSourceId" ? { ...refs, projectSourceId: null } : refs;
+      const put = (sourceId: string, body: Record<string, unknown>) =>
+        updateTypedResource(db, "timeEntries", sourceId, body);
+      return { db, refs, refsFor, id, put };
+    }
+
+    it("under either name, and keeps a field that's left out", () => {
+      const { db, refsFor, id, put } = seed();
+      for (const [field, alias] of FIELDS)
+        for (const name of [field, alias]) {
+          const before = refsFor(field);
+          const e = id(before);
+          put(e, { note: "Only the note" });
+          expect(te(db, e), `${name} left out`).toMatchObject(before);
+          put(e, { [name]: null });
+          expect(te(db, e), `${name}: null`).toMatchObject({ ...before, [field]: null });
+        }
+    });
+
+    it("but time on a client's project stays that client's, as when creating it", () => {
+      const { db, refs, id, put } = seed();
+      const kept = id();
+      // The timer sends "" for No client.
+      for (const none of [null, ""]) {
+        put(kept, { clientSourceId: none });
+        expect(te(db, kept)).toMatchObject(refs);
+      }
+      const other = create(db, "clients", { organization: "Globex" });
+      const portal = create(db, "projects", { title: "Portal", clientSourceId: other.sourceId });
+      put(kept, { projectSourceId: portal.sourceId, clientSourceId: null });
+      expect(te(db, kept)).toMatchObject({
+        clientSourceId: other.sourceId,
+        projectSourceId: portal.sourceId,
+      });
+      put(kept, { projectSourceId: null, clientSourceId: null });
+      expect(te(db, kept)).toMatchObject({ clientSourceId: null, projectSourceId: null });
+
+      // An internal project has no client to keep.
+      const internal = create(db, "projects", { title: "Internal" }).sourceId;
+      const onInternal = id({ projectSourceId: internal });
+      put(onInternal, { clientSourceId: null });
+      expect(te(db, onInternal)).toMatchObject({ clientSourceId: null, projectSourceId: internal });
+
+      // Older billed time without its project's client can be sent back whole: nothing changes.
+      const older = id();
+      db.update(schema.timeEntries)
+        .set({ clientSourceId: null, billed: true })
+        .where(eq(schema.timeEntries.sourceId, older))
+        .run();
+      put(older, { ...refs, clientSourceId: null, note: "Sent back" });
+      expect(te(db, older)).toMatchObject({ ...refs, clientSourceId: null, note: "Sent back" });
+    });
+
+    it("but not where billed time is locked", async () => {
+      const { db, refsFor, id, put } = seed();
+      for (const [field] of FIELDS) {
+        const before = refsFor(field);
+        const marked = id(before);
+        await action(db, "timeEntries", marked, "mark_billed");
+        expect(() => put(marked, { [field]: null }), field).toThrow(/Mark it unbilled first/);
+        expect(te(db, marked)).toMatchObject(before);
+        // An invoiced entry's service isn't locked.
+        if (field === "serviceSourceId") continue;
+        const invoiced = id(before);
+        await action(db, "timeEntries", invoiced, "generate_invoice");
+        expect(() => put(invoiced, { [field]: null }), field).toThrow(/Remove it from the invoice/);
+        expect(te(db, invoiced)).toMatchObject(before);
+      }
+    });
+  });
+
   // Was a bug (major): billed time could be edited or deleted, so the invoice no longer matched it.
   it("billed time is locked until it is removed from its invoice", async () => {
     const db = setup({ defaultHourlyRate: 100 });

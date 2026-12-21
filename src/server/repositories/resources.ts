@@ -481,6 +481,12 @@ function str(value: unknown): string | null {
   return s.length > 0 ? s : null;
 }
 
+/** An id in an update, under either name: undefined when it's left out, null when it's cleared. */
+function sentId(body: Record<string, unknown>, key: string, alias: string) {
+  const value = body[key] !== undefined ? body[key] : body[alias];
+  return value === undefined ? undefined : str(value);
+}
+
 function num(value: unknown): number {
   if (isRecord(value) && "amount" in value) {
     const inner = Number(value.amount);
@@ -10998,30 +11004,30 @@ function updateTypedResourceImpl(
         (body.activeTimer ?? body.active_timer) !== undefined
           ? Boolean(body.activeTimer ?? body.active_timer)
           : Boolean(existing.activeTimer);
+      const projectSent = sentId(body, "projectSourceId", "project_id");
       const projectSourceId =
-        (body.projectSourceId ?? body.project_id) !== undefined
-          ? str(body.projectSourceId ?? body.project_id)
-          : (existing.projectSourceId as string | null);
+        projectSent !== undefined ? projectSent : (existing.projectSourceId as string | null);
       // Moving the entry to another project moves it to that project's client, unless the
       // change names a client too.
       const projectChanged =
-        (body.projectSourceId ?? body.project_id) !== undefined &&
-        projectSourceId !== (existing.projectSourceId ?? null);
+        projectSent !== undefined && projectSourceId !== (existing.projectSourceId ?? null);
       if (projectChanged) assertProjectTakesTime(db, projectSourceId);
+      let clientSent = sentId(body, "clientSourceId", "client_id");
+      // Time on a client's project stays that client's, as when creating it: "no client" alone, from
+      // a timer started while the project was internal, counts as not naming one (#682).
+      if (clientSent === null && projectClientOf(db, projectSourceId)) clientSent = undefined;
       const clientSourceId =
-        (body.clientSourceId ?? body.client_id) !== undefined
-          ? str(body.clientSourceId ?? body.client_id)
+        clientSent !== undefined
+          ? clientSent
           : projectChanged && projectSourceId
             ? (projectClientOf(db, projectSourceId) ?? (existing.clientSourceId as string | null))
             : (existing.clientSourceId as string | null);
+      const serviceSent = sentId(body, "serviceSourceId", "service_id");
       const serviceSourceId =
-        (body.serviceSourceId ?? body.service_id) !== undefined
-          ? str(body.serviceSourceId ?? body.service_id)
-          : (existing.serviceSourceId as string | null);
+        serviceSent !== undefined ? serviceSent : (existing.serviceSourceId as string | null);
+      const taskSent = sentId(body, "taskSourceId", "task_id");
       const taskSourceId =
-        (body.taskSourceId ?? body.task_id) !== undefined
-          ? str(body.taskSourceId ?? body.task_id)
-          : (existing.taskSourceId as string | null);
+        taskSent !== undefined ? taskSent : (existing.taskSourceId as string | null);
       const invoiceSourceId =
         (body.invoiceSourceId ?? body.invoice_id) !== undefined
           ? str(body.invoiceSourceId ?? body.invoice_id)
