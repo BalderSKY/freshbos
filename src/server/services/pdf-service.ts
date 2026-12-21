@@ -644,11 +644,18 @@ function buildPaperDocumentHtml(opts: {
     .line-name {
       font-weight: 600;
       color: var(--ink);
+      overflow-wrap: anywhere;
     }
     .line-desc {
       color: #475569;
       white-space: pre-wrap;
       margin-top: 2px;
+      overflow-wrap: anywhere;
+    }
+    /* A statement has seven columns: breaking anywhere would split its ordinary words. */
+    .statement-table .line-name,
+    .statement-table .line-desc {
+      overflow-wrap: normal;
     }
     .totals-wrap {
       display: flex;
@@ -704,6 +711,7 @@ function buildPaperDocumentHtml(opts: {
       color: #334155;
       white-space: pre-wrap;
       font-size: 12.5px;
+      overflow-wrap: anywhere;
     }
     /* Proposal sections: sanitised rich text (src/shared/rich-text.ts). */
     .rich-text { white-space: normal; line-height: 1.6; }
@@ -1421,7 +1429,7 @@ export function renderClientStatementHtml(
 
   // One currency's rows and totals: the client's own currency, then each other one.
   const sectionHtml = (x: ClientStatement) => `
-    <table class="line-table">
+    <table class="line-table statement-table">
       <thead>
         <tr>
           <th style="width: 12%;">${esc(R.t("date"))}</th>
@@ -1886,7 +1894,12 @@ function pdfFontFor(font: DocumentFont | undefined): PdfFontFamily {
 }
 
 function glyphWidth(ch: string, bold: boolean): number {
-  if (R.unicode) return embeddedGlyphWidth(ch === "\t" ? " " : ch, bold) ?? 0;
+  if (R.unicode) {
+    const w = embeddedGlyphWidth(ch === "\t" ? " " : ch, bold);
+    if (w !== null) return w;
+    // Match pdfDisplayText: without a CJK fallback font, CJK characters print as "?".
+    return isCjkChar(ch) ? (embeddedGlyphWidth("?", bold) ?? 556) : 0;
+  }
   if (R.font === "courier") return 600;
   const table =
     R.font === "times"
@@ -1904,6 +1917,9 @@ function glyphWidth(ch: string, bold: boolean): number {
   );
 }
 
+/** The smallest size drawText's `maxWidth` shrinks text to. */
+const MIN_PDF_FONT_SIZE = 6;
+
 /** Width in points of `text` in the current PDF font (Helvetica unless the brand font or the text says otherwise) at `fontSize`. */
 export function pdfTextWidth(text: string, fontSize: number, bold = false): number {
   let units = 0;
@@ -1914,9 +1930,34 @@ export function pdfTextWidth(text: string, fontSize: number, bold = false): numb
 /**
  * `text` as lines no wider than `maxWidthPt` (in the bold font with `bold`), broken between words. A
  * single word wider than that stays whole: draw it with drawText's `maxWidth` so it shrinks to fit.
+ * One too wide even at drawText's smallest size (a pasted link) is broken anywhere instead.
  */
 function wrapPdfText(text: string, maxWidthPt: number, fontSize: number, bold = false): string[] {
-  return wrapPdfWords(text, maxWidthPt, fontSize, bold);
+  return wrapPdfWords(text, maxWidthPt, fontSize, bold).flatMap((line) =>
+    pdfTextWidth(line, MIN_PDF_FONT_SIZE, bold) > maxWidthPt
+      ? breakPdfWord(line, maxWidthPt, fontSize, bold)
+      : [line],
+  );
+}
+
+/** A word in pieces that fit `maxWidthPt`, broken anywhere and without hyphens, like the page's `overflow-wrap: anywhere`. */
+function breakPdfWord(word: string, maxWidthPt: number, fontSize: number, bold: boolean) {
+  const out: string[] = [];
+  let piece = "";
+  let width = 0;
+  // By grapheme, so an accented letter is never split from its accent; summed, so a long word stays linear.
+  for (const { segment } of new Intl.Segmenter().segment(word)) {
+    const w = pdfTextWidth(segment, fontSize, bold);
+    if (piece && width + w > maxWidthPt) {
+      out.push(piece);
+      piece = "";
+      width = 0;
+    }
+    piece += segment;
+    width += w;
+  }
+  out.push(piece);
+  return out;
 }
 
 /** A word wider than `maxWidthPt` in pieces that fit, each but the last ending in a hyphen. */
@@ -2140,7 +2181,10 @@ class PdfDocumentBuilder {
     });
   }
 
-  /** Draws wrapped lines, starting a new page whenever the next line doesn't fit. */
+  /**
+   * Draws lines wrapped to the right margin, starting a new page whenever the next line doesn't fit.
+   * Only a word wider than that shrinks to fit.
+   */
   drawParagraph(
     lines: string[],
     x: number,
@@ -2149,7 +2193,11 @@ class PdfDocumentBuilder {
     for (const line of lines) {
       this.ensureSpace(opts.lineHeight);
       if (line)
-        this.drawText(line, x, this.currentY, { fontSize: opts.fontSize, color: opts.color });
+        this.drawText(line, x, this.currentY, {
+          fontSize: opts.fontSize,
+          color: opts.color,
+          maxWidth: this.pageWidth - 48 - x,
+        });
       this.currentY -= opts.lineHeight;
     }
   }
@@ -2207,7 +2255,8 @@ class PdfDocumentBuilder {
     let fontSize = opts?.fontSize ?? 10;
     if (opts?.maxWidth) {
       const width = pdfTextWidth(String(text ?? ""), fontSize, bold);
-      if (width > opts.maxWidth) fontSize = Math.max(6, (fontSize * opts.maxWidth) / width);
+      if (width > opts.maxWidth)
+        fontSize = Math.max(MIN_PDF_FONT_SIZE, (fontSize * opts.maxWidth) / width);
     }
     const [r, g, b] = opts?.color ?? [0.118, 0.161, 0.231];
     noteUnicode(String(text ?? ""));
@@ -2782,11 +2831,16 @@ function drawRichTextBody(
       continue;
     }
     if (block.kind === "heading") {
-      const lines = wrapPdfText(block.text, 510, 10.5);
+      const lines = wrapPdfText(block.text, 510, 10.5, true);
       pdf.ensureSpace(lines.length * 14 + 4);
       pdf.tag("H3", () => {
         for (const line of lines) {
-          pdf.drawText(line, 48, pdf.y, { fontSize: 10.5, bold: true, color: INK_RGB });
+          pdf.drawText(line, 48, pdf.y, {
+            fontSize: 10.5,
+            bold: true,
+            color: INK_RGB,
+            maxWidth: 510,
+          });
           pdf.y -= 14;
         }
       });
@@ -4159,9 +4213,9 @@ function renderAgreementPdfBuffer(
   pdf.title = `${input.title} — ${pdf.runningTitle}`;
 
   pdf.tag("H2", () => {
-    for (const line of wrapPdfText(input.title, 516, 16)) {
+    for (const line of wrapPdfText(input.title, 516, 16, true)) {
       pdf.ensureSpace(20);
-      pdf.drawText(line, 48, pdf.y, { fontSize: 16, bold: true, color: INK_RGB });
+      pdf.drawText(line, 48, pdf.y, { fontSize: 16, bold: true, color: INK_RGB, maxWidth: 516 });
       pdf.y -= 20;
     }
   });
@@ -4304,12 +4358,12 @@ function renderAgreementPdfBuffer(
       pdf.drawText(utcStamp(ev.at), 48, y, { fontSize: 8.5, color: INK_RGB, tag: "TD" });
       pdf.tag("TD", () =>
         what.forEach((line, i) =>
-          pdf.drawText(line, 150, y - i * 11, { fontSize: 8.5, color: INK_RGB }),
+          pdf.drawText(line, 150, y - i * 11, { fontSize: 8.5, color: INK_RGB, maxWidth: 180 }),
         ),
       );
       pdf.tag("TD", () =>
         details.forEach((line, i) =>
-          pdf.drawText(line, 340, y - i * 11, { fontSize: 8, color: MUTED_RGB }),
+          pdf.drawText(line, 340, y - i * 11, { fontSize: 8, color: MUTED_RGB, maxWidth: 224 }),
         ),
       );
     });

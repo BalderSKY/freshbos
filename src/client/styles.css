@@ -3763,6 +3763,10 @@ table.report tr.indent td:first-child {
     box-shadow: none;
     border: 0;
   }
+  /* An invoice's or estimate's page prints the document alone, as its PDF does: not the open More Actions menu, banners, attachments, conversation or payments. */
+  .doc-view > :not(:has(.ui-paper-sheet)) {
+    display: none !important;
+  }
 }
 
 /* ---------- Compatibility aliases ----------
@@ -4882,10 +4886,6 @@ main.content:focus {
   .ui-paper-lines-table th {
     padding-left: 4px;
     padding-right: 4px;
-  }
-  .ui-paper-line-title,
-  .ui-paper-line-desc {
-    overflow-wrap: anywhere;
   }
   .ui-paper-totals {
     width: 100%;
