@@ -177,7 +177,7 @@ function hashOAuthToken(token: string): string {
 }
 
 /** Extracts refresh_token grant fields from a serialized /api/auth/oauth2/token POST body. */
-function parseRefreshTokenRequest(
+export function parseRefreshTokenRequest(
   request: SerializedRequest,
 ): { refreshToken: string; resources: string[] } | null {
   if (request.method !== "POST" || !request.body) return null;
@@ -215,6 +215,9 @@ function parseRefreshTokenRequest(
   if (!refreshToken) return null;
   return { refreshToken, resources: form.getAll("resource").filter(Boolean) };
 }
+
+/** Set once a business's inactive people have lost their access (cutInactiveMembers). */
+const membersCheckedKey = (businessId: string) => `members-checked:${businessId}`;
 
 /** Business ids are opaque: `biz_` and 10 random hex characters. */
 function newBusinessId(): string {
@@ -256,25 +259,30 @@ export class DirectoryService {
 
   /**
    * The business that lives in the Durable Object named `doName`: registered on first contact.
-   * `identityImportedAt` is null until its sign-in data has been copied in (importIdentity).
+   * `identityImportedAt` is null until its sign-in data has been copied in (importIdentity),
+   * `membersChecked` is false until its inactive people have lost their access (cutInactiveMembers).
    */
   registerBusiness(
     doName: string,
     name: string,
-  ): { businessId: string; identityImportedAt: string | null } {
+  ): { businessId: string; identityImportedAt: string | null; membersChecked: boolean } {
     const existing = this.sqlite
       .prepare("SELECT id, name, identity_imported_at FROM businesses WHERE do_name = ?")
       .get(doName) as { id: string; name: string; identity_imported_at: string | null } | undefined;
     if (existing) {
       if (name && existing.name !== name)
         this.sqlite.prepare("UPDATE businesses SET name = ? WHERE id = ?").run(name, existing.id);
-      return { businessId: existing.id, identityImportedAt: existing.identity_imported_at };
+      return {
+        businessId: existing.id,
+        identityImportedAt: existing.identity_imported_at,
+        membersChecked: getMeta(this.sqlite, membersCheckedKey(existing.id)) !== null,
+      };
     }
     const id = newBusinessId();
     this.sqlite
       .prepare("INSERT INTO businesses (id, do_name, name, created_at) VALUES (?, ?, ?, ?)")
       .run(id, doName, name, nowIso());
-    return { businessId: id, identityImportedAt: null };
+    return { businessId: id, identityImportedAt: null, membersChecked: false };
   }
 
   /** The Durable Object name of an active business, or null when there's no such business. */
@@ -833,6 +841,18 @@ export class DirectoryService {
       )
       .get(userId, businessId);
     if (!elsewhere) this.revokeSessions(userId);
+  }
+
+  /**
+   * Once per business, on upgrade: people suspended, archived or deleted before cutAccess existed
+   * (0.8.10) still have an active membership here, so it is cut now. The mark is set with it: a call
+   * that fails is made again at the business's next start.
+   */
+  cutInactiveMembers(businessId: string, userIds: string[]): void {
+    this.sqlite.transaction(() => {
+      for (const userId of userIds) this.cutAccess(businessId, userId);
+      setMeta(this.sqlite, membersCheckedKey(businessId), nowIso());
+    })();
   }
 
   // -------------------------------------------------------------------------
@@ -1733,7 +1753,7 @@ export class DirectoryService {
     const pick = (sql: string, ...params: unknown[]) =>
       this.sqlite.prepare(sql).all(...(params as never[])) as Array<Record<string, unknown>>;
     const rows: IdentityRows = { auth_user: [], auth_account: [], auth_two_factor: [] };
-    const active = new Set(this.memberIds(businessId, { activeOnly: true }));
+    const active = new Set(this.memberIds(businessId, "active"));
     for (const id of ids) {
       rows.auth_user!.push(...pick("SELECT * FROM auth_user WHERE id = ?", id));
       // Someone only invited hasn't joined: their password and two-factor stay out of the backup.
@@ -1748,13 +1768,13 @@ export class DirectoryService {
     return rows;
   }
 
-  private memberIds(businessId: string, { activeOnly = false } = {}): string[] {
+  private memberIds(businessId: string, status: "active" | "inactive" | null = null): string[] {
     return (
       this.sqlite
         .prepare(
-          `SELECT user_id FROM business_memberships WHERE business_id = ?${activeOnly ? " AND status = 'active'" : ""}`,
+          "SELECT user_id FROM business_memberships WHERE business_id = ? AND status = COALESCE(?, status)",
         )
-        .all(businessId) as Array<{ user_id: string }>
+        .all(businessId, status) as Array<{ user_id: string }>
     ).map((r) => r.user_id);
   }
 
@@ -1763,13 +1783,28 @@ export class DirectoryService {
    * who belong only to this business are signed out (sessions and connected apps) and get the
    * passwords, two-factor secrets and access tokens of the backup. Someone who also belongs to
    * another business, or is only invited here, keeps all of their sign-in data as it is: password,
-   * two-factor, sessions, and their access tokens here too.
+   * two-factor, sessions, and their access tokens here too. Whoever is suspended or archived in the
+   * backup (`inactiveIds`) has no access afterwards; a member brought back since keeps their
+   * password and two-factor, for when they're brought back again.
    */
-  replaceMembers(businessId: string, rows: IdentityRows, memberIds: string[]): void {
+  replaceMembers(
+    businessId: string,
+    rows: IdentityRows,
+    memberIds: string[],
+    inactiveIds: string[] = [],
+  ): void {
     const keep = new Set(memberIds);
-    const activeHere = new Set(this.memberIds(businessId, { activeOnly: true }));
-    // Invited here and not yet joined: like a shared login, their sign-in data isn't this backup's.
-    const invitedHere = new Set(this.memberIds(businessId).filter((id) => !activeHere.has(id)));
+    const activeHere = new Set(this.memberIds(businessId, "active"));
+    // Suspended or archived since this backup: they had joined, so they're members again.
+    const inactive = new Set(inactiveIds);
+    const backHere = new Set(
+      this.memberIds(businessId, "inactive").filter((id) => !inactive.has(id)),
+    );
+    // Not a member now (only invited, or inactive in the backup too): like a shared login, their
+    // sign-in data isn't this backup's.
+    const notJoined = new Set(
+      this.memberIds(businessId).filter((id) => !activeHere.has(id) && !backHere.has(id)),
+    );
     for (const id of this.memberIds(businessId)) {
       if (keep.has(id)) continue;
       this.removeMember(businessId, id);
@@ -1784,7 +1819,11 @@ export class DirectoryService {
             .get(id, businessId) as { n: number }
         ).n,
       ) > 0;
-    const own = memberIds.filter((id) => !shared(id) && !invitedHere.has(id));
+    // Backups leave out inactive members' passwords and two-factor rows, so someone reactivated after
+    // the backup keeps their sign-in data as it is (cutAccess still ends access). On a new install
+    // there's nothing to keep: they get what the backup has.
+    const reactivated = (id: string) => inactive.has(id) && activeHere.has(id);
+    const own = memberIds.filter((id) => !shared(id) && !notJoined.has(id) && !reactivated(id));
     for (const id of own) {
       this.sqlite.prepare("DELETE FROM auth_session WHERE user_id = ?").run(id);
       for (const table of ["oauth_access_token", "oauth_refresh_token", "oauth_consent"])
@@ -1803,7 +1842,10 @@ export class DirectoryService {
     }
     const forOwn = (list: Array<Record<string, unknown>> | undefined, key: string) =>
       (list ?? []).filter((r) => ownSet.has(String(r[key])));
-    for (const user of forOwn(rows.auth_user, "id")) {
+    const withSecret = new Set((rows.auth_two_factor ?? []).map((r) => String(r.user_id)));
+    for (const row of forOwn(rows.auth_user, "id")) {
+      // Without its secret in the backup, two-factor would ask for a code nobody can give.
+      const user = withSecret.has(String(row.id)) ? row : { ...row, two_factor_enabled: 0 };
       const exists = this.sqlite.prepare("SELECT 1 AS x FROM auth_user WHERE id = ?").get(user.id);
       if (!exists) insertRow(this.sqlite, "auth_user", user);
       else
@@ -1829,8 +1871,9 @@ export class DirectoryService {
     // only by accepting: it stays a member only if it was one.
     this.addMembers(
       businessId,
-      memberIds.filter((id) => ownSet.has(id) || activeHere.has(id)),
+      memberIds.filter((id) => ownSet.has(id) || activeHere.has(id) || backHere.has(id)),
     );
+    for (const id of inactiveIds) this.cutAccess(businessId, id);
   }
 
   /** Expired sessions, links, verification values and counters. */
@@ -2489,6 +2532,7 @@ export const DIRECTORY_METHODS = [
   "ensureMember",
   "removeMember",
   "cutAccess",
+  "cutInactiveMembers",
   "findUserByEmail",
   "nameOf",
   "noteInviteEmailed",
