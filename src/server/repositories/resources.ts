@@ -1131,37 +1131,108 @@ function linesJsonAlias(resource: ResourceName, body: Body): Body {
   return { ...body, lines };
 }
 
+const WRAPPER_KEYS = [
+  "client",
+  "invoice",
+  "estimate",
+  "payment",
+  "expense",
+  "category",
+  "item",
+  "tax",
+  "project",
+  "service",
+  "service_rate",
+  "task",
+  "time_entry",
+  "bill",
+  "billPayment",
+  "bill_payment",
+  "bill_vendor",
+  "vendor",
+  "credit_note",
+  "creditNote",
+  "otherIncome",
+  "other_income",
+  "profile",
+  "retainer",
+  "journal_entry_account",
+  "journal_entry_detail",
+  "manual_journal_entry",
+] as const;
+
+export const VISIBILITY_STATE_KEYS = ["visibilityState", "visibility_state", "vis_state"] as const;
+export type CanonicalVisibilityState = 0 | 1 | 2;
+
+const VISIBILITY_STATE_ERROR = "visibilityState must be 0, 1, or 2";
+
+/**
+ * Parses a visibility state from an update body: only canonical 0, 1, or 2 (or exact strings
+ * "0", "1", "2") are accepted. Booleans, padded or leading-zero strings, floats and out-of-range
+ * values are rejected with 400.
+ */
+export function parseVisibilityState(value: unknown): CanonicalVisibilityState {
+  if (value === 0 || value === "0") return 0;
+  if (value === 1 || value === "1") return 1;
+  if (value === 2 || value === "2") return 2;
+  throw httpError(400, VISIBILITY_STATE_ERROR);
+}
+
+/**
+ * Validates and normalizes `visibilityState`, `visibility_state`, and `vis_state` across a request
+ * body (and any nested resource wrapper object that `unwrapBody` flattens). Rejects non-canonical
+ * values or conflicting alias fields with 400, and canonicalizes to a single numeric
+ * `visibilityState` field when present.
+ */
+export function normalizeVisibilityFields(rawBody: Body): {
+  body: Body;
+  visibilityState: CanonicalVisibilityState | undefined;
+} {
+  let found: CanonicalVisibilityState | undefined;
+  let sawAny = false;
+  const readFrom = (obj: Body): boolean => {
+    let localFound = false;
+    for (const key of VISIBILITY_STATE_KEYS) {
+      if (obj[key] === undefined) continue;
+      localFound = true;
+      sawAny = true;
+      const parsed = parseVisibilityState(obj[key]);
+      if (found !== undefined && found !== parsed) {
+        throw httpError(400, "visibilityState, visibility_state, and vis_state must match");
+      }
+      found = parsed;
+    }
+    return localFound;
+  };
+
+  readFrom(rawBody);
+  const touchedWrappers: string[] = [];
+  for (const key of WRAPPER_KEYS) {
+    if (isRecord(rawBody[key]) && readFrom(rawBody[key] as Body)) {
+      touchedWrappers.push(key);
+    }
+  }
+
+  if (!sawAny || found === undefined) {
+    return { body: rawBody, visibilityState: undefined };
+  }
+
+  const next: Body = { ...rawBody };
+  delete next.visibility_state;
+  delete next.vis_state;
+  next.visibilityState = found;
+  for (const key of touchedWrappers) {
+    const inner: Body = { ...(rawBody[key] as Body) };
+    delete inner.visibility_state;
+    delete inner.vis_state;
+    inner.visibilityState = found;
+    next[key] = inner;
+  }
+  return { body: next, visibilityState: found };
+}
+
 function unwrapBody(body: Body): Body {
-  const wrapperKeys = [
-    "client",
-    "invoice",
-    "estimate",
-    "payment",
-    "expense",
-    "category",
-    "item",
-    "tax",
-    "project",
-    "service",
-    "service_rate",
-    "task",
-    "time_entry",
-    "bill",
-    "billPayment",
-    "bill_payment",
-    "bill_vendor",
-    "vendor",
-    "credit_note",
-    "creditNote",
-    "otherIncome",
-    "other_income",
-    "profile",
-    "retainer",
-    "journal_entry_account",
-    "journal_entry_detail",
-    "manual_journal_entry",
-  ];
-  for (const key of wrapperKeys) {
+  for (const key of WRAPPER_KEYS) {
     if (isRecord(body[key])) {
       return { ...body, ...(body[key] as Body) };
     }
@@ -6373,6 +6444,9 @@ function assertOnlinePaymentEdit(
   if (invoice && invoice !== str(existing.invoiceSourceId)) changed.push("invoice");
   const client = str(body.clientSourceId ?? body.clientid);
   if (client && client !== str(existing.clientSourceId)) changed.push("client");
+  const { visibilityState: requestedVis } = normalizeVisibilityFields(body);
+  if (requestedVis !== undefined && requestedVis !== Number(existing.visibilityState ?? 0))
+    changed.push("visibility state");
   if (changed.length === 0) return;
   const list =
     changed.length === 1
@@ -9259,7 +9333,9 @@ function updateTypedResourceImpl(
   const existing = getResource(db, resource, sourceId) as Record<string, unknown> | undefined;
   if (!existing) return null;
 
-  let body = linesJsonAlias(resource, unwrapBody(rawBody));
+  const { body: normalizedBody, visibilityState: requestedVis } =
+    normalizeVisibilityFields(rawBody);
+  let body = linesJsonAlias(resource, unwrapBody(normalizedBody));
   assertRecordUpdatable(db, resource, sourceId, existing, body);
   const nowFb = fbTimestamp();
   const nowIso = new Date().toISOString();
@@ -9326,9 +9402,7 @@ function updateTypedResourceImpl(
           ? (clientLanguage(body.language) ?? (existing.language as string | null))
           : (existing.language as string | null);
       const visibilityState =
-        (body.visibilityState ?? body.vis_state) !== undefined
-          ? Number(body.visibilityState ?? body.vis_state)
-          : (existing.visibilityState as number | null);
+        requestedVis !== undefined ? requestedVis : (existing.visibilityState as number | null);
       if (!organization && !firstName && !lastName && !email) {
         throw httpError(400, "A client needs a name, a company name or an email address.");
       }
@@ -9480,8 +9554,8 @@ function updateTypedResourceImpl(
       else if (reqStatus === "viewed" || reqStatus === "3") displayStatus = "viewed";
 
       const visibilityState =
-        (body.visibilityState ?? body.vis_state) !== undefined
-          ? Number(body.visibilityState ?? body.vis_state)
+        requestedVis !== undefined
+          ? requestedVis
           : ((existing.visibilityState as number | null) ?? 0);
 
       const style = documentStyleFields(body);
@@ -9875,8 +9949,8 @@ function updateTypedResourceImpl(
         style,
       );
       const visibilityState =
-        (body.visibilityState ?? body.vis_state) !== undefined
-          ? Number(body.visibilityState ?? body.vis_state)
+        requestedVis !== undefined
+          ? requestedVis
           : ((existing.visibilityState as number | null) ?? 0);
 
       const deposit =
@@ -10147,8 +10221,8 @@ function updateTypedResourceImpl(
           excludePaymentSourceId: sourceId,
         });
       const visibilityState =
-        (body.visibilityState ?? body.vis_state) !== undefined
-          ? Number(body.visibilityState ?? body.vis_state)
+        requestedVis !== undefined
+          ? requestedVis
           : ((existing.visibilityState as number | null) ?? 0);
       if (Number(existing.visibilityState ?? 0) === 1 && visibilityState !== 1)
         assertPaymentRestorable(db, {
@@ -10262,8 +10336,8 @@ function updateTypedResourceImpl(
           ? Boolean(body.isDuplicate ?? body.isduplicate)
           : Boolean(existing.isDuplicate);
       const visibilityState =
-        (body.visibilityState ?? body.vis_state) !== undefined
-          ? Number(body.visibilityState ?? body.vis_state)
+        requestedVis !== undefined
+          ? requestedVis
           : ((existing.visibilityState as number | null) ?? 0);
       if (Number(existing.visibilityState ?? 0) === 1 && visibilityState !== 1) {
         const problem = expensePaidAsBillProblem(db, existing);
@@ -10484,8 +10558,8 @@ function updateTypedResourceImpl(
           ? checkedCategoryName(db, body.category ?? body.name ?? body.title, sourceId)
           : (existing.category as string | null);
       const visibilityState =
-        (body.visibilityState ?? body.vis_state) !== undefined
-          ? Number(body.visibilityState ?? body.vis_state)
+        requestedVis !== undefined
+          ? requestedVis
           : ((existing.visibilityState as number | null) ?? 0);
       if (![0, 2].includes(visibilityState))
         throw httpError(400, "visibilityState must be 0 (shown) or 2 (hidden)");
@@ -10553,9 +10627,7 @@ function updateTypedResourceImpl(
             )
           : (existing.unitCostAmount as string | null);
       const visibilityState =
-        (body.visibilityState ?? body.vis_state) !== undefined
-          ? Number(body.visibilityState ?? body.vis_state)
-          : (existing.visibilityState as number | null);
+        requestedVis !== undefined ? requestedVis : (existing.visibilityState as number | null);
 
       const stockIn = itemStockFromBody(body);
       const inventory =
@@ -10693,24 +10765,20 @@ function updateTypedResourceImpl(
           : (existing.projectManagerId as string | null);
       const complete =
         body.complete !== undefined ? Boolean(body.complete) : Boolean(existing.complete);
-      const visIn = body.visibilityState ?? body.vis_state;
+      const visIn = requestedVis;
       // Archive = visibilityState 2 (or active: false); restore = visibilityState 0 (or active: true).
       const active =
         body.active !== undefined
           ? Boolean(body.active)
-          : visIn !== undefined && visIn !== null
-            ? Number(visIn) === 0
+          : visIn !== undefined
+            ? visIn === 0
             : Boolean(existing.active ?? true);
 
       const nextRaw = {
         ...prevRaw,
         ...checkedProjectSettings(db, body),
         vis_state:
-          visIn !== undefined && visIn !== null
-            ? Number(visIn)
-            : body.active === true
-              ? 0
-              : (prevRaw.vis_state ?? 0),
+          visIn !== undefined ? visIn : body.active === true ? 0 : (prevRaw.vis_state ?? 0),
         title,
         description,
         client_id: clientSourceId ? Number(clientSourceId) || clientSourceId : null,
@@ -10831,9 +10899,7 @@ function updateTypedResourceImpl(
       const billable =
         body.billable !== undefined ? Boolean(body.billable) : Boolean(existing.billable);
       const visibilityState =
-        (body.visibilityState ?? body.vis_state) !== undefined
-          ? Number(body.visibilityState ?? body.vis_state)
-          : (existing.visibilityState as number | null);
+        requestedVis !== undefined ? requestedVis : (existing.visibilityState as number | null);
       const nextRaw: Record<string, unknown> = {
         ...prevRaw,
         name,
@@ -10887,9 +10953,7 @@ function updateTypedResourceImpl(
           ? checkedFmt2(body.rateAmount ?? body.rate ?? body.amount, taskCurrency)
           : (existing.rateAmount as string | null);
       const visibilityState =
-        (body.visibilityState ?? body.vis_state) !== undefined
-          ? Number(body.visibilityState ?? body.vis_state)
-          : (existing.visibilityState as number | null);
+        requestedVis !== undefined ? requestedVis : (existing.visibilityState as number | null);
       const nextRaw = {
         ...prevRaw,
         name,
@@ -11133,16 +11197,16 @@ function updateTypedResourceImpl(
 
     case "billPayments": {
       // Only restoring (or archiving) a deleted payment: a bill payment isn't edited in place.
-      const vis = body.visibilityState ?? body.vis_state;
+      const vis = requestedVis;
       const others = Object.keys(body).filter(
-        (k) => !["visibilityState", "vis_state", "sourceId", "id"].includes(k),
+        (k) => !["visibilityState", "visibility_state", "vis_state", "sourceId", "id"].includes(k),
       );
       if (vis === undefined || others.length > 0)
         throw httpError(
           400,
           "A bill payment can't be edited. Delete it and record the payment again.",
         );
-      const target = Number(vis);
+      const target = vis;
       if (Number(existing.visibilityState ?? 0) === target) return existing;
       if (target === 1) {
         deleteTypedResource(db, "billPayments", sourceId);
@@ -11187,9 +11251,7 @@ function updateTypedResourceImpl(
       // again. The Lock Date check (the bill's date before and after) is in the update op.
       const sent = (...keys: string[]) => keys.find((k) => body[k] !== undefined);
       const visibilityState =
-        (body.visibilityState ?? body.vis_state) !== undefined
-          ? Number(body.visibilityState ?? body.vis_state)
-          : (existing.visibilityState as number | null);
+        requestedVis !== undefined ? requestedVis : (existing.visibilityState as number | null);
       const deleting = visibilityState === 1 && existing.visibilityState !== 1;
 
       let vendorSourceId = (existing.vendorSourceId as string | null) ?? null;
@@ -11322,9 +11384,7 @@ function updateTypedResourceImpl(
       const phone = body.phone !== undefined ? str(body.phone) : (existing.phone as string | null);
       if (!name || !name.trim()) throw httpError(400, "Enter the vendor name");
       const visibilityState =
-        (body.visibilityState ?? body.vis_state) !== undefined
-          ? Number(body.visibilityState ?? body.vis_state)
-          : (existing.visibilityState as number | null);
+        requestedVis !== undefined ? requestedVis : (existing.visibilityState as number | null);
       const nextRaw = {
         ...prevRaw,
         name,
@@ -11352,8 +11412,7 @@ function updateTypedResourceImpl(
           (body.amount !== undefined &&
             toMinor(num(body.amount)) !== toMinor(num(existing.amount)));
         const visChanged =
-          (body.visibilityState ?? body.vis_state) !== undefined &&
-          Number(body.visibilityState ?? body.vis_state) !== Number(existing.visibilityState ?? 0);
+          requestedVis !== undefined && requestedVis !== Number(existing.visibilityState ?? 0);
         if (amountChanged || visChanged) {
           throw httpError(
             409,
@@ -11460,9 +11519,7 @@ function updateTypedResourceImpl(
           ? fmt2(checkedAmount(body.amount, "Amount", { allowZero: true }, cnCurrency), cnCurrency)
           : (existing.amount as string | null);
       const visibilityState =
-        (body.visibilityState ?? body.vis_state) !== undefined
-          ? Number(body.visibilityState ?? body.vis_state)
-          : (existing.visibilityState as number | null);
+        requestedVis !== undefined ? requestedVis : (existing.visibilityState as number | null);
       // A used credit keeps at least what was applied and refunded (#232), checked before writing.
       const cnRow = db.select().from(creditNotes).where(eq(creditNotes.sourceId, sourceId)).get();
       if (cnRow) {
@@ -11522,7 +11579,7 @@ function updateTypedResourceImpl(
 
     case "otherIncome":
     case "otherIncomes": {
-      const visibilitySent = (body.visibilityState ?? body.vis_state) !== undefined;
+      const visibilitySent = requestedVis !== undefined;
       // A deleted entry is restored first (Restore), not edited where no list shows it (#362).
       if (Number(existing.visibilityState ?? 0) === 1 && !visibilitySent)
         throw httpError(409, "This income entry was deleted. Restore it before editing it.");
@@ -11586,7 +11643,7 @@ function updateTypedResourceImpl(
           ? str(body.note ?? body.notes)
           : (existing.note as string | null);
       const visibilityState = visibilitySent
-        ? Number(body.visibilityState ?? body.vis_state)
+        ? requestedVis
         : (existing.visibilityState as number | null);
       const sentClient = otherIncomeClientFromBody(db, body);
       const clientSourceId =
@@ -11647,9 +11704,7 @@ function updateTypedResourceImpl(
           : (existing.amount as string | null);
       const active = body.active !== undefined ? Boolean(body.active) : Boolean(existing.active);
       const visibilityState =
-        (body.visibilityState ?? body.vis_state) !== undefined
-          ? Number(body.visibilityState ?? body.vis_state)
-          : (existing.visibilityState as number | null);
+        requestedVis !== undefined ? requestedVis : (existing.visibilityState as number | null);
       const nextRaw = { ...prevRaw, name, description, active, vis_state: visibilityState ?? 0 };
       db.update(checkoutLinks)
         .set({ name, description, amount, active, visibilityState, rawJson: nextRaw })
@@ -11680,9 +11735,7 @@ function updateTypedResourceImpl(
       const terms = pick(["terms"], existing.terms);
       const poNumber = pick(["poNumber", "po_number"], existing.poNumber);
       const visibilityState =
-        (body.visibilityState ?? body.vis_state) !== undefined
-          ? Number(body.visibilityState ?? body.vis_state)
-          : (existing.visibilityState as number | null);
+        requestedVis !== undefined ? requestedVis : (existing.visibilityState as number | null);
       // FreshBooks template options: email each invoice automatically (or leave drafts), attach the
       // PDF, stop after N invoices (0 = until stopped) and the payment terms in days.
       const sendEmail =
@@ -11778,9 +11831,7 @@ function updateTypedResourceImpl(
           ? fmt2(body.amount, retainerCurrency)
           : (existing.amount as string | null);
       const visibilityState =
-        (body.visibilityState ?? body.vis_state) !== undefined
-          ? Number(body.visibilityState ?? body.vis_state)
-          : (existing.visibilityState as number | null);
+        requestedVis !== undefined ? requestedVis : (existing.visibilityState as number | null);
       const pick = (keys: string[], fallback: unknown) => {
         const k = keys.find((key) => body[key] !== undefined);
         return k ? str(body[k]) : ((fallback as string | null) ?? null);

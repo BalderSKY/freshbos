@@ -34,6 +34,7 @@ import {
   isTypedResource,
   listPageFromSql,
   listResources,
+  normalizeVisibilityFields,
   updateTypedResource,
 } from "../repositories/resources";
 import {
@@ -826,8 +827,9 @@ async function updateResource(ctx: OpContext, input: z.infer<typeof UpdateResour
   if (!existing) throw new OpError(404, "Not found");
   assertVisible(ctx, resource, existing);
 
-  const body = scopeWriteBody(ctx, resource, stripProtectedKeys(input.body), existing);
-  delete body.sourceId;
+  const scoped = scopeWriteBody(ctx, resource, stripProtectedKeys(input.body), existing);
+  delete scoped.sourceId;
+  const { body } = await asClientError(() => normalizeVisibilityFields(scoped));
   const sendClientInvite = resource === "projects" && takeSendClientInvite(body);
   if (resource === "estimates") assertProposalImagesReadable(ctx, body, existing);
   if (resource === "expenses") assertReceiptAllowed(ctx, body);
@@ -1167,7 +1169,7 @@ export function assertPaymentNotDeleted(
 
 function setsDeleted(body: Record<string, unknown>): boolean {
   return [body.visibilityState, body.visibility_state, body.vis_state].some(
-    (v) => v === 1 || v === "1",
+    (v) => v === 1 || v === "1" || Number(v) === 1,
   );
 }
 
