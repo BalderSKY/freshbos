@@ -77,3 +77,12 @@ test("the Auto-Categorizer has nothing to apply when nothing would change", asyn
   });
   await expect(dialog.getByRole("button", { name: "Apply", exact: true })).toBeDisabled();
 });
+
+test("Apps only says the cards with a status show one", async ({ page }) => {
+  await page.goto("/apps");
+  const main = page.getByRole("main");
+  await expect(main).toContainText(
+    "The payment, email and bank cards show whether they are set up on this install.",
+  );
+  await expect(main).not.toContainText("Each card shows");
+});

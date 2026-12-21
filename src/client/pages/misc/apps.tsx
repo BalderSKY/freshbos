@@ -179,7 +179,7 @@ export function AppsPage() {
     <>
       <PageHeader
         title="Integrations"
-        description={`Services ${APP_NAME} can work with. Each card shows whether it is set up on this install.`}
+        description={`Services ${APP_NAME} can work with, and its built-in tools. The payment, email and bank cards show whether they are set up on this install.`}
       />
 
       {settingsQuery.isError ? (
