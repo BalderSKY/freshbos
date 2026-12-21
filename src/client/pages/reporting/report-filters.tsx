@@ -321,6 +321,40 @@ export const REPORT_FILTERS: Record<string, ReportFilterDecl> = {
       DETAIL_VIEW,
     ],
   },
+  // FreshBooks' Expense report (#965): Group By, Limit To and a Detail view.
+  "expense-report": {
+    fields: [
+      {
+        kind: "groupBy",
+        options: [
+          { value: "category", label: "Category" },
+          { value: "merchant", label: "Merchant" },
+          { value: "source", label: "Source" },
+          { value: "client", label: "Client" },
+          { value: "project", label: "Project" },
+        ],
+      },
+      {
+        kind: "select",
+        param: "limitTo",
+        label: "Limit To",
+        allLabel: "All Expenses",
+        options: [
+          { value: "internal", label: "Internal (no client)" },
+          { value: "clients", label: "All Clients" },
+        ],
+      },
+      { kind: "clients" },
+      {
+        kind: "select",
+        param: "project",
+        label: "Project",
+        allLabel: "All Projects",
+        options: (report) => report?.filterOptions?.project ?? [],
+      },
+      DETAIL_VIEW,
+    ],
+  },
   // FreshBooks' Recurring Revenue Annual and Details (#972): rolling months, and from today.
   "recurring-revenue": {
     presets: ["last12Months", "next12Months", ...DEFAULT_RANGE_PRESETS],

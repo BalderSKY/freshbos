@@ -299,6 +299,8 @@ export type Params = {
   dateField?: string;
   /** Reports with a Detail view: "details" lists the records behind each summary row (#966). */
   view?: string;
+  /** Expense Report's Limit To (#965): "internal" (no client) or "clients" (any client). */
+  limitTo?: string;
 };
 
 /**
@@ -4087,16 +4089,125 @@ function buildReport(
     }
 
     case "expense-report": {
-      const monthBuckets = getMonthBuckets(period.start, period.end);
+      // FreshBooks' Expense report (#965): Group By, Limit To (Internal, clients, a project) and
+      // a Detail view, plus the Reconcile expense refunds that Profit and Loss counts.
+      const details = params.view === "details";
+      const monthBuckets = details ? null : getMonthBuckets(period.start, period.end);
       const colCount = monthBuckets ? monthBuckets.length : 0;
+      const groupBy = (["merchant", "source", "client", "project"] as const).find(
+        (g) => g === params.groupBy,
+      );
+      const limitTo =
+        params.limitTo === "internal" || params.limitTo === "clients" ? params.limitTo : null;
+      const projectId = params.project?.trim() || null;
 
-      const exps = ownedBy(visible(db.select().from(expenses).all())).filter(
+      const periodExps = ownedBy(visible(db.select().from(expenses).all())).filter(
         (e) =>
           e.visibilityState !== 1 &&
           (e.currencyCode || baseCurrency).toUpperCase() === currency &&
-          inRange(e.date, period.start, period.end),
+          inRange(e.date, period.start, period.end) &&
+          inChosenClients(e.clientSourceId) &&
+          (limitTo !== "internal" || !e.clientSourceId) &&
+          (limitTo !== "clients" || Boolean(e.clientSourceId)),
       );
+      // Only the projects the member may see: a project of a client outside their Client Access is
+      // never named, not even when its id is asked for (#1010 review).
+      const projectRows = visible(
+        db
+          .select({
+            sourceId: projects.sourceId,
+            title: projects.title,
+            clientSourceId: projects.clientSourceId,
+            // Deleted, as Profitability reads it (vis_state 1 in its raw JSON, #378).
+            visState: sql<unknown>`case when json_valid(${projects.rawJson}) then json_extract(${projects.rawJson}, '$.vis_state') end`,
+          })
+          .from(projects)
+          .all(),
+      );
+      const projectInfo = new Map(
+        projectRows.map((p) => {
+          const deleted = Number(p.visState) === 1;
+          const title = `${p.title || `Project ${p.sourceId}`}${deleted ? " (deleted)" : ""}`;
+          return [p.sourceId, { title, deleted }];
+        }),
+      );
+      // The Project filter's choices: the projects of the period's expenses, whichever is chosen.
+      const projectOptions = Array.from(
+        new Set(
+          [...periodExps.map((e) => e.projectSourceId), projectId].filter(
+            (id): id is string => Boolean(id) && projectInfo.has(id!),
+          ),
+        ),
+      )
+        .map((id) => ({ value: id, label: projectInfo.get(id)!.title }))
+        .sort((x, y) => x.label.localeCompare(y.label));
+      const exps = projectId
+        ? periodExps.filter((e) => e.projectSourceId === projectId)
+        : periodExps;
       const categoriesAt = loadCategoriesAt(db);
+      const categoryOf = (sourceId: string | null | undefined, date: string | null): string => {
+        const c = sourceId ? categoriesAt(date).get(sourceId) : undefined;
+        return !c || isUncategorizedName(c.category)
+          ? UNCATEGORIZED_LABEL
+          : (c.category ?? UNCATEGORIZED_LABEL);
+      };
+
+      // Expense list links (src/client/lib/expense-search.ts), archived expenses included as here,
+      // the category or merchant exactly, and the one client chosen. The list has no Limit To,
+      // Project or several clients, so with those the rows don't link (#1010 review).
+      const chosen = chosenClients();
+      const oneClient = chosen?.size === 1 ? [...chosen][0] : null;
+      const listLinks = !limitTo && !projectId && (!chosen || oneClient !== null);
+      const listHref = (filter: Record<string, string>, from = period.start, to = period.end) =>
+        `/expenses?${new URLSearchParams({
+          ...(oneClient ? { client: oneClient } : {}),
+          ...filter,
+          from,
+          to,
+          currency,
+          archived: "include",
+          exact: "1",
+        })}`;
+      type Group = { label: string; filter: Record<string, string> | null; href?: string };
+      const groupOf = (e: (typeof exps)[number]): Group & { key: string } => {
+        switch (groupBy) {
+          case "merchant": {
+            const vendor = (e.vendor ?? "").trim();
+            return vendor
+              ? { key: `m:${vendor.toLowerCase()}`, label: vendor, filter: { merchant: vendor } }
+              : { key: "m:", label: "No Merchant", filter: null };
+          }
+          case "source": {
+            const bank = (e.bankName ?? "").trim();
+            const label = bank || (e.fromBulkImport ? "Imported from File" : "Manual Entry");
+            return { key: `s:${label}`, label, filter: null };
+          }
+          case "client":
+            return e.clientSourceId
+              ? {
+                  key: `c:${e.clientSourceId}`,
+                  label: clientName(e.clientSourceId),
+                  filter: { client: e.clientSourceId },
+                }
+              : { key: "c:", label: "Internal", filter: null };
+          case "project": {
+            const p = e.projectSourceId ? projectInfo.get(e.projectSourceId) : undefined;
+            return e.projectSourceId
+              ? {
+                  key: `p:${e.projectSourceId}`,
+                  label: p?.title ?? `Project ${e.projectSourceId}`,
+                  filter: null,
+                  // A deleted (or unseen) project has no page to open.
+                  ...(p && !p.deleted ? { href: `/projects/${e.projectSourceId}` } : {}),
+                }
+              : { key: "p:", label: "No Project", filter: null };
+          }
+          default: {
+            const label = categoryOf(e.categorySourceId, e.date);
+            return { key: `k:${label}`, label, filter: { category: label } };
+          }
+        }
+      };
 
       const bucketIndex = (dateStr: string | null | undefined): number => {
         if (!monthBuckets || !dateStr) return -1;
@@ -4104,8 +4215,34 @@ function buildReport(
         return monthBuckets.findIndex((b) => day >= b.start && day <= b.end);
       };
 
+      const taxes = new Map<string, [number, number]>();
+      if (details) {
+        const ids = new Set(exps.map((e) => e.sourceId));
+        for (const t of db
+          .select({
+            expenseSourceId: expenseTaxes.expenseSourceId,
+            slot: expenseTaxes.slot,
+            taxAmount: expenseTaxes.taxAmount,
+          })
+          .from(expenseTaxes)
+          .all()) {
+          if (!ids.has(t.expenseSourceId) || (t.slot !== 1 && t.slot !== 2)) continue;
+          const pair = taxes.get(t.expenseSourceId) ?? [0, 0];
+          // In the currency's own decimals: whole yen for an older JPY row (#660, #1010 review).
+          pair[t.slot - 1] = addMoney(pair[t.slot - 1], lineAmountIn(1, n(t.taxAmount), currency));
+          taxes.set(t.expenseSourceId, pair);
+        }
+      }
+
       const makeSeries = (): number[] => new Array(colCount).fill(0);
-      const byCat = new Map<string, { monthly: number[]; total: number }>();
+      type GroupTotals = Group & {
+        monthly: number[];
+        total: number;
+        tax1: number;
+        tax2: number;
+        items: typeof exps;
+      };
+      const groups = new Map<string, GroupTotals>();
       const monthlyTotals = makeSeries();
       let grandTotal = 0;
 
@@ -4114,59 +4251,211 @@ function buildReport(
         grandTotal = addMoney(grandTotal, amt);
         const idx = bucketIndex(e.date);
         if (idx >= 0) monthlyTotals[idx] = addMoney(monthlyTotals[idx], amt);
-
-        const c = e.categorySourceId ? categoriesAt(e.date).get(e.categorySourceId) : undefined;
-        const label =
-          !c || isUncategorizedName(c.category)
-            ? UNCATEGORIZED_LABEL
-            : (c.category ?? UNCATEGORIZED_LABEL);
-        let entry = byCat.get(label);
+        const { key, ...group } = groupOf(e);
+        let entry = groups.get(key);
         if (!entry) {
-          entry = { monthly: makeSeries(), total: 0 };
-          byCat.set(label, entry);
+          entry = { ...group, monthly: makeSeries(), total: 0, tax1: 0, tax2: 0, items: [] };
+          groups.set(key, entry);
         }
         entry.total = addMoney(entry.total, amt);
         if (idx >= 0) entry.monthly[idx] = addMoney(entry.monthly[idx], amt);
+        const [t1, t2] = taxes.get(e.sourceId) ?? [0, 0];
+        entry.tax1 = addMoney(entry.tax1, t1);
+        entry.tax2 = addMoney(entry.tax2, t2);
+        entry.items.push(e);
+      }
+
+      // Money back from a vendor, marked "Expense refund" in Reconcile (#315): Profit and Loss
+      // counts it against the category's expenses, so this report does too. It has no client,
+      // project or owner, so a report limited to any of those leaves it out.
+      type Refund = {
+        id: string;
+        date: string;
+        merchant: string;
+        category: string;
+        amount: number;
+      };
+      const refunds: Refund[] = [];
+      if (!ownExpenses && !chosenClients() && limitTo !== "clients" && !projectId) {
+        for (const { m, tx } of db
+          .select({ m: bankTransactionMatches, tx: bankTransactions })
+          .from(bankTransactionMatches)
+          .innerJoin(
+            bankTransactions,
+            eq(bankTransactions.sourceId, bankTransactionMatches.bankTransactionSourceId),
+          )
+          .where(eq(bankTransactionMatches.matchType, "expense_refund"))
+          .all()) {
+          if (!tx.date || !inRange(tx.date, period.start, period.end)) continue;
+          if ((tx.currencyCode || baseCurrency).toUpperCase() !== currency) continue;
+          const amount = Math.abs(n(tx.amount));
+          if (amount === 0) continue;
+          refunds.push({
+            id: tx.sourceId,
+            date: tx.date.slice(0, 10),
+            merchant: (tx.merchant ?? "").trim(),
+            category: categoryOf(m.matchSourceId, tx.date),
+            amount: -amount,
+          });
+        }
+        refunds.sort((x, y) => x.date.localeCompare(y.date));
       }
 
       const cellsFor = (monthly: number[], tot: number): Array<string | number> =>
         monthBuckets ? [...monthly.map(roundAmount), roundAmount(tot)] : [roundAmount(tot)];
+      const blank = (count: number) => new Array<string>(count).fill("");
 
-      const rows: ReportRow[] = Array.from(byCat.entries())
-        .sort((a, b) => b[1].total - a[1].total)
-        .map(([label, v]) => ({
-          label,
-          cells: cellsFor(v.monthly, v.total),
-          kind: "line" as const,
-        }));
-
-      if (rows.length === 0) {
+      const rows: ReportRow[] = [];
+      const sortedGroups = Array.from(groups.values()).sort((x, y) => y.total - x.total);
+      for (const g of sortedGroups) {
+        if (!details) {
+          const row: ReportRow = {
+            label: g.label,
+            cells: cellsFor(g.monthly, g.total),
+            kind: "line",
+          };
+          if (g.filter && listLinks) {
+            const filter = g.filter;
+            row.clickable = true;
+            row.href = listHref(filter);
+            if (monthBuckets)
+              row.cellHrefs = [
+                ...monthBuckets.map((b) =>
+                  listHref(
+                    filter,
+                    b.start < period.start ? period.start : b.start,
+                    b.end > period.end ? period.end : b.end,
+                  ),
+                ),
+                row.href,
+              ];
+          } else if (g.href) {
+            row.clickable = true;
+            row.href = g.href;
+          }
+          rows.push(row);
+          continue;
+        }
+        // Detail: each expense in the group, then the group's total.
+        rows.push({ label: g.label, cells: blank(5), kind: "section" });
+        for (const e of [...g.items].sort((x, y) => (x.date ?? "").localeCompare(y.date ?? ""))) {
+          const [t1, t2] = taxes.get(e.sourceId) ?? [0, 0];
+          rows.push({
+            label:
+              (groupBy === "merchant" ? categoryOf(e.categorySourceId, e.date) : e.vendor) || "—",
+            cells: [(e.date ?? "").slice(0, 10), e.notes ?? "", t1, t2, n(e.amount)],
+            kind: "line",
+            indent: true,
+            indentLevel: 1,
+            clickable: true,
+            href: `/expenses/${e.sourceId}`,
+          });
+        }
         rows.push({
-          label: "No expenses recorded for this currency in the selected period",
-          cells: cellsFor(makeSeries(), 0),
-          kind: "line",
+          label: `Total ${g.label}`,
+          cells: [
+            "",
+            `${g.items.length} expense${g.items.length === 1 ? "" : "s"}`,
+            g.tax1,
+            g.tax2,
+            g.total,
+          ],
+          kind: "subtotal",
         });
       }
 
+      if (rows.length === 0 && refunds.length === 0) {
+        rows.push({
+          label: "No expenses recorded for this currency in the selected period",
+          cells: details ? blank(5) : cellsFor(makeSeries(), 0),
+          kind: "line",
+          pinned: true,
+        });
+      }
+
+      let refundTotal = 0;
+      if (refunds.length > 0) {
+        rows.push({
+          label: "Expense Refunds",
+          cells: details ? blank(5) : blank(colCount + 1),
+          kind: "section",
+        });
+        const byCategory = new Map<string, { monthly: number[]; total: number }>();
+        const refundMonthly = makeSeries();
+        for (const r of refunds) {
+          refundTotal = addMoney(refundTotal, r.amount);
+          grandTotal = addMoney(grandTotal, r.amount);
+          const idx = bucketIndex(r.date);
+          if (idx >= 0) {
+            monthlyTotals[idx] = addMoney(monthlyTotals[idx], r.amount);
+            refundMonthly[idx] = addMoney(refundMonthly[idx], r.amount);
+          }
+          if (details) {
+            rows.push({
+              label: r.merchant || "—",
+              cells: [r.date, `Expense refund — ${r.category}`, 0, 0, r.amount],
+              kind: "line",
+              indent: true,
+              indentLevel: 1,
+            });
+            continue;
+          }
+          const entry = byCategory.get(r.category) ?? { monthly: makeSeries(), total: 0 };
+          entry.total = addMoney(entry.total, r.amount);
+          if (idx >= 0) entry.monthly[idx] = addMoney(entry.monthly[idx], r.amount);
+          byCategory.set(r.category, entry);
+        }
+        for (const [label, v] of byCategory)
+          rows.push({ label, cells: cellsFor(v.monthly, v.total), kind: "line", indent: true });
+        rows.push({
+          label: "Total Expense Refunds",
+          cells: details ? ["", "", 0, 0, refundTotal] : cellsFor(refundMonthly, refundTotal),
+          kind: "subtotal",
+        });
+      }
+
+      const tax1Total = sumMoney(sortedGroups.map((g) => g.tax1));
+      const tax2Total = sumMoney(sortedGroups.map((g) => g.tax2));
       rows.push({
         label: `Total Expenses (${currency})`,
-        cells: cellsFor(monthlyTotals, grandTotal),
+        cells: details
+          ? ["", "", tax1Total, tax2Total, grandTotal]
+          : cellsFor(monthlyTotals, grandTotal),
         kind: "total",
         currencySuffix: true,
       });
 
-      const columns: ReportColumn[] = [
-        { key: "label", label: "Expense Category" },
-        ...(monthBuckets
-          ? monthBuckets.map((b) => ({ key: b.key, label: b.label, num: true }))
-          : []),
-        { key: "amount", label: "Total", num: true },
-      ];
+      const groupLabel = {
+        category: "Expense Category",
+        merchant: "Merchant",
+        source: "Source",
+        client: "Client",
+        project: "Project",
+      }[groupBy ?? "category"];
+      const columns: ReportColumn[] = details
+        ? [
+            {
+              key: "label",
+              label: `${groupLabel} / ${groupBy === "merchant" ? "Category" : "Merchant"}`,
+            },
+            { key: "date", label: "Date" },
+            { key: "description", label: "Description" },
+            { key: "tax1", label: "Tax 1", num: true },
+            { key: "tax2", label: "Tax 2", num: true },
+            { key: "amount", label: "Amount", num: true },
+          ]
+        : [
+            { key: "label", label: groupLabel },
+            ...(monthBuckets
+              ? monthBuckets.map((b) => ({ key: b.key, label: b.label, num: true }))
+              : []),
+            { key: "amount", label: "Total", num: true },
+          ];
 
       return {
         ...base,
         title: "Expense Report",
-        subtitle: `Expenses by Category (${currency})`,
+        subtitle: `Expenses by ${groupLabel === "Expense Category" ? "Category" : groupLabel} (${currency})`,
         columns,
         rows,
         footnotes: (() => {
@@ -4182,13 +4471,21 @@ function buildReport(
               `${text(tax)} ${currency} of that is recoverable sales tax. Profit and Loss and the dashboard's Spending count these expenses without it (${text(addMoney(grandTotal, -tax))} ${currency}).`,
             );
           }
+          if (refunds.length > 0)
+            notes.push(
+              "Expense Refunds are deposits marked as an expense refund in Reconcile. They lower the total, as on Profit and Loss.",
+            );
           return notes;
         })(),
         summaryCards: [
           { label: "Total Expenses", value: grandTotal, isMoney: true },
           { label: "Expense Count", value: exps.length },
-          { label: "Categories", value: byCat.size },
+          {
+            label: groupLabel === "Expense Category" ? "Categories" : `${groupLabel}s`,
+            value: groups.size,
+          },
         ],
+        filterOptions: { project: projectOptions },
       };
     }
 

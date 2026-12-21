@@ -116,6 +116,49 @@ test("Invoice Details filters by client and status, and shows line items in Deta
   await expect(page).toHaveURL(new RegExp(`/invoices/${draft.sourceId}`));
 });
 
+// #965: the Expense Report's Group By, Limit To and Detail view.
+test("Expense Report groups by merchant, limits to internal expenses, and lists them in Details", async ({
+  page,
+}) => {
+  const client = await createClient(page);
+  const shop = uniq("Example Shop");
+  const billed = uniq("Example Billed Vendor");
+  const note = uniq("Desk lamp");
+  const internal = await create(page, "expenses", {
+    vendor: shop,
+    amount: 12,
+    date: today(),
+    notes: note,
+  });
+  await create(page, "expenses", {
+    vendor: billed,
+    amount: 30,
+    date: today(),
+    clientSourceId: client.sourceId,
+  });
+
+  await page.goto("/reports/expense-report?preset=thisMonth");
+  await page.getByRole("button", { name: "Report Settings" }).click();
+  const drawer = page.getByRole("dialog", { name: "Report Settings" });
+  await drawer.getByLabel("Group By").selectOption({ label: "Merchant" });
+  await drawer.getByLabel("Limit To").selectOption({ label: "Internal (no client)" });
+  await drawer.getByRole("button", { name: "Apply" }).click();
+  await expect(page).toHaveURL(/groupBy=merchant/);
+  await expect(page).toHaveURL(/limitTo=internal/);
+  const main = page.getByRole("main");
+  await expect(main.getByRole("columnheader", { name: "Merchant" })).toBeVisible();
+  await expect(main).toContainText(shop);
+  await expect(main).not.toContainText(billed);
+
+  await page.getByRole("button", { name: "Report Settings" }).click();
+  await drawer.getByLabel("View").selectOption({ label: "Details" });
+  await drawer.getByRole("button", { name: "Apply" }).click();
+  await expect(main.getByRole("columnheader", { name: "Tax 1" })).toBeVisible();
+  // An expense's amount opens it.
+  await main.getByRole("row").filter({ hasText: note }).getByRole("cell").last().click();
+  await expect(page).toHaveURL(new RegExp(`/expenses/${internal.sourceId}`));
+});
+
 // #962: FreshBooks' date presets, kept by name in the URL, on range and As Of reports.
 test("report date presets: Last Month and End of Last Month", async ({ page }) => {
   const lastMonth = rangePreset("lastMonth", today())!;

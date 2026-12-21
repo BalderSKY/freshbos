@@ -553,6 +553,7 @@ type ExpenseListParams = {
   dateTo?: string;
   merchant?: string;
   currency?: string;
+  exact?: string;
 };
 
 /** What GET /api/expenses/page answers (src/server/ops/domain-list-pages.ts). */
@@ -716,6 +717,9 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
   const [filterArchived, setFilterArchived] = useState(urlSearch.archived === "include");
   // One currency's expenses (the dashboard's Spending links pass the widget's currency, #636).
   const [filterCurrency, setFilterCurrency] = useState(urlSearch.currency ?? "");
+  // A report row's link (#1010 review): its category and merchant exactly. Changing either filter
+  // goes back to the usual matching.
+  const [filterExact, setFilterExact] = useState(urlSearch.exact === "1");
   const filtersInUrl = JSON.stringify([
     filterCategory,
     filterClient,
@@ -726,6 +730,7 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
     filterMerchant,
     filterArchived,
     filterCurrency,
+    filterExact,
   ]);
   const lastFiltersInUrl = useRef(filtersInUrl);
   useEffect(() => {
@@ -741,6 +746,7 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
       merchant: filterMerchant || undefined,
       archived: filterArchived ? "include" : undefined,
       currency: filterCurrency || undefined,
+      exact: filterExact ? "1" : undefined,
     });
     // filtersInUrl covers every filter read here.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -842,6 +848,7 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
     merchant: filterMerchant || undefined,
     archived: filterArchived ? "include" : undefined,
     currency: filterCurrency || undefined,
+    exact: filterExact ? "1" : undefined,
   };
   const expensesQuery = useExpensesPage(listFilters, expensesTable);
   const pageData = expensesQuery.data;
@@ -1999,7 +2006,10 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
                 id="expense-filter-merchant"
                 className="input"
                 value={filterMerchant}
-                onChange={(e) => setFilterMerchant(e.target.value)}
+                onChange={(e) => {
+                  setFilterMerchant(e.target.value);
+                  setFilterExact(false);
+                }}
                 placeholder="Any merchant"
               />
             </div>
@@ -2009,7 +2019,10 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
                 id="expense-filter-category"
                 className="select"
                 value={filterCategory}
-                onChange={(e) => setFilterCategory(e.target.value)}
+                onChange={(e) => {
+                  setFilterCategory(e.target.value);
+                  setFilterExact(false);
+                }}
               >
                 <option value="">All Categories ({pickerCategories.items.length + 1})</option>
                 <option value={UNCATEGORIZED_LABEL}>{UNCATEGORIZED_LABEL}</option>
@@ -2125,6 +2138,7 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
                   setFilterMerchant("");
                   setFilterArchived(false);
                   setFilterCurrency("");
+                  setFilterExact(false);
                 }}
               >
                 Reset Filters
@@ -2376,6 +2390,7 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
             usage={categoryUsage}
             onFilter={(name) => {
               setFilterCategory(name);
+              setFilterExact(false);
               setShowCategoriesModal(false);
             }}
           />
