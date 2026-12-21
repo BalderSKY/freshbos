@@ -24,7 +24,7 @@ import {
   Trash2,
   Upload,
 } from "lucide-react";
-import { useToday } from "../lib/business";
+import { useBusinessProfile, useToday } from "../lib/business";
 import {
   ApiError,
   apiGet,
@@ -45,7 +45,9 @@ import {
   paymentTermsLabel,
 } from "../../shared/invoice-terms";
 import { useToast } from "../components/toast";
-import { PaperDocumentSheet } from "../components/kit";
+import { PaperDocumentSheet, companyFromProfile } from "../components/kit";
+import { addDaysISO } from "./documents/locale";
+import { BrandPreviewFrame } from "./settings/brand-preview";
 import { NotificationSettings } from "./notification-settings";
 import { APP_NAME } from "../../shared/app-info";
 import { MIN_PASSWORD_LENGTH } from "../../shared/password-policy";
@@ -946,11 +948,6 @@ async function sendJson<T = unknown>(path: string, method: string, body?: unknow
 
 const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-function countryName(code: string): string {
-  if (!code) return "";
-  return countryOptions(code).find((o) => o.value === code)?.label ?? code;
-}
-
 function stripeConfigured(settings: NormalizedSettings | undefined) {
   return Boolean(settings?.payments.stripeConfigured);
 }
@@ -1355,6 +1352,7 @@ export function SettingsDetailPage() {
     /** "" follows the business setting; "yes"/"no" is this tax's own Recoverable setting. */
     recoverable: "" as "" | "yes" | "no",
   };
+  const business = useBusinessProfile();
   const today = useToday();
   // Kept apart from the date, so clearing the date to type another doesn't switch it off.
   const [feeExpensesToggle, setFeeExpensesToggle] = useState<boolean | null>(null);
@@ -2098,15 +2096,10 @@ export function SettingsDetailPage() {
         const fontChoice = str("font") || "Modern";
         const showLogo = form.showLogo !== false;
         const logoUrl = str("logoUrl");
-        const fontFamily =
-          fontChoice === "Classic"
-            ? "Georgia, 'Times New Roman', serif"
-            : fontChoice === "Mono"
-              ? "'JetBrains Mono', monospace"
-              : "var(--font-sans)";
 
         const SWATCHES = [
           DEFAULT_ACCENT,
+          "#0075dd",
           "#592888",
           "#18294a",
           "#36a902",
@@ -2117,9 +2110,6 @@ export function SettingsDetailPage() {
         ];
         const biz = allSettings?.business;
         const firstTax = taxes[0];
-        const today = new Date();
-        const due = new Date(today.getTime() + 30 * 86_400_000);
-        const isoDate = (d: Date) => d.toISOString().slice(0, 10);
 
         return (
           <div className="settings-brand-layout">
@@ -2229,11 +2219,12 @@ export function SettingsDetailPage() {
                       <button
                         key={tpl}
                         type="button"
+                        aria-pressed={active}
                         onClick={() => set("template")(tpl)}
                         style={{
                           padding: "10px 8px",
                           borderRadius: 6,
-                          border: active ? `2px solid ${accentColor}` : "1px solid var(--border)",
+                          border: active ? "2px solid var(--text)" : "1px solid var(--border)",
                           background: active ? "var(--surface-subtle)" : "var(--surface)",
                           cursor: "pointer",
                           fontWeight: active ? 700 : 500,
@@ -2358,7 +2349,7 @@ export function SettingsDetailPage() {
               </Field>
             </div>
 
-            <div>
+            <div style={{ maxWidth: 860 }}>
               <div
                 style={{
                   fontSize: 12,
@@ -2373,16 +2364,16 @@ export function SettingsDetailPage() {
                 }}
               >
                 <span>Preview with sample data ({template})</span>
-                <span style={{ color: accentColor, fontFamily: "monospace" }}>{accentColor}</span>
+                <span style={{ fontFamily: "monospace" }}>{accentColor}</span>
               </div>
 
-              <div style={{ fontFamily }}>
+              <BrandPreviewFrame>
                 <PaperDocumentSheet
                   data={{
                     type: "invoice",
                     documentNumber: "0000001",
-                    issueDate: isoDate(today),
-                    dueDate: isoDate(due),
+                    issueDate: today,
+                    dueDate: addDaysISO(today, 30),
                     currencyCode: biz?.baseCurrency || undefined,
                     accentColor,
                     templateStyle:
@@ -2391,19 +2382,8 @@ export function SettingsDetailPage() {
                       fontChoice === "Classic" ? "serif" : fontChoice === "Mono" ? "mono" : "sans",
                     styleOverride: true,
                     company: {
+                      ...companyFromProfile(business),
                       name: biz?.name || "Your Business Name",
-                      ownerName: biz?.contactName ?? "",
-                      phone: biz?.businessPhone ?? "",
-                      email: biz?.email ?? "",
-                      street: biz?.address1 ?? "",
-                      cityProvincePostal: [biz?.city, biz?.province, biz?.postalCode]
-                        .filter(Boolean)
-                        .join(", "),
-                      country: countryName(biz?.country ?? ""),
-                      taxNumber:
-                        allSettings?.finance.showTaxNumberOnInvoices === false
-                          ? ""
-                          : (allSettings?.finance.taxNumber ?? ""),
                       logoUrl: showLogo ? logoUrl : "",
                     },
                     client: {
@@ -2425,7 +2405,7 @@ export function SettingsDetailPage() {
                     notes: "Thanks for your business!",
                   }}
                 />
-              </div>
+              </BrandPreviewFrame>
             </div>
           </div>
         );
@@ -3277,7 +3257,16 @@ export function SettingsDetailPage() {
 
   return (
     <div
-      style={{ maxWidth: 1120, margin: "0 auto", paddingBottom: 48 }}
+      style={{
+        maxWidth: 1120,
+        margin: "0 auto",
+        // The Brand preview takes the empty space on the right, up to the invoice's full width (see
+        // styles.css). The left edge stays where it is on the other settings pages.
+        ...(section === "brand"
+          ? { maxWidth: 1524, margin: "0 0 0 max(0px, calc((min(100%, 1296px) - 1120px) / 2))" }
+          : {}),
+        paddingBottom: 48,
+      }}
       {...(editable ? unsaved.captureProps : {})}
     >
       {editable ? (

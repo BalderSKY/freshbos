@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { api, create, createClient, expect, test, today } from "./helpers";
+import { api, create, createClient, createInvoice, expect, test, today } from "./helpers";
 
 /**
  * Business-wide defaults in Settings: payment terms (when a new invoice is due) and the default
@@ -87,5 +87,44 @@ test("Settings → Time Tracking: time with no other rate is billed at the defau
       defaultHourlyRate: before.defaultHourlyRate ?? "",
       defaultHourlyRateCurrency: before.defaultHourlyRateCurrency ?? "",
     });
+  }
+});
+
+test("Settings → Brand Appearance: the preview shows an invoice as its own page does", async ({
+  page,
+}) => {
+  const before = await settingsSection(page, "business");
+  const sender = {
+    contactName: "Jane Doe",
+    address1: "100 Example Avenue",
+    address2: "Suite 4",
+    city: "Springfield",
+    province: "Oregon",
+    postalCode: "97000",
+  };
+  const sheet = async (path: string) => {
+    await page.goto(path);
+    await expect(page.locator(".ui-paper-sender")).toContainText("97000");
+    return page.locator(".ui-paper-sheet").evaluate((el: HTMLElement) => ({
+      width: el.offsetWidth,
+      sender: el.querySelector<HTMLElement>(".ui-paper-sender")!.innerText,
+      // No brand color is saved here, so this is the default one.
+      accent: el.style.getPropertyValue("--paper-accent"),
+    }));
+  };
+  try {
+    await api(page, "PUT", "/api/settings/business", sender);
+    const client = await createClient(page);
+    const invoice = await createInvoice(page, client.sourceId, 100);
+    await page.setViewportSize({ width: 1920, height: 1080 });
+    const own = await sheet(`/invoices/${invoice.sourceId}`);
+    expect(await sheet("/settings/brand")).toEqual(own);
+  } finally {
+    await api(
+      page,
+      "PUT",
+      "/api/settings/business",
+      Object.fromEntries(Object.keys(sender).map((k) => [k, before[k] ?? ""])),
+    );
   }
 });
