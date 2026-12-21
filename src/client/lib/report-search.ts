@@ -85,6 +85,8 @@ export type ReportSearch = {
   entryNumber?: string;
   /** Profitability Details: "yes" adds a per-team-member labour breakdown under each project (#1007). */
   showTeamMembers?: string;
+  /** Profit and Loss: "transactionType" groups rows by source document type (#1003). */
+  breakdown?: string;
   /** Sortable headers: the column key the rows are sorted by, and which way. */
   sort?: string;
   order?: "asc" | "desc";
@@ -129,6 +131,7 @@ export const REPORT_FILTER_PARAMS = {
   // Any document number an invoice accepts ("INV:2026+01"): any text but line breaks.
   entryNumber: /^[^\r\n]{1,100}$/,
   showTeamMembers: /^yes$/,
+  breakdown: /^transactionType$/,
 } as const satisfies Partial<Record<keyof ReportSearch, RegExp>>;
 export type ReportFilterParam = keyof typeof REPORT_FILTER_PARAMS;
 
@@ -231,6 +234,8 @@ export function validateReportSearch(search: Record<string, unknown>): ReportSea
   const showTeamMembers = str(search.showTeamMembers);
   if (showTeamMembers && REPORT_FILTER_PARAMS.showTeamMembers.test(showTeamMembers))
     out.showTeamMembers = showTeamMembers;
+  const breakdown = str(search.breakdown);
+  if (breakdown && REPORT_FILTER_PARAMS.breakdown.test(breakdown)) out.breakdown = breakdown;
   const sort = str(search.sort, 60);
   if (sort && /^[\w-]+$/.test(sort)) {
     out.sort = sort;

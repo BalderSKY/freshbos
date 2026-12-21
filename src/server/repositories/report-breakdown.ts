@@ -115,16 +115,18 @@ type Row = {
 
 /**
  * Adds FreshBooks' `% of Income` column: each money row's period total as a share of `income`.
- * `totalCell` is which cell holds a row's period total (the last; the first when compared).
- * Section and percentage rows get a blank.
+ * `totalCell` is which cell holds a row's period total (the last, the first, or an explicit cell
+ * index when period buckets precede the totals in a compared report). Section and percentage rows
+ * get a blank.
  */
 export function withPercentOfIncome<C extends Column, R extends Row>(
   columns: C[],
   rows: R[],
   income: number,
-  totalCell: "first" | "last",
+  totalCell: "first" | "last" | number,
 ): { columns: C[]; rows: R[] } {
-  const cellOf = (r: R) => r.cells[totalCell === "first" ? 0 : r.cells.length - 1];
+  const cellOf = (r: R) =>
+    r.cells[totalCell === "first" ? 0 : totalCell === "last" ? r.cells.length - 1 : totalCell];
   return {
     columns: [...columns, { key: "percentOfIncome", label: "% of Income", align: "right" } as C],
     rows: rows.map((r) => {

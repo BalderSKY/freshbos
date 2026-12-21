@@ -7,6 +7,7 @@ import {
   ArrowUpDown,
   ChevronDown,
   ChevronLeft,
+  ChevronRight,
   FileSpreadsheet,
   FileText,
   Mail,
@@ -45,6 +46,12 @@ import { periodFromSearch, periodOptions, periodToSearch } from "./reporting/rep
 import type { ReportPeriod } from "./reporting/report-period";
 import { ReportSendModal } from "./reporting/report-send";
 import { readAllReportPages } from "./reporting/report-export";
+import {
+  buildParentMap,
+  collapsibleRowKeys,
+  isRowCollapsedByAncestor,
+  toggleCollapsedKey,
+} from "./reporting/report-collapse";
 
 type ReportColumn = {
   key: string;
@@ -92,6 +99,10 @@ type ReportRow = {
   currency?: string;
   /** A quieter second line under the label (Revenue by Client's primary contact). */
   sublabel?: string;
+  /** Stable identifier for a collapsible section or parent row (#1003). */
+  rowKey?: string;
+  /** The `rowKey` of the parent row that folds this row when collapsed (#1003). */
+  parentKey?: string;
 };
 
 type Report = {
@@ -1084,6 +1095,7 @@ function reportPrintCss(wide: boolean): string {
     border: 0 !important; box-shadow: none !important; padding: 0 !important; min-height: 0 !important;
   }
   .report-print-area .no-print { display: none !important; }
+  .report-print-area tr.report-row-collapsed { display: table-row !important; }
   .report-print-area .report-table-scroll { overflow: visible !important; }
   .report-print-area table { width: 100% !important; min-width: 0 !important; table-layout: auto; }
   .report-print-area th, .report-print-area td { position: static !important; }
@@ -1333,6 +1345,22 @@ function ReportDetailView() {
     () => (data && sortIndex >= 0 ? sortReportRows(data.rows, sortIndex, sortOrder) : data?.rows),
     [data, sortIndex, sortOrder],
   );
+  // Collapsible sections (#1003): default expanded, reset when switching reports or filters.
+  const [collapsedState, setCollapsedState] = useState<{ key: string; keys: Set<string> }>({
+    key: reportKey,
+    keys: new Set(),
+  });
+  const collapsedKeys = useMemo(
+    () => (collapsedState.key === reportKey ? collapsedState.keys : new Set<string>()),
+    [collapsedState, reportKey],
+  );
+  const toggleRowCollapsed = (rowKey: string) =>
+    setCollapsedState((prev) => ({
+      key: reportKey,
+      keys: toggleCollapsedKey(prev.key === reportKey ? prev.keys : new Set<string>(), rowKey),
+    }));
+  const collapsibleKeys = useMemo(() => collapsibleRowKeys(shownRows ?? []), [shownRows]);
+  const parentByKey = useMemo(() => buildParentMap(shownRows ?? []), [shownRows]);
   const sortBy = (key: string) => {
     const next: ReportSearch = { ...search, sort: key, order: "asc" };
     if (key === sortKey) next.order = sortOrder === "asc" ? "desc" : "asc";
@@ -1888,6 +1916,13 @@ function ReportDetailView() {
                   const isSection = row.kind === "section";
                   const isSubtotal = row.kind === "subtotal";
                   const isTotal = row.kind === "total";
+                  const hiddenByCollapse = isRowCollapsedByAncestor(
+                    row,
+                    collapsedKeys,
+                    parentByKey,
+                  );
+                  const isCollapsible = Boolean(row.rowKey && collapsibleKeys.has(row.rowKey));
+                  const isRowCollapsed = Boolean(row.rowKey && collapsedKeys.has(row.rowKey));
                   const indentPx = compact
                     ? row.indentLevel === 2
                       ? 26
@@ -1903,7 +1938,9 @@ function ReportDetailView() {
                   return (
                     <tr
                       key={rIdx}
+                      className={hiddenByCollapse ? "report-row-collapsed" : undefined}
                       style={{
+                        ...(hiddenByCollapse ? { display: "none" } : {}),
                         borderTop: isTotal
                           ? "3px double var(--border-strong)"
                           : isSubtotal
@@ -1940,6 +1977,35 @@ function ReportDetailView() {
                             gap: 5,
                           }}
                         >
+                          {isCollapsible && (
+                            <button
+                              type="button"
+                              className="no-print"
+                              aria-expanded={!isRowCollapsed}
+                              aria-label={`${isRowCollapsed ? "Expand" : "Collapse"} ${row.label}`}
+                              onClick={() => toggleRowCollapsed(row.rowKey!)}
+                              style={{
+                                background: "none",
+                                border: 0,
+                                padding: 0,
+                                margin: 0,
+                                cursor: "pointer",
+                                color: "var(--text-muted)",
+                                display: "inline-flex",
+                                alignItems: "center",
+                                justifyContent: "center",
+                                width: 16,
+                                height: 16,
+                                flexShrink: 0,
+                              }}
+                            >
+                              {isRowCollapsed ? (
+                                <ChevronRight size={13} aria-hidden="true" />
+                              ) : (
+                                <ChevronDown size={13} aria-hidden="true" />
+                              )}
+                            </button>
+                          )}
                           {row.icon === "cogs" && (
                             <FileText
                               size={12}
