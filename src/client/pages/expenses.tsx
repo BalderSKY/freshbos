@@ -80,6 +80,7 @@ import {
   formatCurrencyMinor,
   moneyText,
   roundMinorToCurrency,
+  settleAmountText,
   storedMoney,
 } from "../../shared/money";
 import {
@@ -4246,10 +4247,14 @@ function UploadReceiptToExpenseModal({
     [categoryOptions, draft],
   );
   const [date, setDate] = useState(() => draftText(draft, "date"));
-  const [amount, setAmount] = useState(() => draftText(draft, "amount"));
   const [currency, setCurrency] = useState(
     () => draftText(draft, "currencyCode") || defaultCurrency(),
   );
+  // What was read has two decimals in JPY too ("1100.00"), which a whole-yen field refuses.
+  const [amount, setAmount] = useState(() => {
+    const read = draftText(draft, "amount");
+    return read && settleAmountText(read, currency);
+  });
   const [notes, setNotes] = useState(() => draftText(draft, "notes"));
   const [busy, setBusy] = useState(false);
   // Receipt scanning (Settings → AI): the picked file is uploaded right away and read, and the
@@ -4287,7 +4292,7 @@ function UploadReceiptToExpenseModal({
       const f = res.fields;
       if (f.vendor) setVendor(f.vendor);
       if (f.date) setDate(f.date);
-      if (f.total) setAmount(f.total);
+      if (f.total) setAmount(settleAmountText(f.total, f.currency || currency));
       if (f.currency) setCurrency(f.currency);
       if (res.category && categoryOptions.some((c) => c.id === res.category?.categorySourceId))
         setCategory(res.category.categorySourceId);

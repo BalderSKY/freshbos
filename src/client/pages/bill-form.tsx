@@ -49,6 +49,7 @@ import {
   moneyScale,
   moneyText,
   QTY_DECIMALS,
+  settleAmountText,
   storedMoney,
   UNIT_COST_DECIMALS,
 } from "../../shared/money";
@@ -429,7 +430,7 @@ export function useBillForm({
             rate: storedMoney(fromMinor(totalMills - taxMills, 3), scanCurrency),
             quantity: "1",
             taxName: "",
-            taxAmount: taxMills ? storedMoney(fromMinor(taxMills, 3), scanCurrency) : "",
+            taxAmount: taxMills ? settleAmountText(fromMinor(taxMills, 3), scanCurrency) : "",
             taxName2: "",
             taxAmount2: "",
           },
