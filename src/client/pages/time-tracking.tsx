@@ -2697,7 +2697,7 @@ export function TimeTrackingPage() {
                     {cell.totalSec > 0 && (
                       <div style={{ fontSize: 11, color: "var(--text-muted)", marginTop: 6 }}>
                         {cell.billedSec > 0 && (
-                          <div style={{ color: "var(--green)", fontWeight: 600 }}>
+                          <div style={{ color: "var(--success)", fontWeight: 600 }}>
                             Billed: {formatHMM(cell.billedSec)}
                           </div>
                         )}

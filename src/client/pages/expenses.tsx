@@ -3092,7 +3092,7 @@ function ExpenseDetailReceiptDrawer({
                   border: "1px solid var(--green-border)",
                   borderRadius: 6,
                   fontSize: 12,
-                  color: "var(--green)",
+                  color: "var(--success)",
                 }}
               >
                 <div style={{ display: "flex", alignItems: "center", gap: 6, fontWeight: 700 }}>
@@ -3108,7 +3108,6 @@ function ExpenseDetailReceiptDrawer({
                       marginTop: 2,
                       fontFamily: "monospace",
                       fontSize: 11,
-                      opacity: 0.85,
                     }}
                   >
                     SHA-256: {String(primaryAttachment.sha256).slice(0, 24)}…
@@ -4496,6 +4495,7 @@ function UploadReceiptToExpenseModal({
               you save it.{" "}
               {draft.fileSourceId && !inboxItem ? (
                 <a
+                  className="text-link"
                   href={tabUrl(`/api/files/${encodeURIComponent(draft.fileSourceId)}/content`)}
                   target="_blank"
                   rel="noreferrer"
@@ -6562,7 +6562,12 @@ export function UploadsPage() {
           </div>
           <div
             className="ui-cell-sub"
-            style={{ display: "inline-flex", alignItems: "center", gap: 4, color: "var(--green)" }}
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 4,
+              color: "var(--success)",
+            }}
           >
             <CheckCircle2 size={12} />{" "}
             {f.storage_status === "downloaded" ? "Verified Local" : "Stored"}

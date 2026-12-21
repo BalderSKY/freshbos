@@ -2539,7 +2539,12 @@ function ConnectBankModal({
             <p className="muted" style={{ margin: 0, fontSize: 13 }}>
               SimpleFIN Bridge is a low-cost read-only feed for many US banks. Create a setup token
               at{" "}
-              <a href="https://beta-bridge.simplefin.org/" target="_blank" rel="noreferrer">
+              <a
+                className="text-link"
+                href="https://beta-bridge.simplefin.org/"
+                target="_blank"
+                rel="noreferrer"
+              >
                 bridge.simplefin.org
               </a>{" "}
               and paste it below. The token is exchanged once on the server and never shown again.
@@ -2575,7 +2580,12 @@ function ConnectBankModal({
             ) : (
               <div style={{ fontSize: 13, color: "var(--amber)" }}>
                 Plaid isn't configured yet. Add your Plaid client ID and secret in{" "}
-                <Link to="/settings/$section" params={{ section: "payments" }} onClick={onClose}>
+                <Link
+                  className="text-link"
+                  to="/settings/$section"
+                  params={{ section: "payments" }}
+                  onClick={onClose}
+                >
                   Settings → Online Payments
                 </Link>
                 .

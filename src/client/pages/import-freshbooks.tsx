@@ -246,7 +246,7 @@ export function ImportFreshBooksPage() {
     <>
       Copy your clients, invoices, estimates, payments, expenses (with receipts), projects, time and
       more from FreshBooks into {APP_NAME}. Nothing is changed in FreshBooks.{" "}
-      <a href={IMPORT_GUIDE_URL} target="_blank" rel="noreferrer">
+      <a className="text-link" href={IMPORT_GUIDE_URL} target="_blank" rel="noreferrer">
         Read the import guide <ExternalLink size={12} />
       </a>
     </>
@@ -304,7 +304,12 @@ export function ImportFreshBooksPage() {
         <ol style={{ margin: 0, paddingLeft: 20, display: "grid", gap: 6 }}>
           <li>
             Open the{" "}
-            <a href={data.docs.developerApps} target="_blank" rel="noreferrer">
+            <a
+              className="text-link"
+              href={data.docs.developerApps}
+              target="_blank"
+              rel="noreferrer"
+            >
               FreshBooks developer page <ExternalLink size={12} />
             </a>{" "}
             and create an app (any name, for example "{APP_NAME} import").
@@ -332,7 +337,7 @@ export function ImportFreshBooksPage() {
         ) : null}
         <p className="muted" style={{ margin: 0, fontSize: 13 }}>
           More detail in FreshBooks'{" "}
-          <a href={data.docs.authentication} target="_blank" rel="noreferrer">
+          <a className="text-link" href={data.docs.authentication} target="_blank" rel="noreferrer">
             authentication docs <ExternalLink size={12} />
           </a>
           .

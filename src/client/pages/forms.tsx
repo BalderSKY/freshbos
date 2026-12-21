@@ -3366,7 +3366,7 @@ function ExpenseForm({
                       border: "1px solid var(--green-border)",
                       borderRadius: 6,
                       fontWeight: 700,
-                      color: "var(--green)",
+                      color: "var(--success)",
                     }}
                   >
                     {money(billableTotal, f.currencyCode)}
@@ -4180,7 +4180,11 @@ export function ItemFormPage() {
               <Select value={f.taxSourceId} options={tax1Options} onChange={onPickTax(1)} />
             ) : (
               <div style={{ fontSize: 13, color: "var(--text-muted)" }}>
-                No taxes set up yet. <a href="/settings">Add taxes in Settings</a>.
+                No taxes set up yet.{" "}
+                <a className="text-link" href="/settings">
+                  Add taxes in Settings
+                </a>
+                .
               </div>
             )}
           </Field>
@@ -5284,7 +5288,11 @@ export function ItemEditPage() {
               <Select value={f.taxSourceId} options={tax1Options} onChange={onPickTax(1)} />
             ) : (
               <div style={{ fontSize: 13, color: "var(--text-muted)" }}>
-                No taxes set up yet. <a href="/settings">Add taxes in Settings</a>.
+                No taxes set up yet.{" "}
+                <a className="text-link" href="/settings">
+                  Add taxes in Settings
+                </a>
+                .
               </div>
             )}
           </Field>

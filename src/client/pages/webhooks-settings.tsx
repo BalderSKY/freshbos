@@ -663,7 +663,7 @@ export function WebhooksSettingsPage() {
           the timestamp and the body). A delivery that doesn't get a 2xx answer is retried with
           backoff, up to {data?.maxAttempts ?? 8} attempts over about two days. The log keeps{" "}
           {data?.logRetentionDays ?? 30} days.{" "}
-          <a href={WEBHOOKS_GUIDE_URL} target="_blank" rel="noreferrer">
+          <a className="text-link" href={WEBHOOKS_GUIDE_URL} target="_blank" rel="noreferrer">
             Webhooks guide
           </a>
           .

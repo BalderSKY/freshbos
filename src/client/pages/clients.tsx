@@ -1811,7 +1811,7 @@ export function ClientDetailPage() {
         {mergedIntoId ? (
           <div className="notice warn" role="status" style={{ margin: "8px 0" }}>
             This client was merged into{" "}
-            <Link to="/clients/$clientId" params={{ clientId: mergedIntoId }}>
+            <Link className="text-link" to="/clients/$clientId" params={{ clientId: mergedIntoId }}>
               {mergedInto ? clientDisplayName(mergedInto) : "another client"}
             </Link>{" "}
             and deleted. Its invoices, estimates, payments and other records are now on that client.
