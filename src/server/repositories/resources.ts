@@ -127,6 +127,7 @@ import {
   parseMinor,
   parseScaled,
   percentOfMinor,
+  roundMinorToCurrency,
   roundMoney,
   storedItemRate,
   storedMoney,
@@ -580,20 +581,31 @@ function depositFromBody(
   return { percent, amount };
 }
 
-/** An update that doesn't mention the deposit keeps a saved percent, against the new total. */
+/**
+ * An update that doesn't mention the deposit keeps a saved percent, against the new total. A saved
+ * flat amount changes only when the currency can't hold it (50.55 USD is 51 in JPY).
+ */
 function depositKept(
   prevRaw: Record<string, unknown>,
   total: number,
   currency?: string | null,
 ): Deposit | undefined {
-  const { percent } = savedDeposit(prevRaw);
-  return percent > 0 ? { percent, amount: percentAmount(total, percent, currency) } : undefined;
+  const { percent, amount } = savedDeposit(prevRaw);
+  if (percent > 0) return { percent, amount: percentAmount(total, percent, currency) };
+  const scale = moneyScale(currency);
+  const held = fromMinor(roundMinorToCurrency(parseMinor(amount, scale), currency), scale);
+  return held === amount ? undefined : { percent: 0, amount: held };
 }
 
-/** `percent` of `total`, rounded to the cent (to the fils in a three-decimal currency, #460). */
+/** `percent` of `total`, rounded as Checkout asks for it. */
 function percentAmount(total: number, percent: number, currency?: string | null): number {
-  if (moneyScale(currency) === 3) return Math.round(total * percent * 10) / 1000;
-  return Math.round(total * percent) / 100;
+  const scale = moneyScale(currency);
+  const { amountMinor } = requestedDepositMinor(
+    { depositPercent: percent },
+    toMinor(total, scale),
+    { currencyCode: currency },
+  );
+  return fromMinor(amountMinor, scale);
 }
 
 /** A document's deposit, as fields for a copy of it (duplicate, estimate to invoice). */
@@ -10123,7 +10135,14 @@ function updateTypedResourceImpl(
       assertAmountFollowsLines(body, existing, totalAmount, "invoice");
       // A percentage deposit leaves the late fee out (see computeDocumentLinesAndTotals).
       const depositBase = (
-        math ?? computeDocumentLinesAndTotals(linesInput, existing.amount, compoundTaxes(db))
+        math ??
+        computeDocumentLinesAndTotals(
+          linesInput,
+          existing.amount,
+          compoundTaxes(db),
+          false,
+          currency,
+        )
       ).depositBase;
       const discountRate = math ? math.discountRate : num(existing.discountValue);
       const discountAmount = math ? math.discountAmount : Math.abs(num(existing.discountTotal));
