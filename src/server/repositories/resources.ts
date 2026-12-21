@@ -358,7 +358,7 @@ function auditStamp(actor: ResourceActor | null | undefined, nowIso: string) {
   };
 }
 
-const ALL_RESOURCE_NAMES = new Set<string>([
+export const ALL_RESOURCE_NAMES = new Set<string>([
   "clients",
   "clientContacts",
   "sentEmails",

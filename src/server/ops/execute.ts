@@ -17,6 +17,7 @@ import { SESSION_COOKIE_NAME, SESSION_TTL_MS, durableRateLimit } from "../servic
 import { rememberRequestOrigin } from "../services/document-assets";
 import type { Principal } from "../directory/service";
 import { isMcpPath } from "../auth/mcp-http";
+import { normalizeApiPath } from "../../shared/api-permissions";
 import { NOT_MEMBER_HEADER } from "../business-id";
 import { ops } from "./index";
 import type { OpName } from "./index";
@@ -140,6 +141,7 @@ export async function executeOp(
   async function runOp(): Promise<OpResult> {
     try {
       const pathname = new URL(meta.url).pathname;
+      const normalizedPath = normalizeApiPath(pathname);
       // A guard against a routing mistake: this object only serves its own business.
       if (meta.businessId && meta.businessId !== (await services.identity.businessId()))
         return fail(404, "Unknown business");
@@ -219,7 +221,7 @@ export async function executeOp(
         // are not counted here, so OAuth discovery keeps returning 401 + WWW-Authenticate.
         if (
           viaBearer &&
-          pathname.startsWith("/api/") &&
+          (normalizedPath === null || normalizedPath.startsWith("/api/")) &&
           !authenticated?.notMember &&
           (!principal || !member)
         ) {
@@ -256,7 +258,7 @@ export async function executeOp(
           if (
             principal.apiTokenId &&
             principal.readOnly &&
-            !isMcpPath(pathname) &&
+            !(normalizedPath !== null && isMcpPath(normalizedPath)) &&
             (meta.method === "POST" ||
               meta.method === "PUT" ||
               meta.method === "PATCH" ||
@@ -280,7 +282,7 @@ export async function executeOp(
       rememberRequestOrigin(services.db, meta.url);
       // Changes made through an API token or an AI assistant (MCP) are marked as such in the audit
       // log: "Jane Doe (via MCP: Claude)".
-      const via = session ? viaLabel(principal, pathname) : null;
+      const via = session ? viaLabel(principal, normalizedPath ?? pathname) : null;
       // Every event a signed-in member causes names them, so they aren't notified about their own
       // action (an upload, a "Generate now"; #696). An event that names someone already keeps it.
       // Public ops (webhooks, the client portal) are not the member's doing, even with their cookie.
