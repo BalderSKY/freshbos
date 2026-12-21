@@ -42,6 +42,14 @@ describe("startEndToEntry", () => {
     expect(startEndToEntry("2026-03-02", "10:00", "10:00")).toHaveProperty("error");
     expect(startEndToEntry("2026-03-02", "", "10:00")).toHaveProperty("error");
     expect(startEndToEntry("March 2", "9:00", "10:00")).toHaveProperty("error");
+    expect(startEndToEntry("2026-03-02", "23:00", "00:30")).toHaveProperty("error");
+  });
+  it("takes an earlier end as the next morning when editing an entry past midnight", () => {
+    expect(startEndToEntry("2026-03-02", "23:00", "00:30", true)).toEqual({
+      startedAt: "2026-03-02T23:00:00",
+      duration: 5400,
+    });
+    expect(startEndToEntry("2026-03-02", "23:00", "23:00", true)).toHaveProperty("error");
   });
 });
 

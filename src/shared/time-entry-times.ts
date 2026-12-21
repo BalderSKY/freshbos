@@ -84,12 +84,14 @@ export function clockString(minutes: number): string {
 
 /**
  * The start timestamp and duration for an entry typed as a start and end time on `date`
- * (YYYY-MM-DD). The end must be after the start on the same day.
+ * (YYYY-MM-DD). The end must be after the start on the same day; with `overnight` (editing an entry
+ * that already runs past midnight, whose end shows as the next morning), an earlier end is the next day.
  */
 export function startEndToEntry(
   date: string,
   start: unknown,
   end: unknown,
+  overnight = false,
 ): { startedAt: string; duration: number } | { error: string } {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return { error: "Date must be YYYY-MM-DD" };
   if (!isRealIsoDay(date)) return { error: invalidDateMessage(date) };
@@ -97,8 +99,9 @@ export function startEndToEntry(
   const e = parseClockTime(end);
   if (s === null) return { error: "Enter a start time, like 9:00 or 9:00 AM" };
   if (e === null) return { error: "Enter an end time, like 17:30 or 5:30 PM" };
-  if (e <= s) return { error: "The end time must be after the start time" };
-  return { startedAt: `${date}T${clockString(s)}:00`, duration: (e - s) * 60 };
+  if (e === s || (e < s && !overnight))
+    return { error: "The end time must be after the start time" };
+  return { startedAt: `${date}T${clockString(s)}:00`, duration: (e - s + (e < s ? 1440 : 0)) * 60 };
 }
 
 /** A start stored as a UTC or offset instant ("…Z", "…-05:00"), not a local time. */
