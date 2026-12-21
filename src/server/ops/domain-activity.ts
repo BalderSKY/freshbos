@@ -27,7 +27,7 @@ import {
   markNotificationsUnread,
   rateLimit,
 } from "../services/auth-store";
-import { assertDocumentNotDeleted } from "../repositories/resources";
+import { assertDocumentNotDeleted, assertInvoiceNotArchived } from "../repositories/resources";
 import { listSentEmails, sendEmail } from "../services/email-service";
 import { statementCurrencyProblem } from "../services/pdf-service";
 import { getTeamMemberByUserId } from "../services/auth-service";
@@ -260,8 +260,10 @@ export const sendEmailOp = defineOp({
     };
     const auth = assertMaySendEmail(ctx, payload);
     const document = EMAILED_DOCUMENTS.get(payload.entityType as "invoice");
-    if (document && payload.entitySourceId)
+    if (document && payload.entitySourceId) {
       assertDocumentNotDeleted(ctx.db, document, payload.entitySourceId, "send_by_email");
+      if (document === "invoices") assertInvoiceNotArchived(ctx.db, payload.entitySourceId);
+    }
     // sendEmail throws EmailNotConfiguredError (503), EmailValidationError (400) or
     // EmailDeliveryError (502); executeOp keeps those statuses.
     const sent = await sendEmail(ctx.db, {

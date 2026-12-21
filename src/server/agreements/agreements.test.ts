@@ -491,6 +491,31 @@ describe("agreements", () => {
     );
   });
 
+  it("doesn't email a linked invoice that was archived before the client signed", async () => {
+    const invoice = any(
+      createTypedResource(t.db, "invoices", {
+        clientSourceId: clientId,
+        lines: [{ name: "First month", qty: 1, unitCost: 1500 }],
+      }),
+    );
+    const a = await draft({
+      signers: [{ name: "Sam Client", email: "sam@example.com" }],
+      invoiceSourceId: invoice.sourceId,
+      onSignedSendInvoice: true,
+    });
+    await as(owner).request("POST", `/api/agreements/${a.sourceId}/send`, {});
+    const path = `/api/resources/invoices/${invoice.sourceId}`;
+    expect((await as(owner).request("PUT", path, { visibilityState: 2 })).status).toBe(200);
+    t.setCookie("");
+    expect(
+      (await sign(tokenFor("sam@example.com"), { type: "typed", text: "Sam Client" })).status,
+    ).toBe(200);
+    expect(sends.some((s) => /invoice/i.test(s.subject))).toBe(false);
+    const d = (await as(owner).request("GET", `/api/agreements/${a.sourceId}`)).json.data;
+    expect(d.onSignedResult.invoice.ok).toBe(false);
+    expect(d.onSignedResult.invoice.error).toMatch(/is archived.*Unarchive it first/);
+  });
+
   it("doesn't email a linked invoice that was deleted before the client signed", async () => {
     const invoice = any(
       createTypedResource(t.db, "invoices", {
