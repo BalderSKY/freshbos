@@ -453,7 +453,8 @@ export function OffsiteBackupsSection({ twoFactorRequired }: { twoFactorRequired
 
       {/* Hidden until the settings load: empty, it would say S3, or that Drive isn't connected. */}
       <div
-        style={{ display: data ? "flex" : "none", flexWrap: "wrap", gap: 8 }}
+        className="offsite-provider-group"
+        style={{ display: data ? undefined : "none" }}
         role="radiogroup"
         aria-label="Backup destination"
       >
