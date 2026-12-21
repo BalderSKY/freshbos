@@ -422,6 +422,32 @@ describe("restoring a backup", () => {
     await setStatus(acme, casey, "Active");
     expect(await signIn(acme)).toBe(200);
   });
+
+  it("keeps the password and two-factor of someone archived before the backup and unarchived after it", async () => {
+    const { acme, casey, businessId } = await acmeWithCasey();
+    acme.directory.sqlite
+      .prepare("UPDATE auth_user SET two_factor_enabled = 1 WHERE id = ?")
+      .run(casey);
+    acme.directory.sqlite
+      .prepare(
+        "INSERT INTO auth_two_factor (id, secret, backup_codes, user_id, verified) VALUES ('tf-casey', 'secret', '[]', ?, 1)",
+      )
+      .run(casey);
+    await setStatus(acme, casey, "Archived");
+    const backup = await backUp(acme);
+    await setStatus(acme, casey, "Active");
+
+    await restore(acme, backup);
+    expect(membership(acme, casey, businessId)).toBe("inactive");
+    expect(
+      acme.directory.sqlite.prepare("SELECT 1 AS x FROM auth_account WHERE user_id = ?").get(casey),
+    ).toEqual({ x: 1 });
+    expect(
+      acme.directory.sqlite
+        .prepare("SELECT 1 AS x FROM auth_two_factor WHERE user_id = ?")
+        .get(casey),
+    ).toEqual({ x: 1 });
+  });
 });
 
 function ownerId(app: App): string {

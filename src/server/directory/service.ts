@@ -1775,7 +1775,9 @@ export class DirectoryService {
             .get(id, businessId) as { n: number }
         ).n,
       ) > 0;
-    const own = memberIds.filter((id) => !shared(id) && !notJoined.has(id));
+    // Backups leave out inactive members' passwords and two-factor rows, so keep their sign-in
+    // data as it is even if they were reactivated after the backup (cutAccess still ends access).
+    const own = memberIds.filter((id) => !shared(id) && !notJoined.has(id) && !inactive.has(id));
     for (const id of own) {
       this.sqlite.prepare("DELETE FROM auth_session WHERE user_id = ?").run(id);
       for (const table of ["oauth_access_token", "oauth_refresh_token", "oauth_consent"])
