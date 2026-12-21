@@ -236,6 +236,85 @@ test("at 390 px /settings/time-tracking menu scrolls sideways to show Time Track
   expect(await nav.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0);
 });
 
+// Beside the menu these tables have less room than they need in a tablet or half-screen window.
+test("at 1024 px the AI Categorization tables stay inside their cards", async ({ page }) => {
+  const vendor = "EXAMPLE.COM*OFFICESUPPLIES";
+  await page.route("**/api/expenses/ai/status", (route) =>
+    route.fulfill({
+      json: {
+        enabled: true,
+        threshold: 85,
+        pending: 0,
+        counts: { applied: 0, suggested: 1, accepted: 0, rejected: 0, none: 0, failed: 0 },
+        providers: [],
+        problem: null,
+      },
+    }),
+  );
+  await page.route("**/api/expenses/ai/suggestions?*", (route) =>
+    route.fulfill({
+      json: {
+        items: [
+          {
+            expenseSourceId: "1",
+            vendor,
+            amount: "1234.56",
+            currencyCode: "USD",
+            date: "2026-12-01",
+            probability: 0.6,
+            status: "suggested",
+          },
+        ],
+      },
+    }),
+  );
+  await page.route("**/api/expenses/ai/test", (route) =>
+    route.fulfill({
+      json: {
+        model: "example-model",
+        sampled: 1,
+        correct: 0,
+        accuracy: 0,
+        wouldAutoApply: 0,
+        correctWhenAutoApplied: 0,
+        averageMs: 100,
+        items: [
+          {
+            vendor,
+            actual: "Telecommunications",
+            predicted: "Entertainment",
+            probability: 0.6,
+            correct: false,
+          },
+        ],
+      },
+    }),
+  );
+  await page.setViewportSize({ width: 1024, height: 900 });
+  await page.goto("/settings/ai");
+  await page.getByRole("button", { name: "Test on 20 expenses" }).click();
+  await expect(page.getByRole("cell", { name: "Telecommunications" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Skip" })).toBeVisible();
+  for (const heading of ["Test on your data", "Review suggestions"]) {
+    const card = page
+      .locator("section")
+      .filter({ has: page.getByRole("heading", { name: heading }) });
+    const last = card.getByRole("table").locator("tbody td").last();
+    await last.scrollIntoViewIfNeeded();
+    const cardBox = await boxOf(card);
+    const lastBox = await boxOf(last);
+    expect
+      .soft(lastBox.x + lastBox.width, `${heading}: the last column can be reached in the card`)
+      .toBeLessThanOrEqual(cardBox.x + cardBox.width);
+  }
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    ),
+    "the page doesn't scroll sideways",
+  ).toBeLessThanOrEqual(0);
+});
+
 test("all Copy buttons on /settings/mcp share one size and keep it when showing Copied", async ({
   page,
   context,
