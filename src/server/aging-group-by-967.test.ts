@@ -261,3 +261,158 @@ describe("#992 review", () => {
     ).toEqual([]);
   });
 });
+
+describe("Accounts Payable Aging drill-down (#991)", () => {
+  it("links a vendor's amounts to its bills only when the report is as of today, and each link opens the exact bills", async () => {
+    const vendor = await add("billVendors", { name: "Paper & Co.", currencyCode: "USD" });
+    const today = businessToday(loadReportBusinessInfo(app.db));
+    const back = (days: number) => {
+      const d = new Date(`${today}T00:00:00Z`);
+      d.setUTCDate(d.getUTCDate() - days);
+      return d.toISOString().slice(0, 10);
+    };
+    // Issued 45 days ago, due 40 days ago (31-60 overdue, 31-60 outstanding), partially paid.
+    const b1 = await add("bills", {
+      vendorSourceId: vendor.sourceId,
+      title: "Paper & Co.",
+      bill_number: "B-45",
+      issue_date: back(45),
+      due_date: back(40),
+      currency: "USD",
+      currencyCode: "USD",
+      status: "unpaid",
+      subtotal: "100.00",
+      tax: "0.00",
+      amount: "100.00",
+      category: "Supplies",
+    });
+    await add("billPayments", {
+      billSourceId: b1.sourceId,
+      vendorSourceId: vendor.sourceId,
+      amount: "20.00",
+      currencyCode: "USD",
+      date: back(5),
+      type: "Check",
+    });
+    // Issued 5 days ago, not due yet (Current overdue, 0-30 outstanding).
+    const b2 = await add("bills", {
+      vendorSourceId: vendor.sourceId,
+      title: "Paper & Co.",
+      bill_number: "B-5",
+      issue_date: back(5),
+      due_date: back(-10),
+      currency: "USD",
+      currencyCode: "USD",
+      status: "unpaid",
+      subtotal: "50.00",
+      tax: "0.00",
+      amount: "50.00",
+      category: "Supplies",
+    });
+
+    const now = runReport(app.db, "accounts-payable-aging", { asOf: today, currency: "USD" });
+    const row = now.rows.find((r) => r.label === "Paper & Co.")!;
+    const id = encodeURIComponent(vendor.sourceId);
+    expect(row.clickable).toBe(true);
+    expect(row.href).toBe(`/bills?vendor=${id}&status=unpaid&currency=USD&to=${today}`);
+    expect(row.cellHrefs).toEqual([
+      null,
+      `/bills?vendor=${id}&aging=1-30&currency=USD&to=${today}`,
+      `/bills?vendor=${id}&aging=31-60&currency=USD&to=${today}`,
+      `/bills?vendor=${id}&aging=61-90&currency=USD&to=${today}`,
+      `/bills?vendor=${id}&aging=91%2B&currency=USD&to=${today}`,
+      row.href,
+    ]);
+
+    // Following the emitted URLs against /api/bills/list returns the exact bills behind each amount.
+    const listIds = async (href: string) => {
+      const qs = href.slice(href.indexOf("?") + 1);
+      const res = await app.request("GET", `/api/bills/list?${qs}`);
+      expect(res.status).toBe(200);
+      return (res.json.data.rows as Array<{ sourceId: string }>).map((r) => r.sourceId).sort();
+    };
+    expect(await listIds(row.href!)).toEqual(
+      [String(b1.sourceId), String(b2.sourceId)].sort((a, b) => a.localeCompare(b)),
+    );
+    expect(await listIds(row.cellHrefs![2]!)).toEqual([b1.sourceId]);
+    expect(await listIds(row.cellHrefs![1]!)).toEqual([]);
+
+    // Grouped by Outstanding (days since issue date): uses issue-date from/to bounds.
+    const byIssue = runReport(app.db, "accounts-payable-aging", {
+      asOf: today,
+      currency: "USD",
+      groupBy: "outstanding",
+    });
+    const issued = byIssue.rows.find((r) => r.label === "Paper & Co.")!;
+    expect(issued.clickable).toBe(true);
+    expect(issued.cellHrefs?.[0]).toBe(
+      `/bills?vendor=${id}&status=unpaid&currency=USD&to=${today}&from=${back(30)}`,
+    );
+    expect(issued.cellHrefs?.[1]).toBe(
+      `/bills?vendor=${id}&status=unpaid&currency=USD&to=${back(31)}&from=${back(60)}`,
+    );
+    expect(issued.cellHrefs?.[3]).toBe(
+      `/bills?vendor=${id}&status=unpaid&currency=USD&to=${back(91)}`,
+    );
+    expect(await listIds(issued.cellHrefs![0]!)).toEqual([b2.sourceId]);
+    expect(await listIds(issued.cellHrefs![1]!)).toEqual([b1.sourceId]);
+
+    // Historical as-of date: no links, and explains why in footnotes.
+    const past = runReport(app.db, "accounts-payable-aging", { asOf: back(1), currency: "USD" });
+    const old = past.rows.find((r) => r.label === "Paper & Co.")!;
+    expect(old.clickable).toBeUndefined();
+    expect(old.href).toBeUndefined();
+    expect(old.cellHrefs).toBeUndefined();
+    expect(past.footnotes?.join(" ")).toContain("only when the report is as of today");
+  });
+
+  it("doesn't link a vendor with a bill payment dated after today, and says why", async () => {
+    const vendor = await add("billVendors", { name: "Paper & Co.", currencyCode: "USD" });
+    const today = businessToday(loadReportBusinessInfo(app.db));
+    const d = new Date(`${today}T00:00:00Z`);
+    d.setUTCDate(d.getUTCDate() + 1);
+    const tomorrow = d.toISOString().slice(0, 10);
+    const b = await add("bills", {
+      vendorSourceId: vendor.sourceId,
+      title: "Paper & Co.",
+      bill_number: "B-1",
+      issue_date: today,
+      due_date: today,
+      currency: "USD",
+      currencyCode: "USD",
+      status: "unpaid",
+      subtotal: "100.00",
+      tax: "0.00",
+      amount: "100.00",
+      category: "Supplies",
+    });
+    await add("billPayments", {
+      billSourceId: b.sourceId,
+      vendorSourceId: vendor.sourceId,
+      amount: "100.00",
+      currencyCode: "USD",
+      date: tomorrow,
+      type: "Check",
+    });
+    const r = runReport(app.db, "accounts-payable-aging", { asOf: today, currency: "USD" });
+    const row = r.rows.find((x) => x.label === "Paper & Co.")!;
+    expect(row.cells.at(-1)).toBe(100);
+    expect(row.clickable).toBeUndefined();
+    expect(row.href).toBeUndefined();
+    expect(row.cellHrefs).toBeUndefined();
+    expect(r.footnotes?.join(" ")).toContain("dated after the report date");
+  });
+
+  it("stays business-wide: refuses Accounts Payable Aging when Client Access hides clients", () => {
+    expect(() =>
+      runReport(
+        app.db,
+        "accounts-payable-aging",
+        { asOf, currency: "USD" },
+        {
+          allowClient: () => false,
+        },
+      ),
+    ).toThrow(/client access is limited/);
+  });
+});

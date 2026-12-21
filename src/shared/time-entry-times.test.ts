@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
   clockString,
+  durationInputError,
   entryLocalStart,
   entryStartMinutes,
   entryStartMs,
@@ -42,6 +43,14 @@ describe("startEndToEntry", () => {
     expect(startEndToEntry("2026-03-02", "10:00", "10:00")).toHaveProperty("error");
     expect(startEndToEntry("2026-03-02", "", "10:00")).toHaveProperty("error");
     expect(startEndToEntry("March 2", "9:00", "10:00")).toHaveProperty("error");
+    expect(startEndToEntry("2026-03-02", "23:00", "00:30")).toHaveProperty("error");
+  });
+  it("takes an earlier end as the next morning when editing an entry past midnight", () => {
+    expect(startEndToEntry("2026-03-02", "23:00", "00:30", true)).toEqual({
+      startedAt: "2026-03-02T23:00:00",
+      duration: 5400,
+    });
+    expect(startEndToEntry("2026-03-02", "23:00", "23:00", true)).toHaveProperty("error");
   });
 });
 
@@ -122,6 +131,14 @@ describe("parseDurationInput", () => {
     expect(parseDurationInput("")).toBe(0);
     expect(parseDurationInput("abc")).toBeNull();
     expect(parseDurationInput("h")).toBeNull();
+  });
+  it("says whether a refused duration isn't one or is zero", () => {
+    for (const v of ["-1:00", "1:2abc", "1:1.5", "-1:90"])
+      expect(durationInputError(v)).toBe(
+        `"${v}" is not a valid duration. Use h:mm (e.g. 1:30) or hours (e.g. 1.5).`,
+      );
+    for (const v of ["", "0:00", "0.00001"])
+      expect(durationInputError(v)).toBe("Enter a duration greater than zero (e.g. 1:30)");
   });
 });
 

@@ -325,6 +325,11 @@ export type ResourceWriteOptions = {
   actor?: ResourceActor | null;
   /** send_by_email: files to send with the email (the document's attachments). */
   emailAttachments?: Array<{ filename: string; mediaType: string; bytes: Uint8Array }>;
+  /**
+   * Internal recurring/retainer delivery: allows applying client credit to a freshly created
+   * invoice right before it is emailed and marked sent.
+   */
+  allowDraftInvoice?: boolean;
 };
 
 /** Error carrying an HTTP status for the route error handler (e.g. 409 for a refused delete). */
@@ -10170,6 +10175,10 @@ function updateTypedResourceImpl(
           },
           baseCurrency,
         ).clientSourceId;
+        // A payment can't be moved onto a draft invoice (#1018).
+        if (invoiceSourceId && invoiceSourceId !== previousInvoiceSourceId) {
+          assertInvoiceTakesPayments(db, { invoiceSourceId });
+        }
       } else if (invoiceSourceId) {
         const target = db
           .select()
@@ -13573,14 +13582,13 @@ export function assertInvoiceTakesPayments(db: DatabaseClient, rawBody: Body): v
 }
 
 /** Still a draft: never sent, and not shown as sent by a payment recorded on it before #1018. */
-function isDraftInvoice(inv: {
+export function isDraftInvoice(inv: {
   displayStatus: string | null;
   status: string | null;
   v3Status: string | null;
 }): boolean {
-  return inv.displayStatus
-    ? inv.displayStatus === "draft"
-    : inv.status === "draft" || inv.v3Status === "draft";
+  const is = (v: string | null) => (v ?? "").toLowerCase() === "draft";
+  return inv.displayStatus ? is(inv.displayStatus) : is(inv.status) || is(inv.v3Status);
 }
 
 function resolvePaymentLinks(
@@ -14224,6 +14232,9 @@ function executeSyncResourceAction(
       const inv = db.select().from(invoices).where(eq(invoices.sourceId, invoiceSourceId)).get();
       if (!inv || (inv.visibilityState ?? 0) === 1)
         return { ok: false, error: "Invoice not found" };
+      // A draft takes no payments or credit applications (#1018), except internal recurring delivery
+      // right before the invoice is emailed and marked sent.
+      if (!options.allowDraftInvoice) assertInvoiceTakesPayments(db, { invoiceSourceId });
 
       // A request id makes a double click (or a retried request) apply the credit once: a request
       // whose id is already on a credit payment gets that payment back, flagged as a replay.

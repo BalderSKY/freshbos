@@ -62,6 +62,7 @@ import {
   getStripePaymentIntentFull,
   savedMethodFromPaymentIntent,
 } from "../stripe";
+import { isDraftInvoice } from "../repositories/resources";
 import { sessionOf } from "./domain-shared";
 import {
   getStripeCheckoutConfig,
@@ -105,12 +106,23 @@ function loadInvoice(ctx: OpContext, sourceId: string) {
   return inv;
 }
 
+function draftChargeMessage(inv: InvoiceRow): string {
+  return `Invoice #${inv.invoiceNumber || inv.sourceId} is a draft. Send or mark the invoice as sent first, then charge a card.`;
+}
+
+function assertNotDraftForCharge(inv: InvoiceRow) {
+  if (isDraftInvoice(inv))
+    throw new OpError(409, draftChargeMessage(inv), { code: "invoice_draft" });
+}
+
 export const info = defineOp({
   access: "session",
   input: ChargeInfoInput,
   run: (ctx, { sourceId }) => {
     requireAdmin(ctx);
     const inv = loadInvoice(ctx, sourceId);
+    const draft = isDraftInvoice(inv);
+    const draftReason = draft ? draftChargeMessage(inv) : null;
     const stripe = getStripeCheckoutConfig(ctx);
     // The Stripe account can't charge the invoice's currency (#461): Charge card isn't offered.
     const currencyProblem = stripeCurrencyProblem(
@@ -126,18 +138,21 @@ export const info = defineOp({
       ok: true as const,
       data: {
         // A saved method can be charged without Stripe.js, so without the publishable key too.
-        available: Boolean(stripe && (key || saved)) && !currencyProblem,
-        reason: !stripe
-          ? "Set up Stripe in Settings → Payments first."
-          : currencyProblem
-            ? currencyProblem
-            : !key && !saved
-              ? "Add your Stripe publishable key in Settings → Payments to charge cards here."
-              : null,
+        available: !draft && Boolean(stripe && (key || saved)) && !currencyProblem,
+        reason: draftReason
+          ? draftReason
+          : !stripe
+            ? "Set up Stripe in Settings → Payments first."
+            : currencyProblem
+              ? currencyProblem
+              : !key && !saved
+                ? "Add your Stripe publishable key in Settings → Payments to charge cards here."
+                : null,
         /** A new card can be typed in (Stripe Elements needs the publishable key). */
-        canEnterCard: Boolean(stripe && key),
-        enterCardReason:
-          stripe && !key
+        canEnterCard: !draft && Boolean(stripe && key),
+        enterCardReason: draftReason
+          ? draftReason
+          : stripe && !key
             ? "Add your Stripe publishable key in Settings → Payments to enter a new card."
             : null,
         /** The client's card or bank account on file (FreshBooks: saved under the client's details). */
@@ -167,7 +182,7 @@ export const create = defineOp({
   input: ChargeInput,
   run: async (ctx, input) => {
     requireAdmin(ctx);
-    loadInvoice(ctx, input.sourceId);
+    assertNotDraftForCharge(loadInvoice(ctx, input.sourceId));
     // One charge at a time per invoice, with Checkout, the portal and AutoPay (#558).
     return oneAtATime(ctx.db, input.sourceId, () => createCharge(ctx, input));
   },
@@ -177,6 +192,7 @@ async function createCharge(ctx: OpContext, input: z.infer<typeof ChargeInput>) 
   const { sourceId, amount, saveCard, requestId } = input;
   // Read inside the hold: a charge or payment queued before this one may have changed it.
   const inv = loadInvoice(ctx, sourceId);
+  assertNotDraftForCharge(inv);
   const stripe = getStripeCheckoutConfig(ctx);
   // The Stripe account can't charge the invoice's currency (#461): say so before asking Stripe.
   const currencyProblem = stripeCurrencyProblem(
@@ -478,6 +494,7 @@ export async function chargeSavedMethod(
   // Read fresh: the caller's row may be from before an await.
   const inv =
     ctx.db.select().from(invoices).where(eq(invoices.sourceId, invoice.sourceId)).get() ?? invoice;
+  assertNotDraftForCharge(inv);
   const found = getSavedCard(ctx.db, inv.clientSourceId);
   if (!found)
     throw new OpError(

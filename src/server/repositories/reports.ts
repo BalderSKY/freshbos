@@ -3,7 +3,7 @@ import { inJsonArray } from "../../db/sql-lists";
 import { formatBusinessDate } from "../../shared/field-date-format";
 import { lineTimeEntryIds } from "../../shared/line-time-entries";
 import type { DatabaseClient } from "../../db/client";
-import { allocateBillCash, billsOutstandingAsOf } from "./bill-tax";
+import { allocateBillCash, billsOutstandingAsOf, billsWithLaterPayments } from "./bill-tax";
 import {
   isCreditAccount,
   reconciliationMath,
@@ -1628,6 +1628,8 @@ export function monthlyProfitLoss(
  */
 export const BUSINESS_WIDE_REPORTS: ReadonlySet<string> = new Set([
   "account-balances",
+  // Bills belong to vendors, not clients, so AP Aging cannot be narrowed to a subset of clients;
+  // it stays all-or-nothing for members whose Client Access hides clients (#991).
   "accounts-payable-aging",
   "audit-log",
   "balance-sheet",
@@ -5495,8 +5497,12 @@ function buildReport(
       // Accounts Receivable Aging handles later payments, so this agrees with the trial balance.
       const mode = agingModeOf(params.groupBy);
       const bucketCols = AGING_BUCKETS[mode];
+      const changedLater = billsWithLaterPayments(db, currency, baseCurrency, period.end);
       // By vendor, not by name: two vendors can share one (#992 review).
-      const buckets = new Map<string, { label: string; b: number[] }>();
+      const buckets = new Map<
+        string,
+        { label: string; vendorId: string | null; b: number[]; changedLater: boolean }
+      >();
       for (const { bill: b, outstandingMinor } of billsOutstandingAsOf(
         db,
         currency,
@@ -5512,24 +5518,67 @@ function buildReport(
         const days = calendarDaysBetween(from.slice(0, 10), period.end);
         const entry = buckets.get(key) ?? {
           label: vendorName(b.vendorSourceId),
+          vendorId: b.vendorSourceId ?? null,
           b: bucketCols.map(() => 0),
+          changedLater: false,
         };
+        if (changedLater.has(b.sourceId)) entry.changedLater = true;
         const idx = agingBucketIndex(mode, days);
         entry.b[idx] = addMoney(entry.b[idx], fromMinor(outstandingMinor));
         buckets.set(key, entry);
       }
 
+      // The bills behind a row or a cell (#991). The Bills list shows today's balances, so the
+      // links are only there when the report is as of today.
+      const linked = period.end === businessToday(business);
+      // Issued by the report date, as the report counts them (not a bill dated later).
+      const billsHref = (vendorId: string, extra: Record<string, string> = {}) =>
+        `/bills?${new URLSearchParams({ vendor: vendorId, status: "unpaid", currency, to: period.end, ...extra })}`;
+      const bucketHref = (vendorId: string, idx: number): string | null => {
+        if (mode === "overdue") {
+          // Not yet due has no list filter of its own; the ranges are the Bills list's aging.
+          const range = ["", "1-30", "31-60", "61-90", "91+"][idx];
+          return range
+            ? `/bills?${new URLSearchParams({ vendor: vendorId, aging: range, currency, to: period.end })}`
+            : null;
+        }
+        // Issued in the range of days before the report date.
+        const [newest, oldest] = [
+          [0, 30],
+          [31, 60],
+          [61, 90],
+          [91, null],
+        ][idx] as [number, number | null];
+        return billsHref(vendorId, {
+          ...(oldest === null ? {} : { from: daysBefore(period.end, oldest) }),
+          to: daysBefore(period.end, newest),
+        });
+      };
+
+      let laterPayments = false;
+      const hasVendorRows = buckets.size > 0;
       // Largest balance first, as on Accounts Aging; headers sort it by vendor (#967).
       const rows: ReportRow[] = Array.from(buckets.entries())
         .sort(
           ([ka, a], [kb, b]) =>
             sumMoney(b.b) - sumMoney(a.b) || a.label.localeCompare(b.label) || ka.localeCompare(kb),
         )
-        .map(([, { label, b }]): ReportRow => ({
-          label,
-          cells: [...b, sumMoney(b)],
-          kind: "line",
-        }));
+        .map(([, { label, vendorId, b, changedLater: later }]): ReportRow => {
+          const row: ReportRow = {
+            label,
+            cells: [...b, sumMoney(b)],
+            kind: "line",
+          };
+          // A payment dated after today isn't taken off here yet, but the bills list's balance
+          // already has it: the two would disagree, so that vendor's amounts don't link.
+          if (later) laterPayments = true;
+          if (linked && vendorId && !later) {
+            row.clickable = true;
+            row.href = billsHref(vendorId);
+            row.cellHrefs = [...b.map((_, idx) => bucketHref(vendorId, idx)), row.href];
+          }
+          return row;
+        });
       const totals = rows.reduce(
         (acc, r) => acc.map((x, i) => addMoney(x, n(r.cells[i]))),
         [...bucketCols.map(() => 0), 0],
@@ -5566,6 +5615,16 @@ function buildReport(
           mode === "outstanding"
             ? "Grouped by Outstanding: days since each bill's issue date."
             : "Grouped by Overdue: days past each bill's due date. Current is not due yet.",
+          ...(linked || !hasVendorRows
+            ? []
+            : [
+                "The amounts open the bills behind them only when the report is as of today, because the bills list shows today's balances.",
+              ]),
+          ...(laterPayments
+            ? [
+                "Payments dated after the report date aren't taken off yet. A vendor with one has no links, because the bills list already counts it.",
+              ]
+            : []),
         ],
         // The same cards as Accounts Aging (receivables).
         summaryCards: agingSummaryCards(mode, totals),

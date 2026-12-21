@@ -426,7 +426,8 @@ const EN = {
   teamMessageLabel: "Personal message (optional)",
   portalTeamInviteIntroDocuments:
     "{inviter} invited you to the {client} client account with {business}, where you can see invoices and estimates.",
-  portalTeamInviteMessage: "A message from {inviter}:",
+  portalTeamInviteMessage: "Message written by {inviter} (not sent by {business}):",
+  teamMessageNoLinks: "Personal messages cannot include links or web addresses.",
   portalLimitedAccessNote: "You can see this account's invoices and estimates.",
   portalTeamInviteSubject: "You're invited to the {client} account with {business}",
   portalTeamInviteIntro:
@@ -904,7 +905,8 @@ const FR: Dictionary = {
   teamMessageLabel: "Message personnel (facultatif)",
   portalTeamInviteIntroDocuments:
     "{inviter} vous a invité sur le compte client {client} chez {business}, où vous pouvez consulter les factures et les devis.",
-  portalTeamInviteMessage: "Un message de {inviter} :",
+  portalTeamInviteMessage: "Message écrit par {inviter} (non envoyé par {business}) :",
+  teamMessageNoLinks: "Les messages personnels ne peuvent pas contenir de liens ni d'adresses Web.",
   portalLimitedAccessNote: "Vous pouvez consulter les factures et les devis de ce compte.",
   portalTeamInviteSubject: "Invitation à l'espace {client} chez {business}",
   portalTeamInviteIntro:
@@ -1376,7 +1378,8 @@ const ES: Dictionary = {
   teamMessageLabel: "Mensaje personal (opcional)",
   portalTeamInviteIntroDocuments:
     "{inviter} te invitó a la cuenta de cliente {client} con {business}, donde puedes ver facturas y presupuestos.",
-  portalTeamInviteMessage: "Un mensaje de {inviter}:",
+  portalTeamInviteMessage: "Mensaje escrito por {inviter} (no enviado por {business}):",
+  teamMessageNoLinks: "Los mensajes personales no pueden incluir enlaces ni direcciones web.",
   portalLimitedAccessNote: "Puedes ver las facturas y los presupuestos de esta cuenta.",
   portalTeamInviteSubject: "Invitación a la cuenta de {client} con {business}",
   portalTeamInviteIntro:
@@ -1859,7 +1862,8 @@ const DE: Dictionary = {
   teamMessageLabel: "Persönliche Nachricht (optional)",
   portalTeamInviteIntroDocuments:
     "{inviter} hat Sie zum Kundenkonto {client} bei {business} eingeladen, in dem Sie Rechnungen und Angebote einsehen können.",
-  portalTeamInviteMessage: "Eine Nachricht von {inviter}:",
+  portalTeamInviteMessage: "Nachricht von {inviter} (nicht von {business} gesendet):",
+  teamMessageNoLinks: "Persönliche Nachrichten dürfen keine Links oder Webadressen enthalten.",
   portalLimitedAccessNote: "Sie können die Rechnungen und Angebote dieses Kontos einsehen.",
   portalTeamInviteSubject: "Einladung zum Konto von {client} bei {business}",
   portalTeamInviteIntro:
@@ -2332,7 +2336,8 @@ const IT: Dictionary = {
   teamMessageLabel: "Messaggio personale (facoltativo)",
   portalTeamInviteIntroDocuments:
     "{inviter} ti ha invitato all'account cliente {client} presso {business}, dove puoi vedere fatture e preventivi.",
-  portalTeamInviteMessage: "Un messaggio da {inviter}:",
+  portalTeamInviteMessage: "Messaggio scritto da {inviter} (non inviato da {business}):",
+  teamMessageNoLinks: "I messaggi personali non possono includere link o indirizzi web.",
   portalLimitedAccessNote: "Puoi vedere le fatture e i preventivi di questo account.",
   portalTeamInviteSubject: "Invito all'account di {client} presso {business}",
   portalTeamInviteIntro:
@@ -2805,7 +2810,8 @@ const NL: Dictionary = {
   teamMessageLabel: "Persoonlijk bericht (optioneel)",
   portalTeamInviteIntroDocuments:
     "{inviter} heeft je uitgenodigd voor het klantaccount {client} bij {business}, waar je facturen en offertes kunt bekijken.",
-  portalTeamInviteMessage: "Een bericht van {inviter}:",
+  portalTeamInviteMessage: "Bericht geschreven door {inviter} (niet verzonden door {business}):",
+  teamMessageNoLinks: "Persoonlijke berichten mogen geen links of webadressen bevatten.",
   portalLimitedAccessNote: "Je kunt de facturen en offertes van dit account bekijken.",
   portalTeamInviteSubject: "Uitnodiging voor het account van {client} bij {business}",
   portalTeamInviteIntro:
@@ -3271,7 +3277,8 @@ const PT: Dictionary = {
   teamMessageLabel: "Mensagem pessoal (opcional)",
   portalTeamInviteIntroDocuments:
     "{inviter} convidou-o para a conta de cliente {client} com {business}, onde pode ver faturas e orçamentos.",
-  portalTeamInviteMessage: "Uma mensagem de {inviter}:",
+  portalTeamInviteMessage: "Mensagem escrita por {inviter} (não enviada por {business}):",
+  teamMessageNoLinks: "As mensagens pessoais não podem incluir ligações ou endereços Web.",
   portalLimitedAccessNote: "Pode ver as faturas e os orçamentos desta conta.",
   portalTeamInviteSubject: "Convite para a conta de {client} com {business}",
   portalTeamInviteIntro:
@@ -3735,7 +3742,8 @@ const SV: Dictionary = {
   teamMessageLabel: "Personligt meddelande (valfritt)",
   portalTeamInviteIntroDocuments:
     "{inviter} har bjudit in dig till kundkontot {client} hos {business}, där du kan se fakturor och offerter.",
-  portalTeamInviteMessage: "Ett meddelande från {inviter}:",
+  portalTeamInviteMessage: "Meddelande skrivet av {inviter} (inte skickat av {business}):",
+  teamMessageNoLinks: "Personliga meddelanden får inte innehålla länkar eller webbadresser.",
   portalLimitedAccessNote: "Du kan se kontots fakturor och offerter.",
   portalTeamInviteSubject: "Inbjudan till kontot för {client} hos {business}",
   portalTeamInviteIntro:
@@ -4201,7 +4209,8 @@ const DA: Dictionary = {
   teamMessageLabel: "Personlig besked (valgfri)",
   portalTeamInviteIntroDocuments:
     "{inviter} har inviteret dig til kundekontoen {client} hos {business}, hvor du kan se fakturaer og tilbud.",
-  portalTeamInviteMessage: "En besked fra {inviter}:",
+  portalTeamInviteMessage: "Besked skrevet af {inviter} (ikke sendt af {business}):",
+  teamMessageNoLinks: "Personlige beskeder må ikke indeholde links eller webadresser.",
   portalLimitedAccessNote: "Du kan se kontoens fakturaer og tilbud.",
   portalTeamInviteSubject: "Invitation til kontoen for {client} hos {business}",
   portalTeamInviteIntro:
@@ -4664,7 +4673,8 @@ const NB: Dictionary = {
   teamMessageLabel: "Personlig melding (valgfritt)",
   portalTeamInviteIntroDocuments:
     "{inviter} har invitert deg til kundekontoen {client} hos {business}, der du kan se fakturaer og tilbud.",
-  portalTeamInviteMessage: "En melding fra {inviter}:",
+  portalTeamInviteMessage: "Melding skrevet av {inviter} (ikke sendt av {business}):",
+  teamMessageNoLinks: "Personlige meldinger kan ikke inneholde lenker eller nettadresser.",
   portalLimitedAccessNote: "Du kan se kontoens fakturaer og tilbud.",
   portalTeamInviteSubject: "Invitasjon til kontoen for {client} hos {business}",
   portalTeamInviteIntro:
@@ -5133,7 +5143,8 @@ const HR: Dictionary = {
   teamMessageLabel: "Osobna poruka (nije obavezno)",
   portalTeamInviteIntroDocuments:
     "{inviter} vas je pozvao na klijentski račun {client} kod {business}, gdje možete vidjeti račune i ponude.",
-  portalTeamInviteMessage: "Poruka od {inviter}:",
+  portalTeamInviteMessage: "Poruka koju je napisao/la {inviter} (nije poslao {business}):",
+  teamMessageNoLinks: "Osobne poruke ne mogu sadržavati poveznice ili web adrese.",
   portalLimitedAccessNote: "Možete vidjeti račune i ponude ovog računa.",
   portalTeamInviteSubject: "Pozivnica za račun klijenta {client} kod {business}",
   portalTeamInviteIntro:
@@ -5597,7 +5608,8 @@ const ET: Dictionary = {
   teamMessageLabel: "Isiklik sõnum (valikuline)",
   portalTeamInviteIntroDocuments:
     "{inviter} kutsus teid kliendikontole {client} ettevõttes {business}, kus saate vaadata arveid ja hinnapakkumisi.",
-  portalTeamInviteMessage: "Sõnum saatjalt {inviter}:",
+  portalTeamInviteMessage: "Sõnum, mille kirjutas {inviter} (ei ole saatnud {business}):",
+  teamMessageNoLinks: "Isiklikud sõnumid ei tohi sisaldada linke ega veebiaadresse.",
   portalLimitedAccessNote: "Näete selle konto arveid ja hinnapakkumisi.",
   portalTeamInviteSubject: "Kutse kliendi {client} kontole ettevõttes {business}",
   portalTeamInviteIntro:
@@ -6067,7 +6079,9 @@ const EL: Dictionary = {
   teamMessageLabel: "Προσωπικό μήνυμα (προαιρετικό)",
   portalTeamInviteIntroDocuments:
     "Ο/Η {inviter} σας προσκάλεσε στον λογαριασμό πελάτη {client} στην {business}, όπου μπορείτε να βλέπετε τιμολόγια και προσφορές.",
-  portalTeamInviteMessage: "Ένα μήνυμα από {inviter}:",
+  portalTeamInviteMessage: "Μήνυμα γραμμένο από {inviter} (δεν στάλθηκε από {business}):",
+  teamMessageNoLinks:
+    "Τα προσωπικά μηνύματα δεν μπορούν να περιέχουν συνδέσμους ή διευθύνσεις ιστού.",
   portalLimitedAccessNote:
     "Μπορείτε να βλέπετε τα τιμολόγια και τις προσφορές αυτού του λογαριασμού.",
   portalTeamInviteSubject: "Πρόσκληση στον λογαριασμό {client} στην {business}",
@@ -6543,7 +6557,8 @@ const RO: Dictionary = {
   teamMessageLabel: "Mesaj personal (opțional)",
   portalTeamInviteIntroDocuments:
     "{inviter} v-a invitat în contul de client {client} la {business}, unde puteți vedea facturi și oferte.",
-  portalTeamInviteMessage: "Un mesaj de la {inviter}:",
+  portalTeamInviteMessage: "Mesaj scris de {inviter} (nu este trimis de {business}):",
+  teamMessageNoLinks: "Mesajele personale nu pot include linkuri sau adrese web.",
   portalLimitedAccessNote: "Puteți vedea facturile și ofertele acestui cont.",
   portalTeamInviteSubject: "Invitație la contul {client} la {business}",
   portalTeamInviteIntro:
@@ -7013,7 +7028,8 @@ const RU: Dictionary = {
   teamMessageLabel: "Личное сообщение (необязательно)",
   portalTeamInviteIntroDocuments:
     "{inviter} пригласил(а) вас в клиентский аккаунт {client} в {business}, где можно просматривать счета и сметы.",
-  portalTeamInviteMessage: "Сообщение от {inviter}:",
+  portalTeamInviteMessage: "Сообщение от {inviter} (отправлено не от имени {business}):",
+  teamMessageNoLinks: "Личные сообщения не могут содержать ссылки или веб-адреса.",
   portalLimitedAccessNote: "Вам доступны счета и сметы этого аккаунта.",
   portalTeamInviteSubject: "Приглашение в аккаунт {client} у {business}",
   portalTeamInviteIntro:

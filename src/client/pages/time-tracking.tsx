@@ -43,7 +43,7 @@ import type { TimeEntryListRow } from "../../shared/time-entry-list";
 import { LoadError, Loading, StatusBadge, useMenuDismiss } from "../components/ui";
 import { useToast } from "../components/toast";
 import { exportCsv } from "../lib/csv";
-import { defaultLocale, formatDate, formatDuration } from "../lib/format";
+import { defaultLocale, formatDate, formatDuration, formatHMM } from "../lib/format";
 import { useBusinessProfile, useToday } from "../lib/business";
 import { FEEDBACK_URL } from "../../shared/app-info";
 import { projectsForClient } from "./ops/projects";
@@ -64,6 +64,7 @@ import { useSession } from "../lib/session";
 import { useNewDocumentClientId } from "../lib/new-document-search";
 import {
   clockString,
+  durationInputError,
   entryStartMinutes,
   parseDurationInput,
   startEndToEntry,
@@ -195,21 +196,12 @@ function entryDurationSec(e: GenericRow): number {
   return Number(entryCols(e).duration ?? r.duration ?? e.amount ?? 0) || 0;
 }
 
-/**
- * "H:MM", to the nearest minute, so a day's cells and the week or month total they add up to agree
- * (cutting the seconds showed 72:58 of cells under a 72:59 total). Time under a minute that was
- * logged shows as 0:01, never 0:00.
- */
-function formatHMM(seconds: number): string {
-  const sec = Math.max(0, Math.round(seconds));
-  const minutes = sec > 0 ? Math.max(1, Math.round(sec / 60)) : 0;
-  const h = Math.floor(minutes / 60);
-  const m = minutes % 60;
-  return `${h}:${String(m).padStart(2, "0")}`;
-}
-
 /** Strict duration parser: "" -> 0, "1:30" / "0:90" / "1.5" / "1h30m" -> seconds, else null. */
 const parseDurationStrict = parseDurationInput;
+
+/** Week view: why a cell that sums several entries can't be typed in. */
+const SEVERAL_ENTRIES_MESSAGE =
+  "This day has several entries. Open the day and click an entry to edit it.";
 
 function toISODate(d: Date): string {
   const y = d.getFullYear();
@@ -537,6 +529,10 @@ export function TimeTrackingPage() {
     Array<{ projectId: string; clientId: string; serviceId: string }>
   >([]);
   const [weekCellDrafts, setWeekCellDrafts] = useState<Record<string, string>>({});
+  // The read-only cell (several entries) whose "why" message showed since it was focused.
+  const warnedCellRef = useRef("");
+  // The cell whose edit was cancelled with Escape, so the blur it triggers saves nothing.
+  const cancelledCellRef = useRef("");
   const [showAddRow, setShowAddRow] = useState(false);
   const [addRowProjectId, setAddRowProjectId] = useState("");
   const [addRowClientId, setAddRowClientId] = useState("");
@@ -782,7 +778,7 @@ export function TimeTrackingPage() {
     }
     const sec = span ? span.duration : parseDurationStrict(newDuration);
     if (sec === null || sec <= 0) {
-      toast("Enter a duration greater than zero (e.g. 1:30)", "error");
+      toast(durationInputError(newDuration), "error");
       return;
     }
     const effectiveClient = newClientId || (newProjectId ? projectClientId(newProjectId) : "");
@@ -907,6 +903,7 @@ export function TimeTrackingPage() {
       resume && canResume(e)
         ? {
             ...preset,
+            applyToRetainer: entryAppliesToRetainer(e),
             resumeEntryId: e.sourceId,
             resumeLabel: formatDayLabel(entryDateISO(e)),
             elapsedSec: entryDurationSec(e),
@@ -927,10 +924,28 @@ export function TimeTrackingPage() {
     clearEntryForm();
   };
 
+  const editingEntry = editingEntryId
+    ? [...allEntries, ...(listQuery.data?.rows ?? [])].find((e) => e.sourceId === editingEntryId)
+    : undefined;
+  // An entry that runs to or past midnight shows its end as the next morning (11:30 PM – 12:30 AM).
+  // From 24 hours up the two times can't give its length, so its end has to be on the same day.
+  const editingStartMin = editingEntry ? entryStartMin(editingEntry, business.timezone) : null;
+  const editingMin = editingEntry ? entryDurationSec(editingEntry) / 60 : 0;
+  const editingOvernight =
+    editingStartMin !== null && editingMin < 1440 && editingStartMin + editingMin >= 1440;
+  // The form says which day such an end is on, and the total it makes, before it's saved.
+  const editingDay = editDate || (editingEntry ? entryDateISO(editingEntry) : "");
+  const overnightSpan =
+    startEndMode && editingOvernight && newEnd < newStart
+      ? startEndToEntry(editingDay, newStart, newEnd, true)
+      : null;
+  const overnightEnd =
+    overnightSpan && !("error" in overnightSpan)
+      ? `Ends ${formatDayLabel(addDays(editingDay, 1))} (${formatHMM(overnightSpan.duration)} total)`
+      : "";
+
   const handleSaveEditedEntry = async () => {
-    const entry = [...allEntries, ...(listQuery.data?.rows ?? [])].find(
-      (e) => e.sourceId === editingEntryId,
-    );
+    const entry = editingEntry;
     if (!entry) return cancelEditEntry();
     if (editingInvoiceId) {
       try {
@@ -954,16 +969,16 @@ export function TimeTrackingPage() {
     }
     // Start and end times: only sent when changed, so an untouched entry keeps its exact duration.
     const spanChanged = startEndMode && `${newStart}-${newEnd}` !== editStartEnd;
-    if (spanChanged) {
-      const span = startEndToEntry(editDate || entryDateISO(entry), newStart, newEnd);
-      if ("error" in span) {
-        toast(span.error, "error");
-        return;
-      }
+    const span = spanChanged
+      ? startEndToEntry(editDate || entryDateISO(entry), newStart, newEnd, editingOvernight)
+      : null;
+    if (span && "error" in span) {
+      toast(span.error, "error");
+      return;
     }
     const sec = parseDurationStrict(newDuration);
     if (!startEndMode && (sec === null || sec <= 0)) {
-      toast("Enter a duration greater than zero (e.g. 1:30)", "error");
+      toast(durationInputError(newDuration), "error");
       return;
     }
     const effectiveClient = newClientId || (newProjectId ? projectClientId(newProjectId) : "");
@@ -993,8 +1008,9 @@ export function TimeTrackingPage() {
             ? { applyToRetainer: newApplyToRetainer }
             : {}),
           ...(durationChanged ? { duration: sec } : {}),
-          ...(spanChanged
-            ? { date: editDate || entryDateISO(entry), startTime: newStart, endTime: newEnd }
+          // The start and duration, not the times: the server takes only an end on the same day.
+          ...(span
+            ? { startedAt: span.startedAt, duration: span.duration }
             : dateChanged
               ? { date: editDate }
               : {}),
@@ -1246,6 +1262,11 @@ export function TimeTrackingPage() {
           Cancel
         </button>
       </div>
+      {overnightEnd ? (
+        <div className="cell-sub" style={{ gridColumn: "1 / -1", fontSize: 12 }}>
+          {overnightEnd}
+        </div>
+      ) : null}
     </div>
   );
 
@@ -1353,13 +1374,14 @@ export function TimeTrackingPage() {
     }
     const existing = row.entriesByDay[dayISO] ?? [];
     const currentSec = row.byDaySec[dayISO] ?? 0;
-    if (newSec === currentSec) {
+    // The cell shows whole minutes; saving an untouched H:MM back would drop the entry's seconds.
+    if (newSec === currentSec || rawText.trim() === formatHMM(currentSec)) {
       clearDraft();
       return;
     }
     if (existing.length > 1) {
       // A cell that sums several entries can't be edited as one value.
-      toast("This day has several entries. Open the day and click an entry to edit it.", "error");
+      toast(SEVERAL_ENTRIES_MESSAGE, "error");
       clearDraft();
       return;
     }
@@ -1391,13 +1413,17 @@ export function TimeTrackingPage() {
           clearDraft();
           return;
         }
+        const rowEntries = Object.values(row.entriesByDay).flat();
         await createEntry.mutateAsync({
           clientSourceId: row.clientId || null,
           projectSourceId: row.projectId || null,
           serviceSourceId: row.serviceId || null,
           duration: newSec,
-          // Client work is billable; internal time (no client) and flat-rate projects are not.
-          billable: defaultBillable(row.clientId, row.projectId),
+          // A row's new day follows its other days (a Non-Billable row stays Non-Billable). A new
+          // row: client work is billable; internal time (no client) and flat-rate projects are not.
+          billable: rowEntries.length
+            ? rowEntries.some(entryIsBillable)
+            : defaultBillable(row.clientId, row.projectId),
           billed: false,
           isLogged: true,
           note: "",
@@ -2324,6 +2350,10 @@ export function TimeTrackingPage() {
                   className="btn primary sm"
                   style={{ height: 36 }}
                   onClick={() => {
+                    const key = `${addRowProjectId}::${addRowClientId}::${addRowServiceId}`;
+                    // The week shows one row per client, project and service.
+                    if (weekMatrixRows.some((r) => r.rowId === key))
+                      toast("That row is already on this week's timesheet");
                     setCustomWeekRows((prev) => [
                       ...prev,
                       {
@@ -2446,7 +2476,40 @@ export function TimeTrackingPage() {
                                   [cellKey]: e.target.value,
                                 }))
                               }
+                              onKeyDown={(e) => {
+                                // Enter saves, as leaving the cell does; Escape cancels without saving.
+                                if (e.key === "Enter") {
+                                  e.currentTarget.blur();
+                                } else if (e.key === "Escape") {
+                                  cancelledCellRef.current = cellKey;
+                                  setWeekCellDrafts((prev) => {
+                                    if (!(cellKey in prev)) return prev;
+                                    const next = { ...prev };
+                                    delete next[cellKey];
+                                    return next;
+                                  });
+                                  e.currentTarget.blur();
+                                } else if (
+                                  multi &&
+                                  warnedCellRef.current !== cellKey &&
+                                  !e.metaKey &&
+                                  !e.ctrlKey &&
+                                  !e.altKey &&
+                                  (e.key.length === 1 ||
+                                    e.key === "Backspace" ||
+                                    e.key === "Delete")
+                                ) {
+                                  // Read-only: say why, once per visit, rather than ignore the key.
+                                  warnedCellRef.current = cellKey;
+                                  toast(SEVERAL_ENTRIES_MESSAGE, "error");
+                                }
+                              }}
                               onBlur={(e) => {
+                                warnedCellRef.current = "";
+                                if (cancelledCellRef.current === cellKey) {
+                                  cancelledCellRef.current = "";
+                                  return;
+                                }
                                 void handleWeekCellCommit(row, wd.iso, e.target.value);
                               }}
                             />

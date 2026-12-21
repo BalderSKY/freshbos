@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 import { enableStripe, MOCK_STRIPE, NO_MOCK_STRIPE, payOnline } from "./stripe-helpers";
-import { api, createClient, createInvoice, expect, test } from "./helpers";
+import { api, create, createClient, createInvoice, expect, test } from "./helpers";
 
 async function invoiceRow(page: Page, id: string) {
   return (await api(page, "GET", `/api/resources/invoices/${id}`)).data;
@@ -114,6 +114,53 @@ test("credit note applied to an invoice", async ({ page }) => {
   await expect
     .poll(async () => (await invoiceRow(page, invoice.sourceId)).outstanding)
     .toBe("30.00");
+});
+
+test("Print in the credit note preview prints the credit note alone, and all of it", async ({
+  page,
+}) => {
+  const client = await createClient(page);
+  await create(page, "creditNotes", {
+    clientSourceId: client.sourceId,
+    // Longer than the window, so the dialog scrolls on screen.
+    lines: Array.from({ length: 40 }, (_, i) => ({ name: `Refund ${i + 1}`, qty: 1, unitCost: 1 })),
+  });
+  await page.goto("/payments");
+  await page.getByRole("tab", { name: /^Credit Notes/ }).click();
+  await page.getByRole("row", { name: client.organization }).click();
+  const sheet = page.getByRole("dialog", { name: /^Credit Note #/ }).locator(".ui-paper-sheet");
+  await expect(sheet).toContainText("Refund 40");
+  const onScreen = (await sheet.boundingBox())!;
+
+  await page.emulateMedia({ media: "print" });
+  await expect(sheet).toBeVisible();
+  const printed = await sheet.evaluate((el) => {
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    const outside: string[] = [];
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+      const parent = n.parentElement!;
+      const r = parent.getBoundingClientRect();
+      // The skip link waits above the page.
+      if (
+        n.textContent!.trim() &&
+        !el.contains(parent) &&
+        r.width > 1 &&
+        r.height > 1 &&
+        r.bottom > 0 &&
+        parent.checkVisibility({ visibilityProperty: true })
+      )
+        outside.push(n.textContent!.trim());
+    }
+    return {
+      outside,
+      sheetBottom: Math.floor(el.getBoundingClientRect().bottom + window.scrollY),
+      pageHeight: document.documentElement.scrollHeight,
+    };
+  });
+  expect(printed.outside).toEqual([]);
+  // In a fixed or scrolling dialog the page would end before the sheet does, and cut it off.
+  expect(printed.sheetBottom).toBeLessThanOrEqual(printed.pageHeight);
+  expect((await sheet.boundingBox())!.width).toBeGreaterThanOrEqual(onScreen.width);
 });
 
 test("processing fees as expenses: the date can be cleared and typed again", async ({ page }) => {

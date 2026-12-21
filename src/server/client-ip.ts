@@ -5,7 +5,8 @@
  * are. The raw address is still what audit trails record.
  */
 export function rateLimitIp(ip: string | null | undefined): string {
-  const raw = (ip ?? "").trim().toLowerCase();
+  const trimmed = (ip ?? "").trim().toLowerCase();
+  const raw = trimmed.startsWith("[") && trimmed.endsWith("]") ? trimmed.slice(1, -1) : trimmed;
   if (!raw.includes(":")) return raw || "unknown";
   const groups = ipv6Groups(raw.split("%")[0]);
   if (!groups) return raw;

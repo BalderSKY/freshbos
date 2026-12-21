@@ -245,3 +245,98 @@ describe("trackSave (unsaved changes, follow-up on #540)", () => {
     expect(saved.current).toBeNull();
   });
 });
+
+describe("PaperDocumentSheet statement payment links (#968)", () => {
+  it("links the payment Document label when the payment has a note, while keeping the note as text", () => {
+    const html = renderToStaticMarkup(
+      <QueryClientProvider client={new QueryClient()}>
+        <PaperDocumentSheet
+          data={{
+            type: "statement",
+            documentNumber: "Acme Inc.",
+            issueDate: "2026-03-31",
+            currencyCode: "USD",
+            company: { name: "Acme Inc.", street: "", cityProvincePostal: "", country: "" },
+            lines: [],
+            statementInvoiceLink: (id, children) => <a href={`/invoices/${id}`}>{children}</a>,
+            statement: {
+              currency: "USD",
+              start: null,
+              end: null,
+              openingMinor: 0,
+              invoicedMinor: 10000,
+              paidMinor: 10000,
+              creditedMinor: 0,
+              closingMinor: 0,
+              rows: [
+                {
+                  date: "2026-03-01",
+                  kind: "invoice",
+                  number: "0001",
+                  invoiceSourceId: "inv-1",
+                  dueDate: "2026-03-31",
+                  method: null,
+                  description: "",
+                  chargeMinor: 10000,
+                  creditMinor: 0,
+                  infoMinor: 0,
+                  balanceMinor: 10000,
+                },
+                {
+                  date: "2026-03-05",
+                  kind: "payment",
+                  number: "0001",
+                  invoiceSourceId: "inv-1",
+                  dueDate: null,
+                  method: "Bank Transfer",
+                  description: "Marked as paid",
+                  chargeMinor: 0,
+                  creditMinor: 6000,
+                  infoMinor: 0,
+                  balanceMinor: 4000,
+                },
+                {
+                  date: "2026-03-06",
+                  kind: "payment",
+                  number: "0001",
+                  invoiceSourceId: "inv-1",
+                  dueDate: null,
+                  method: "Check",
+                  description: "",
+                  chargeMinor: 0,
+                  creditMinor: 4000,
+                  infoMinor: 0,
+                  balanceMinor: 0,
+                },
+                {
+                  date: "2026-03-07",
+                  kind: "payment",
+                  number: "0002",
+                  invoiceSourceId: null,
+                  dueDate: null,
+                  method: "Cash",
+                  description: "Deleted invoice payment",
+                  chargeMinor: 0,
+                  creditMinor: 0,
+                  infoMinor: 0,
+                  balanceMinor: 0,
+                },
+              ],
+            },
+          }}
+        />
+      </QueryClientProvider>,
+    );
+    // Invoice row links its Document label.
+    expect(html).toContain('<a href="/invoices/inv-1">Invoice #0001</a>');
+    // Payment with a note ("Marked as paid") links its Document label and keeps the note as text.
+    expect(html).toContain('<a href="/invoices/inv-1">Payment (Bank Transfer)</a>');
+    expect(html).toContain('<div class="ui-paper-line-desc">Marked as paid</div>');
+    // Payment without a note links "Applied to invoice #0001" in Description.
+    expect(html).toContain('<div class="ui-paper-line-title">Payment (Check)</div>');
+    expect(html).toContain('<a href="/invoices/inv-1">Applied to invoice #0001</a>');
+    // Payment without a live invoiceSourceId is not linked.
+    expect(html).toContain('<div class="ui-paper-line-title">Payment (Cash)</div>');
+    expect(html).toContain('<div class="ui-paper-line-desc">Deleted invoice payment</div>');
+  });
+});

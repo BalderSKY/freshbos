@@ -194,12 +194,26 @@ export function formatDateShort(value: string | null | undefined): string {
   return formatDate(value);
 }
 
-/** Durations are stored in seconds for time entries. */
+/**
+ * Logged seconds as whole minutes, to the nearest minute, so every screen shows the same time for
+ * the same seconds (and a day's cells agree with their total: cutting the seconds showed 72:58 of
+ * cells under a 72:59 total). Time under a minute that was logged is 1 minute, never 0.
+ */
+function durationMinutes(seconds: number | null | undefined): number {
+  const sec = Math.max(0, Math.round(Number(seconds) || 0));
+  return sec > 0 ? Math.max(1, Math.round(sec / 60)) : 0;
+}
+
+/** Durations are stored in seconds for time entries: "2h 30m" (Projects, Clients, the Dashboard). */
 export function formatDuration(seconds: number | null | undefined): string {
-  if (!seconds || seconds <= 0) return "0h 00m";
-  const h = Math.floor(seconds / 3600);
-  const m = Math.floor((seconds % 3600) / 60);
-  return `${h}h ${String(m).padStart(2, "0")}m`;
+  const minutes = durationMinutes(seconds);
+  return `${Math.floor(minutes / 60)}h ${String(minutes % 60).padStart(2, "0")}m`;
+}
+
+/** The same minutes as "H:MM" (Time Tracking). */
+export function formatHMM(seconds: number | null | undefined): string {
+  const minutes = durationMinutes(seconds);
+  return `${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, "0")}`;
 }
 
 export function fullName(first?: string | null, last?: string | null): string {

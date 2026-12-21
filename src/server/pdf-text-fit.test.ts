@@ -3,6 +3,7 @@
  * 999,999,999.99 amounts, no two text runs of an invoice, estimate, proposal, statement or agreement
  * overlap, every run stays on the page, and header labels wrap at their own size instead of shrinking.
  */
+import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 import { businessSettings, clients, estimates, invoices } from "../db/schema";
 import {
@@ -181,4 +182,104 @@ describe("PDF text fitting", () => {
       }
     });
   }
+
+  it("breaks a long unbroken line description (a pasted link) inside its column, losing none of it", async () => {
+    const t = await setup("en");
+    const link = `https://example.com/files/${"0123456789abcdef".repeat(16)}?END`;
+    const lines = [{ name: "Link", description: link, qty: 1, unit_cost: "1.00", amount: "1.00" }];
+    t.db.update(invoices).set({ rawJson: { lines } }).where(eq(invoices.sourceId, "i1")).run();
+    t.db.update(estimates).set({ rawJson: { lines } }).where(eq(estimates.sourceId, "e1")).run();
+    for (const [what, bytes] of [
+      ["invoice", generateInvoicePdfBuffer(t.db, "i1")],
+      ["estimate", generateEstimatePdfBuffer(t.db, "e1")],
+    ] as const) {
+      const pieces = check(bytes, what).filter((b) => b.text.length > 8 && link.includes(b.text));
+      expect(pieces.map((b) => b.text).join(""), what).toBe(link);
+      // The description column: 270pt from x = 48.
+      for (const b of pieces) expect(b.x + b.width, `${what}: ${b.text}`).toBeLessThanOrEqual(318);
+    }
+  });
+
+  it("keeps a long link in the notes or terms on the page, whether it shrinks or breaks", async () => {
+    const t = await setup("en");
+    // Too wide for the page at the notes' 9pt: the first fits at 6pt or more, the second doesn't.
+    const notes = `https://example.com/pay/${"0123456789abcdef".repeat(6)}?NOTES`;
+    const terms = `https://example.com/terms/${"fedcba9876543210".repeat(16)}?TERMS`;
+    t.db.update(invoices).set({ notes, terms }).where(eq(invoices.sourceId, "i1")).run();
+    t.db.update(estimates).set({ notes, terms }).where(eq(estimates.sourceId, "e1")).run();
+    for (const [what, bytes] of [
+      ["invoice", generateInvoicePdfBuffer(t.db, "i1")],
+      ["estimate", generateEstimatePdfBuffer(t.db, "e1")],
+    ] as const) {
+      const drawn = check(bytes, what)
+        .map((b) => b.text)
+        .join("");
+      expect(drawn, what).toContain(notes);
+      expect(drawn, what).toContain(terms);
+    }
+  });
+
+  it("keeps a mixed Unicode and CJK unbroken link inside the page when no CJK font is loaded", async () => {
+    const t = await setup("en");
+    const link = `https://example.com/${"café_őș_👩‍💻_株式会社_".repeat(12)}?END`;
+    t.db.update(invoices).set({ notes: link }).where(eq(invoices.sourceId, "i1")).run();
+    t.db.update(estimates).set({ notes: link }).where(eq(estimates.sourceId, "e1")).run();
+    for (const [what, bytes] of [
+      ["invoice", generateInvoicePdfBuffer(t.db, "i1")],
+      ["estimate", generateEstimatePdfBuffer(t.db, "e1")],
+    ] as const) {
+      check(bytes, what);
+    }
+  });
+
+  it("keeps bold proposal headings and agreement titles inside the page margin", async () => {
+    const t = await setup("en");
+    const longWord = `https://example.com/${"0123456789abcdef".repeat(16)}?END`;
+    const midWord = "X".repeat(65);
+    t.db
+      .update(estimates)
+      .set({
+        rawJson: {
+          lines: [],
+          documentType: "proposal",
+          proposalSections: [{ title: "Rich", content: `<h3>${longWord}</h3><h3>${midWord}</h3>` }],
+        },
+      })
+      .where(eq(estimates.sourceId, "e2"))
+      .run();
+    const proposal = check(generateEstimatePdfBuffer(t.db, "e2"), "proposal");
+    for (const b of proposal) expect(b.x + b.width, `proposal: ${b.text}`).toBeLessThanOrEqual(565);
+    for (const [label, title] of [
+      ["long", longWord],
+      ["mid", midWord],
+    ] as const) {
+      const agreement = check(
+        generateAgreementPdfBuffer(t.db, {
+          sourceId: `a-${label}`,
+          number: "AGR-1",
+          title,
+          contentHtml: "<p>Body.</p>",
+          contentHash: "a".repeat(64),
+          language: "en",
+          clientName: "Acme",
+          effectiveDate: "2026-10-01",
+          signers: [],
+          countersign: null,
+          // An email address is one long word too, beside the details column.
+          events: [
+            {
+              at: "2026-10-01T12:00:00Z",
+              text: "Sent to Jane Doe <jane.featherstonehaugh-doe@accounts.example.com>",
+              details:
+                "IP 203.0.113.7 · Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15",
+            },
+          ],
+        }),
+        `agreement-${label}`,
+      );
+      for (const b of agreement) {
+        expect(b.x + b.width, `agreement-${label}: ${b.text}`).toBeLessThanOrEqual(565);
+      }
+    }
+  });
 });

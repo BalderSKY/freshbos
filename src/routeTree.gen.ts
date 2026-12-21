@@ -210,6 +210,7 @@ import { Route as ApiAgreementsSourceIdCountersignRouteImport } from "./routes/a
 import { Route as ApiAgreementsSourceIdDuplicateRouteImport } from "./routes/api/agreements/$sourceId/duplicate"
 import { Route as ApiAgreementsSourceIdPdfRouteImport } from "./routes/api/agreements/$sourceId/pdf"
 import { Route as ApiAgreementsSourceIdRemindRouteImport } from "./routes/api/agreements/$sourceId/remind"
+import { Route as ApiAgreementsSourceIdResendCompletionRouteImport } from "./routes/api/agreements/$sourceId/resend-completion"
 import { Route as ApiAgreementsSourceIdSendRouteImport } from "./routes/api/agreements/$sourceId/send"
 import { Route as ApiAgreementsSourceIdVoidRouteImport } from "./routes/api/agreements/$sourceId/void"
 import { Route as ApiAgreementsTemplatesTemplateIdRouteImport } from "./routes/api/agreements/templates/$templateId"
@@ -239,6 +240,7 @@ import { Route as ApiBusinessesBusinessIdDeclineRouteImport } from "./routes/api
 import { Route as ApiBusinessesBusinessIdLeaveRouteImport } from "./routes/api/businesses/$businessId/leave"
 import { Route as ApiCheckoutLinksSourceIdShareLinkRouteImport } from "./routes/api/checkout-links/$sourceId/share-link"
 import { Route as ApiClientsSourceIdCardRequestRouteImport } from "./routes/api/clients/$sourceId/card-request"
+import { Route as ApiClientsSourceIdDismissDuplicatesRouteImport } from "./routes/api/clients/$sourceId/dismiss-duplicates"
 import { Route as ApiClientsSourceIdMergeRouteImport } from "./routes/api/clients/$sourceId/merge"
 import { Route as ApiClientsSourceIdPortalInviteRouteImport } from "./routes/api/clients/$sourceId/portal-invite"
 import { Route as ApiClientsSourceIdPortalTeamRouteImport } from "./routes/api/clients/$sourceId/portal-team"
@@ -1394,6 +1396,12 @@ const ApiAgreementsSourceIdRemindRoute =
     path: "/remind",
     getParentRoute: () => ApiAgreementsSourceIdRoute,
   } as any)
+const ApiAgreementsSourceIdResendCompletionRoute =
+  ApiAgreementsSourceIdResendCompletionRouteImport.update({
+    id: "/resend-completion",
+    path: "/resend-completion",
+    getParentRoute: () => ApiAgreementsSourceIdRoute,
+  } as any)
 const ApiAgreementsSourceIdSendRoute =
   ApiAgreementsSourceIdSendRouteImport.update({
     id: "/send",
@@ -1558,6 +1566,12 @@ const ApiClientsSourceIdCardRequestRoute =
   ApiClientsSourceIdCardRequestRouteImport.update({
     id: "/api/clients/$sourceId/card-request",
     path: "/api/clients/$sourceId/card-request",
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const ApiClientsSourceIdDismissDuplicatesRoute =
+  ApiClientsSourceIdDismissDuplicatesRouteImport.update({
+    id: "/api/clients/$sourceId/dismiss-duplicates",
+    path: "/api/clients/$sourceId/dismiss-duplicates",
     getParentRoute: () => rootRouteImport,
   } as any)
 const ApiClientsSourceIdMergeRoute = ApiClientsSourceIdMergeRouteImport.update({
@@ -2458,6 +2472,7 @@ export interface FileRoutesByFullPath {
   "/api/agreements/$sourceId/duplicate": typeof ApiAgreementsSourceIdDuplicateRoute
   "/api/agreements/$sourceId/pdf": typeof ApiAgreementsSourceIdPdfRoute
   "/api/agreements/$sourceId/remind": typeof ApiAgreementsSourceIdRemindRoute
+  "/api/agreements/$sourceId/resend-completion": typeof ApiAgreementsSourceIdResendCompletionRoute
   "/api/agreements/$sourceId/send": typeof ApiAgreementsSourceIdSendRoute
   "/api/agreements/$sourceId/void": typeof ApiAgreementsSourceIdVoidRoute
   "/api/agreements/templates/$templateId": typeof ApiAgreementsTemplatesTemplateIdRoute
@@ -2487,6 +2502,7 @@ export interface FileRoutesByFullPath {
   "/api/businesses/$businessId/leave": typeof ApiBusinessesBusinessIdLeaveRoute
   "/api/checkout-links/$sourceId/share-link": typeof ApiCheckoutLinksSourceIdShareLinkRoute
   "/api/clients/$sourceId/card-request": typeof ApiClientsSourceIdCardRequestRoute
+  "/api/clients/$sourceId/dismiss-duplicates": typeof ApiClientsSourceIdDismissDuplicatesRoute
   "/api/clients/$sourceId/merge": typeof ApiClientsSourceIdMergeRoute
   "/api/clients/$sourceId/portal-invite": typeof ApiClientsSourceIdPortalInviteRoute
   "/api/clients/$sourceId/portal-team": typeof ApiClientsSourceIdPortalTeamRouteWithChildren
@@ -2808,6 +2824,7 @@ export interface FileRoutesByTo {
   "/api/agreements/$sourceId/duplicate": typeof ApiAgreementsSourceIdDuplicateRoute
   "/api/agreements/$sourceId/pdf": typeof ApiAgreementsSourceIdPdfRoute
   "/api/agreements/$sourceId/remind": typeof ApiAgreementsSourceIdRemindRoute
+  "/api/agreements/$sourceId/resend-completion": typeof ApiAgreementsSourceIdResendCompletionRoute
   "/api/agreements/$sourceId/send": typeof ApiAgreementsSourceIdSendRoute
   "/api/agreements/$sourceId/void": typeof ApiAgreementsSourceIdVoidRoute
   "/api/agreements/templates/$templateId": typeof ApiAgreementsTemplatesTemplateIdRoute
@@ -2837,6 +2854,7 @@ export interface FileRoutesByTo {
   "/api/businesses/$businessId/leave": typeof ApiBusinessesBusinessIdLeaveRoute
   "/api/checkout-links/$sourceId/share-link": typeof ApiCheckoutLinksSourceIdShareLinkRoute
   "/api/clients/$sourceId/card-request": typeof ApiClientsSourceIdCardRequestRoute
+  "/api/clients/$sourceId/dismiss-duplicates": typeof ApiClientsSourceIdDismissDuplicatesRoute
   "/api/clients/$sourceId/merge": typeof ApiClientsSourceIdMergeRoute
   "/api/clients/$sourceId/portal-invite": typeof ApiClientsSourceIdPortalInviteRoute
   "/api/clients/$sourceId/portal-team": typeof ApiClientsSourceIdPortalTeamRouteWithChildren
@@ -3159,6 +3177,7 @@ export interface FileRoutesById {
   "/api/agreements/$sourceId/duplicate": typeof ApiAgreementsSourceIdDuplicateRoute
   "/api/agreements/$sourceId/pdf": typeof ApiAgreementsSourceIdPdfRoute
   "/api/agreements/$sourceId/remind": typeof ApiAgreementsSourceIdRemindRoute
+  "/api/agreements/$sourceId/resend-completion": typeof ApiAgreementsSourceIdResendCompletionRoute
   "/api/agreements/$sourceId/send": typeof ApiAgreementsSourceIdSendRoute
   "/api/agreements/$sourceId/void": typeof ApiAgreementsSourceIdVoidRoute
   "/api/agreements/templates/$templateId": typeof ApiAgreementsTemplatesTemplateIdRoute
@@ -3188,6 +3207,7 @@ export interface FileRoutesById {
   "/api/businesses/$businessId/leave": typeof ApiBusinessesBusinessIdLeaveRoute
   "/api/checkout-links/$sourceId/share-link": typeof ApiCheckoutLinksSourceIdShareLinkRoute
   "/api/clients/$sourceId/card-request": typeof ApiClientsSourceIdCardRequestRoute
+  "/api/clients/$sourceId/dismiss-duplicates": typeof ApiClientsSourceIdDismissDuplicatesRoute
   "/api/clients/$sourceId/merge": typeof ApiClientsSourceIdMergeRoute
   "/api/clients/$sourceId/portal-invite": typeof ApiClientsSourceIdPortalInviteRoute
   "/api/clients/$sourceId/portal-team": typeof ApiClientsSourceIdPortalTeamRouteWithChildren
@@ -3511,6 +3531,7 @@ export interface FileRouteTypes {
     | "/api/agreements/$sourceId/duplicate"
     | "/api/agreements/$sourceId/pdf"
     | "/api/agreements/$sourceId/remind"
+    | "/api/agreements/$sourceId/resend-completion"
     | "/api/agreements/$sourceId/send"
     | "/api/agreements/$sourceId/void"
     | "/api/agreements/templates/$templateId"
@@ -3540,6 +3561,7 @@ export interface FileRouteTypes {
     | "/api/businesses/$businessId/leave"
     | "/api/checkout-links/$sourceId/share-link"
     | "/api/clients/$sourceId/card-request"
+    | "/api/clients/$sourceId/dismiss-duplicates"
     | "/api/clients/$sourceId/merge"
     | "/api/clients/$sourceId/portal-invite"
     | "/api/clients/$sourceId/portal-team"
@@ -3861,6 +3883,7 @@ export interface FileRouteTypes {
     | "/api/agreements/$sourceId/duplicate"
     | "/api/agreements/$sourceId/pdf"
     | "/api/agreements/$sourceId/remind"
+    | "/api/agreements/$sourceId/resend-completion"
     | "/api/agreements/$sourceId/send"
     | "/api/agreements/$sourceId/void"
     | "/api/agreements/templates/$templateId"
@@ -3890,6 +3913,7 @@ export interface FileRouteTypes {
     | "/api/businesses/$businessId/leave"
     | "/api/checkout-links/$sourceId/share-link"
     | "/api/clients/$sourceId/card-request"
+    | "/api/clients/$sourceId/dismiss-duplicates"
     | "/api/clients/$sourceId/merge"
     | "/api/clients/$sourceId/portal-invite"
     | "/api/clients/$sourceId/portal-team"
@@ -4211,6 +4235,7 @@ export interface FileRouteTypes {
     | "/api/agreements/$sourceId/duplicate"
     | "/api/agreements/$sourceId/pdf"
     | "/api/agreements/$sourceId/remind"
+    | "/api/agreements/$sourceId/resend-completion"
     | "/api/agreements/$sourceId/send"
     | "/api/agreements/$sourceId/void"
     | "/api/agreements/templates/$templateId"
@@ -4240,6 +4265,7 @@ export interface FileRouteTypes {
     | "/api/businesses/$businessId/leave"
     | "/api/checkout-links/$sourceId/share-link"
     | "/api/clients/$sourceId/card-request"
+    | "/api/clients/$sourceId/dismiss-duplicates"
     | "/api/clients/$sourceId/merge"
     | "/api/clients/$sourceId/portal-invite"
     | "/api/clients/$sourceId/portal-team"
@@ -4536,6 +4562,7 @@ export interface RootRouteChildren {
   ApiBillsSourceIdFilesRoute: typeof ApiBillsSourceIdFilesRouteWithChildren
   ApiCheckoutLinksSourceIdShareLinkRoute: typeof ApiCheckoutLinksSourceIdShareLinkRoute
   ApiClientsSourceIdCardRequestRoute: typeof ApiClientsSourceIdCardRequestRoute
+  ApiClientsSourceIdDismissDuplicatesRoute: typeof ApiClientsSourceIdDismissDuplicatesRoute
   ApiClientsSourceIdMergeRoute: typeof ApiClientsSourceIdMergeRoute
   ApiClientsSourceIdPortalInviteRoute: typeof ApiClientsSourceIdPortalInviteRoute
   ApiClientsSourceIdPortalTeamRoute: typeof ApiClientsSourceIdPortalTeamRouteWithChildren
@@ -5981,6 +6008,13 @@ declare module "@tanstack/react-router" {
       preLoaderRoute: typeof ApiAgreementsSourceIdRemindRouteImport
       parentRoute: typeof ApiAgreementsSourceIdRoute
     }
+    "/api/agreements/$sourceId/resend-completion": {
+      id: "/api/agreements/$sourceId/resend-completion"
+      path: "/resend-completion"
+      fullPath: "/api/agreements/$sourceId/resend-completion"
+      preLoaderRoute: typeof ApiAgreementsSourceIdResendCompletionRouteImport
+      parentRoute: typeof ApiAgreementsSourceIdRoute
+    }
     "/api/agreements/$sourceId/send": {
       id: "/api/agreements/$sourceId/send"
       path: "/send"
@@ -6182,6 +6216,13 @@ declare module "@tanstack/react-router" {
       path: "/api/clients/$sourceId/card-request"
       fullPath: "/api/clients/$sourceId/card-request"
       preLoaderRoute: typeof ApiClientsSourceIdCardRequestRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    "/api/clients/$sourceId/dismiss-duplicates": {
+      id: "/api/clients/$sourceId/dismiss-duplicates"
+      path: "/api/clients/$sourceId/dismiss-duplicates"
+      fullPath: "/api/clients/$sourceId/dismiss-duplicates"
+      preLoaderRoute: typeof ApiClientsSourceIdDismissDuplicatesRouteImport
       parentRoute: typeof rootRouteImport
     }
     "/api/clients/$sourceId/merge": {
@@ -7018,6 +7059,7 @@ interface ApiAgreementsSourceIdRouteChildren {
   ApiAgreementsSourceIdDuplicateRoute: typeof ApiAgreementsSourceIdDuplicateRoute
   ApiAgreementsSourceIdPdfRoute: typeof ApiAgreementsSourceIdPdfRoute
   ApiAgreementsSourceIdRemindRoute: typeof ApiAgreementsSourceIdRemindRoute
+  ApiAgreementsSourceIdResendCompletionRoute: typeof ApiAgreementsSourceIdResendCompletionRoute
   ApiAgreementsSourceIdSendRoute: typeof ApiAgreementsSourceIdSendRoute
   ApiAgreementsSourceIdVoidRoute: typeof ApiAgreementsSourceIdVoidRoute
 }
@@ -7027,6 +7069,8 @@ const ApiAgreementsSourceIdRouteChildren: ApiAgreementsSourceIdRouteChildren = {
   ApiAgreementsSourceIdDuplicateRoute: ApiAgreementsSourceIdDuplicateRoute,
   ApiAgreementsSourceIdPdfRoute: ApiAgreementsSourceIdPdfRoute,
   ApiAgreementsSourceIdRemindRoute: ApiAgreementsSourceIdRemindRoute,
+  ApiAgreementsSourceIdResendCompletionRoute:
+    ApiAgreementsSourceIdResendCompletionRoute,
   ApiAgreementsSourceIdSendRoute: ApiAgreementsSourceIdSendRoute,
   ApiAgreementsSourceIdVoidRoute: ApiAgreementsSourceIdVoidRoute,
 }
@@ -8083,6 +8127,8 @@ const rootRouteChildren: RootRouteChildren = {
   ApiCheckoutLinksSourceIdShareLinkRoute:
     ApiCheckoutLinksSourceIdShareLinkRoute,
   ApiClientsSourceIdCardRequestRoute: ApiClientsSourceIdCardRequestRoute,
+  ApiClientsSourceIdDismissDuplicatesRoute:
+    ApiClientsSourceIdDismissDuplicatesRoute,
   ApiClientsSourceIdMergeRoute: ApiClientsSourceIdMergeRoute,
   ApiClientsSourceIdPortalInviteRoute: ApiClientsSourceIdPortalInviteRoute,
   ApiClientsSourceIdPortalTeamRoute:

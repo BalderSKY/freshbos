@@ -23,6 +23,7 @@ import { resolveEmailTemplate } from "../../shared/email-templates";
 import { LOCKED_SKIP_EVENT, lockedSkipsNotification } from "../recurring/locked-skips";
 import { listReadNotificationIds, markNotificationsRead, rateLimit } from "../services/auth-store";
 import { listSentEmails, sendEmail } from "../services/email-service";
+import { statementCurrencyProblem } from "../services/pdf-service";
 import { getTeamMemberByUserId } from "../services/auth-service";
 import { moduleForEvent } from "../notifications/event-modules";
 import { formatMoney, getBusinessProfile, readSettings } from "../settings-store";
@@ -186,6 +187,7 @@ export function assertMaySendEmail(
     clientSourceId: string | null;
     periodStart?: string | null;
     periodEnd?: string | null;
+    statementCurrency?: string | null;
   },
 ) {
   const auth = sessionOf(ctx);
@@ -218,6 +220,16 @@ export function assertMaySendEmail(
   if (payload.entityType === "statement" || payload.entityType === "client_statement") {
     const periodProblem = statementPeriodProblem(payload.periodStart, payload.periodEnd);
     if (periodProblem) throw new OpError(400, periodProblem);
+    const statementClientId = payload.clientSourceId || payload.entitySourceId;
+    if (statementClientId && payload.statementCurrency) {
+      const found = ctx.db
+        .select({ sourceId: clients.sourceId, currencyCode: clients.currencyCode })
+        .from(clients)
+        .where(eq(clients.sourceId, statementClientId))
+        .get();
+      const currencyProblem = statementCurrencyProblem(ctx.db, found, payload.statementCurrency);
+      if (currencyProblem) throw new OpError(400, currencyProblem);
+    }
   }
   return auth;
 }
@@ -789,6 +801,12 @@ function buildNotification(
       title = "Clients merged";
       message = `${p.mergedClientName || "A client"} was merged into ${p.clientName || "another client"}.`;
       linkUrl = entitySourceId ? `/clients/${entitySourceId}` : "/clients";
+    } else if (ev.type === "clients.duplicates_dismissed") {
+      entityType = "client";
+      entitySourceId = stringOrNull(p.clientSourceId);
+      title = "Possible duplicate dismissed";
+      message = `${p.clientName || "A client"} was marked as not a duplicate.`;
+      linkUrl = entitySourceId ? `/clients/${entitySourceId}` : "/clients";
     } else if (
       ev.type === "client_portal.team_invited" ||
       ev.type === "client_portal.team_removed"
@@ -958,6 +976,8 @@ function buildNotification(
         "agreements.expired": `${label} expired unsigned`,
         "agreements.voided": `${label} was voided`,
         "agreements.sent": `${label} was sent for signature`,
+        "agreements.completion_resent": `Signed copy of ${label} resent to ${by}`,
+        "agreements.completion_resend_failed": `Resending signed copy of ${label} to ${by} failed`,
         "agreements.invoice_sent": `Invoice sent because ${label} was signed`,
         "agreements.recurring_activated": `Recurring template started because ${label} was signed`,
       };
