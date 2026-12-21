@@ -262,6 +262,7 @@ describe("other financial records", () => {
     const client = await api("POST", "resources/clients", { organization: "Acme Inc." });
     const inv = await api("POST", "resources/invoices", {
       clientSourceId: client.sourceId,
+      status: "sent",
       createDate: "2026-11-01",
       currencyCode: "CAD",
       lines: [{ name: "Work", qty: 1, unitCost: 100 }],

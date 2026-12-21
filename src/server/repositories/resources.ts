@@ -13465,6 +13465,39 @@ function assertCreditDatedBy(
  * invoice's. A payment from credit names its credit note, which must be active, the same client's
  * and in the payment's currency. Refusals are 4xx and come before anything is written.
  */
+/**
+ * A draft invoice takes no payments (#1018): FreshBooks' draft has no Add a Payment, Mark as Paid or
+ * Apply Credit, and a payment on a draft was usually a mistake (#360). Deposits are requested on
+ * sent invoices. Checked for payments recorded by hand (the app, the API and MCP); money that
+ * really came in through Stripe or PayPal is still recorded whatever the invoice's state.
+ */
+export function assertInvoiceTakesPayments(db: DatabaseClient, rawBody: Body): void {
+  const body = unwrapBody(rawBody);
+  const invoiceSourceId = str(body.invoiceSourceId ?? body.invoiceid);
+  if (!invoiceSourceId) return;
+  const inv = db.select().from(invoices).where(eq(invoices.sourceId, invoiceSourceId)).get();
+  if (!inv || (inv.visibilityState ?? 0) === 1) return;
+  if (isDraftInvoice(inv))
+    throw Object.assign(
+      httpError(
+        409,
+        `Invoice #${invoiceLabel(db, inv.sourceId)} is a draft. Send or mark the invoice as sent first, then record the payment.`,
+      ),
+      { details: { code: "invoice_draft" } },
+    );
+}
+
+/** Still a draft: never sent, and not shown as sent by a payment recorded on it before #1018. */
+function isDraftInvoice(inv: {
+  displayStatus: string | null;
+  status: string | null;
+  v3Status: string | null;
+}): boolean {
+  return inv.displayStatus
+    ? inv.displayStatus === "draft"
+    : inv.status === "draft" || inv.v3Status === "draft";
+}
+
 function resolvePaymentLinks(
   db: DatabaseClient,
   input: {
