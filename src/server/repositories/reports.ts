@@ -7407,7 +7407,7 @@ function buildReport(
       const labourMinorOf = (t: (typeof allEntries)[number]) => {
         if (!countLabour) return 0;
         const rate = costRates.costRate(t.projectSourceId, t.identitySourceId);
-        return rate > 0 ? toMinor(timeEntryValue(Number(t.duration ?? 0), rate)) : 0;
+        return rate > 0 ? toMinor(timeEntryValue(Number(t.duration ?? 0), rate, currency)) : 0;
       };
 
       // Unbilled (#971): billable time and expenses not yet invoiced on the As Of date, and what is
@@ -7459,7 +7459,11 @@ function buildReport(
         const { rate, source } = rates.rateFor(te);
         if (source === "flat" || !(rate > 0)) continue;
         const secs = rates.billedSeconds(Number(te.duration ?? 0));
-        addUnbilled(pid, serviceKey(te.serviceSourceId), toMinor(timeEntryValue(secs, rate)));
+        addUnbilled(
+          pid,
+          serviceKey(te.serviceSourceId),
+          toMinor(timeEntryValue(secs, rate, currency)),
+        );
       }
       // A flat-rate project: its price less what was billed for it up to the date.
       for (const p of allProjects) {

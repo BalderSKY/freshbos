@@ -20,6 +20,7 @@ import {
   inclusiveTaxMinor,
   normalizeMoney,
   parseMinor,
+  roundMinorToCurrency,
   storedMoney,
 } from "../../shared/money";
 import { countryToCode } from "../../shared/countries";
@@ -379,7 +380,9 @@ export function extractInclusiveTax(
 ): number {
   const minor = Math.abs(currencyMinor(amount, currency));
   if (minor <= 0 || !(rate > 0)) return 0;
-  return Number(formatCurrencyMinor(inclusiveTaxMinor(minor, rate), currency));
+  return Number(
+    formatCurrencyMinor(roundMinorToCurrency(inclusiveTaxMinor(minor, rate), currency), currency),
+  );
 }
 
 export function buildMerchantModel(db: DatabaseClient, forceRebuild = false) {
