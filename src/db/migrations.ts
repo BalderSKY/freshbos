@@ -2050,6 +2050,24 @@ export const MIGRATIONS: Migration[] = [
         db.exec("ALTER TABLE tax_payments ADD COLUMN due_date TEXT");
     },
   },
+  {
+    id: 62,
+    name: "tax_setup_parity",
+    // Vendor default sales taxes (bill_vendors.default_tax1 / default_tax2, pre-filled on new
+    // bills) and soft-archiving deleted taxes (taxes.visibility_state: 0 active, 1 deleted) so
+    // Sales Tax Summary and account mapping keep a deleted tax's registration number and rate (#998).
+    up(db) {
+      const addColumn = (table: string, column: string, definition: string) => {
+        const cols = db.prepare(`PRAGMA table_info("${table}")`).all() as Array<{ name: string }>;
+        if (!cols.some((c) => c.name === column))
+          db.exec(`ALTER TABLE "${table}" ADD COLUMN "${column}" ${definition}`);
+      };
+      addColumn("bill_vendors", "default_tax1", "TEXT");
+      addColumn("bill_vendors", "default_tax2", "TEXT");
+      addColumn("taxes", "visibility_state", "INTEGER DEFAULT 0");
+      db.exec("UPDATE taxes SET visibility_state = 0 WHERE visibility_state IS NULL");
+    },
+  },
 ];
 
 /** Migration 60's partial index (also in ./schema.ts). */

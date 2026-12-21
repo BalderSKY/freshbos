@@ -229,7 +229,16 @@ const sumMoney = (values: number[]): number =>
 import { ensureDefaultChartOfAccounts } from "./chart-of-accounts";
 import { normalizeAccountType } from "./ledger";
 import { accountUsage, archiveBlocker, deleteBlocker, typeLocked } from "./chart-account-usage";
-import { accountRoleSummary, checkedAccountMapping, sameNameAccount } from "./account-mapping";
+import {
+  accountRoleSummary,
+  checkedAccountMapping,
+  isActiveTax,
+  loadChart,
+  resolveRoleAccounts,
+  sameNameAccount,
+  SUB_ACCOUNT_PREFIX,
+  uniqueTaxesByName,
+} from "./account-mapping";
 import { fiscalPeriod, fiscalStartOf, fiscalYearDates } from "../../shared/fiscal-year";
 import { splitExpenseTotal } from "../../shared/expense-tax";
 import {
@@ -429,10 +438,18 @@ export function stripCredentialKeys<T>(value: T): T {
   return out as T;
 }
 
-/** Description and default tax (tax1) of a service, kept in its rawJson. */
-function serviceExtras(rawJson: unknown): { description: string; tax1: string | null } {
+/** Description and default taxes (tax1, tax2) of a service, kept in its rawJson. */
+function serviceExtras(rawJson: unknown): {
+  description: string;
+  tax1: string | null;
+  tax2: string | null;
+} {
   const raw = isRecord(rawJson) ? rawJson : {};
-  return { description: str(raw.description) ?? "", tax1: str(raw.tax1) };
+  return {
+    description: str(raw.description) ?? "",
+    tax1: str(raw.tax1),
+    tax2: str(raw.tax2),
+  };
 }
 
 function withSafeRaw<T extends { rawJson?: unknown }>(row: T): T {
@@ -463,7 +480,7 @@ function mappedAccountFromBody(
   body: Record<string, unknown>,
   type: "expense" | "liability",
 ): string | null | undefined {
-  const value = body.accountSourceId ?? body.account_source_id;
+  const value = body.accountSourceId !== undefined ? body.accountSourceId : body.account_source_id;
   if (value === undefined) return undefined;
   try {
     return checkedAccountMapping(db, value, type);
@@ -947,18 +964,55 @@ function otherIncomeClientFromBody(db: DatabaseClient, body: Body): string | nul
 }
 
 /**
- * Refuses a tax name another tax already has, without regard to case or spaces (#970): reports,
- * tax payments and account mapping find a tax by its name, so two with one name would be mixed up.
+ * Refuses a tax name another active tax already has, without regard to case or spaces (#970):
+ * reports, tax payments and account mapping find a tax by its name, so two active taxes with one
+ * name would be mixed up. Soft-archived/deleted taxes free their name for reuse (#998).
  */
 function assertUniqueTaxName(db: DatabaseClient, name: string | null, exceptSourceId?: string) {
   const key = (name ?? "").trim().toLowerCase();
   if (!key) return;
   const clash = db
-    .select({ sourceId: taxes.sourceId, name: taxes.name })
+    .select({ sourceId: taxes.sourceId, name: taxes.name, visibilityState: taxes.visibilityState })
     .from(taxes)
     .all()
-    .find((t) => t.sourceId !== exceptSourceId && (t.name ?? "").trim().toLowerCase() === key);
+    .find(
+      (t) =>
+        isActiveTax(t) &&
+        t.sourceId !== exceptSourceId &&
+        (t.name ?? "").trim().toLowerCase() === key,
+    );
   if (clash) throw httpError(400, `A tax named "${clash.name?.trim()}" already exists`);
+}
+
+/**
+ * Finds or creates a liability sub-account named after a new tax under Sales Taxes Payable (#998),
+ * returning its `sub:<id>` mapping key (or null when the chart has no active Sales Tax parent).
+ */
+function ensureTaxSubAccount(
+  db: DatabaseClient,
+  name: string,
+  currencyCode: string,
+): string | null {
+  const trimmed = name.trim();
+  if (!trimmed) return null;
+  ensureDefaultChartOfAccounts(db, currencyCode);
+  const chart = loadChart(db);
+  const parentId = resolveRoleAccounts(chart).salesTax.accountSourceId;
+  if (!parentId) return null;
+  const parent = chart.find((a) => a.sourceId === parentId && !a.archived);
+  if (!parent) return null;
+  const key = trimmed.toLowerCase();
+  const existingSub = chart.find(
+    (a) =>
+      a.parentSourceId === parent.sourceId && !a.archived && a.name.trim().toLowerCase() === key,
+  );
+  if (existingSub) return existingSub.sourceId;
+  const created = createTypedResource(db, "journalEntrySubAccounts", {
+    parentAccountSourceId: parent.sourceId,
+    name: trimmed,
+    currencyCode,
+  }) as { sourceId?: string } | undefined;
+  return created?.sourceId ? `${SUB_ACCOUNT_PREFIX}${created.sourceId}` : null;
 }
 
 /** Refuses sales tax larger than the amount it is part of (which would book negative income). */
@@ -2698,9 +2752,12 @@ function listResourcesUnpaged(
     case "taxes": {
       const rows = db.select().from(taxes).orderBy(asc(taxes.name), asc(taxes.id)).all();
       const recoverableDefault = loadReportBusinessInfo(db).expenseTaxRecoverable;
+      // Deleted/archived taxes (visibilityState 1) stay hidden from pickers unless asked for (#998).
+      const taxOpts = opts?.includeArchived ? { ...opts, includeDeleted: true } : opts;
       return applyCommonFilters(
         rows.map((r) => ({
           ...r,
+          visibilityState: r.visibilityState ?? 0,
           title: r.name,
           sourceNumber: r.number,
           rate: r.amount,
@@ -2708,7 +2765,7 @@ function listResourcesUnpaged(
           recoverableDefault,
         })),
         query,
-        { ...opts, visibilityState: "all" },
+        taxOpts,
       );
     }
 
@@ -4385,7 +4442,17 @@ const DISCOUNT_KEYS = [
  */
 function compoundTaxes(db: DatabaseClient): (taxName: string) => boolean {
   return compoundTaxLookup(
-    db.select({ name: taxes.name, compound: taxes.compound }).from(taxes).all(),
+    uniqueTaxesByName(
+      db
+        .select({
+          id: taxes.id,
+          name: taxes.name,
+          compound: taxes.compound,
+          visibilityState: taxes.visibilityState,
+        })
+        .from(taxes)
+        .all(),
+    ),
   );
 }
 
@@ -5995,14 +6062,30 @@ function billMoneyFromBody(
   const billScale = moneyScale(currency);
   const toMinor = (v: number) => toMinorAt(v, billScale);
   const fromMinor = (m: number) => fromMinorAt(m, billScale);
-  const configured = db.select({ name: taxes.name, amount: taxes.amount }).from(taxes).all();
+  const allConfigured = uniqueTaxesByName(
+    db
+      .select({
+        id: taxes.id,
+        name: taxes.name,
+        amount: taxes.amount,
+        visibilityState: taxes.visibilityState,
+      })
+      .from(taxes)
+      .all(),
+  );
+  const configured = allConfigured.filter(isActiveTax);
   const taxFields = (
     subtotalMinor: number,
     taxMinor: number,
     requested: { name: string | null; percent: string | null },
   ): Record<string, unknown> => {
     if (taxMinor <= 0) return {};
-    const picked = pickBillTax(configured, subtotalMinor, taxMinor, requested);
+    const picked = pickBillTax(
+      requested.name ? allConfigured : configured,
+      subtotalMinor,
+      taxMinor,
+      requested,
+    );
     if ("choices" in picked)
       throw Object.assign(
         httpError(400, `Choose which tax this is: ${picked.choices.join(", ")}`),
@@ -6023,7 +6106,7 @@ function billMoneyFromBody(
   const who = (label: string) => (label === "The" ? "The line" : label);
   const configuredRate = (name: string | null) =>
     name
-      ? (configured.find((t) => t.name?.trim().toLowerCase() === name.toLowerCase())?.amount ??
+      ? (allConfigured.find((t) => t.name?.trim().toLowerCase() === name.toLowerCase())?.amount ??
         null)
       : null;
   type LineTax = {
@@ -6093,9 +6176,10 @@ function billMoneyFromBody(
     let first: string | null = null;
     charged.forEach((t, i) => {
       // An unnamed second tax is matched among the taxes other than the first.
+      const pool = t.name ? allConfigured : configured;
       const choices = first
-        ? configured.filter((c) => c.name?.trim().toLowerCase() !== first!.toLowerCase())
-        : configured;
+        ? pool.filter((c) => c.name?.trim().toLowerCase() !== first!.toLowerCase())
+        : pool;
       const picked = pickBillTax(choices, t.baseMinor, t.minor, {
         name: t.name,
         percent: t.percent,
@@ -8364,6 +8448,8 @@ function createTypedResourceImpl(
       );
       const tax1 = str(body.tax1SourceId ?? body.tax1) ?? "0";
       const tax2 = str(body.tax2SourceId ?? body.tax2) ?? "0";
+      if (tax1 !== "0" && tax2 !== "0" && tax1 === tax2)
+        throw httpError(400, "Second default tax must be different from the first");
       const inventory = itemStockFromBody(body) ?? null;
       const rawJson = {
         id: numId,
@@ -8376,8 +8462,8 @@ function createTypedResourceImpl(
         inventory,
         low_stock_threshold: itemThresholdFromBody(body) ?? "0",
         sku: str(body.sku),
-        tax1: Number(tax1) || 0,
-        tax2: Number(tax2) || 0,
+        tax1: Number(tax1) || (tax1 === "0" ? 0 : tax1),
+        tax2: Number(tax2) || (tax2 === "0" ? 0 : tax2),
         updated: nowFb,
         vis_state: 0,
       };
@@ -8418,12 +8504,16 @@ function createTypedResourceImpl(
         amount,
         number,
         compound,
+        vis_state: 0,
         updated: nowFb,
       };
-      // Without a mapping, a new tax maps to the liability account with exactly its name.
+      // Without an explicit account, map to a same-name liability account if one exists, else
+      // create a liability sub-account under Sales Taxes Payable (#998).
       const requestedAccount = mappedAccountFromBody(db, body, "liability");
       const accountSourceId =
-        requestedAccount !== undefined ? requestedAccount : sameNameAccount(db, name, "liability");
+        requestedAccount !== undefined
+          ? requestedAccount
+          : (sameNameAccount(db, name, "liability") ?? ensureTaxSubAccount(db, name, baseCurrency));
       const recoverable = recoverableFromBody(body);
       db.insert(taxes)
         .values({
@@ -8435,6 +8525,7 @@ function createTypedResourceImpl(
           compound,
           accountSourceId: accountSourceId ?? null,
           recoverable: recoverable ?? null,
+          visibilityState: 0,
           updatedAt: nowFb,
           rawJson,
         })
@@ -8537,12 +8628,17 @@ function createTypedResourceImpl(
       const billable = Boolean(body.billable ?? true);
       const currency = str(body.currencyCode ?? body.currency_code) ?? baseCurrency;
       const rateVal = checkedFmt2(body.rate ?? body.amount ?? 0, currency);
+      const tax1 = str(body.tax1 ?? body.tax1SourceId ?? body.taxSourceId ?? body.tax_id);
+      const tax2 = str(body.tax2 ?? body.tax2SourceId ?? body.tax_2_source_id);
+      if (tax1 && tax2 && tax1 !== "0" && tax2 !== "0" && tax1 === tax2)
+        throw httpError(400, "Second default tax must be different from the first");
       const rawJson = {
         id: numId,
         business_id: businessSourceId,
         name,
         description: str(body.description) ?? "",
-        tax1: str(body.tax1 ?? body.taxSourceId ?? body.tax_id),
+        tax1: tax1 && tax1 !== "0" ? tax1 : null,
+        tax2: tax2 && tax2 !== "0" ? tax2 : null,
         billable,
         project_default: false,
         vis_state: 0,
@@ -8861,6 +8957,14 @@ function createTypedResourceImpl(
       if (!name) throw httpError(400, "Enter the vendor name");
       const email = str(body.email ?? body.primary_contact_email);
       const phone = str(body.phone);
+      const defaultTax1 = str(body.defaultTax1 ?? body.default_tax1);
+      const defaultTax2 = str(body.defaultTax2 ?? body.default_tax2);
+      if (
+        defaultTax1 &&
+        defaultTax2 &&
+        defaultTax1.trim().toLowerCase() === defaultTax2.trim().toLowerCase()
+      )
+        throw httpError(400, "Second default tax must be different from the first");
       const rawJson = {
         id: Number(sourceId) || sourceId,
         vendorid: Number(sourceId) || sourceId,
@@ -8868,6 +8972,8 @@ function createTypedResourceImpl(
         name,
         primary_contact_email: email,
         phone,
+        default_tax1: defaultTax1,
+        default_tax2: defaultTax2,
         ...vendorDetails(body, {}),
         vis_state: 0,
       };
@@ -8877,6 +8983,8 @@ function createTypedResourceImpl(
           name,
           email,
           phone,
+          defaultTax1,
+          defaultTax2,
           visibilityState: 0,
           rawJson,
         })
@@ -10818,6 +10926,8 @@ function updateTypedResourceImpl(
         tax2In !== undefined
           ? (str(tax2In) ?? "0")
           : ((existing.tax2SourceId as string | null) ?? "0");
+      if (tax1 !== "0" && tax2 !== "0" && tax1 === tax2)
+        throw httpError(400, "Second default tax must be different from the first");
       const quantity =
         (body.quantity ?? body.qty) !== undefined
           ? str(body.quantity ?? body.qty)
@@ -10881,13 +10991,18 @@ function updateTypedResourceImpl(
         (body.name ?? body.title) !== undefined
           ? str(body.name ?? body.title)
           : (existing.name as string | null);
-      // Only a new name is checked: an install that already has two taxes of one name can still
-      // edit their rates (and rename one of them to tell them apart).
+      const prevVis = Number(existing.visibilityState ?? 0);
+      const visibilityState = requestedVis !== undefined ? requestedVis : prevVis;
+      const restoring = prevVis !== 0 && visibilityState === 0;
+      // Only a new name (or restoring an archived tax) is checked: an install that already has two
+      // taxes of one name can still edit their rates (and rename one of them to tell them apart).
       if (
-        (name ?? "").trim().toLowerCase() !==
-        String(existing.name ?? "")
-          .trim()
-          .toLowerCase()
+        (visibilityState === 0 &&
+          (name ?? "").trim().toLowerCase() !==
+            String(existing.name ?? "")
+              .trim()
+              .toLowerCase()) ||
+        restoring
       )
         assertUniqueTaxName(db, name, sourceId);
       const amount =
@@ -10900,7 +11015,15 @@ function updateTypedResourceImpl(
           : (existing.number as string | null);
       const compound =
         body.compound !== undefined ? Boolean(body.compound) : Boolean(existing.compound);
-      const nextRaw = { ...prevRaw, name, amount, number, compound, updated: nowFb };
+      const nextRaw = {
+        ...prevRaw,
+        name,
+        amount,
+        number,
+        compound,
+        vis_state: visibilityState,
+        updated: nowFb,
+      };
       const accountSourceId = mappedAccountFromBody(db, body, "liability");
       const recoverable = recoverableFromBody(body);
       db.update(taxes)
@@ -10909,6 +11032,7 @@ function updateTypedResourceImpl(
           amount,
           number,
           compound,
+          visibilityState,
           ...(accountSourceId !== undefined ? { accountSourceId } : {}),
           ...(recoverable !== undefined ? { recoverable } : {}),
           updatedAt: nowFb,
@@ -11115,8 +11239,20 @@ function updateTypedResourceImpl(
         vis_state: visibilityState ?? 0,
       };
       if (body.description !== undefined) nextRaw.description = str(body.description) ?? "";
-      if ((body.tax1 ?? body.taxSourceId ?? body.tax_id) !== undefined)
-        nextRaw.tax1 = str(body.tax1 ?? body.taxSourceId ?? body.tax_id);
+      const tax1In = body.tax1 ?? body.tax1SourceId ?? body.taxSourceId ?? body.tax_id;
+      const tax2In = body.tax2 ?? body.tax2SourceId ?? body.tax_2_source_id;
+      if (tax1In !== undefined) {
+        const v = str(tax1In);
+        nextRaw.tax1 = v && v !== "0" ? v : null;
+      }
+      if (tax2In !== undefined) {
+        const v = str(tax2In);
+        nextRaw.tax2 = v && v !== "0" ? v : null;
+      }
+      const nextTax1 = str(nextRaw.tax1);
+      const nextTax2 = str(nextRaw.tax2);
+      if (nextTax1 && nextTax2 && nextTax1 === nextTax2)
+        throw httpError(400, "Second default tax must be different from the first");
       db.update(services)
         .set({ name, billable, visibilityState, rawJson: nextRaw })
         .where(eq(services.sourceId, sourceId))
@@ -11594,6 +11730,20 @@ function updateTypedResourceImpl(
       const email = body.email !== undefined ? str(body.email) : (existing.email as string | null);
       const phone = body.phone !== undefined ? str(body.phone) : (existing.phone as string | null);
       if (!name || !name.trim()) throw httpError(400, "Enter the vendor name");
+      const defaultTax1Key = ["defaultTax1", "default_tax1"].find((k) => body[k] !== undefined);
+      const defaultTax2Key = ["defaultTax2", "default_tax2"].find((k) => body[k] !== undefined);
+      const defaultTax1 = defaultTax1Key
+        ? str(body[defaultTax1Key])
+        : ((existing.defaultTax1 as string | null) ?? str(prevRaw.default_tax1));
+      const defaultTax2 = defaultTax2Key
+        ? str(body[defaultTax2Key])
+        : ((existing.defaultTax2 as string | null) ?? str(prevRaw.default_tax2));
+      if (
+        defaultTax1 &&
+        defaultTax2 &&
+        defaultTax1.trim().toLowerCase() === defaultTax2.trim().toLowerCase()
+      )
+        throw httpError(400, "Second default tax must be different from the first");
       const visibilityState =
         requestedVis !== undefined ? requestedVis : (existing.visibilityState as number | null);
       const nextRaw = {
@@ -11603,11 +11753,13 @@ function updateTypedResourceImpl(
         email,
         primary_contact_email: email,
         phone,
+        default_tax1: defaultTax1,
+        default_tax2: defaultTax2,
         ...vendorDetails(body, prevRaw),
         vis_state: visibilityState ?? 0,
       };
       db.update(billVendors)
-        .set({ name, email, phone, visibilityState, rawJson: nextRaw })
+        .set({ name, email, phone, defaultTax1, defaultTax2, visibilityState, rawJson: nextRaw })
         .where(eq(billVendors.sourceId, sourceId))
         .run();
       return getResource(db, "billVendors", sourceId);
@@ -12597,8 +12749,20 @@ function deleteTypedResourceImpl(db: DatabaseClient, resource: ResourceName, sou
         .set({ visibilityState: 1, updatedAt: nowFb })
         .where(eq(items.sourceId, sourceId))
         .run();
-    case "taxes":
-      return db.delete(taxes).where(eq(taxes.sourceId, sourceId)).run();
+    case "taxes": {
+      // Soft-archive so Sales Tax Summary and account mapping keep the tax's registration number
+      // and rate for historical transactions (#998).
+      const row = db.select().from(taxes).where(eq(taxes.sourceId, sourceId)).get();
+      if (!row) return { changes: 0 };
+      const raw = isRecord(row.rawJson)
+        ? { ...row.rawJson, vis_state: 1, updated: nowFb }
+        : { vis_state: 1, updated: nowFb };
+      return db
+        .update(taxes)
+        .set({ visibilityState: 1, updatedAt: nowFb, rawJson: raw })
+        .where(eq(taxes.sourceId, sourceId))
+        .run();
+    }
     case "projects": {
       // Soft delete: it shows in the deleted view and can be restored (visibilityState 0).
       const row = db.select().from(projects).where(eq(projects.sourceId, sourceId)).get();

@@ -83,7 +83,7 @@ import { DatePicker } from "../date-input";
 import { FreeTextCombobox } from "../inputs";
 import type { Option } from "../inputs";
 import { UnsavedChangesGuard } from "../unsaved-changes";
-import { CreateTaxModal, EditClientModal } from "./paper-editor-modals";
+import { CREATE_TAX, CreateTaxModal, EditClientModal } from "./paper-editor-modals";
 import type { EditedClient, NewTax } from "./paper-editor-modals";
 
 /**
@@ -1091,6 +1091,9 @@ export interface CatalogItemOption {
   stock?: number | null;
   taxName1?: string;
   taxPercent1?: number;
+  taxName2?: string;
+  taxPercent2?: number;
+  compoundedTax?: boolean;
 }
 
 export interface TaxOption {
@@ -1207,9 +1210,6 @@ export function moveItem<T>(list: T[], from: number, to: number): T[] {
   next.splice(to, 0, item);
   return next;
 }
-
-/** The tax picker's "+ Create Tax" choice (not a tax). */
-const CREATE_TAX = "__create_tax__";
 
 export function PaperDocumentEditor({
   type = "invoice",
@@ -1720,6 +1720,9 @@ export function PaperDocumentEditor({
             rate: matched.rate,
             taxName1: matched.taxName1,
             taxPercent1: matched.taxPercent1,
+            taxName2: matched.taxName2,
+            taxPercent2: matched.taxPercent2,
+            compoundedTax: matched.compoundedTax,
             itemSourceId: matched.itemSourceId,
           }
         : { name: val, itemSourceId: undefined },
@@ -1837,6 +1840,7 @@ export function PaperDocumentEditor({
       ) : null}
       {creatingTaxFor && onCreateTax ? (
         <CreateTaxModal
+          description="The tax is added to Settings → Taxes and to this line."
           onClose={() => setCreatingTaxFor(null)}
           onSave={async (tax) => {
             const created = await onCreateTax(tax);

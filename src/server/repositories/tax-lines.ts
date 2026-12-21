@@ -37,7 +37,7 @@ import {
 } from "../../shared/document-math";
 import { isDiscountableLine } from "../../shared/late-payments";
 import { lineAmountIn, moneyScale, percentOfMinor } from "../../shared/money";
-import { loadPrepaymentRule } from "./account-mapping";
+import { loadPrepaymentRule, uniqueTaxesByName } from "./account-mapping";
 import type { TaxRules } from "./account-mapping";
 import { billTaxBases, billTaxedNetMinor, billTaxes } from "./bill-tax";
 import { loadReportBusinessInfo } from "./business-info";
@@ -272,7 +272,17 @@ export function otherIncomeTaxes(
 export function otherIncomeTaxLines(db: DatabaseClient, baseCurrency: string): TaxLine[] {
   const out: TaxLine[] = [];
   const isCompound = compoundTaxLookup(
-    db.select({ name: taxes.name, compound: taxes.compound }).from(taxes).all(),
+    uniqueTaxesByName(
+      db
+        .select({
+          id: taxes.id,
+          name: taxes.name,
+          compound: taxes.compound,
+          visibilityState: taxes.visibilityState,
+        })
+        .from(taxes)
+        .all(),
+    ),
   );
   for (const oi of db.select().from(otherIncomes).all()) {
     if (oi.visibilityState === 1 || !oi.date) continue;
@@ -419,7 +429,17 @@ export function expenseTaxLines(
 ): TaxLine[] {
   const split = loadExpenseTaxSplit(db, rules);
   const isCompound = compoundTaxLookup(
-    db.select({ name: taxes.name, compound: taxes.compound }).from(taxes).all(),
+    uniqueTaxesByName(
+      db
+        .select({
+          id: taxes.id,
+          name: taxes.name,
+          compound: taxes.compound,
+          visibilityState: taxes.visibilityState,
+        })
+        .from(taxes)
+        .all(),
+    ),
   );
   const out: TaxLine[] = [];
   for (const e of db

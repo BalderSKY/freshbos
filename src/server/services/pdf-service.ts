@@ -22,6 +22,7 @@ import {
   resolveDocumentStyle,
 } from "../../shared/document-style";
 import type { DocumentFont, DocumentTemplate } from "../../shared/document-style";
+import { uniqueTaxesByName } from "../repositories/account-mapping";
 import { taxLabel, taxRegistrationNumbers } from "../../shared/document-style";
 import { getBusinessProfile, readSettings } from "../settings-store";
 import type { PdfImage } from "./pdf-image";
@@ -243,7 +244,17 @@ function getSenderInfo(db: DatabaseClient) {
     taxNumber: brand.showTaxNumber ? bs?.taxNumber || "" : "",
     /** Registration numbers of the user's taxes, by name, printed beside each tax (FreshBooks). */
     taxNumbers: taxRegistrationNumbers(
-      db.select({ name: taxes.name, number: taxes.number }).from(taxes).all(),
+      uniqueTaxesByName(
+        db
+          .select({
+            id: taxes.id,
+            name: taxes.name,
+            number: taxes.number,
+            visibilityState: taxes.visibilityState,
+          })
+          .from(taxes)
+          .all(),
+      ),
       brand.showTaxNumber,
     ),
     primaryColor: brand.accentColor,

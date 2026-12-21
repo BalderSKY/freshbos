@@ -69,7 +69,9 @@ import {
   shownSides,
 } from "./ledger";
 import {
+  activeFirstTaxes,
   createAccountMapper,
+  isActiveTax,
   loadCategoriesAt,
   loadPrepaymentRule,
   loadTaxRules,
@@ -2945,7 +2947,7 @@ function buildReport(
     }
 
     case "tax-summary": {
-      const allTaxes = db.select().from(taxes).all();
+      const allTaxes = activeFirstTaxes(db.select().from(taxes).all());
       // Taxes are matched by name without regard to case (#970): "gst" on a line is the GST tax.
       const taxKey = (name: string) => name.trim().toLowerCase();
       const taxByName = new Map<string, (typeof allTaxes)[number]>();
@@ -3403,8 +3405,11 @@ function buildReport(
       const inPeriod = taxPaymentsForPeriod(db, currency, period.start, period.end);
       // The taxes it can be filtered to: every configured tax, and any other a payment names.
       const taxOptions = new Map<string, string>();
-      for (const t of db.select({ name: taxes.name }).from(taxes).all())
-        if (t.name?.trim() && !taxOptions.has(taxKeyOf(t.name)))
+      for (const t of db
+        .select({ name: taxes.name, visibilityState: taxes.visibilityState })
+        .from(taxes)
+        .all())
+        if (isActiveTax(t) && t.name?.trim() && !taxOptions.has(taxKeyOf(t.name)))
           taxOptions.set(taxKeyOf(t.name), t.name.trim());
       for (const tp of db.select({ taxName: taxPayments.taxName }).from(taxPayments).all())
         if (tp.taxName.trim() && !taxOptions.has(taxKeyOf(tp.taxName)))
