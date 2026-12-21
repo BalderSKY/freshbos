@@ -181,3 +181,102 @@ test("pending timer Add ignores a second Enter and recovers after failure", asyn
   await expect(name).toBeHidden();
   expect(posts).toBe(2);
 });
+
+test("invoiced time entry lets you edit service and note while locking billed fields", async ({
+  page,
+}) => {
+  const client = await createClient(page);
+  const project = await create(page, "projects", {
+    title: uniq("Billed edit project"),
+    clientSourceId: client.sourceId,
+    projectType: "hourly_rate",
+    billingMethod: "project_rate",
+    rateAmount: 100,
+  });
+  const svc1 = await create(page, "services", { name: uniq("Initial svc") });
+  const svc2 = await create(page, "services", { name: uniq("Updated svc") });
+  const note = uniq("Before billing note");
+  const entry = await create(page, "timeEntries", {
+    clientSourceId: client.sourceId,
+    projectSourceId: project.sourceId,
+    serviceSourceId: svc1.sourceId,
+    note,
+    duration: 3600,
+    billable: true,
+    billed: false,
+    isLogged: true,
+    startedAt: `${new Date().toISOString().slice(0, 10)}T12:00:00`,
+  });
+  const invoice = (
+    await api(
+      page,
+      "POST",
+      `/api/resources/timeEntries/${entry.sourceId}/actions/generate_invoice`,
+      {},
+    )
+  ).data;
+
+  await page.goto("/time-tracking");
+  const row = page.getByRole("row").filter({ hasText: note });
+  await expect(row).toContainText("Billed");
+  await row.click();
+
+  const notice = page.getByText(/remove the time from its invoice, edit it, and add it back/i);
+  await expect(notice).toBeVisible();
+  // An invoice's id isn't its number (a FreshBooks import keeps FreshBooks' ids).
+  await expect(notice).not.toContainText(`#${invoice.sourceId}`);
+  await expect(page.getByLabel("Client", { exact: true })).toBeDisabled();
+  await expect(page.getByLabel("Project", { exact: true })).toBeDisabled();
+  await expect(page.getByLabel("Time (H:MM)")).toBeDisabled();
+  await expect(page.getByRole("checkbox", { name: "Billable" })).toBeDisabled();
+  await expect(page.getByLabel("Date", { exact: true })).toBeDisabled();
+  await expect(page.getByLabel("Service", { exact: true })).toBeEnabled();
+  await expect(page.getByLabel("Note", { exact: true })).toBeEnabled();
+
+  const updatedNote = uniq("After billing note");
+  await page.getByLabel("Service", { exact: true }).selectOption(svc2.sourceId);
+  await page.getByLabel("Note", { exact: true }).fill(updatedNote);
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+
+  const updatedRow = page.getByRole("row").filter({ hasText: updatedNote });
+  await expect(updatedRow).toContainText(svc2.name);
+  await expect(updatedRow).toContainText(/1:00\s*Billed/);
+
+  // The Week view doesn't take new hours for billed time either.
+  await page.getByRole("tab", { name: "Week" }).click();
+  const weekRow = page.getByRole("row").filter({ hasText: client.organization });
+  await expect(weekRow.locator("input")).toHaveCount(7);
+  const day = await weekRow
+    .locator("input")
+    .evaluateAll((cells) => cells.findIndex((c) => (c as HTMLInputElement).value === "1:00"));
+  await expect(weekRow.locator("input").nth(day)).not.toBeEditable();
+});
+
+test("a Week cell the server refuses shows its saved hours again", async ({ page }) => {
+  const client = await createClient(page);
+  const entry = await create(page, "timeEntries", {
+    clientSourceId: client.sourceId,
+    duration: 3600,
+    billable: true,
+    isLogged: true,
+    startedAt: `${new Date().toISOString().slice(0, 10)}T12:00:00`,
+  });
+  // A refusal the page can't foresee (a retainer period billed since, a member who left…).
+  await page.route(`**/api/resources/timeEntries/${entry.sourceId}`, (route) =>
+    route.request().method() === "PUT"
+      ? route.fulfill({ status: 409, json: { ok: false, error: "Refused for the test." } })
+      : route.fallback(),
+  );
+  await page.goto("/time-tracking");
+  await page.getByRole("tab", { name: "Week" }).click();
+  const weekRow = page.getByRole("row").filter({ hasText: client.organization });
+  await expect(weekRow.locator("input")).toHaveCount(7);
+  const day = await weekRow
+    .locator("input")
+    .evaluateAll((cells) => cells.findIndex((c) => (c as HTMLInputElement).value === "1:00"));
+  const cell = weekRow.locator("input").nth(day);
+  await cell.fill("2:00");
+  await cell.press("Tab");
+  await expect(page.getByText(/Could not save time: Refused for the test/)).toBeVisible();
+  await expect(cell).toHaveValue("1:00");
+});

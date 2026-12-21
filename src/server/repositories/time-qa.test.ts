@@ -3,6 +3,7 @@
  * one rate rule everywhere, invoice <-> time links, billed amounts, the billed-time lock, restores,
  * budgets and retainers.
  */
+import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 import * as schema from "../../db/schema";
 import { generateRetainerInvoice } from "../recurring/retainers";
@@ -447,6 +448,33 @@ describe("editing time entries", () => {
     expect(
       any(updateTypedResource(db, "timeEntries", e.sourceId, { note: "Fixed typo" })).note,
     ).toBe("Fixed typo");
+    // The service isn't locked on an invoiced entry: it can change (and clears stale service_name).
+    const s2 = create(db, "services", { name: "QA Review" });
+    db.update(schema.timeEntries)
+      .set({
+        rawJson: {
+          ...(any(getResource(db, "timeEntries", e.sourceId)).rawJson ?? {}),
+          service_name: "Old label",
+        },
+      })
+      .where(eq(schema.timeEntries.sourceId, e.sourceId))
+      .run();
+    const updatedService = any(
+      updateTypedResource(db, "timeEntries", e.sourceId, {
+        serviceSourceId: s2.sourceId,
+        note: "Updated after billing",
+      }),
+    );
+    expect(updatedService.serviceSourceId).toBe(s2.sourceId);
+    expect(updatedService.note).toBe("Updated after billing");
+    expect((updatedService.rawJson as Record<string, unknown>).service_name).toBeUndefined();
+    // Other billed fields remain locked.
+    expect(() => updateTypedResource(db, "timeEntries", e.sourceId, { billable: false })).toThrow(
+      /billable flag/,
+    );
+    expect(() =>
+      updateTypedResource(db, "timeEntries", e.sourceId, { identitySourceId: "other-user" }),
+    ).toThrow(/team member/);
     // Re-sending unchanged values is fine (a form that sends everything).
     updateTypedResource(db, "timeEntries", e.sourceId, { duration: 3600, billable: true });
 
@@ -460,11 +488,15 @@ describe("editing time entries", () => {
 
   it("time marked billed by hand is unlocked by marking it unbilled", async () => {
     const db = setup();
+    const s2 = create(db, "services", { name: "QA Review" });
     const e = entry(db, { duration: 3600 });
     await action(db, "timeEntries", e.sourceId, "mark_billed");
     expect(() => updateTypedResource(db, "timeEntries", e.sourceId, { duration: 60 })).toThrow(
       /Mark it unbilled first/,
     );
+    expect(() =>
+      updateTypedResource(db, "timeEntries", e.sourceId, { serviceSourceId: s2.sourceId }),
+    ).toThrow(/Mark it unbilled first/);
     expect((await action(db, "timeEntries", e.sourceId, "mark_unbilled")).ok).toBe(true);
     expect(any(updateTypedResource(db, "timeEntries", e.sourceId, { duration: 60 })).duration).toBe(
       60,
