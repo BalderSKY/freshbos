@@ -5,12 +5,14 @@
  */
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { APP_NAME, REPO_URL } from "../../shared/app-info";
+import { createTestDirectory } from "../directory/test-directory";
 import { createTeamMemberRecord, listTeamMembers } from "../services/auth-service";
 import { configureEmailBinding } from "../services/email-service";
 import { writeSettingsSection } from "../settings-store";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
 import { listNotificationEmails } from "./notification-emails";
 import { runSecurityAlertsStep, securityAlertsPendingAt } from "./security-alerts";
+import type { SecurityFeedCache } from "./security-alerts";
 
 const REPO = new URL(REPO_URL).pathname.slice(1);
 const ADVISORIES_URL = `https://api.github.com/repos/${REPO}/security-advisories?state=published&per_page=100`;
@@ -52,7 +54,14 @@ function github(advisories: unknown[], announcements: unknown[] = []) {
   });
 }
 
-async function setup(vars: Record<string, unknown> = {}) {
+function githubManifest(advisories: unknown[], announcements: unknown[] = []) {
+  return vi.fn(async (url: string, _init?: RequestInit) => {
+    if (url === NOTICE_URL) return Response.json({ announcements, advisories });
+    return new Response("should not be called", { status: 500 });
+  });
+}
+
+async function setup(vars: Record<string, unknown> = {}, sharedCache?: SecurityFeedCache) {
   const t = createTestApp();
   apps.push(t);
   expect(
@@ -66,13 +75,14 @@ async function setup(vars: Record<string, unknown> = {}) {
       { email: `${role}@example.com`, firstName: role, role },
       { status: "Active" },
     );
-  const step = (fetch: ReturnType<typeof github>, now: number) =>
+  const step = (fetch: (input: string, init?: RequestInit) => Promise<Response>, now: number) =>
     runSecurityAlertsStep({
       db: t.db,
       sqlite: t.sqlite,
       fetch,
       recordEvent: t.services.recordEvent,
       vars: { FRESHBOS_REPOSITORY: "jane/freshbos", ...vars },
+      sharedCache,
       now,
     });
   const emails = (kind: string) => listNotificationEmails(t.db).filter((e) => e.kind === kind);
@@ -316,5 +326,208 @@ describe("announced security release emails", () => {
       NOW + DAY,
     );
     expect(emails("security_release_announced")).toHaveLength(2);
+  });
+});
+
+describe("security-releases.json advisories manifest (#955)", () => {
+  it("reads shipped advisories from security-releases.json without hitting api.github.com", async () => {
+    const { step, emails } = await setup();
+    const fetch = githubManifest([
+      {
+        ghsaId: "GHSA-aaaa-bbbb-cccc",
+        severity: "high",
+        fixedVersion: "999.0.0",
+        summary: "Secret detail that must stay out of email",
+      },
+      { ghsaId: "GHSA-dddd-eeee-ffff", severity: "critical", fixedVersion: "v999.0.1" },
+      // Already fixed in the running version: ignored.
+      { ghsaId: "GHSA-gggg-hhhh-jjjj", severity: "critical", fixedVersion: "0.0.1" },
+    ]);
+    expect(await step(fetch, NOW)).toBe(NOW + DAY);
+    // Only raw.githubusercontent.com was fetched; api.github.com was never called.
+    expect(fetch.mock.calls.map((c) => c[0])).toEqual([NOTICE_URL]);
+    const sent = emails("security_advisory");
+    expect(sent.map((e) => e.toEmail).sort()).toEqual(["admin@example.com", TEST_OWNER.email]);
+    const body = sent[0].body;
+    expect(sent[0].subject).toBe(`Security update for ${APP_NAME}: update to 999.0.1`);
+    expect(body).toContain("High severity, fixed in 999.0.0");
+    expect(body).toContain("Critical severity, fixed in 999.0.1");
+    expect(body).toContain(`${REPO_URL}/security/advisories/GHSA-aaaa-bbbb-cccc`);
+    expect(body).not.toContain("v999.0.1");
+    expect(body).not.toContain("GHSA-gggg-hhhh-jjjj");
+    expect(body).not.toContain("Secret detail");
+
+    // Next day with the same manifest: nobody emailed again, still no api.github.com call.
+    expect(await step(fetch, NOW + DAY)).toBe(NOW + 2 * DAY);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(emails("security_advisory")).toHaveLength(2);
+
+    // An empty advisories array also satisfies the check without hitting api.github.com.
+    const emptyFetch = githubManifest([]);
+    expect(await step(emptyFetch, NOW + 2 * DAY)).toBe(NOW + 3 * DAY);
+    expect(emptyFetch.mock.calls.map((c) => c[0])).toEqual([NOTICE_URL]);
+  });
+
+  it("falls back to api.github.com when security-releases.json omits advisories, has non-array advisories, or fails", async () => {
+    // 1) Manifest has non-array advisories -> falls back to api.github.com and waits a day.
+    const { step, emails } = await setup();
+    const badType = vi.fn(async (url: string) => {
+      if (url === NOTICE_URL) return Response.json({ announcements: [], advisories: "bad" });
+      if (url === ADVISORIES_URL)
+        return Response.json([advisory("GHSA-aaaa-bbbb-cccc", "high", "999.0.0")]);
+      return new Response("not found", { status: 404 });
+    });
+    expect(await step(badType, NOW)).toBe(NOW + DAY);
+    expect(badType.mock.calls.map((c) => c[0])).toEqual([NOTICE_URL, ADVISORIES_URL]);
+    expect(emails("security_advisory")).toHaveLength(2);
+
+    // 2) Manifest fails (500), api.github.com succeeds -> emails the new advisory and retries in an hour.
+    const manifestDown = vi.fn(async (url: string) => {
+      if (url === NOTICE_URL) return new Response("server error", { status: 500 });
+      if (url === ADVISORIES_URL)
+        return Response.json([advisory("GHSA-dddd-eeee-ffff", "critical", "999.1.0")]);
+      return new Response("not found", { status: 404 });
+    });
+    expect(await step(manifestDown, NOW + DAY)).toBe(NOW + DAY + HOUR);
+    expect(manifestDown.mock.calls.map((c) => c[0])).toEqual([NOTICE_URL, ADVISORIES_URL]);
+    const later = emails("security_advisory").filter((e) => e.body.includes("GHSA-dddd-eeee-ffff"));
+    expect(later).toHaveLength(2);
+
+    // 3) Manifest returns 404, api.github.com succeeds -> waits a day.
+    const manifest404 = vi.fn(async (url: string) => {
+      if (url === NOTICE_URL) return new Response("not found", { status: 404 });
+      if (url === ADVISORIES_URL)
+        return Response.json([advisory("GHSA-kkkk-mmmm-pppp", "medium", "999.2.0")]);
+      return new Response("not found", { status: 404 });
+    });
+    expect(await step(manifest404, NOW + DAY + HOUR)).toBe(NOW + 2 * DAY + HOUR);
+    expect(manifest404.mock.calls.map((c) => c[0])).toEqual([NOTICE_URL, ADVISORIES_URL]);
+    expect(
+      emails("security_advisory").filter((e) => e.body.includes("GHSA-kkkk-mmmm-pppp")),
+    ).toHaveLength(2);
+  });
+
+  it("deduplicates across manifest, duplicates, and API fallback, and respects UPDATE_CHECK=off", async () => {
+    const { step, emails } = await setup();
+    // Duplicate GHSA in the same manifest (with differing case): emailed once.
+    const dupManifest = githubManifest([
+      { ghsaId: "ghsa-AAAA-bbbb-cccc", severity: "high", fixedVersion: "999.0.0" },
+      { ghsaId: "GHSA-aaaa-bbbb-cccc", severity: "high", fixedVersion: "999.0.0" },
+    ]);
+    expect(await step(dupManifest, NOW)).toBe(NOW + DAY);
+    const first = emails("security_advisory");
+    expect(first).toHaveLength(2);
+    expect(first[0].body.match(/GHSA-aaaa-bbbb-cccc/g)).toHaveLength(1);
+
+    // Later fallback to api.github.com with the same GHSA: already claimed, not emailed again.
+    const apiFallback = github([advisory("GHSA-aaaa-bbbb-cccc", "high", "999.0.0")]);
+    expect(await step(apiFallback, NOW + DAY)).toBe(NOW + 2 * DAY);
+    expect(emails("security_advisory")).toHaveLength(2);
+
+    // UPDATE_CHECK=off skips both network and shared cache.
+    const cacheGet = vi.fn(async () => null);
+    const off = await setup({ UPDATE_CHECK: "off" }, { get: cacheGet, set: vi.fn(async () => {}) });
+    const offFetch = githubManifest([
+      { ghsaId: "GHSA-aaaa-bbbb-cccc", severity: "high", fixedVersion: "999.0.0" },
+    ]);
+    expect(await off.step(offFetch, NOW)).toBeNull();
+    expect(offFetch).not.toHaveBeenCalled();
+    expect(cacheGet).not.toHaveBeenCalled();
+    expect(off.emails("security_advisory")).toHaveLength(0);
+  });
+
+  it("ignores malformed manifest advisory entries safely", async () => {
+    const { step, emails } = await setup();
+    const fetch = githubManifest([
+      null,
+      7,
+      "not-an-object",
+      { ghsaId: "CVE-2026-1234", severity: "high", fixedVersion: "999.0.0" },
+      { ghsaId: "GHSA-1234", severity: "high", fixedVersion: "999.0.0" },
+      {
+        ghsaId: "GHSA-1111-2222-3333",
+        severity: "high",
+        fixedVersion: "999.0.0\nClick https://evil.example",
+      },
+      { ghsaId: "GHSA-4444-5555-6666", severity: "high", fixedVersion: "999.4.0.1" },
+      { ghsaId: "GHSA-7777-8888-9999", severity: "high", fixedVersion: "soon" },
+      { ghsaId: "GHSA-aaaa-bbbb-cccc", severity: "urgent", fixedVersion: "v999.3.0" },
+      { id: "GHSA-dddd-eeee-ffff", severity: "HIGH", patchedVersion: "999.4.0" },
+    ]);
+    expect(await step(fetch, NOW)).toBe(NOW + DAY);
+    expect(fetch.mock.calls.map((c) => c[0])).toEqual([NOTICE_URL]);
+    const sent = emails("security_advisory");
+    expect(sent).toHaveLength(2);
+    const body = sent[0].body;
+    expect(body).toContain("GHSA-aaaa-bbbb-cccc");
+    expect(body).toContain("fixed in 999.3.0");
+    expect(body).toContain("High severity, fixed in 999.4.0");
+    expect(body).toContain("GHSA-dddd-eeee-ffff");
+    expect(body).not.toMatch(/evil\.example|urgent|CVE-2026|999\.4\.0\.1|soon/);
+  });
+
+  it("shares the fetched manifest across businesses via the directory cache and survives cache failures", async () => {
+    const dir = createTestDirectory();
+    const sharedCache: SecurityFeedCache = {
+      get: () => dir.client.getSecurityAlertsCache(),
+      set: (value) => dir.client.setSecurityAlertsCache(value),
+    };
+    const bizA = await setup({}, sharedCache);
+    const bizB = await setup({}, sharedCache);
+
+    const fetchDay1 = githubManifest(
+      [{ ghsaId: "GHSA-aaaa-bbbb-cccc", severity: "high", fixedVersion: "999.0.0" }],
+      [{ version: "999.1.0", releaseAt: "2026-12-22T15:00:00Z", severity: "critical" }],
+    );
+    // Business A fetches once and populates the install cache.
+    expect(await bizA.step(fetchDay1, NOW)).toBe(NOW + DAY);
+    expect(fetchDay1).toHaveBeenCalledTimes(1);
+    expect(bizA.emails("security_advisory")).toHaveLength(2);
+    expect(bizA.emails("security_release_announced")).toHaveLength(2);
+
+    // Business B runs 2 hours later: reads from the shared cache with zero GitHub requests.
+    expect(await bizB.step(fetchDay1, NOW + 2 * HOUR)).toBe(NOW + 2 * HOUR + DAY);
+    expect(fetchDay1).toHaveBeenCalledTimes(1);
+    expect(bizB.emails("security_advisory")).toHaveLength(2);
+    expect(bizB.emails("security_release_announced")).toHaveLength(2);
+
+    // Next day: cache has expired; Business A refreshes with a new advisory, Business B reuses it.
+    const fetchDay2 = githubManifest([
+      { ghsaId: "GHSA-aaaa-bbbb-cccc", severity: "high", fixedVersion: "999.0.0" },
+      { ghsaId: "GHSA-dddd-eeee-ffff", severity: "critical", fixedVersion: "999.2.0" },
+    ]);
+    expect(await bizA.step(fetchDay2, NOW + DAY)).toBe(NOW + 2 * DAY);
+    expect(fetchDay2).toHaveBeenCalledTimes(1);
+    expect(
+      bizA.emails("security_advisory").filter((e) => e.body.includes("GHSA-dddd-eeee-ffff")),
+    ).toHaveLength(2);
+
+    expect(await bizB.step(fetchDay2, NOW + 2 * HOUR + DAY)).toBe(NOW + 2 * HOUR + 2 * DAY);
+    expect(fetchDay2).toHaveBeenCalledTimes(1);
+    expect(
+      bizB.emails("security_advisory").filter((e) => e.body.includes("GHSA-dddd-eeee-ffff")),
+    ).toHaveLength(2);
+
+    // Incomplete fetch (manifest down) does not overwrite the cache.
+    const beforeFailure = await sharedCache.get();
+    const failingFetch = vi.fn(async () => new Response("rate limited", { status: 403 }));
+    expect(await bizA.step(failingFetch, NOW + 2 * DAY)).toBe(NOW + 2 * DAY + HOUR);
+    expect(await sharedCache.get()).toBe(beforeFailure);
+
+    // Corrupt or throwing cache falls back cleanly to fetching from GitHub.
+    const brokenCache: SecurityFeedCache = {
+      get: vi.fn(async () => "{not-json"),
+      set: vi.fn(async () => {
+        throw new Error("directory unavailable");
+      }),
+    };
+    const bizC = await setup({}, brokenCache);
+    const fallbackFetch = githubManifest([
+      { ghsaId: "GHSA-kkkk-mmmm-pppp", severity: "low", fixedVersion: "999.5.0" },
+    ]);
+    expect(await bizC.step(fallbackFetch, NOW)).toBe(NOW + DAY);
+    expect(fallbackFetch).toHaveBeenCalledTimes(1);
+    expect(bizC.emails("security_advisory")).toHaveLength(2);
+    dir.sqlite.close();
   });
 });

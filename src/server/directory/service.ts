@@ -1739,6 +1739,15 @@ export class DirectoryService {
   meta(key: string): string | null {
     return getMeta(this.sqlite, key);
   }
+
+  /** Cached security-releases feed shared across businesses on this install (#955). */
+  getSecurityAlertsCache(): string | null {
+    return getMeta(this.sqlite, "security_alerts_cache");
+  }
+
+  setSecurityAlertsCache(value: string): void {
+    setMeta(this.sqlite, "security_alerts_cache", value);
+  }
 }
 
 /** The methods a business may call (Workers RPC: `FreshbosDirectoryDO.invoke`). */
@@ -1807,6 +1816,8 @@ export const DIRECTORY_METHODS = [
   "verifyTwoFactorCode",
   "exportMembers",
   "replaceMembers",
+  "getSecurityAlertsCache",
+  "setSecurityAlertsCache",
 ] as const satisfies ReadonlyArray<keyof DirectoryService>;
 export type DirectoryMethod = (typeof DIRECTORY_METHODS)[number];
 

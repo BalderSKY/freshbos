@@ -1,3 +1,8 @@
 {
-  "announcements": []
+  "announcements": [],
+  "advisories": [
+    { "ghsaId": "GHSA-4r89-5ff5-5c3w", "severity": "medium", "fixedVersion": "0.7.4" },
+    { "ghsaId": "GHSA-5fm4-hqph-j2c4", "severity": "high", "fixedVersion": "0.8.0" },
+    { "ghsaId": "GHSA-rxqg-mpf4-28q4", "severity": "critical", "fixedVersion": "0.8.0" }
+  ]
 }
