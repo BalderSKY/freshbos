@@ -1885,7 +1885,7 @@ export function ProjectDetailPage() {
         <section className="card">
           <div className="card-head">
             <h2>Project Services & Rates ({projectServices.length})</h2>
-            {(canEditProject && projectServices.length) || (canEditServices && visibility !== 1) ? (
+            {(canEditProject && projectServices.length) || (canEditServices && visibility !== 2) ? (
               <div className="actions">
                 {canEditProject && projectServices.length ? (
                   <button
@@ -1896,7 +1896,7 @@ export function ProjectDetailPage() {
                     Set Hour Budgets
                   </button>
                 ) : null}
-                {canEditServices && visibility !== 1 ? (
+                {canEditServices && visibility !== 2 ? (
                   <button
                     type="button"
                     className="btn sm"

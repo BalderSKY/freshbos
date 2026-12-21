@@ -28,13 +28,19 @@ test("a project's More Actions: FreshBooks' items and order, and Delete until it
   await page.goto(url);
   const archived = await openMenu(page);
   expect(archived.items).toEqual(["Generate Invoice", "Duplicate", "Restore", "Delete"]);
-  await archived.menu.getByRole("menuitem", { name: "Delete" }).click();
+  await page.keyboard.press("Escape");
+  await page.getByRole("tab", { name: /Services & Rates/ }).click();
+  await expect(page.getByRole("button", { name: /Add or Remove Services/ })).toBeVisible();
+  await (await openMenu(page)).menu.getByRole("menuitem", { name: "Delete" }).click();
   await expect(page).toHaveURL(/\/projects$/);
 
   await page.goto(url);
   const deleted = await openMenu(page);
   expect(deleted.items).toContain("Restore");
   expect(deleted.items).not.toContain("Delete");
+  await page.keyboard.press("Escape");
+  await page.getByRole("tab", { name: /Services & Rates/ }).click();
+  await expect(page.getByRole("button", { name: /Add or Remove Services/ })).toBeHidden();
 });
 
 test("an open expense's More Actions: Archive and Delete, also on a phone", async ({ page }) => {
