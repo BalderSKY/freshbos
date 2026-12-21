@@ -151,11 +151,12 @@ export function BusinessSwitcher({
               params={{ section: "business" }}
               role="menuitem"
               style={itemStyle}
+              onClick={() => setOpen(false)}
             >
               <SettingsIcon size={14} aria-hidden="true" /> Business settings
             </Link>
           ) : null}
-          <Link to="/account" role="menuitem" style={itemStyle}>
+          <Link to="/account" role="menuitem" style={itemStyle} onClick={() => setOpen(false)}>
             <UserRound size={14} aria-hidden="true" /> My Account
           </Link>
         </div>
