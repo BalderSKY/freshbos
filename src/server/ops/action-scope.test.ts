@@ -228,6 +228,7 @@ describe("send_by_email", () => {
       lines: [{ name: "Refund", qty: 1, unitCost: 10 }],
     });
     expect(credit.status).toBe(201);
+    const before = sent.length;
     as("accountant");
     const res = await t.request(
       "POST",
@@ -235,13 +236,86 @@ describe("send_by_email", () => {
       { attachPdf: false },
     );
     expect(res.status).toBe(403);
+    expect(sent.length).toBe(before);
     as("owner");
     const ok = await t.request(
       "POST",
       `/api/resources/creditNotes/${credit.json.data.sourceId}/actions/send_by_email`,
-      { clientSourceId: acme, attachPdf: false },
+      {},
     );
     expect(ok.status, JSON.stringify(ok.json)).toBe(200);
+    expect(ok.json.email.clientSourceId).toBe(acme);
+    expect(ok.json.email.toEmail).toBe("acme@example.com");
+    expect(sent.length).toBe(before + 1);
+    expect(sent.at(-1)?.to).toEqual(["acme@example.com"]);
+  });
+
+  it("falls back to a credit note's own client while enforcing Client Access and recipient email", async () => {
+    as("owner");
+    const acmeCredit = (
+      await t.request("POST", "/api/resources/creditNotes", {
+        clientSourceId: acme,
+        lines: [{ name: "Service credit", qty: 1, unitCost: 25 }],
+      })
+    ).json.data.sourceId;
+    const globexCredit = (
+      await t.request("POST", "/api/resources/creditNotes", {
+        clientSourceId: globex,
+        lines: [{ name: "Hidden client credit", qty: 1, unitCost: 30 }],
+      })
+    ).json.data.sourceId;
+    const noEmailClient = (
+      await t.request("POST", "/api/resources/clients", {
+        organization: "No Email Co.",
+      })
+    ).json.data.sourceId;
+    const noEmailCredit = (
+      await t.request("POST", "/api/resources/creditNotes", {
+        clientSourceId: noEmailClient,
+        lines: [{ name: "Credit without email", qty: 1, unitCost: 15 }],
+      })
+    ).json.data.sourceId;
+
+    // A manager can send a visible credit note without passing clientSourceId.
+    as("manager");
+    const before = sent.length;
+    const ok = await t.request(
+      "POST",
+      `/api/resources/creditNotes/${acmeCredit}/actions/send_by_email`,
+      {},
+    );
+    expect(ok.status, JSON.stringify(ok.json)).toBe(200);
+    expect(ok.json.email.clientSourceId).toBe(acme);
+    expect(ok.json.email.toEmail).toBe("acme@example.com");
+    expect(sent.length).toBe(before + 1);
+
+    // Out of Client Access scope: refused without leaking or sending.
+    const hiddenOwn = await t.request(
+      "POST",
+      `/api/resources/creditNotes/${globexCredit}/actions/send_by_email`,
+      {},
+    );
+    expect(hiddenOwn.status).toBe(404);
+    expect(JSON.stringify(hiddenOwn.json)).not.toContain("globex@example.com");
+
+    const hiddenTarget = await t.request(
+      "POST",
+      `/api/resources/creditNotes/${acmeCredit}/actions/send_by_email`,
+      { clientSourceId: globex },
+    );
+    expect(hiddenTarget.status).toBe(404);
+    expect(JSON.stringify(hiddenTarget.json)).not.toContain("globex@example.com");
+
+    // A credit note whose client has no email fails cleanly with 400.
+    as("owner");
+    const missingEmail = await t.request(
+      "POST",
+      `/api/resources/creditNotes/${noEmailCredit}/actions/send_by_email`,
+      {},
+    );
+    expect(missingEmail.status).toBe(400);
+    expect(String(missingEmail.json.error ?? "")).toContain("No recipient email address");
+    expect(sent.length).toBe(before + 1);
   });
 
   it("counts towards the hourly email limit", async () => {
