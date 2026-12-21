@@ -194,6 +194,13 @@ test("an agreement with no text can't be sent", async ({ page }) => {
 test("blank template names and agreement titles are refused, and deleted items can be restored (#1074, #1089)", async ({
   page,
 }) => {
+  let lastDialog = "";
+  page.removeAllListeners("dialog");
+  page.on("dialog", (d) => {
+    lastDialog = d.message();
+    void d.accept();
+  });
+
   // Blank template name shows inline error, clears on input, and deleted template can be restored.
   const tplName = uniq("Standard NDA");
   await page.goto("/agreements");
@@ -210,11 +217,7 @@ test("blank template names and agreement titles are refused, and deleted items c
   await expect(tplRow).toBeVisible();
 
   await tplRow.click();
-  let lastDialog = "";
-  page.once("dialog", (d) => {
-    lastDialog = d.message();
-    void d.accept();
-  });
+  lastDialog = "";
   await page.getByRole("button", { name: "Delete", exact: true }).click();
   await expect.poll(() => lastDialog).toContain("You can restore it later from Deleted templates.");
   await expect(tplRow).toHaveCount(0);
@@ -238,10 +241,6 @@ test("blank template names and agreement titles are refused, and deleted items c
   await expect(page).toHaveURL(/\/agreements\/[^/]+$/);
 
   lastDialog = "";
-  page.once("dialog", (d) => {
-    lastDialog = d.message();
-    void d.accept();
-  });
   await page.getByRole("button", { name: "Delete agreement", exact: true }).click();
   await expect
     .poll(() => lastDialog)
