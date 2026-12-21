@@ -11020,7 +11020,8 @@ function updateTypedResourceImpl(
           changed.push("date");
         if (billable !== Boolean(existing.billable)) changed.push("billable flag");
         if (projectSourceId !== (existing.projectSourceId ?? null)) changed.push("project");
-        if (serviceSourceId !== (existing.serviceSourceId ?? null)) changed.push("service");
+        if (!liveInvoice && serviceSourceId !== (existing.serviceSourceId ?? null))
+          changed.push("service");
         if (taskSourceId !== (existing.taskSourceId ?? null)) changed.push("task");
         if (clientSourceId !== (existing.clientSourceId ?? null)) changed.push("client");
         if (identitySourceId !== (existing.identitySourceId ?? null)) changed.push("team member");
@@ -11038,7 +11039,7 @@ function updateTypedResourceImpl(
         }
       }
 
-      const nextRaw = {
+      const nextRaw: Record<string, unknown> = {
         ...prevRaw,
         invoice_id: invoiceSourceId ? Number(invoiceSourceId) || invoiceSourceId : null,
         duration,
@@ -11057,6 +11058,8 @@ function updateTypedResourceImpl(
           ? { apply_to_retainer: Boolean(body.applyToRetainer) }
           : {}),
       };
+      // Drop any cached timer/import service label when the service changes so lists show the new one.
+      if (serviceSourceId !== (existing.serviceSourceId ?? null)) delete nextRaw.service_name;
 
       db.update(timeEntries)
         .set({

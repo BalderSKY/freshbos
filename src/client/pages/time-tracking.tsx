@@ -135,6 +135,17 @@ function entryIsLocked(e: GenericRow): boolean {
   return entryIsBilled(e) && !entryOnRetainer(e);
 }
 
+/** Billed on an invoice: service and note stay editable while billed fields stay locked. */
+function entryInvoiceId(e: GenericRow): string {
+  const r = entryRaw(e);
+  const rawId = (e as Raw).invoiceSourceId ?? r.invoice_id;
+  return rawId ? String(rawId) : "";
+}
+
+function entryIsOnInvoice(e: GenericRow): boolean {
+  return entryIsLocked(e) && Boolean(entryInvoiceId(e));
+}
+
 /** "Apply to retainer" for an entry being edited: on unless it was turned off. */
 function entryAppliesToRetainer(e: GenericRow): boolean {
   return entryOnRetainer(e) || entryRaw(e).apply_to_retainer !== false;
@@ -476,6 +487,9 @@ export function TimeTrackingPage() {
   const [newApplyToRetainer, setNewApplyToRetainer] = useState(true);
   // The same form edits an existing entry in place of its Day view row.
   const [editingEntryId, setEditingEntryId] = useState<string | null>(null);
+  // Set when editing an entry billed on an invoice (only service and note are editable).
+  const [editingInvoiceId, setEditingInvoiceId] = useState<string | null>(null);
+  const billedLocked = Boolean(editingInvoiceId);
 
   // Extra custom rows added in Week matrix view
   const [customWeekRows, setCustomWeekRows] = useState<
@@ -783,6 +797,7 @@ export function TimeTrackingPage() {
   const toggleInlineNew = () => {
     if (editingEntryId) {
       setEditingEntryId(null);
+      setEditingInvoiceId(null);
       clearEntryForm();
       setShowInlineNew(true);
       return;
@@ -791,10 +806,16 @@ export function TimeTrackingPage() {
   };
 
   const mayDelete = useMayDeleteTimeEntry();
-  const rightsOf = (e: GenericRow) => timeEntryRights(can, entryIsLocked(e), mayDelete(e));
+  const rightsOf = (e: GenericRow) => {
+    const rights = timeEntryRights(can, entryIsLocked(e), mayDelete(e));
+    // Time on an invoice opens to edit service and note; delete stays locked.
+    return entryIsOnInvoice(e)
+      ? { ...rights, canEdit: can("PUT", "/api/resources/timeEntries/_") }
+      : rights;
+  };
   const startEditEntry = (e: GenericRow) => {
-    if (entryIsLocked(e)) {
-      toast("This entry is on an invoice, so it can't be edited.", "error");
+    if (entryIsLocked(e) && !entryIsOnInvoice(e)) {
+      toast("This entry is marked billed, so it can't be edited. Mark it unbilled first.", "error");
       return;
     }
     if (!rightsOf(e).canEdit) return;
@@ -803,6 +824,7 @@ export function TimeTrackingPage() {
     setView("Day");
     setShowInlineNew(false);
     setEditingEntryId(e.sourceId);
+    setEditingInvoiceId(entryIsOnInvoice(e) ? entryInvoiceId(e) : null);
     setNewClientId(entryClientId(e));
     setNewProjectId(entryProjectId(e));
     setNewServiceId(entryServiceId(e));
@@ -860,6 +882,7 @@ export function TimeTrackingPage() {
 
   const cancelEditEntry = () => {
     setEditingEntryId(null);
+    setEditingInvoiceId(null);
     clearEntryForm();
   };
 
@@ -868,6 +891,26 @@ export function TimeTrackingPage() {
       (e) => e.sourceId === editingEntryId,
     );
     if (!entry) return cancelEditEntry();
+    if (editingInvoiceId) {
+      try {
+        await updateEntry.mutateAsync({
+          sourceId: entry.sourceId,
+          body: {
+            serviceSourceId: newServiceId || null,
+            note: newNote,
+          },
+        });
+      } catch (err) {
+        toast(
+          `Could not update time entry: ${err instanceof Error ? err.message : String(err)}`,
+          "error",
+        );
+        return;
+      }
+      toast("Time entry updated", "success");
+      cancelEditEntry();
+      return;
+    }
     // Start and end times: only sent when changed, so an untouched entry keeps its exact duration.
     const spanChanged = startEndMode && `${newStart}-${newEnd}` !== editStartEnd;
     if (spanChanged) {
@@ -946,6 +989,24 @@ export function TimeTrackingPage() {
         ...opts.style,
       }}
     >
+      {editingInvoiceId ? (
+        <div
+          role="status"
+          style={{
+            gridColumn: "1 / -1",
+            fontSize: 13,
+            color: "var(--text-muted)",
+            background: "var(--surface-muted)",
+            border: "1px solid var(--border)",
+            borderRadius: 6,
+            padding: "8px 10px",
+          }}
+        >
+          This entry is billed on an invoice, so only its service and note can be edited. To change
+          the hours, date, client, project, team member, or billable status, remove the time from
+          its invoice, edit it, and add it back.
+        </div>
+      ) : null}
       {timeLog.canPick ? (
         <TeamMemberSelect
           id="time-entry-member"
@@ -954,6 +1015,7 @@ export function TimeTrackingPage() {
           members={timeLog.members}
           currentUserId={currentUser.id}
           fallbackName={memberDisplayName(userNames, currentUser, entryMemberId)}
+          disabled={billedLocked}
         />
       ) : null}
       <div className="field">
@@ -962,6 +1024,7 @@ export function TimeTrackingPage() {
           id="time-entry-client"
           value={newClientId}
           options={[{ value: "", label: internalLabel }]}
+          disabled={billedLocked}
           onChange={(cid) => {
             setNewClientId(cid);
             // A project of another client no longer fits.
@@ -977,6 +1040,7 @@ export function TimeTrackingPage() {
           id="time-entry-project"
           className="select"
           value={newProjectId}
+          disabled={billedLocked}
           onChange={(e) => {
             setNewProjectId(e.target.value);
             setNewBillable(defaultBillable(newClientId, e.target.value));
@@ -1025,7 +1089,12 @@ export function TimeTrackingPage() {
       {editingEntryId ? (
         <div className="field">
           <label htmlFor="time-entry-date">Date</label>
-          <DatePicker id="time-entry-date" value={editDate} onChange={(v) => setEditDate(v)} />
+          <DatePicker
+            id="time-entry-date"
+            value={editDate}
+            disabled={billedLocked}
+            onChange={(v) => setEditDate(v)}
+          />
         </div>
       ) : null}
       {startEndMode ? (
@@ -1037,6 +1106,7 @@ export function TimeTrackingPage() {
               type="time"
               className="input"
               value={newStart}
+              disabled={billedLocked}
               onChange={(e) => setNewStart(e.target.value)}
             />
           </div>
@@ -1047,6 +1117,7 @@ export function TimeTrackingPage() {
               type="time"
               className="input"
               value={newEnd}
+              disabled={billedLocked}
               onChange={(e) => setNewEnd(e.target.value)}
             />
           </div>
@@ -1058,6 +1129,7 @@ export function TimeTrackingPage() {
             id="time-entry-duration"
             className="input"
             value={newDuration}
+            disabled={billedLocked}
             onChange={(e) => setNewDuration(e.target.value)}
             placeholder="H:MM"
             title="1:30, 1.5 or 1h30m"
@@ -1078,11 +1150,13 @@ export function TimeTrackingPage() {
             type="checkbox"
             className="ui-checkbox"
             checked={newBillable}
+            disabled={billedLocked}
             onChange={(e) => setNewBillable(e.target.checked)}
           />
           Billable
         </label>
-        {newBillable &&
+        {!billedLocked &&
+          newBillable &&
           retainerFor(
             newClientId || (newProjectId ? projectClientId(newProjectId) : ""),
             newProjectId,
@@ -1283,6 +1357,8 @@ export function TimeTrackingPage() {
       clearDraft();
     } catch (err) {
       toast(`Could not save time: ${err instanceof Error ? err.message : String(err)}`, "error");
+      // The cell shows what is saved, not the refused value.
+      clearDraft();
     }
   };
 
@@ -1916,11 +1992,15 @@ export function TimeTrackingPage() {
                       key={e.sourceId}
                       tabIndex={0}
                       title={
-                        entryIsLocked(e)
-                          ? "On an invoice, so it can't be edited"
-                          : rightsOf(e).canEdit
-                            ? "Click to edit"
+                        entryIsOnInvoice(e)
+                          ? rightsOf(e).canEdit
+                            ? "Click to edit service or note (billed fields are locked)"
                             : undefined
+                          : entryIsLocked(e)
+                            ? "Marked billed — mark it unbilled to edit"
+                            : rightsOf(e).canEdit
+                              ? "Click to edit"
+                              : undefined
                       }
                       style={{ cursor: rightsOf(e).canEdit ? "pointer" : "default" }}
                       onClick={() => startEditEntry(e)}
@@ -2276,6 +2356,7 @@ export function TimeTrackingPage() {
                         const cellKey = `${row.rowId}::${wd.iso}`;
                         const existingSec = row.byDaySec[wd.iso] ?? 0;
                         const multi = (row.entriesByDay[wd.iso] ?? []).length > 1;
+                        const billed = (row.entriesByDay[wd.iso] ?? []).some(entryIsLocked);
                         const displayVal =
                           weekCellDrafts[cellKey] !== undefined
                             ? weekCellDrafts[cellKey]
@@ -2296,11 +2377,13 @@ export function TimeTrackingPage() {
                               }}
                               placeholder="0:00"
                               value={displayVal}
-                              readOnly={multi}
+                              readOnly={multi || billed}
                               title={
                                 multi
                                   ? "Several entries on this day: edit them in Day view"
-                                  : undefined
+                                  : billed
+                                    ? "Billed, so its hours can't change"
+                                    : undefined
                               }
                               onChange={(e) =>
                                 setWeekCellDrafts((prev) => ({
@@ -2577,11 +2660,15 @@ export function TimeTrackingPage() {
                       <tr
                         key={e.sourceId}
                         title={
-                          entryIsLocked(e)
-                            ? "On an invoice, so it can't be edited"
-                            : rightsOf(e).canEdit
-                              ? "Click to edit"
+                          entryIsOnInvoice(e)
+                            ? rightsOf(e).canEdit
+                              ? "Click to edit service or note (billed fields are locked)"
                               : undefined
+                            : entryIsLocked(e)
+                              ? "Marked billed — mark it unbilled to edit"
+                              : rightsOf(e).canEdit
+                                ? "Click to edit"
+                                : undefined
                         }
                         style={{ cursor: rightsOf(e).canEdit ? "pointer" : "default" }}
                         onClick={() => startEditEntry(e)}
