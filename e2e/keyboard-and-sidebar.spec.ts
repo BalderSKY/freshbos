@@ -1,4 +1,4 @@
-import { api, create, createClient, createInvoice, expect, test, uniq } from "./helpers";
+import { api, create, createClient, createInvoice, expect, test, today, uniq } from "./helpers";
 
 /** The sidebar lights the page you are on, and nothing above it that is another page. */
 test("the sidebar lights only the page that is open", async ({ page }) => {
@@ -31,7 +31,8 @@ test("the business menu closes when one of its links is followed", async ({ page
 
 test("a recent expense card opens with Enter", async ({ page }) => {
   const vendor = uniq("Keyboard Supply");
-  await create(page, "expenses", { vendor, amount: 12.5, date: "2026-03-02" });
+  // The cards are the four newest expenses by date: tomorrow's stays among them.
+  await create(page, "expenses", { vendor, amount: 12.5, date: today(1) });
   await page.goto("/expenses");
   const card = page.locator(".ui-receipt-card").filter({ hasText: vendor });
   await card.focus();
