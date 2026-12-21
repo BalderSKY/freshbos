@@ -15,7 +15,7 @@ export interface SettingsNavItem {
  * Shared by SettingsDetailPage and the five standalone pages (/settings/import, /ai, /mcp,
  * /webhooks, /backups) so they all show the same menu with the same visibility rules.
  */
-export const SETTINGS_NAV_ITEMS: readonly SettingsNavItem[] = [
+export const SETTINGS_NAV_ITEMS = [
   { id: "business", title: "Basic Information" },
   { id: "finance", title: "Tax and Financial Information" },
   { id: "brand", title: "Brand Appearance" },
@@ -36,7 +36,9 @@ export const SETTINGS_NAV_ITEMS: readonly SettingsNavItem[] = [
   { id: "oidc", title: "Single Sign-On (OIDC)" },
   { id: "backups", title: "Backups" },
   { id: "profile", title: "Account Profile & Security" },
-];
+] as const satisfies readonly SettingsNavItem[];
+
+export type SettingsSectionId = (typeof SETTINGS_NAV_ITEMS)[number]["id"];
 
 /** Filters settings menu items by role: Backups and Single Sign-On are owner-only; Webhooks is owner/admin-only. */
 export function visibleSettingsNavItems(permissions?: {
@@ -50,21 +52,10 @@ export function visibleSettingsNavItems(permissions?: {
   );
 }
 
-export function useVisibleSettingsNavItems(): SettingsNavItem[] {
-  const session = useSession();
-  return visibleSettingsNavItems(session.state?.permissions);
-}
-
-export function SettingsSectionNav({
-  current,
-  items,
-}: {
-  current: string;
-  items?: readonly SettingsNavItem[];
-}) {
+export function SettingsSectionNav({ current }: { current: string }) {
   const navigate = useNavigate();
-  const visible = useVisibleSettingsNavItems();
-  const list = items ?? visible;
+  const session = useSession();
+  const list = visibleSettingsNavItems(session.state?.permissions);
   const navRef = useRef<HTMLElement>(null);
 
   useEffect(() => {

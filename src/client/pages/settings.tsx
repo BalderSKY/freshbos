@@ -91,6 +91,7 @@ import { useCanRead } from "../lib/can";
 import { useAccountMappingOptions } from "./reporting/chart-of-accounts";
 import { ServicesChecklist } from "./ops/project-services-picker";
 import { SettingsSectionNav, visibleSettingsNavItems } from "./settings/settings-nav";
+import type { SettingsSectionId } from "./settings/settings-nav";
 
 /** Settings → Business → Date Format: Automatic (the locale's) or one of FreshBooks' formats. */
 function dateFormatOptions(locale: string) {
@@ -119,7 +120,7 @@ function withCurrentOption<T extends { value: string; label: string }>(
  * ========================================================================== */
 
 interface SettingsSectionMeta {
-  id: string;
+  id: SettingsSectionId;
   title: string;
   desc: string;
   icon: ReactNode;
