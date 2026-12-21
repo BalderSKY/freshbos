@@ -736,7 +736,7 @@ export function AiSettingsPage() {
               }}
             >
               <h2 style={{ margin: 0, fontSize: 16 }}>Status</h2>
-              <div style={{ display: "flex", gap: 8 }}>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
                 {status.counts.failed ? (
                   <button
                     type="button"

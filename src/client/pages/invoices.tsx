@@ -1919,6 +1919,7 @@ function ImportInvoicesCsvModal({
               {headers.length > 0 ? (
                 <>
                   <div
+                    className="phone-stack"
                     style={{
                       display: "grid",
                       gridTemplateColumns: "repeat(5, 1fr)",

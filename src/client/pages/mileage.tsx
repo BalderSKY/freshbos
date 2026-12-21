@@ -395,7 +395,10 @@ function TripModal({
             This trip's expense is on an invoice, so the trip can't change.
           </div>
         ) : null}
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
+        <div
+          className="phone-stack"
+          style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}
+        >
           <div className="field">
             <label htmlFor="trip-date">Date</label>
             <DatePicker id="trip-date" value={f.date} onChange={(v) => set("date", v)} />

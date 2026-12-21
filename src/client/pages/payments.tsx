@@ -1295,6 +1295,7 @@ export function PaymentsPage() {
                   </button>
                 </div>
                 <div
+                  className="phone-stack"
                   style={{
                     display: "grid",
                     gridTemplateColumns: "1.6fr 1fr 1fr 1.3fr 1fr auto",

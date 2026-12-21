@@ -854,7 +854,10 @@ export function ProjectsPage() {
                 <X size={16} />
               </button>
             </div>
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
+            <div
+              className="phone-stack"
+              style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}
+            >
               <div className="field">
                 <label>Date</label>
                 <DatePicker aria-label="Date" value={logDate} onChange={(v) => setLogDate(v)} />
@@ -1678,6 +1681,7 @@ export function ProjectDetailPage() {
 
           {showNewEntry && visibility === 0 && (
             <div
+              className="phone-stack"
               style={{
                 padding: 16,
                 background: "var(--surface-subtle)",
