@@ -94,7 +94,8 @@ export function assertDocumentNumberFree(
 
 /**
  * The default number for a new invoice, estimate or credit: the highest number shaped like the last
- * one created (same prefix and suffix, digits between), plus one. With none yet, 0000001.
+ * one created (same prefix and suffix, digits between), plus one. With none yet, or when the last
+ * has no digits, the highest plain number plus one (0000001 when there is none).
  */
 export function nextDocumentNumber(
   db: DatabaseClient,
@@ -108,25 +109,24 @@ export function nextDocumentNumber(
     .orderBy(desc(c.id))
     .limit(1)
     .get()?.number;
-  const parts = last ? splitDocumentNumber(last.trim()) : null;
-  let candidate: string;
-  if (!parts) {
-    candidate = "1".padStart(DEFAULT_WIDTH, "0");
-  } else {
-    // The highest number of the same shape, so imported or out-of-order numbers aren't reused.
-    const { prefix, suffix, digits } = parts;
-    const pattern = `${globLiteral(prefix)}[0-9]*${globLiteral(suffix)}`;
-    const middle = sql`substr(${c.number}, ${prefix.length + 1}, length(${c.number}) - ${prefix.length + suffix.length})`;
-    const row = db
-      .select({ max: sql<number | null>`max(cast(${middle} as integer))` })
-      .from(c.table)
-      .where(sql`${c.number} GLOB ${pattern} AND ${middle} NOT GLOB '*[^0-9]*'`)
-      .get();
-    const max = Number(row?.max ?? 0);
-    const highest = Number.isSafeInteger(max) && max > 0 ? BigInt(max) : 0n;
-    const base = highest > BigInt(digits) ? highest : BigInt(digits);
-    candidate = `${prefix}${(base + 1n).toString().padStart(digits.length, "0")}${suffix}`;
-  }
+  const parts = (last ? splitDocumentNumber(last.trim()) : null) ?? {
+    prefix: "",
+    digits: "0".padStart(DEFAULT_WIDTH, "0"),
+    suffix: "",
+  };
+  // The highest number of the same shape, so imported or out-of-order numbers aren't reused.
+  const { prefix, suffix, digits } = parts;
+  const pattern = `${globLiteral(prefix)}[0-9]*${globLiteral(suffix)}`;
+  const middle = sql`substr(${c.number}, ${prefix.length + 1}, length(${c.number}) - ${prefix.length + suffix.length})`;
+  const row = db
+    .select({ max: sql<number | null>`max(cast(${middle} as integer))` })
+    .from(c.table)
+    .where(sql`${c.number} GLOB ${pattern} AND ${middle} NOT GLOB '*[^0-9]*'`)
+    .get();
+  const max = Number(row?.max ?? 0);
+  const highest = Number.isSafeInteger(max) && max > 0 ? BigInt(max) : 0n;
+  const base = highest > BigInt(digits) ? highest : BigInt(digits);
+  let candidate = `${prefix}${(base + 1n).toString().padStart(digits.length, "0")}${suffix}`;
   // Rarely needed (a number longer than an integer, or one of another shape in the way).
   for (let i = 0; i < 100 && documentNumberInUse(db, kind, candidate); i++)
     candidate = incrementDocumentNumber(candidate);
