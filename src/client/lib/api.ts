@@ -422,6 +422,8 @@ const LINKED_RESOURCES: Record<string, string[]> = {
   timeEntries: ["projects"],
   // Creating a tax can add a sub-account under Sales Taxes Payable (#998).
   taxes: ["journalEntryAccounts", "journalEntrySubAccounts"],
+  // Adding, changing type of, or removing a bank account can add or remove a Chart of Accounts sub-account (#832, #1077).
+  bankConnections: ["journalEntryAccounts", "journalEntrySubAccounts"],
 };
 
 /** The resources whose lists and records go stale when `resource` is written. */

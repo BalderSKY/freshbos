@@ -3751,6 +3751,7 @@ table.report tr.indent td:first-child {
   .report-toolbar,
   .ui-floating-timer,
   .ui-floating-timer-pill,
+  .toast-wrap,
   .no-print {
     display: none !important;
   }
@@ -3784,6 +3785,42 @@ table.report tr.indent td:first-child {
   .ui-paper-sheet {
     box-shadow: none;
     border: 0;
+  }
+  /* Printer margins frame the page already, so trim the large on-screen sheet padding and spacing (#1088). */
+  .doc-view {
+    max-width: none !important;
+    margin: 0 !important;
+  }
+  .ui-paper-sheet {
+    border-radius: 0;
+    max-width: none;
+    padding: 12px 16px;
+  }
+  .ui-paper-sheet .ui-paper-meta-grid {
+    margin-top: 24px;
+  }
+  .ui-paper-sheet .ui-paper-rule,
+  .ui-paper-sheet .ui-paper-divider {
+    margin: 20px 0 8px;
+  }
+  .ui-paper-sheet .ui-paper-footer {
+    margin-top: 20px;
+  }
+  /* Keep totals, signature/acceptance, header blocks, and individual table rows from splitting mid-block across pages (#1088). */
+  .ui-paper-totals-wrap,
+  .ui-paper-totals,
+  .ui-paper-signature,
+  .ui-paper-top,
+  .ui-paper-meta-grid,
+  .ui-paper-lines-table tr,
+  .ui-paper-table tr {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+  .ui-paper-label,
+  .ui-paper-proposal-heading {
+    break-after: avoid;
+    page-break-after: avoid;
   }
   /* An invoice's or estimate's page prints the document alone, as its PDF does: not the open More Actions menu, banners, attachments, conversation or payments. */
   .doc-view > :not(:has(.ui-paper-sheet)) {
