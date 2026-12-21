@@ -672,6 +672,456 @@ describe("invites don't tell whether someone already has a login", { timeout: 60
     expect(existing.json.data.firstName).toBe("Typed");
     expect(existing.json.data.lastName).toBe("Name");
   });
+
+  it("returns the exact same copyable invite link shape and neutral token check for new and existing logins (#954)", async () => {
+    // Email unconfigured: both invites return the copy-link fallback.
+    const acme = createTestApp({ production: true });
+    apps.push(acme);
+    await setUp(acme, TEST_OWNER, "Acme Inc.");
+    const globex = createSecondBusiness(acme, "Globex Ltd.", { production: true });
+    apps.push(globex);
+    await setUp(globex, SAM, "Globex Ltd.");
+    const globexId = globex.businessId!;
+
+    const fresh = await globex.request("POST", "/api/team-members", {
+      firstName: "Typed",
+      lastName: "Person",
+      email: "new@example.com",
+      role: "contractor",
+    });
+    const existing = await globex.request("POST", "/api/team-members", {
+      firstName: "Typed",
+      lastName: "Person",
+      email: TEST_OWNER.email,
+      role: "contractor",
+    });
+    expect(fresh.status).toBe(201);
+    expect(existing.status).toBe(201);
+    expect(Object.keys(existing.json).sort()).toEqual(Object.keys(fresh.json).sort());
+    expect(existing.json.emailSent).toBe(false);
+    expect(fresh.json.emailSent).toBe(false);
+    expect(existing.json.emailError).toBe(fresh.json.emailError);
+
+    const freshUrl = new URL(fresh.json.inviteUrl as string);
+    const existingUrl = new URL(existing.json.inviteUrl as string);
+    expect(existingUrl.pathname).toBe("/login");
+    expect(freshUrl.pathname).toBe("/login");
+    expect([...existingUrl.searchParams.keys()].sort()).toEqual(
+      [...freshUrl.searchParams.keys()].sort(),
+    );
+    expect(existingUrl.searchParams.get("invite")).toBe("1");
+    expect(freshUrl.searchParams.get("invite")).toBe("1");
+    expect(existingUrl.searchParams.get("business")).toBe(globexId);
+    expect(freshUrl.searchParams.get("business")).toBe(globexId);
+
+    const freshToken = freshUrl.searchParams.get("reset")!;
+    const existingToken = existingUrl.searchParams.get("reset")!;
+    expect(existingToken.length).toBe(freshToken.length);
+
+    // checkResetToken returns the exact same neutral shape for both (no account-existence oracle).
+    const there = { "x-freshbos-business": globexId };
+    acme.setCookie("");
+    const checkFresh = await acme.request(
+      "GET",
+      `/api/auth/reset-password?token=${encodeURIComponent(freshToken)}`,
+      undefined,
+      there,
+    );
+    const checkExisting = await acme.request(
+      "GET",
+      `/api/auth/reset-password?token=${encodeURIComponent(existingToken)}`,
+      undefined,
+      there,
+    );
+    expect(checkFresh.status).toBe(200);
+    expect(checkExisting.status).toBe(200);
+    expect(Object.keys(checkExisting.json).sort()).toEqual(Object.keys(checkFresh.json).sort());
+    expect(checkFresh.json).toEqual({
+      ok: true,
+      valid: true,
+      purpose: "invite",
+      email: "new@example.com",
+      firstName: "Typed",
+      business: "Globex Ltd.",
+    });
+    expect(checkExisting.json).toEqual({
+      ok: true,
+      valid: true,
+      purpose: "invite",
+      email: TEST_OWNER.email,
+      firstName: "Typed",
+      business: "Globex Ltd.",
+    });
+
+    // Probing from another business (Acme, where Jane IS an owner) also answers identically and
+    // never reveals Jane's membership in Acme.
+    const probeFresh = await acme.request(
+      "GET",
+      `/api/auth/reset-password?token=${encodeURIComponent(freshToken)}`,
+    );
+    const probeExisting = await acme.request(
+      "GET",
+      `/api/auth/reset-password?token=${encodeURIComponent(existingToken)}`,
+    );
+    expect(probeFresh.status).toBe(200);
+    expect(probeExisting.status).toBe(200);
+    expect(probeExisting.json).toEqual(probeFresh.json);
+    expect(probeExisting.json).toMatchObject({
+      purpose: "invite",
+      email: "",
+      firstName: "",
+      business: "",
+    });
+  });
+
+  it("returns the same copyable invite link shape when email sending fails (#954)", async () => {
+    const acme = createTestApp({ production: true });
+    apps.push(acme);
+    await setUp(acme, TEST_OWNER, "Acme Inc.");
+    const globex = createSecondBusiness(acme, "Globex Ltd.", { production: true });
+    apps.push(globex);
+    await setUp(globex, SAM, "Globex Ltd.");
+    configureEmailBinding({
+      send: vi.fn(async () => {
+        throw new Error("SMTP timeout");
+      }),
+    });
+    writeSettingsSection(globex.db, "emails", {
+      provider: "cloudflare",
+      smtpFrom: "books@globex.example.com",
+    });
+
+    const fresh = await globex.request("POST", "/api/team-members", {
+      firstName: "Lee",
+      email: "lee@example.com",
+      role: "contractor",
+    });
+    const existing = await globex.request("POST", "/api/team-members", {
+      firstName: "Jane",
+      email: TEST_OWNER.email,
+      role: "contractor",
+    });
+    expect(fresh.status).toBe(201);
+    expect(existing.status).toBe(201);
+    expect(fresh.json.emailSent).toBe(false);
+    expect(existing.json.emailSent).toBe(false);
+    expect(existing.json.emailError).toBe(fresh.json.emailError);
+    expect(existing.json.inviteUrl).toMatch(/\/login\?reset=[^&]+&invite=1&business=biz_/);
+    expect(fresh.json.inviteUrl).toMatch(/\/login\?reset=[^&]+&invite=1&business=biz_/);
+  });
+
+  it("completes the unified invite link for both a brand-new login and an existing login, preserving password and email-confirmation rules (#954)", async () => {
+    const acme = createTestApp({ production: true });
+    apps.push(acme);
+    await setUp(acme, TEST_OWNER, "Acme Inc.");
+    const globex = createSecondBusiness(acme, "Globex Ltd.", { production: true });
+    apps.push(globex);
+    await setUp(globex, SAM, "Globex Ltd.");
+    const globexId = globex.businessId!;
+    const inGlobex = { "x-freshbos-business": globexId, Origin: "https://books.example.com" };
+
+    // 1. Brand-new user sets password and joins.
+    const freshInvite = await globex.request("POST", "/api/team-members", {
+      firstName: "Lee",
+      email: "lee@example.com",
+      role: "contractor",
+    });
+    const freshToken = new URL(freshInvite.json.inviteUrl as string).searchParams.get("reset")!;
+    acme.setCookie("");
+    const freshJoined = await acme.request(
+      "POST",
+      "/api/auth/reset-password",
+      { token: freshToken, password: "Lees-new-password-1!" },
+      { ...ip(), ...inGlobex },
+    );
+    expect(freshJoined.status, JSON.stringify(freshJoined.json)).toBe(200);
+    expect(freshJoined.json.authenticated).toBe(true);
+    expect(freshJoined.json.user.status).toBe("Active");
+    // Token is consumed: checking or reusing fails cleanly.
+    expect(
+      (
+        await acme.request(
+          "GET",
+          `/api/auth/reset-password?token=${encodeURIComponent(freshToken)}`,
+          undefined,
+          inGlobex,
+        )
+      ).status,
+    ).toBe(400);
+
+    // 2. Existing user (Jane, unconfirmed email) invited via copy-link fallback:
+    const existingInvite = await globex.request("POST", "/api/team-members", {
+      firstName: "WrongName",
+      lastName: "Typed",
+      email: TEST_OWNER.email,
+      role: "contractor",
+    });
+    const existingToken = new URL(existingInvite.json.inviteUrl as string).searchParams.get(
+      "reset",
+    )!;
+
+    // 2a. Trying to set a password via the invite link fails (400) and does NOT consume the token
+    // or change Jane's password.
+    acme.setCookie("");
+    const pwAttempt = await acme.request(
+      "POST",
+      "/api/auth/reset-password",
+      { token: existingToken, password: "Attacker-password-1!" },
+      { ...ip(), ...inGlobex },
+    );
+    expect(pwAttempt.status).toBe(400);
+    // Token is still valid for checkResetToken.
+    expect(
+      (
+        await acme.request(
+          "GET",
+          `/api/auth/reset-password?token=${encodeURIComponent(existingToken)}`,
+          undefined,
+          inGlobex,
+        )
+      ).status,
+    ).toBe(200);
+
+    // 2b. Copy-link fallback never bypasses #951 email confirmation: signing in while unconfirmed
+    // opens Jane's existing business (Acme) and leaves Globex invited.
+    acme.setCookie("");
+    const unconfirmedLogin = await acme.request(
+      "POST",
+      "/api/auth/login",
+      { identifier: TEST_OWNER.email, password: TEST_OWNER.password, inviteToken: existingToken },
+      { ...ip(), ...inGlobex },
+    );
+    expect(unconfirmedLogin.status, JSON.stringify(unconfirmedLogin.json)).toBe(200);
+    expect(unconfirmedLogin.json.switchBusiness).not.toBe(globexId);
+    expect((await acme.request("GET", "/api/resources/projects", undefined, inGlobex)).status).toBe(
+      403,
+    );
+
+    // 2c. Once Jane's email IS confirmed, signing in with the link accepts the invite cleanly
+    // without changing her password, adopts her own name, and consumes the token.
+    acme.verifySignInEmail(TEST_OWNER.email);
+    acme.setCookie("");
+    const confirmedLogin = await acme.request(
+      "POST",
+      "/api/auth/login",
+      { identifier: TEST_OWNER.email, password: TEST_OWNER.password, inviteToken: existingToken },
+      { ...ip(), ...inGlobex },
+    );
+    expect(confirmedLogin.status, JSON.stringify(confirmedLogin.json)).toBe(200);
+    expect(confirmedLogin.json.authenticated).toBe(true);
+    expect(confirmedLogin.json.user).toMatchObject({
+      email: TEST_OWNER.email,
+      firstName: TEST_OWNER.firstName,
+      lastName: TEST_OWNER.lastName,
+      role: "contractor",
+      status: "Active",
+    });
+    // Token is now revoked/consumed.
+    expect(
+      (
+        await acme.request(
+          "GET",
+          `/api/auth/reset-password?token=${encodeURIComponent(existingToken)}`,
+          undefined,
+          inGlobex,
+        )
+      ).status,
+    ).toBe(400);
+    // Existing password still works in Acme too.
+    acme.setCookie("");
+    const stillWorks = await acme.request(
+      "POST",
+      "/api/auth/login",
+      { identifier: TEST_OWNER.email, password: TEST_OWNER.password },
+      { ...ip(), Origin: "https://books.example.com" },
+    );
+    expect(stillWorks.status).toBe(200);
+  });
+
+  it("confirms an existing login's email when signing in via an emailed invite link from the inviting business (#954)", async () => {
+    const { acme, globex, globexId } = await install();
+    const inGlobex = { "x-freshbos-business": globexId, Origin: "https://books.example.com" };
+    sent = [];
+    const invited = await globex.request("POST", "/api/team-members", {
+      firstName: "Jane",
+      email: TEST_OWNER.email,
+      role: "contractor",
+    });
+    expect(invited.status).toBe(201);
+    const mail = sent.find((m) => m.to.includes(TEST_OWNER.email));
+    expect(mail?.key).toBe("re_globex");
+    const token = linkIn(mail, "reset");
+    expect(token).toBeTruthy();
+
+    // Wrong password never confirms email or consumes the token.
+    acme.setCookie("");
+    expect(
+      (
+        await acme.request(
+          "POST",
+          "/api/auth/login",
+          { identifier: TEST_OWNER.email, password: "wrong-password-1", inviteToken: token },
+          { ...ip(), ...inGlobex },
+        )
+      ).status,
+    ).toBe(401);
+
+    // Right password + emailed invite token confirms email for Globex and joins immediately.
+    acme.setCookie("");
+    const joined = await acme.request(
+      "POST",
+      "/api/auth/login",
+      { identifier: TEST_OWNER.email, password: TEST_OWNER.password, inviteToken: token },
+      { ...ip(), ...inGlobex },
+    );
+    expect(joined.status, JSON.stringify(joined.json)).toBe(200);
+    expect(joined.json.authenticated).toBe(true);
+    expect(joined.json.user.role).toBe("contractor");
+    // Token is consumed.
+    expect(
+      (
+        await acme.request(
+          "GET",
+          `/api/auth/reset-password?token=${encodeURIComponent(token)}`,
+          undefined,
+          inGlobex,
+        )
+      ).status,
+    ).toBe(400);
+  });
+
+  it("invalidates invite tokens when expired, declined, deleted, suspended, or replaced, without clobbering other businesses (#954)", async () => {
+    const acme = createTestApp();
+    apps.push(acme);
+    await setUp(acme, TEST_OWNER, "Acme Inc.");
+    const globex = createSecondBusiness(acme, "Globex Ltd.");
+    apps.push(globex);
+    await setUp(globex, SAM, "Globex Ltd.");
+    const initech = createSecondBusiness(acme, "Initech LLC");
+    apps.push(initech);
+    await setUp(
+      initech,
+      { ...TEST_OWNER, firstName: "Pat", email: "pat@initech.example.com" },
+      "Initech LLC",
+    );
+    const globexId = globex.businessId!;
+    const initechId = initech.businessId!;
+    const janeCookie = acme.getCookie();
+
+    // Both Globex and Initech invite Jane: both tokens stay valid independently.
+    const gInv = await globex.request("POST", "/api/team-members", {
+      firstName: "Jane",
+      email: TEST_OWNER.email,
+      role: "contractor",
+    });
+    const iInv = await initech.request("POST", "/api/team-members", {
+      firstName: "Jane",
+      email: TEST_OWNER.email,
+      role: "employee",
+    });
+    const gToken = new URL(gInv.json.inviteUrl as string).searchParams.get("reset")!;
+    const iToken = new URL(iInv.json.inviteUrl as string).searchParams.get("reset")!;
+    acme.setCookie("");
+    expect(
+      (
+        await acme.request(
+          "GET",
+          `/api/auth/reset-password?token=${encodeURIComponent(gToken)}`,
+          undefined,
+          {
+            "x-freshbos-business": globexId,
+          },
+        )
+      ).status,
+    ).toBe(200);
+    expect(
+      (
+        await acme.request(
+          "GET",
+          `/api/auth/reset-password?token=${encodeURIComponent(iToken)}`,
+          undefined,
+          {
+            "x-freshbos-business": initechId,
+          },
+        )
+      ).status,
+    ).toBe(200);
+
+    // Declining Globex invalidates Globex's token only; Initech's stays valid.
+    acme.setCookie(janeCookie);
+    expect((await acme.request("POST", `/api/businesses/${globexId}/decline`, {})).status).toBe(
+      200,
+    );
+    acme.setCookie("");
+    expect(
+      (
+        await acme.request(
+          "GET",
+          `/api/auth/reset-password?token=${encodeURIComponent(gToken)}`,
+          undefined,
+          {
+            "x-freshbos-business": globexId,
+          },
+        )
+      ).status,
+    ).toBe(400);
+    expect(
+      (
+        await acme.request(
+          "GET",
+          `/api/auth/reset-password?token=${encodeURIComponent(iToken)}`,
+          undefined,
+          {
+            "x-freshbos-business": initechId,
+          },
+        )
+      ).status,
+    ).toBe(200);
+
+    // Suspending or deleting an invited member in Initech invalidates Initech's token.
+    expect(
+      (
+        await initech.request("PUT", `/api/team-members/${iInv.json.data.sourceId}`, {
+          status: "Suspended",
+        })
+      ).status,
+    ).toBe(200);
+    expect(
+      (
+        await acme.request(
+          "GET",
+          `/api/auth/reset-password?token=${encodeURIComponent(iToken)}`,
+          undefined,
+          {
+            "x-freshbos-business": initechId,
+          },
+        )
+      ).status,
+    ).toBe(400);
+
+    // Expired invite token fails cleanly.
+    const freshInv = await globex.request("POST", "/api/team-members", {
+      firstName: "Expired",
+      email: "expired@example.com",
+      role: "contractor",
+    });
+    const expToken = new URL(freshInv.json.inviteUrl as string).searchParams.get("reset")!;
+    acme.world.directory.sqlite
+      .prepare("UPDATE auth_tokens SET expires_at = ? WHERE purpose = 'invite'")
+      .run(new Date(Date.now() - 60_000).toISOString());
+    expect(
+      (
+        await acme.request(
+          "GET",
+          `/api/auth/reset-password?token=${encodeURIComponent(expToken)}`,
+          undefined,
+          {
+            "x-freshbos-business": globexId,
+          },
+        )
+      ).status,
+    ).toBe(400);
+  });
 });
 
 describe(

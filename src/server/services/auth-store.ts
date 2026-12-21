@@ -655,14 +655,17 @@ export function createUserToken(
   sqlite: SqlLike,
   userSourceId: string,
   purpose: TokenPurpose,
+  replaceExisting = true,
 ): { token: string; expiresAt: Date } {
   const token = randomToken(32);
   const ttl = purpose === "invite" ? INVITE_TOKEN_TTL_MS : RESET_TOKEN_TTL_MS;
   const expiresAt = new Date(Date.now() + ttl);
-  // Only one live token per user and purpose.
-  sqlite
-    .prepare("DELETE FROM auth_tokens WHERE user_source_id = ? AND purpose = ?")
-    .run(userSourceId, purpose);
+  // Only one live token per user and purpose (unless the caller scopes replacements per business).
+  if (replaceExisting) {
+    sqlite
+      .prepare("DELETE FROM auth_tokens WHERE user_source_id = ? AND purpose = ?")
+      .run(userSourceId, purpose);
+  }
   sqlite
     .prepare(
       "INSERT INTO auth_tokens (token_hash, user_source_id, purpose, created_at, expires_at) VALUES (?, ?, ?, ?, ?)",
