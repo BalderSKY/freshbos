@@ -43,7 +43,7 @@ import type { TimeEntryListRow } from "../../shared/time-entry-list";
 import { LoadError, Loading, StatusBadge, useMenuDismiss } from "../components/ui";
 import { useToast } from "../components/toast";
 import { exportCsv } from "../lib/csv";
-import { defaultLocale, formatDate, formatDuration } from "../lib/format";
+import { defaultLocale, formatDate, formatDuration, formatHMM } from "../lib/format";
 import { useBusinessProfile, useToday } from "../lib/business";
 import { FEEDBACK_URL } from "../../shared/app-info";
 import { projectsForClient } from "./ops/projects";
@@ -64,6 +64,7 @@ import { useSession } from "../lib/session";
 import { useNewDocumentClientId } from "../lib/new-document-search";
 import {
   clockString,
+  durationInputError,
   entryStartMinutes,
   parseDurationInput,
   startEndToEntry,
@@ -193,19 +194,6 @@ function formatClock(minutes: number): string {
 function entryDurationSec(e: GenericRow): number {
   const r = entryRaw(e);
   return Number(entryCols(e).duration ?? r.duration ?? e.amount ?? 0) || 0;
-}
-
-/**
- * "H:MM", to the nearest minute, so a day's cells and the week or month total they add up to agree
- * (cutting the seconds showed 72:58 of cells under a 72:59 total). Time under a minute that was
- * logged shows as 0:01, never 0:00.
- */
-function formatHMM(seconds: number): string {
-  const sec = Math.max(0, Math.round(seconds));
-  const minutes = sec > 0 ? Math.max(1, Math.round(sec / 60)) : 0;
-  const h = Math.floor(minutes / 60);
-  const m = minutes % 60;
-  return `${h}:${String(m).padStart(2, "0")}`;
 }
 
 /** Strict duration parser: "" -> 0, "1:30" / "0:90" / "1.5" / "1h30m" -> seconds, else null. */
@@ -790,7 +778,7 @@ export function TimeTrackingPage() {
     }
     const sec = span ? span.duration : parseDurationStrict(newDuration);
     if (sec === null || sec <= 0) {
-      toast("Enter a duration greater than zero (e.g. 1:30)", "error");
+      toast(durationInputError(newDuration), "error");
       return;
     }
     const effectiveClient = newClientId || (newProjectId ? projectClientId(newProjectId) : "");
@@ -990,7 +978,7 @@ export function TimeTrackingPage() {
     }
     const sec = parseDurationStrict(newDuration);
     if (!startEndMode && (sec === null || sec <= 0)) {
-      toast("Enter a duration greater than zero (e.g. 1:30)", "error");
+      toast(durationInputError(newDuration), "error");
       return;
     }
     const effectiveClient = newClientId || (newProjectId ? projectClientId(newProjectId) : "");

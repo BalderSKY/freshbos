@@ -45,6 +45,13 @@ export function parseDurationInput(value: string): number | null {
   return null;
 }
 
+/** What's wrong with a typed duration that isn't above zero: not a duration at all ("-1:00"), or zero. */
+export function durationInputError(value: string): string {
+  return parseDurationInput(value) === null
+    ? `"${value.trim()}" is not a valid duration. Use h:mm (e.g. 1:30) or hours (e.g. 1.5).`
+    : "Enter a duration greater than zero (e.g. 1:30)";
+}
+
 /** A timer's seconds rounded to the nearest minute (at least one), as FreshBooks' timer logs them. */
 export function timerMinuteSeconds(seconds: number): number {
   return Math.max(60, Math.round(Math.max(0, seconds) / 60) * 60);

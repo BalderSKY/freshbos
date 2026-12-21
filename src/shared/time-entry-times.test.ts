@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
   clockString,
+  durationInputError,
   entryLocalStart,
   entryStartMinutes,
   entryStartMs,
@@ -130,6 +131,14 @@ describe("parseDurationInput", () => {
     expect(parseDurationInput("")).toBe(0);
     expect(parseDurationInput("abc")).toBeNull();
     expect(parseDurationInput("h")).toBeNull();
+  });
+  it("says whether a refused duration isn't one or is zero", () => {
+    for (const v of ["-1:00", "1:2abc", "1:1.5", "-1:90"])
+      expect(durationInputError(v)).toBe(
+        `"${v}" is not a valid duration. Use h:mm (e.g. 1:30) or hours (e.g. 1.5).`,
+      );
+    for (const v of ["", "0:00", "0.00001"])
+      expect(durationInputError(v)).toBe("Enter a duration greater than zero (e.g. 1:30)");
   });
 });
 
