@@ -93,6 +93,26 @@ test("bill with lines and tax, then paid", async ({ page }) => {
   const bill = bills.find((b: any) => b.vendorSourceId === vendorRow.sourceId);
   expect(bill).toMatchObject({ amount: "108.00", paidAmount: "108.00", status: "paid" });
   expect(bill.rawJson.tax_amount.amount).toBe("8.00");
+
+  // Changing only the notes doesn't send the lines, so the amounts can't move.
+  const save = async () => {
+    const put = page.waitForRequest(
+      (r) => r.method() === "PUT" && r.url().includes("/api/resources/bills/"),
+    );
+    await page.getByRole("button", { name: "Save Bill" }).click();
+    await expect(page.getByRole("dialog", { name: /^Edit Bill/ })).toBeHidden();
+    return (await put).postDataJSON();
+  };
+  await row.click();
+  await page.getByRole("button", { name: "Edit Bill" }).click();
+  await page.getByRole("dialog").getByLabel("Notes").fill("Paid by check");
+  const noteOnly = await save();
+  expect(noteOnly).toMatchObject({ notes: "Paid by check" });
+  expect(noteOnly).not.toHaveProperty("lines");
+  await row.click();
+  await page.getByRole("button", { name: "Edit Bill" }).click();
+  await lines.getByRole("textbox", { name: "Qty" }).nth(0).fill("3");
+  expect((await save()).lines).toHaveLength(2);
 });
 
 /** #717 a pasted amount with too many decimals stays in the field, refused, and the total still shows. */

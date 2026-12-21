@@ -12,7 +12,13 @@ import { billLineCategory } from "../../shared/bill-category";
 import type { BillLineCategory } from "../../shared/bill-category";
 import type { DatabaseClient } from "../../db/client";
 import { billPayments, bills } from "../../db/schema";
-import { minorStep, moneyScale, parseMinor, percentOfMinor } from "../../shared/money";
+import {
+  minorStep,
+  moneyScale,
+  parseMinor,
+  percentOfMinor,
+  roundMinorToCurrency,
+} from "../../shared/money";
 import type { TaxRules } from "./account-mapping";
 import { allocateCash } from "./cash-allocation";
 import type { CashDocument, CashEntry, CashStep } from "./cash-allocation";
@@ -34,6 +40,20 @@ function moneyMinor(value: unknown, currency?: string | null): number {
   if (v === undefined || v === null || v === "") return 0;
   const minor = parseMinor(typeof v === "number" ? String(v) : (v as string), moneyScale(currency));
   return Number.isFinite(minor) ? minor : 0;
+}
+
+/**
+ * Whether a bill's tax is exactly `rate` of `baseMinor`: whole units in JPY, or to the cent as JPY
+ * bills were stored before.
+ */
+function isTaxAtRate(
+  taxMinor: number,
+  baseMinor: number,
+  rate: string | null,
+  currency: string | null,
+): boolean {
+  const due = percentOfMinor(baseMinor, rate);
+  return taxMinor === due || taxMinor === roundMinorToCurrency(due, currency);
 }
 
 /** A bill's currency from its stored raw JSON (`currency_code`, else its amount's `code`). */
@@ -128,7 +148,7 @@ export function billTaxBases(
         !rate ||
         !(Number(rate) > 0) ||
         amount == null ||
-        percentOfMinor(base, rate) !== moneyMinorIn(amount)
+        !isTaxAtRate(moneyMinorIn(amount), base, rate, cur)
       ) {
         bases.set(name, null);
       } else {
@@ -252,6 +272,7 @@ export function pickBillTax(
   subtotalMinor: number,
   taxMinor: number,
   requested: { name: string | null; percent: string | null },
+  currency: string | null,
 ): { name: string; percent: string | null } | { choices: string[] } {
   const named = configured.filter((t): t is { name: string; amount: string | null } =>
     Boolean(t.name?.trim()),
@@ -264,7 +285,7 @@ export function pickBillTax(
     };
   }
   if (named.length === 0) return { name: "Tax", percent: requested.percent };
-  const matches = named.filter((t) => percentOfMinor(subtotalMinor, t.amount) === taxMinor);
+  const matches = named.filter((t) => isTaxAtRate(taxMinor, subtotalMinor, t.amount, currency));
   const pick = matches.length === 1 ? matches[0] : named.length === 1 ? named[0] : undefined;
   if (pick) return { name: pick.name.trim(), percent: requested.percent ?? pick.amount };
   return { choices: (matches.length > 1 ? matches : named).map((t) => t.name.trim()) };

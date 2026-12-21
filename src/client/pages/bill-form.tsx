@@ -284,7 +284,8 @@ export function useBillForm({
   const [dueDateInput, setDueDate] = useState(String(cols.dueDate ?? raw.due_date ?? ""));
   const issueDate = issueDateInput || today;
   const dueDate = dueDateInput || addDays(issueDate, 30);
-  const [currency, setCurrency] = useState(String(cols.currencyCode ?? raw.currency_code ?? ""));
+  const savedCurrency = String(cols.currencyCode ?? raw.currency_code ?? "");
+  const [currency, setCurrency] = useState(savedCurrency);
   const [notes, setNotes] = useState(String(cols.notes ?? raw.notes ?? ""));
   const [linesState, setLines] = useState<BillLineDraft[] | null>(null);
   // An edited bill's lines are read once the taxes are known (a tax at its rate stays automatic).
@@ -296,9 +297,10 @@ export function useBillForm({
             (bill as Json).amount as string | null,
             taxes,
             categoriesQuery.data,
+            savedCurrency || baseCurrency,
           )
         : [blankBillLine()],
-    [bill, taxes, categoriesQuery.data],
+    [bill, taxes, categoriesQuery.data, savedCurrency, baseCurrency],
   );
   const lines = linesState ?? initialLines;
   const updateLine = (key: string, patch: Partial<BillLineDraft>) =>
@@ -313,6 +315,8 @@ export function useBillForm({
   // In the bill currency's minor units: fils for KWD and the other three-decimal currencies (#601).
   const scale = moneyScale(cur);
   const totals = billTotalsMinor(lines, taxes, cur);
+  // Untouched lines aren't sent, so a bill keeps its amounts when only its notes or dates change.
+  const keepsLines = editing && !linesState && cur === (savedCurrency || baseCurrency);
   // Until the taxes load, a named tax has no known rate: its amount is only known if typed.
   const unknownTax = (name: string, typed: string) =>
     !taxesQuery.data && Boolean(name) && !typed.trim();
@@ -495,7 +499,7 @@ export function useBillForm({
         dueDate,
         currencyCode: cur,
         notes: notes.trim() || null,
-        lines: body,
+        ...(keepsLines ? {} : { lines: body }),
         ...(inboxItem ? { inboxDocument: documentRef(inboxItem) } : {}),
       };
       let savedId: string;
@@ -836,7 +840,7 @@ export function useBillForm({
               : "Couldn't load the tax rates. Enter the tax amount, or save to calculate it."}
           </div>
         ) : null}
-        {paidCents > 0 && totals.total < paidCents ? (
+        {!keepsLines && paidCents > 0 && totals.total < paidCents ? (
           <div className="notice" role="alert">
             The total can't be less than the {money(major(paidCents), cur)} already paid. Delete a
             payment first.
