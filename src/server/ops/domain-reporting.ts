@@ -150,8 +150,8 @@ export const ReportInput = z.object({
   record: z.string().max(120).optional(),
   /** Payments Collected: "invoice", "credit", "other-income" or "checkout-links" (Payment For). */
   paymentFor: reportParam,
-  /** Payments Collected: one payment method (#969). */
-  paymentMethod: z.string().max(60).optional(),
+  /** Payments Collected: one or more payment methods, comma-separated (#969, #996). */
+  paymentMethod: z.string().max(1000).optional(),
   /** Payments Collected: "1" for every currency (#969). */
   allCurrencies: reportParam,
   /** Time Entry Details and Team Utilization: one team member's time (their user id, #588, #974). */
@@ -174,10 +174,12 @@ export const ReportInput = z.object({
   changes: reportParam,
   /** Revenue by Client: "outstanding" for Total Outstanding (#964). */
   revenueType: reportParam,
-  /** Item Sales: one item, by its name (#966). */
+  /** Item Sales: one item, by its name (single-item alias for `items`, #966). */
   item: z.string().max(200).optional(),
-  /** Invoice Details and Item Sales: one invoice status, e.g. "paid" (#966). */
-  invoiceStatus: reportParam,
+  /** Item Sales: one or more items, comma-separated with `,` and `%` percent-encoded (#1002). */
+  items: z.string().max(4000).optional(),
+  /** Invoice Details (comma-separated multi-select) and Item Sales: invoice statuses (#966, #1002). */
+  invoiceStatus: z.string().max(100).optional(),
   /** Invoice Details: "paid" to apply the range to the paid date (#966). */
   dateField: reportParam,
   /** Reports with a Detail view: "details" (#966). */

@@ -35,7 +35,7 @@ export type ReportSearch = {
   record?: string;
   /** Payments Collected: invoice payments, credit, other income or checkout links (FreshBooks' "Payment For"). */
   paymentFor?: ReportPaymentFor;
-  /** Payments Collected: one payment method ("Credit Card", "Credit"…), #969. */
+  /** Payments Collected: one or more payment methods, comma-separated ("Cash,Credit Card"), #969, #996. */
   paymentMethod?: string;
   /** Reports offering All Currencies (Payments Collected, #969): every currency, each totaled. */
   allCurrencies?: 1;
@@ -59,9 +59,11 @@ export type ReportSearch = {
   changes?: string;
   /** Revenue by Client: "outstanding" for FreshBooks' Total Outstanding (#964). */
   revenueType?: string;
-  /** Item Sales: one item, by the name its rows show. */
+  /** Item Sales: one item, by the name its rows show (single-item alias for `items`, #966). */
   item?: string;
-  /** Invoice Details and Item Sales: one invoice status (draft, sent, viewed, partial, overdue, paid, auto-paid). */
+  /** Item Sales: one or more items, comma-separated with `,` and `%` percent-encoded (#1002). */
+  items?: string;
+  /** Invoice Details (multi-select, comma-separated) and Item Sales: invoice statuses (#966, #1002). */
   invoiceStatus?: string;
   /** Invoice Details: the date the range applies to, the issue date (default) or "paid". */
   dateField?: string;
@@ -94,8 +96,10 @@ export type ReportSearch = {
 export const REPORT_FILTER_PARAMS = {
   compare: /^(previous-period|previous-year)$/,
   paymentFor: /^(invoice|credit|other-income|checkout-links)$/,
-  // Letters (any language), digits, spaces and a little punctuation: "Credit Card", "Chèque".
-  paymentMethod: /^[\p{L}\p{N} .,'&()/+_-]{1,60}$/u,
+  // Letters (any language), digits, spaces and a little punctuation: "Credit Card", "Chèque";
+  // comma-separated for multi-select (#969, #996).
+  paymentMethod:
+    /^ *[\p{L}\p{N}.'&()/+_-][\p{L}\p{N} .'&()/+_-]{0,59}(, *[\p{L}\p{N}.'&()/+_-][\p{L}\p{N} .'&()/+_-]{0,59}){0,49}$/u,
   teamMember: /^[\w.@:-]{1,200}$/,
   clients: /^[\w.-]+(,[\w.-]+){0,99}$/,
   groupBy: /^[\w-]{1,40}$/,
@@ -105,9 +109,12 @@ export const REPORT_FILTER_PARAMS = {
   percentOfIncome: /^show$/,
   changes: /^(amount|percent|none)$/,
   revenueType: /^outstanding$/,
-  // An item's name, as Item Sales shows it: any text but line breaks.
+  // An item's name, as Item Sales shows it: any text but line breaks (single-item alias).
   item: /^[^\r\n]{1,200}$/,
-  invoiceStatus: /^(draft|sent|viewed|partial|overdue|paid|auto-paid)$/,
+  // One or more item names (or ids), comma-separated with `,` and `%` percent-encoded (#1002).
+  items: /^[^\r\n,]{1,300}(,[^\r\n,]{1,300}){0,49}$/,
+  invoiceStatus:
+    /^(draft|sent|viewed|partial|overdue|paid|auto-paid)(,(draft|sent|viewed|partial|overdue|paid|auto-paid)){0,6}$/,
   dateField: /^paid$/,
   view: /^details$/,
   limitTo: /^(internal|clients)$/,
@@ -176,7 +183,7 @@ export function validateReportSearch(search: Record<string, unknown>): ReportSea
   const paymentFor = str(search.paymentFor);
   if (paymentFor && (REPORT_PAYMENT_FOR as readonly string[]).includes(paymentFor))
     out.paymentFor = paymentFor as ReportPaymentFor;
-  const paymentMethod = str(search.paymentMethod, 60);
+  const paymentMethod = str(search.paymentMethod, 1000);
   if (paymentMethod && REPORT_FILTER_PARAMS.paymentMethod.test(paymentMethod))
     out.paymentMethod = paymentMethod;
   const allCurrencies = str(search.allCurrencies);
@@ -201,7 +208,12 @@ export function validateReportSearch(search: Record<string, unknown>): ReportSea
   }
   const item = str(search.item, 200);
   if (item && REPORT_FILTER_PARAMS.item.test(item)) out.item = item;
-  for (const key of ["invoiceStatus", "dateField", "view", "limitTo"] as const) {
+  const items = str(search.items, 4000);
+  if (items && REPORT_FILTER_PARAMS.items.test(items)) out.items = items;
+  const invoiceStatus = str(search.invoiceStatus, 100);
+  if (invoiceStatus && REPORT_FILTER_PARAMS.invoiceStatus.test(invoiceStatus))
+    out.invoiceStatus = invoiceStatus;
+  for (const key of ["dateField", "view", "limitTo"] as const) {
     const value = str(search[key]);
     if (value && REPORT_FILTER_PARAMS[key].test(value)) out[key] = value;
   }

@@ -321,7 +321,8 @@ const TOOLS: ToolDef[] = [
         },
         paymentMethod: {
           type: "string",
-          description: 'Payments Collected: one payment method, e.g. "Credit Card" or "Credit"',
+          description:
+            'Payments Collected: one or more payment methods, comma-separated (any case), e.g. "Cash,Credit Card" or "Credit"',
         },
         allCurrencies: {
           type: "string",
@@ -391,13 +392,18 @@ const TOOLS: ToolDef[] = [
         },
         item: {
           type: "string",
-          description: "Item Sales: one item, by the name its rows show",
+          description:
+            "Item Sales: one item, by the name its rows show (single-item alias for `items`)",
+        },
+        items: {
+          type: "string",
+          description:
+            'Item Sales: one or more item names (or itemSourceIds), comma-separated (escape commas in names as "%2C"), e.g. "Design,Hosting"',
         },
         invoiceStatus: {
           type: "string",
-          enum: ["draft", "sent", "viewed", "partial", "overdue", "paid", "auto-paid"],
           description:
-            "Invoice Details (any status) and Item Sales (paid, auto-paid): only invoices with this status today",
+            'Invoice Details (any status, comma-separated, e.g. "paid,overdue") and Item Sales (paid, auto-paid): only invoices with these statuses today (draft, sent, viewed, partial, overdue, paid, auto-paid)',
         },
         dateField: {
           type: "string",

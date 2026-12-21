@@ -104,3 +104,38 @@ describe("report presets and filters (#962)", () => {
 it("keeps a Tax Payments tax name with a comma (#970)", () => {
   expect(validateReportSearch({ tax: "GST, PST" }).tax).toBe("GST, PST");
 });
+
+describe("multi-select report params (#996, #1002)", () => {
+  it("keeps comma-separated payment methods and drops malformed ones", () => {
+    expect(validateReportSearch({ paymentMethod: "Cash,Credit Card" }).paymentMethod).toBe(
+      "Cash,Credit Card",
+    );
+    expect(validateReportSearch({ paymentMethod: "Chèque, Bank Transfer" }).paymentMethod).toBe(
+      "Chèque, Bank Transfer",
+    );
+    expect(validateReportSearch({ paymentMethod: "Cash,,Check" })).toEqual({});
+    expect(validateReportSearch({ paymentMethod: "Cash, ,Check" })).toEqual({});
+    expect(validateReportSearch({ paymentMethod: "<script>" })).toEqual({});
+  });
+
+  it("keeps multi-select items (with percent-encoded commas) and single-item alias", () => {
+    expect(validateReportSearch({ items: "Design,Hosting" }).items).toBe("Design,Hosting");
+    expect(validateReportSearch({ items: "Design%2C Print,Hosting" }).items).toBe(
+      "Design%2C Print,Hosting",
+    );
+    expect(validateReportSearch({ item: "Design, Print" }).item).toBe("Design, Print");
+    expect(validateReportSearch({ items: "Design,,Hosting" })).toEqual({});
+    expect(validateReportSearch({ items: "Design\nHosting" })).toEqual({});
+  });
+
+  it("keeps comma-separated invoice statuses, including all seven (>40 chars)", () => {
+    expect(validateReportSearch({ invoiceStatus: "paid" }).invoiceStatus).toBe("paid");
+    expect(validateReportSearch({ invoiceStatus: "paid,overdue" }).invoiceStatus).toBe(
+      "paid,overdue",
+    );
+    const allSeven = "draft,sent,viewed,partial,overdue,paid,auto-paid";
+    expect(validateReportSearch({ invoiceStatus: allSeven }).invoiceStatus).toBe(allSeven);
+    expect(validateReportSearch({ invoiceStatus: "paid,bogus" })).toEqual({});
+    expect(validateReportSearch({ invoiceStatus: "paid,,overdue" })).toEqual({});
+  });
+});

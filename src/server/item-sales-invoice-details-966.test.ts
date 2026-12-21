@@ -7,6 +7,7 @@ import { invoices } from "../db/schema";
 import { eq } from "drizzle-orm";
 import { createTestApp, TEST_OWNER } from "./test-utils";
 import { runReport } from "./repositories/reports";
+import { joinEncodedValues } from "../shared/report-multi-value";
 
 let app: ReturnType<typeof createTestApp>;
 beforeEach(async () => {
@@ -130,6 +131,72 @@ describe("Item Sales (#966)", () => {
     expect(row(auto, "Total Item Sales (USD)")?.cells.at(-1)).toBe(225);
   });
 
+  it("filters by several items, including names with commas, percent signs and item ids (#1002)", async () => {
+    const { acme } = await books();
+    const catalog = await add("items", { name: "Design, Print", unitCost: 120 });
+    await add("invoices", {
+      clientSourceId: acme.sourceId,
+      currencyCode: "USD",
+      createDate: "2026-03-14",
+      status: "sent",
+      lines: [
+        { itemSourceId: catalog.sourceId, name: "Design, Print", qty: 1, unitCost: 120 },
+        { name: "50% Deposit, Rush", qty: 1, unitCost: 75 },
+        { name: "Consulting", qty: 1, unitCost: 200 },
+      ],
+    });
+    const labels = (r: ReturnType<typeof runReport>) => r.rows.map((x) => x.label);
+
+    // Two items via `items`, one containing a comma.
+    const two = runReport(app.db, "item-sales", {
+      ...range,
+      items: joinEncodedValues(["Design, Print", "Hosting"]),
+    });
+    expect(labels(two)).toEqual(["Design, Print", "Hosting", "Total Item Sales (USD)"]);
+    expect(row(two, "Total Item Sales (USD)")?.cells.at(-1)).toBe(165);
+    // Filter options still include every item sold in the period.
+    expect(two.filterOptions?.items?.map((o) => o.value)).toEqual([
+      "50% Deposit, Rush",
+      "Consulting",
+      "Design",
+      "Design, Print",
+      "Hosting",
+    ]);
+
+    // Item name containing both `%` and `,`.
+    const withPercent = runReport(app.db, "item-sales", {
+      ...range,
+      items: joinEncodedValues(["50% Deposit, Rush", "Design, Print"]),
+    });
+    expect(labels(withPercent)).toEqual([
+      "Design, Print",
+      "50% Deposit, Rush",
+      "Total Item Sales (USD)",
+    ]);
+
+    // Backwards-compatible single `?item=` alias keeps commas intact without splitting.
+    const singleAlias = runReport(app.db, "item-sales", { ...range, item: "Design, Print" });
+    expect(labels(singleAlias)).toEqual(["Design, Print", "Total Item Sales (USD)"]);
+
+    // Filtering by catalog itemSourceId also matches its lines without injecting raw ids into options.
+    const byId = runReport(app.db, "item-sales", { ...range, items: catalog.sourceId });
+    expect(labels(byId)).toEqual(["Design, Print", "Total Item Sales (USD)"]);
+    expect(byId.filterOptions?.items?.some((o) => o.value === catalog.sourceId)).toBe(false);
+
+    // HTTP route passes `items` end-to-end (including percent-encoded commas).
+    const encoded = encodeURIComponent(joinEncodedValues(["Design, Print", "Hosting"]));
+    const viaHttp = await app.request(
+      "GET",
+      `/api/reports/item-sales?start=2026-03-01&end=2026-03-31&currency=USD&items=${encoded}`,
+    );
+    expect(viaHttp.status).toBe(200);
+    expect(viaHttp.json.rows.map((x: { label: string }) => x.label)).toEqual([
+      "Design, Print",
+      "Hosting",
+      "Total Item Sales (USD)",
+    ]);
+  });
+
   it("leaves out an invoice that is a draft by its v3 or display status (#1001 review)", async () => {
     const { paid } = await books();
     app.db
@@ -225,6 +292,50 @@ describe("Invoice Details (#966)", () => {
     expect(hrefs({ invoiceStatus: "sent" })).toEqual([`/invoices/${sent.sourceId}`]);
     expect(hrefs({ invoiceStatus: "overdue" })).toEqual([]);
     expect(hrefs({ invoiceStatus: "draft", clients: acme.sourceId })).toEqual([]);
+  });
+
+  it("filters by several invoice statuses at once (#1002)", async () => {
+    const { example, paid, sent, draft } = await books();
+    const overdue = await add("invoices", {
+      clientSourceId: example.sourceId,
+      currencyCode: "USD",
+      createDate: "2026-03-08",
+      dueDate: "2026-03-10",
+      status: "sent",
+      lines: [{ name: "Hosting", qty: 1, unitCost: 60 }],
+    });
+    const paidAndOverdue = runReport(app.db, "invoice-details", {
+      ...range,
+      invoiceStatus: "paid,overdue",
+    });
+    expect(new Set(paidAndOverdue.rows.filter((x) => x.href).map((x) => x.href))).toEqual(
+      new Set([`/invoices/${paid.sourceId}`, `/invoices/${overdue.sourceId}`]),
+    );
+    expect(paidAndOverdue.subtitle).toBe("Paid, Overdue Invoices by Issue Date (USD)");
+
+    // Draft + Paid includes drafts and paid, leaves out sent and overdue.
+    const draftAndPaid = runReport(app.db, "invoice-details", {
+      ...range,
+      invoiceStatus: "draft,paid",
+    });
+    expect(new Set(draftAndPaid.rows.filter((x) => x.href).map((x) => x.href))).toEqual(
+      new Set([`/invoices/${draft.sourceId}`, `/invoices/${paid.sourceId}`]),
+    );
+    expect(draftAndPaid.rows.some((x) => x.href === `/invoices/${sent.sourceId}`)).toBe(false);
+
+    // HTTP route accepts comma-separated invoiceStatus.
+    const viaHttp = await app.request(
+      "GET",
+      "/api/reports/invoice-details?start=2026-03-01&end=2026-03-31&currency=USD&invoiceStatus=paid,overdue",
+    );
+    expect(viaHttp.status).toBe(200);
+    expect(
+      new Set(
+        viaHttp.json.rows
+          .filter((x: { href?: string }) => x.href)
+          .map((x: { href: string }) => x.href),
+      ),
+    ).toEqual(new Set([`/invoices/${paid.sourceId}`, `/invoices/${overdue.sourceId}`]));
   });
 
   it("only lists the clients a member with Client Access may see, whichever are chosen", async () => {

@@ -12,6 +12,7 @@ import {
 import { validBankMatch } from "./lock-date";
 import { MULTIPLE_MATCH } from "./bank-match-records";
 import { isUncategorizedName, UNCATEGORIZED_LABEL } from "../../shared/uncategorized";
+import { splitEncodedValues } from "../../shared/report-multi-value";
 import {
   appEvents,
   bankConnections,
@@ -291,7 +292,7 @@ export type Params = {
    * Payment For); all of them when unset.
    */
   paymentFor?: string;
-  /** Payments Collected: one payment method ("Credit Card", "Check"…), any case (#969). */
+  /** Payments Collected: one or more payment methods, comma-separated, any case (#969, #996). */
   paymentMethod?: string;
   /** Payments Collected: "1" for every currency, each with its own total (#969). */
   allCurrencies?: string;
@@ -317,9 +318,11 @@ export type Params = {
   changes?: string;
   /** Revenue by Client: "outstanding" for FreshBooks' Total Outstanding instead of revenue (#964). */
   revenueType?: string;
-  /** Item Sales: one item, by the name its rows show (#966). */
+  /** Item Sales: one item, by the name its rows show (single-item alias for `items`, #966). */
   item?: string;
-  /** Invoice Details and Item Sales: one invoice status, e.g. "paid" or "draft" (#966). */
+  /** Item Sales: one or more item names (or itemSourceIds), comma-separated with `,` and `%` percent-encoded (#1002). */
+  items?: string;
+  /** Invoice Details (comma-separated multi-select) and Item Sales: invoice statuses, e.g. "paid,overdue" (#966, #1002). */
   invoiceStatus?: string;
   /** Invoice Details: the date the range applies to, "issue" (default) or "paid" (#966). */
   dateField?: string;
@@ -539,8 +542,17 @@ const INVOICE_STATUS_LABELS = {
   "auto-paid": "Auto-Paid",
 } as const;
 type InvoiceStatusFilter = keyof typeof INVOICE_STATUS_LABELS;
-const invoiceStatusFilterOf = (value: string | undefined): InvoiceStatusFilter | null =>
-  value && Object.hasOwn(INVOICE_STATUS_LABELS, value) ? (value as InvoiceStatusFilter) : null;
+const invoiceStatusFiltersOf = (value: string | undefined): InvoiceStatusFilter[] => {
+  if (!value) return [];
+  const out: InvoiceStatusFilter[] = [];
+  for (const part of value.split(",")) {
+    const s = part.trim();
+    if (Object.hasOwn(INVOICE_STATUS_LABELS, s) && !out.includes(s as InvoiceStatusFilter)) {
+      out.push(s as InvoiceStatusFilter);
+    }
+  }
+  return out;
+};
 function invoiceStatusMatches(
   i: EnrichedInvoice,
   status: InvoiceStatusFilter,
@@ -936,6 +948,7 @@ type EnrichedInvoice = {
 type EnrichedInvoiceLine = {
   invoiceSourceId: string;
   sourceId: string;
+  itemSourceId: string | null;
   name: string;
   description: string;
   quantity: number;
@@ -1030,6 +1043,7 @@ function loadEnrichedInvoicesAndLinesUncached(
       id: invoiceLines.id,
       invoiceSourceId: invoiceLines.invoiceSourceId,
       sourceId: invoiceLines.sourceId,
+      itemSourceId: invoiceLines.itemSourceId,
       name: invoiceLines.name,
       description: invoiceLines.description,
       quantity: invoiceLines.quantity,
@@ -1067,6 +1081,7 @@ function loadEnrichedInvoicesAndLinesUncached(
     const el: EnrichedInvoiceLine = {
       invoiceSourceId: l.invoiceSourceId,
       sourceId: l.sourceId ?? String(l.id),
+      itemSourceId: l.itemSourceId ?? null,
       name: l.name ?? "",
       description: l.description ?? "",
       quantity: n(l.quantity),
@@ -4806,7 +4821,7 @@ function buildReport(
       // FreshBooks' filters (#966): Clients, Invoice Status (drafts only when asked for), and the
       // date the range applies to, Issue Date or Paid Date.
       const byPaidDate = params.dateField === "paid";
-      const status = invoiceStatusFilterOf(params.invoiceStatus);
+      const statuses = invoiceStatusFiltersOf(params.invoiceStatus);
       const today = businessToday(business);
       const dateOf = (i: EnrichedInvoice) => (byPaidDate ? i.datePaid : i.createDate);
       const invs = getInvoiceData()
@@ -4814,7 +4829,9 @@ function buildReport(
           (i) =>
             i.visibilityState !== 1 &&
             // Archived invoices still count; drafts only when Draft is chosen (src/shared/receivables.ts).
-            (status ? invoiceStatusMatches(i, status, today) : isReceivableInvoice(i)) &&
+            (statuses.length > 0
+              ? statuses.some((s) => invoiceStatusMatches(i, s, today))
+              : isReceivableInvoice(i)) &&
             i.currencyCode === currency &&
             inChosenClients(i.clientSourceId) &&
             inRange(dateOf(i), period.start, period.end),
@@ -4958,10 +4975,11 @@ function buildReport(
         currencySuffix: true,
       });
 
+      const statusLabel = statuses.map((s) => INVOICE_STATUS_LABELS[s]).join(", ");
       return {
         ...base,
         title: "Invoice Details",
-        subtitle: `${status ? `${INVOICE_STATUS_LABELS[status]} Invoices` : "Billed Invoices"} by ${byPaidDate ? "Paid Date" : "Issue Date"} (${currency})`,
+        subtitle: `${statuses.length > 0 ? `${statusLabel} Invoices` : "Billed Invoices"} by ${byPaidDate ? "Paid Date" : "Issue Date"} (${currency})`,
         columns: details
           ? [
               { key: "num", label: "Invoice # / Item" },
@@ -5010,9 +5028,15 @@ function buildReport(
         const chosen = chosenClients();
         return !chosen || (id !== null && chosen.has(id));
       };
-      // Payment Method (#969): one method, matched without regard to case.
-      const methodFilter = (params.paymentMethod ?? "").trim().toLowerCase();
-      const methodOk = (method: string) => !methodFilter || method.toLowerCase() === methodFilter;
+      // Payment Method (#969, #996): one or more methods (comma-separated), matched without regard to case.
+      const methodFilter = new Set(
+        (params.paymentMethod ?? "")
+          .split(",")
+          .map((m) => m.trim().toLowerCase())
+          .filter(Boolean),
+      );
+      const methodOk = (method: string) =>
+        methodFilter.size === 0 || methodFilter.has(method.toLowerCase());
       // All Currencies (#969): every currency, each with its own lines and total.
       const allCurrencies = params.allCurrencies === "1" || params.allCurrencies === "true";
 
@@ -5632,8 +5656,8 @@ function buildReport(
     }
 
     case "item-sales": {
-      // FreshBooks' filters (#966): Clients, Items and Invoice Status (Paid or Auto-Paid).
-      const status = invoiceStatusFilterOf(params.invoiceStatus);
+      // FreshBooks' filters (#966, #1002): Clients, Items (multi-select) and Invoice Status (Paid or Auto-Paid).
+      const statuses = invoiceStatusFiltersOf(params.invoiceStatus);
       const today = businessToday(business);
       const validInvs = new Map(
         getInvoiceData()
@@ -5644,7 +5668,7 @@ function buildReport(
               i.currencyCode === currency &&
               inRange(i.createDate, period.start, period.end) &&
               inChosenClients(i.clientSourceId) &&
-              (!status || invoiceStatusMatches(i, status, today)),
+              (statuses.length === 0 || statuses.some((s) => invoiceStatusMatches(i, s, today))),
           )
           .map((i) => [i.sourceId, i]),
       );
@@ -5655,8 +5679,17 @@ function buildReport(
       const itemNames = Array.from(new Set(periodLines.map(itemKey))).sort((a, b) =>
         a.localeCompare(b),
       );
-      const item = params.item?.trim() || "";
-      if (item && !itemNames.includes(item)) itemNames.unshift(item);
+      const periodItemIds = new Set(
+        periodLines.map((l) => l.itemSourceId).filter((id): id is string => Boolean(id)),
+      );
+      // Multi-select `items` (comma-separated, `%`/`comma` encoded) plus single-item `?item=` alias.
+      const selectedItems = splitEncodedValues(params.items);
+      const singleItem = params.item?.trim();
+      if (singleItem && !selectedItems.includes(singleItem)) selectedItems.push(singleItem);
+      const selectedSet = new Set(selectedItems);
+      for (const name of [...selectedItems].reverse()) {
+        if (!periodItemIds.has(name) && !itemNames.includes(name)) itemNames.unshift(name);
+      }
 
       type ItemTotals = {
         qty: number;
@@ -5670,7 +5703,13 @@ function buildReport(
       const byItem = new Map<string, ItemTotals>();
       for (const l of periodLines) {
         const key = itemKey(l);
-        if (item && key !== item) continue;
+        if (
+          selectedSet.size > 0 &&
+          !selectedSet.has(key) &&
+          !(l.itemSourceId && selectedSet.has(l.itemSourceId))
+        ) {
+          continue;
+        }
         const cur = byItem.get(key) ?? {
           qty: 0,
           unitTotal: 0,
@@ -5754,6 +5793,7 @@ function buildReport(
         currencySuffix: true,
       });
 
+      const itemOptions = itemNames.map((name) => ({ value: name, label: name }));
       return {
         ...base,
         title: "Item Sales",
@@ -5784,7 +5824,7 @@ function buildReport(
           { label: "Total Units Sold", value: totQty },
           { label: "Distinct Items", value: byItem.size },
         ],
-        filterOptions: { item: itemNames.map((name) => ({ value: name, label: name })) },
+        filterOptions: { item: itemOptions, items: itemOptions },
       };
     }
 

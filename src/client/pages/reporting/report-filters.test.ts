@@ -1,5 +1,14 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vite-plus/test";
-import { applyQuickFilter, isQuickFilterActive, reportFilters } from "./report-filters";
+import {
+  applyQuickFilter,
+  fieldParam,
+  isQuickFilterActive,
+  MultiSelectField,
+  reportFilters,
+} from "./report-filters";
+import { joinEncodedValues, splitEncodedValues } from "../../../shared/report-multi-value";
 
 // Quick filters on Profit and Loss and Revenue by Client (#964).
 const quick = (label: string) =>
@@ -35,5 +44,71 @@ describe("quick filters (#964)", () => {
     expect(
       isQuickFilterActive({ start: "2026-01-01", end: "2026-02-01" }, quick("This Year")),
     ).toBe(false);
+  });
+});
+
+describe("multiSelect report filters (#996, #1002)", () => {
+  it("wires multiSelect fields for Payments Collected, Item Sales and Invoice Details", () => {
+    const pcMethod = reportFilters("payments-collected").fields.find(
+      (f) => fieldParam(f) === "paymentMethod",
+    );
+    expect(pcMethod?.kind).toBe("multiSelect");
+
+    const itemSalesItems = reportFilters("item-sales").fields.find(
+      (f) => fieldParam(f) === "items",
+    );
+    expect(itemSalesItems?.kind).toBe("multiSelect");
+
+    const invStatus = reportFilters("invoice-details").fields.find(
+      (f) => fieldParam(f) === "invoiceStatus",
+    );
+    expect(invStatus?.kind).toBe("multiSelect");
+  });
+
+  it("round-trips item names containing commas and percent signs", () => {
+    const names = ["Design, Print", "50% Deposit, Rush", "Hosting"];
+    const encoded = joinEncodedValues(names);
+    expect(encoded).toBe("Design%2C Print,50%25 Deposit%2C Rush,Hosting");
+    expect(splitEncodedValues(encoded)).toEqual(names);
+    expect(splitEncodedValues("Design,Hosting")).toEqual(["Design", "Hosting"]);
+  });
+
+  it("renders All state when empty, chips with remove buttons and remaining options when chosen", () => {
+    const options = [
+      { value: "paid", label: "Paid" },
+      { value: "overdue", label: "Overdue" },
+      { value: "sent", label: "Sent" },
+    ];
+    const emptyHtml = renderToStaticMarkup(
+      createElement(MultiSelectField, {
+        id: "report-invoiceStatus",
+        label: "Invoice Status",
+        value: "",
+        onChange: () => {},
+        options,
+        allLabel: "All Statuses (except Draft)",
+        addLabel: "Add another status…",
+      }),
+    );
+    expect(emptyHtml).toContain("All Statuses (except Draft)");
+    expect(emptyHtml).not.toContain('aria-label="Chosen invoice status"');
+
+    const chosenHtml = renderToStaticMarkup(
+      createElement(MultiSelectField, {
+        id: "report-invoiceStatus",
+        label: "Invoice Status",
+        value: "paid,overdue",
+        onChange: () => {},
+        options,
+        allLabel: "All Statuses (except Draft)",
+        addLabel: "Add another status…",
+      }),
+    );
+    expect(chosenHtml).toContain('aria-label="Chosen invoice status"');
+    expect(chosenHtml).toContain('aria-label="Remove Paid"');
+    expect(chosenHtml).toContain('aria-label="Remove Overdue"');
+    expect(chosenHtml).toContain("Add another status…");
+    expect(chosenHtml).toContain('<option value="sent">Sent</option>');
+    expect(chosenHtml).not.toContain('<option value="paid">');
   });
 });
