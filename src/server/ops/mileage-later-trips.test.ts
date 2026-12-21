@@ -138,4 +138,80 @@ describe("a driver's later trips in the year", () => {
     expect(await s.add("2026-06-04", 10)).toMatchObject({ laterTripsChanged: 0 });
     expect(await s.amounts(later)).toEqual(["67.00", "67.00"]);
   });
+
+  it("keep their amount when their expense is in a completed bank reconciliation", async () => {
+    const s = await setup();
+    const feb = (await s.add("2026-02-01", 4800)).data;
+    const reconciled = (await s.add("2026-06-01", 100)).data;
+    const open = (await s.add("2026-06-02", 100)).data;
+    const conn = (
+      await s.app.request("POST", "/api/resources/bankConnections", {
+        institutionName: "Test Bank",
+        accountName: "Chequing",
+        currencyCode: "CAD",
+        balance: "0.00",
+      })
+    ).json.data.sourceId;
+    s.app.sqlite
+      .prepare(
+        `INSERT INTO bank_transactions (source_id, bank_connection_source_id, date, amount, currency_code, description, status, raw_json)
+         VALUES ('btx-rec-1', ?, '2026-06-01', '73.00', 'CAD', 'Mileage', 'unmatched', '{}')`,
+      )
+      .run(conn);
+    expect(
+      (
+        await s.app.request("POST", "/api/banking/transactions/btx-rec-1/match", {
+          type: "expense",
+          sourceId: reconciled.expense_source_id,
+        })
+      ).status,
+    ).toBe(200);
+    const rec = await s.app.request("POST", "/api/banking/reconciliations", {
+      bankConnectionSourceId: conn,
+      statementStartDate: "2026-06-01",
+      statementEndDate: "2026-06-30",
+      openingBalance: "100.00",
+      endingBalance: "27.00",
+    });
+    const recId = rec.json.reconciliation.sourceId;
+    expect(
+      (
+        await s.app.request("POST", `/api/banking/reconciliations/${recId}/clear`, {
+          transactionSourceIds: ["btx-rec-1"],
+          cleared: true,
+        })
+      ).status,
+    ).toBe(200);
+    expect(
+      (await s.app.request("POST", `/api/banking/reconciliations/${recId}/finish`, {})).status,
+    ).toBe(200);
+
+    // Adding, editing and deleting an earlier trip all succeed; the reconciled trip stays put
+    // while still counting toward the yearly distance for later trips.
+    const march = await s.add("2026-03-01", 200);
+    expect(march).toMatchObject({ laterTripsChanged: 1 });
+    expect(await s.amounts(reconciled)).toEqual(["73.00", "73.00"]);
+    expect(await s.amounts(open)).toEqual(["67.00", "67.00"]);
+    // 4,600 + 200 + 100 = 4,900 km before open: back to the first rate.
+    expect(
+      await s.send("PUT", `/mileage/${feb.source_id}`, s.trip("2026-02-01", 4600)),
+    ).toMatchObject({ laterTripsChanged: 1 });
+    expect(await s.amounts(reconciled)).toEqual(["73.00", "73.00"]);
+    expect(await s.amounts(open)).toEqual(["73.00", "73.00"]);
+    // Re-add distance so deleting march drops open back from 67.00 to 73.00.
+    expect(
+      await s.send("PUT", `/mileage/${feb.source_id}`, s.trip("2026-02-01", 4800)),
+    ).toMatchObject({ laterTripsChanged: 1 });
+    expect(await s.amounts(open)).toEqual(["67.00", "67.00"]);
+    expect(await s.send("DELETE", `/mileage/${march.data.source_id}`)).toMatchObject({
+      laterTripsChanged: 1,
+    });
+    expect(await s.amounts(reconciled)).toEqual(["73.00", "73.00"]);
+    expect(await s.amounts(open)).toEqual(["73.00", "73.00"]);
+    // Deleting the remaining earlier trip also succeeds while reconciled stays at 73.00.
+    expect(await s.send("DELETE", `/mileage/${feb.source_id}`)).toMatchObject({
+      laterTripsChanged: 0,
+    });
+    expect(await s.amounts(reconciled)).toEqual(["73.00", "73.00"]);
+  });
 });

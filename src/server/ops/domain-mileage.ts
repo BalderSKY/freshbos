@@ -29,6 +29,7 @@ import { ROLE_DEFINITIONS } from "../../shared/roles";
 import { checkApiEndpointPermission } from "../../shared/api-permissions";
 import { auditSnapshot, recordAudit } from "../audit/record-changes";
 import { assertTransactionUnlocked, isDateLocked } from "../repositories/lock-date";
+import { isRecordReconciled } from "../repositories/reconciliation-lock";
 import {
   createTypedResource,
   deleteTypedResource,
@@ -225,8 +226,9 @@ type RevaluedExpense = {
  * before them changed: the CRA and HMRC rate drops after a yearly distance. Runs in the transaction
  * that saved or deleted the trip.
  *
- * A trip keeps its amount when its expense is deleted, on an invoice, in a locked period or no longer
- * the amount the trip gave (changed by hand), and when the rates were edited since it was saved.
+ * A trip keeps its amount when its expense is deleted, on an invoice, in a locked period, in a
+ * completed bank reconciliation or no longer the amount the trip gave (changed by hand), and when
+ * the rates were edited since it was saved.
  */
 function revalueLaterTrips(
   ctx: OpContext,
@@ -261,6 +263,7 @@ function revalueLaterTrips(
       continue;
     if (trip.expense_invoice_source_id || Number(trip.expense_status ?? 0) >= 2) continue;
     if (isDateLocked(ctx.db, trip.expense_date)) continue;
+    if (isRecordReconciled(ctx.db, "expenses", trip.expense_source_id)) continue;
     if (
       Number(trip.expense_amount) !== Number(trip.amount) ||
       trip.expense_currency !== trip.currency_code
