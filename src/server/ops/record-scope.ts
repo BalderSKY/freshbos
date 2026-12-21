@@ -398,6 +398,17 @@ export function scopeWriteBody(
       throw new OpError(404, "Expense not found");
   }
 
+  if (resource === "creditNotes" && scope.projects === "assigned" && Array.isArray(out.lines)) {
+    const kept = new Set(
+      isRecord(existing) ? lineProjectIds(existing.lines ?? existing.linesJson) : [],
+    );
+    for (const pid of lineProjectIds(out.lines)) {
+      if (!kept.has(pid) && !canSeeProject(scope, pid)) {
+        throw new OpError(404, "Project not found");
+      }
+    }
+  }
+
   if (CLIENT_LINKED_RESOURCES.has(resource))
     assertClientRefsVisible(ctx, out, { scope, skipClient: resource === "clients" });
 
@@ -481,7 +492,33 @@ export function assertClientRefsVisible(
         throw new OpError(404, `${PARENT_LABELS[table]} not found`);
     }
   }
+  if (Array.isArray(body.lines)) {
+    for (const pid of lineProjectIds(body.lines)) {
+      if (!sees(parentClient("projects", pid))) throw new OpError(404, "Project not found");
+    }
+  }
 }
+
+function lineProjectIds(lines: unknown): string[] {
+  if (!Array.isArray(lines)) return [];
+  const out: string[] = [];
+  for (const line of lines) {
+    if (!isRecord(line)) continue;
+    for (const key of LINE_PROJECT_KEYS) {
+      const id = bodyValue(line, key);
+      if (id) out.push(id);
+    }
+    if (isRecord(line.rawJson)) {
+      for (const key of LINE_PROJECT_KEYS) {
+        const id = bodyValue(line.rawJson, key);
+        if (id) out.push(id);
+      }
+    }
+  }
+  return out;
+}
+
+const LINE_PROJECT_KEYS = ["projectSourceId", "project_source_id", "projectid", "project_id"];
 
 const PARENT_LABELS: Record<ClientParentTable, string> = {
   invoices: "Invoice",
