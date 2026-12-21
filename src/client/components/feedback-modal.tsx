@@ -33,6 +33,7 @@ export function FeedbackModal({ onClose, error }: { onClose: () => void; error?:
       setCopyState("copied");
     } catch {
       // Fallback for contexts where Clipboard API is unavailable or denied.
+      const focused = document.activeElement;
       const area = document.createElement("textarea");
       area.value = text;
       area.setAttribute("readonly", "");
@@ -47,6 +48,8 @@ export function FeedbackModal({ onClose, error }: { onClose: () => void; error?:
         ok = false;
       } finally {
         area.remove();
+        // Selecting the text area took focus out of the dialog, where Escape and Tab are handled.
+        if (focused instanceof HTMLElement) focused.focus();
       }
       setCopyState(ok ? "copied" : "failed");
     }

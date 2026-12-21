@@ -102,3 +102,19 @@ for (const path of ["/time-tracking", "/team-members"]) {
     expect(await looks()).toEqual(expected);
   });
 }
+
+test("copying without clipboard access still copies and keeps focus in the dialog", async ({
+  page,
+}) => {
+  await page.goto("/invoices");
+  await page.locator("button.sidebar-feedback").click();
+  const dialog = page.getByRole("dialog", { name: "Send feedback" });
+  await page.evaluate(() => {
+    navigator.clipboard.writeText = () => Promise.reject(new Error("denied"));
+  });
+  await dialog.getByRole("button", { name: "Copy details" }).click();
+  await expect(dialog.getByRole("status")).toHaveText("Details copied.");
+  await expect(dialog.getByRole("button", { name: /^(Copied|Copy details)$/ })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+});
