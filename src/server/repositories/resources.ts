@@ -10031,7 +10031,8 @@ function updateTypedResourceImpl(
               .where(eq(invoices.sourceId, sourceId))
               .get()?.displayStatus
           : (existing.displayStatus as string | null);
-      let displayStatus = storedDisplayStatus ?? "draft";
+      // An import can leave it empty: then v3Status says whether it was a draft, as formatInvoiceRow reads it.
+      let displayStatus = storedDisplayStatus || (existing.v3Status === "draft" ? "draft" : "sent");
       if (reqStatus === "draft" || reqStatus === "1") displayStatus = "draft";
       else if (reqStatus === "sent" || reqStatus === "2") displayStatus = "sent";
       else if (reqStatus === "viewed" || reqStatus === "3") displayStatus = "viewed";

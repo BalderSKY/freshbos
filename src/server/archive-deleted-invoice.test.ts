@@ -184,4 +184,14 @@ describe("bringing back a deleted invoice made from an estimate with an update",
     }).toEqual({ visibilityState: 0, status: "draft", displayStatus: "draft" });
     expect(books()).toEqual({ profit: 0, owed: 0 });
   });
+
+  it("keeps a sent one sent when it was imported without a display status", async () => {
+    const s = await deletedEstimateInvoice();
+    t.sqlite
+      .prepare("UPDATE invoices SET display_status = NULL WHERE source_id = ?")
+      .run(s.deleted);
+    expect((await setVisibility(s.deleted, 0)).status).toBe(200);
+    expect((await record("invoices", s.deleted)).status).toBe("sent");
+    expect(books()).toEqual({ profit: 500, owed: 500 });
+  });
 });

@@ -164,7 +164,8 @@ describe("sending an invoice dated in a locked period", () => {
       error: expect.stringMatching(/^Your books are locked through .*, so this invoice can't be/),
     });
     // The signed-agreement copy goes out; no invoice email does.
-    expect(mails.slice(mailsBeforeSign).filter((s) => /invoice/i.test(s))).toEqual([]);
+    expect(after.status).toBe("completed");
+    expect(mails.slice(mailsBeforeSign)).toEqual(["Signed: Services agreement"]);
     expect(await statusOf(id)).toBe("draft");
     expect(january()).toEqual({ profit: 0, tax: 0 });
   });
