@@ -191,8 +191,8 @@ export async function projectFileUploadResponse(
   }
   const finished = await steps
     .finish({ filename, byteLength: length, key: started.data.key, mediaType })
-    .catch((err: unknown) => {
-      void files.delete(key).catch(() => undefined);
+    .catch(async (err: unknown) => {
+      await files.delete(key).catch(() => undefined);
       throw err;
     });
   if (!finished.ok) await files.delete(key).catch(() => undefined);

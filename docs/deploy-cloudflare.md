@@ -230,7 +230,7 @@ done (`pnpm exec cf workers secrets delete ADMIN_SEED_TOKEN`). Treat everything 
 
 ## Backups
 
-**From the app (owners):** **Settings → Backups** has three things, each behind
+**From the app (owners):** **Settings → Backups** has four things, each behind
 your password again (and, if two-factor is on, a code from your authenticator app
 or one of your backup codes, which is then used up):
 
