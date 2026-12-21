@@ -1995,9 +1995,15 @@ function ReportDetailView() {
                                   : "var(--text)",
                               cursor: isPositiveClickable ? "pointer" : "default",
                               // Long text (a time entry's whole note, #975) wraps instead of
-                              // stretching the table.
-                              ...(!isNum && typeof cell === "string" && cell.length > 60
-                                ? { whiteSpace: "normal", minWidth: 260, overflowWrap: "anywhere" }
+                              // stretching the table, and keeps the note's line breaks.
+                              ...(!isNum &&
+                              typeof cell === "string" &&
+                              (cell.length > 60 || cell.includes("\n"))
+                                ? {
+                                    whiteSpace: "pre-line",
+                                    minWidth: 260,
+                                    overflowWrap: "anywhere",
+                                  }
                                 : { whiteSpace: "nowrap" }),
                             }}
                           >

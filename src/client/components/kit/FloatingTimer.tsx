@@ -20,6 +20,7 @@ import { tabBusiness } from "../../lib/tab-business";
 import { isFlatRateProject } from "../../../shared/time-rates";
 import { timerMinuteSeconds } from "../../../shared/time-entry-times";
 import { ClientPicker } from "../client-picker";
+import { NoteField } from "../form-bits";
 import { useToast } from "../toast";
 
 const STORAGE_KEY = "freshbos:timer:v2";
@@ -768,9 +769,8 @@ export function FloatingTimer({ popout = false }: { popout?: boolean } = {}) {
 
         <div className="field">
           <label htmlFor="timer-note">Note</label>
-          <input
+          <NoteField
             id="timer-note"
-            className="input"
             placeholder="What are you working on?"
             value={state.note}
             onChange={(e) => setState((prev) => ({ ...prev, note: e.target.value }))}

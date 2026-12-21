@@ -1,4 +1,5 @@
-import { api, create, createClient, expect, test, uniq } from "./helpers";
+import { api, create, createClient, expect, test, today, uniq } from "./helpers";
+import type { Locator } from "@playwright/test";
 
 test("time entry, Generate Invoice review, then the invoice", async ({ page }) => {
   const client = await createClient(page);
@@ -59,6 +60,169 @@ test("time entry, Generate Invoice review, then the invoice", async ({ page }) =
   const billed = page.getByRole("row").filter({ hasText: note });
   await expect(billed).toContainText(/Billed/);
   await expect(billed).not.toContainText(/Unbilled/);
+});
+
+// A note with no spaces (a long link) wraps instead of pushing the time and the row's buttons off
+// the screen, and a note's line breaks show, in every view that lists notes.
+test("a long note wraps and keeps its line breaks in Day, Month, All and Time Entry Details", async ({
+  page,
+}) => {
+  // Tall enough for Month's day panel under the calendar, so nothing needs scrolling into view.
+  await page.setViewportSize({ width: 1440, height: 1800 });
+  const tag = uniq("Spec");
+  await create(page, "timeEntries", {
+    duration: 3600,
+    billable: false,
+    isLogged: true,
+    note: `${tag} https://example.com/${"a1b2c3d4".repeat(40)}\nSecond line`,
+    startedAt: `${today()}T12:00:00`,
+  });
+  const fits = async (row: Locator, last: Locator) => {
+    await expect(last).toBeInViewport({ ratio: 1 });
+    expect(await row.getByText(tag).innerText()).toContain("\nSecond line");
+  };
+
+  await page.goto("/time-tracking");
+  const day = page.getByRole("row").filter({ hasText: tag });
+  await fits(day, day.getByRole("button", { name: "Delete entry" }));
+
+  await page.getByRole("tab", { name: "Month" }).click();
+  const month = page.getByRole("row").filter({ hasText: tag });
+  await fits(month, month.getByRole("cell").last());
+
+  await page.getByRole("tab", { name: "All" }).click();
+  await page.getByPlaceholder("Search note, client, or project").fill(tag);
+  const all = page.getByRole("row").filter({ hasText: tag });
+  await fits(all, all.getByRole("cell").last());
+
+  // The report may be wider than the screen (it scrolls sideways); the note's own cell still fits.
+  await page.goto("/reports/time-entry-details");
+  const report = page.getByRole("row").filter({ hasText: tag });
+  await fits(report, report.getByText(tag));
+});
+
+// The note grows as you type, like FreshBooks': Shift+Enter starts a new line and Enter still adds
+// none, in the entry form and the timer.
+test("the entry form's and the timer's notes take Shift+Enter for a new line", async ({ page }) => {
+  const typeTwoLines = async (note: Locator) => {
+    const before = (await note.boundingBox())!.height;
+    await note.pressSequentially("First line");
+    await note.press("Shift+Enter");
+    await note.pressSequentially("Second line");
+    await note.press("Enter");
+    await expect(note).toHaveValue("First line\nSecond line");
+    expect((await note.boundingBox())!.height).toBeGreaterThan(before);
+  };
+
+  await page.goto("/time-tracking");
+  await page.getByRole("button", { name: "New Entry" }).click();
+  await typeTwoLines(page.getByLabel("Note", { exact: true }));
+  await page.getByLabel("Time (H:MM)").fill("0:45");
+  const saved = page.waitForResponse(
+    (r) => r.request().method() === "POST" && r.url().endsWith("/api/resources/timeEntries"),
+  );
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  expect((await (await saved).json()).data.note).toBe("First line\nSecond line");
+
+  await page.goto("/timer");
+  await typeTwoLines(page.getByLabel("Note", { exact: true }));
+});
+
+// Browsers without CSS field-sizing: content (Firefox < 152, Safari < 26.2) still need the note
+// field to grow as lines are added or when editing an existing multi-line note.
+test("the note field grows without CSS field-sizing support", async ({ page }) => {
+  await page.addInitScript(() => {
+    const orig = CSS.supports.bind(CSS);
+    CSS.supports = ((a: string, b?: string) =>
+      a.includes("field-sizing")
+        ? false
+        : b === undefined
+          ? orig(a)
+          : orig(a, b)) as typeof CSS.supports;
+  });
+  const tag = uniq("Fallback");
+  await create(page, "timeEntries", {
+    duration: 3600,
+    billable: false,
+    isLogged: true,
+    note: `${tag}\nSecond line\nThird line`,
+    startedAt: `${today()}T12:00:00`,
+  });
+  await page.goto("/time-tracking");
+  await page.addStyleTag({
+    content: ".field textarea.note-input { field-sizing: initial !important; }",
+  });
+
+  await page.getByRole("button", { name: "New Entry" }).click();
+  const note = page.getByLabel("Note", { exact: true });
+  const before = (await note.boundingBox())!.height;
+  await note.pressSequentially("First line");
+  await note.press("Shift+Enter");
+  await note.pressSequentially("Second line");
+  await expect.poll(async () => (await note.boundingBox())!.height).toBeGreaterThan(before);
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+
+  await page.getByRole("row").filter({ hasText: tag }).click();
+  const editNote = page.getByLabel("Note", { exact: true });
+  await expect(editNote).toHaveValue(`${tag}\nSecond line\nThird line`);
+  await expect.poll(async () => (await editNote.boundingBox())!.height).toBeGreaterThan(before);
+});
+
+// Safari can emit Enter confirming an IME candidate with isComposing === false and keyCode === 229.
+test("the note field leaves Enter alone during IME composition (keyCode 229)", async ({ page }) => {
+  await page.goto("/time-tracking");
+  await page.getByRole("button", { name: "New Entry" }).click();
+  const note = page.getByLabel("Note", { exact: true });
+  const result = await note.evaluate((el) => {
+    const ime = new KeyboardEvent("keydown", {
+      key: "Enter",
+      keyCode: 229,
+      bubbles: true,
+      cancelable: true,
+    });
+    const plain = new KeyboardEvent("keydown", {
+      key: "Enter",
+      keyCode: 13,
+      bubbles: true,
+      cancelable: true,
+    });
+    el.dispatchEvent(ime);
+    el.dispatchEvent(plain);
+    return { imePrevented: ime.defaultPrevented, plainPrevented: plain.defaultPrevented };
+  });
+  expect(result).toEqual({ imePrevented: false, plainPrevented: true });
+});
+
+// Project and Client Time Tracking tabs also render time entry notes via StackedCell.
+test("a long note wraps and keeps its line breaks on Project and Client Time Tracking tabs", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 1200 });
+  const client = await createClient(page);
+  const project = await create(page, "projects", {
+    title: uniq("Site"),
+    clientSourceId: client.sourceId,
+    projectType: "hourly_rate",
+  });
+  const tag = uniq("TabNote");
+  await create(page, "timeEntries", {
+    clientSourceId: client.sourceId,
+    projectSourceId: project.sourceId,
+    duration: 3600,
+    billable: false,
+    isLogged: true,
+    note: `${tag} https://example.com/${"a1b2c3d4".repeat(40)}\nSecond line`,
+    startedAt: `${today()}T12:00:00`,
+  });
+  const check = async (url: string, tabName?: string) => {
+    await page.goto(url);
+    if (tabName) await page.getByRole("tab", { name: tabName }).click();
+    const row = page.getByRole("row").filter({ hasText: tag });
+    await expect(row.getByRole("cell").last()).toBeInViewport({ ratio: 1 });
+    expect(await row.getByText(tag).innerText()).toContain("\nSecond line");
+  };
+  await check(`/projects/${project.sourceId}`);
+  await check(`/clients/${client.sourceId}`, "Time Tracking");
 });
 
 // When the calendar views' entries fail to load, Day and Week say so with Retry instead of an empty
