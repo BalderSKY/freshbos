@@ -409,6 +409,18 @@ describe("tagged PDFs (#413)", () => {
     expect(pdf.raw).toContain("/Artifact <</Type /Pagination /Subtype /Footer>> BDC");
   });
 
+  it("keeps the table regular when one line item runs over several pages", async () => {
+    await setup();
+    addClient("en-client", "en");
+    const description = Array.from({ length: 120 }, (_, i) => `Step ${i + 1}`).join("\n");
+    addInvoice("44", "en-client", [
+      { name: "Log", description, qty: 1, unit_cost: "10.00", amount: "10.00" },
+    ]);
+    const pdf = readPdf(generateInvoicePdfBuffer(t!.db, "44")!);
+    expectTagged(pdf);
+    expect(pdf.pageCount).toBeGreaterThan(2);
+  });
+
   it("reads Greek and Russian invoices back as Unicode (embedded Noto Sans with ToUnicode)", async () => {
     await setup();
     addClient("el-client", "el", "Ακμή Α.Ε.");
