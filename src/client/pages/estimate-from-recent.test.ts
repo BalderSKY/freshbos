@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import type { EstimateRow } from "../lib/api";
+import { computeDocumentTotals } from "./documents/totals";
 import { estimateCopyEditorData } from "./forms";
 
 // Create from Recent… (#515): a new estimate starts with what Duplicate copies, with a new number.
@@ -46,5 +47,43 @@ describe("estimateCopyEditorData", () => {
       rawJson: { ...(est.rawJson as object), documentType: "proposal" },
     } as EstimateRow;
     expect(estimateCopyEditorData(proposal, undefined).type).toBe("proposal");
+  });
+
+  it("keeps compoundedTax after dropping late fee and bad debt lines so totals hold without taxes", () => {
+    const compoundEst = {
+      ...est,
+      currencyCode: "USD",
+      discountValue: "0",
+      rawJson: {
+        lines: [
+          { name: "Late Fee", qty: 1, unitCost: "25", late_fee: true },
+          { name: "Bad Debt", qty: 1, unitCost: "-10" },
+          {
+            name: "Site photos",
+            qty: 1,
+            unitCost: "200",
+            taxName1: "HST",
+            taxPercent1: 13,
+            taxName2: "Levy",
+            taxPercent2: 10,
+            compoundedTax: true,
+          },
+          {
+            name: "Prints",
+            qty: 1,
+            unitCost: "100",
+            taxName1: "HST",
+            taxPercent1: 13,
+            taxName2: "Levy",
+            taxPercent2: 10,
+            compounded_tax: true,
+          },
+        ],
+      },
+    } as unknown as EstimateRow;
+    const data = estimateCopyEditorData(compoundEst, undefined);
+    expect(data.lines).toHaveLength(2);
+    expect(data.lines?.map((l) => l.compoundedTax)).toEqual([true, true]);
+    expect(computeDocumentTotals(data.lines!, { currency: "USD" }).total).toBe(372.9);
   });
 });

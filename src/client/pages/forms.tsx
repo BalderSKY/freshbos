@@ -95,6 +95,7 @@ import {
   copiedDocumentFields,
   copyLines,
   documentStyle,
+  isBadDebtLine,
   lineTaxPercent,
 } from "./documents/line-taxes";
 import { catalogItemTax } from "./documents/catalog-tax";
@@ -1540,7 +1541,17 @@ export function estimateCopyEditorData(
 ): Partial<PaperDocumentData> {
   const raw = (est.rawJson ?? {}) as Raw;
   const copied = copiedDocumentFields(est, raw);
-  const lines = mapRawLinesToPaperLines({ lines: copyLines(raw.lines) });
+  const sourceLines = (Array.isArray(raw.lines) ? (raw.lines as unknown[]) : []).filter(
+    (l): l is Raw =>
+      typeof l === "object" && l !== null && !isLateFeeLine(l) && !isBadDebtLine(l as Raw),
+  );
+  // Keep compoundedTax for the editor preview until taxes load (Duplicate omits it for the server).
+  const copiedLines = copyLines(sourceLines).map((l, i) =>
+    sourceLines[i]?.compoundedTax || sourceLines[i]?.compounded_tax
+      ? { ...l, compoundedTax: true }
+      : l,
+  );
+  const lines = mapRawLinesToPaperLines({ lines: copiedLines });
   const proposal =
     raw.documentType === "proposal" ||
     Boolean(raw.rich_proposal) ||
