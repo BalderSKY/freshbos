@@ -2753,6 +2753,102 @@ function drawLineTableHeader(pdf: PdfDocumentBuilder) {
   pdf.y -= 14;
 }
 
+/** One line-item row; a row taller than a page continues on the next page instead of clipping. */
+function drawLineItemRow(
+  pdf: PdfDocumentBuilder,
+  line: { name: string; description: string; qty: number; unitCost: number; amount: number },
+  currency: string,
+) {
+  const [descX, descWidth] = LINE_COLUMNS.description;
+  const nameLines = line.name ? wrapPdfText(line.name, descWidth, 10, true) : [];
+  const descLines = wrapPdfText(line.description || "", descWidth, 9.5);
+  const rowHeight = (nameLines.length ? nameLines.length * 13 + 1 : 0) + descLines.length * 12 + 10;
+  const items = [
+    ...nameLines.map((text) => ({
+      text,
+      h: 13,
+      fontSize: 10,
+      bold: true,
+      color: INK_RGB,
+    })),
+    ...descLines
+      .filter(Boolean)
+      .map((text) => ({ text, h: 12, fontSize: 9.5, bold: false, color: MUTED_RGB })),
+  ];
+  const drawItems = (slice: typeof items) => {
+    for (const item of slice) {
+      pdf.drawText(item.text, descX, pdf.y, {
+        fontSize: item.fontSize,
+        bold: item.bold,
+        color: item.color,
+        maxWidth: descWidth,
+      });
+      pdf.y -= item.h;
+    }
+  };
+  const drawNumbers = (rowTop: number) => {
+    pdf.drawText(pdfRate(line.unitCost, currency), LINE_COLUMNS.rate[0], rowTop, {
+      fontSize: 9.5,
+      color: INK_RGB,
+      align: "right",
+      maxWidth: LINE_COLUMNS.rate[1],
+      tag: "TD",
+    });
+    pdf.drawText(String(line.qty), LINE_COLUMNS.qty[0], rowTop, {
+      fontSize: 9.5,
+      color: INK_RGB,
+      align: "right",
+      maxWidth: LINE_COLUMNS.qty[1],
+      tag: "TD",
+    });
+    pdf.drawText(pdfMoney(line.amount, currency), LINE_COLUMNS.total[0], rowTop, {
+      fontSize: 9.5,
+      bold: true,
+      color: INK_RGB,
+      align: "right",
+      maxWidth: LINE_COLUMNS.total[1],
+      tag: "TD",
+    });
+  };
+  // Usable height on a continuation page after the running title (22pt), table header (22pt) and footer margin (64pt).
+  if (rowHeight + 20 <= pdf.pageHeight - 152) {
+    pdf.ensureSpace(rowHeight + 20);
+    const rowTop = pdf.y;
+    pdf.begin("TR");
+    pdf.tag("TD", () => drawItems(items));
+    drawNumbers(rowTop);
+    pdf.end();
+  } else {
+    pdf.ensureSpace(40);
+    let idx = 0;
+    let first = true;
+    while (idx < items.length || first) {
+      if (!first) pdf.newPage();
+      const rowTop = pdf.y;
+      let used = 0;
+      const start = idx;
+      while (idx < items.length && (idx === start || rowTop - used - items[idx].h >= 64)) {
+        used += items[idx].h;
+        idx += 1;
+      }
+      pdf.begin("TR");
+      // A continued row has no numbers, so its text spans the table's four columns.
+      pdf.tag(
+        "TD",
+        () => drawItems(items.slice(start, idx)),
+        first ? undefined : { attrs: "<< /O /Table /ColSpan 4 >>" },
+      );
+      if (first) drawNumbers(rowTop);
+      pdf.end();
+      first = false;
+    }
+  }
+
+  pdf.y -= 4;
+  pdf.drawLine(48, pdf.y, 564, pdf.y, 0.5, BORDER_RGB);
+  pdf.y -= 14;
+}
+
 /** A headed block of wrapped text (notes, terms, proposal sections) that can flow across pages. */
 function drawTextSection(pdf: PdfDocumentBuilder, heading: string, text: string) {
   const lines = wrapPdfText(text, 510, 9);
@@ -3101,60 +3197,7 @@ function renderInvoicePdfBuffer(
 
   // Line items
   for (const line of lines) {
-    const [descX, descWidth] = LINE_COLUMNS.description;
-    const nameLines = line.name ? wrapPdfText(line.name, descWidth, 10, true) : [];
-    const descLines = wrapPdfText(line.description || "", descWidth, 9.5);
-    const rowHeight =
-      (nameLines.length ? nameLines.length * 13 + 1 : 0) + descLines.length * 12 + 10;
-    pdf.ensureSpace(rowHeight + 20);
-
-    const rowTop = pdf.y;
-    pdf.begin("TR");
-    pdf.tag("TD", () => {
-      for (const nl of nameLines) {
-        pdf.drawText(nl, descX, pdf.y, {
-          fontSize: 10,
-          bold: true,
-          color: INK_RGB,
-          maxWidth: descWidth,
-        });
-        pdf.y -= 13;
-      }
-      for (const dl of descLines) {
-        if (dl) {
-          pdf.drawText(dl, descX, pdf.y, { fontSize: 9.5, color: MUTED_RGB, maxWidth: descWidth });
-          pdf.y -= 12;
-        }
-      }
-    });
-
-    pdf.drawText(pdfRate(line.unitCost, currency), LINE_COLUMNS.rate[0], rowTop, {
-      fontSize: 9.5,
-      color: INK_RGB,
-      align: "right",
-      maxWidth: LINE_COLUMNS.rate[1],
-      tag: "TD",
-    });
-    pdf.drawText(String(line.qty), LINE_COLUMNS.qty[0], rowTop, {
-      fontSize: 9.5,
-      color: INK_RGB,
-      align: "right",
-      maxWidth: LINE_COLUMNS.qty[1],
-      tag: "TD",
-    });
-    pdf.drawText(pdfMoney(line.amount, currency), LINE_COLUMNS.total[0], rowTop, {
-      fontSize: 9.5,
-      bold: true,
-      color: INK_RGB,
-      align: "right",
-      maxWidth: LINE_COLUMNS.total[1],
-      tag: "TD",
-    });
-    pdf.end();
-
-    pdf.y -= 4;
-    pdf.drawLine(48, pdf.y, 564, pdf.y, 0.5, BORDER_RGB);
-    pdf.y -= 14;
+    drawLineItemRow(pdf, line, currency);
   }
   pdf.tableHeader = null;
   pdf.end();
@@ -3480,60 +3523,7 @@ function renderEstimatePdfBuffer(
   pdf.tableHeader = drawLineTableHeader;
 
   for (const line of lines) {
-    const [descX, descWidth] = LINE_COLUMNS.description;
-    const nameLines = line.name ? wrapPdfText(line.name, descWidth, 10, true) : [];
-    const descLines = wrapPdfText(line.description || "", descWidth, 9.5);
-    const rowHeight =
-      (nameLines.length ? nameLines.length * 13 + 1 : 0) + descLines.length * 12 + 10;
-    pdf.ensureSpace(rowHeight + 20);
-
-    const rowTop = pdf.y;
-    pdf.begin("TR");
-    pdf.tag("TD", () => {
-      for (const nl of nameLines) {
-        pdf.drawText(nl, descX, pdf.y, {
-          fontSize: 10,
-          bold: true,
-          color: INK_RGB,
-          maxWidth: descWidth,
-        });
-        pdf.y -= 13;
-      }
-      for (const dl of descLines) {
-        if (dl) {
-          pdf.drawText(dl, descX, pdf.y, { fontSize: 9.5, color: MUTED_RGB, maxWidth: descWidth });
-          pdf.y -= 12;
-        }
-      }
-    });
-
-    pdf.drawText(pdfRate(line.unitCost, currency), LINE_COLUMNS.rate[0], rowTop, {
-      fontSize: 9.5,
-      color: INK_RGB,
-      align: "right",
-      maxWidth: LINE_COLUMNS.rate[1],
-      tag: "TD",
-    });
-    pdf.drawText(String(line.qty), LINE_COLUMNS.qty[0], rowTop, {
-      fontSize: 9.5,
-      color: INK_RGB,
-      align: "right",
-      maxWidth: LINE_COLUMNS.qty[1],
-      tag: "TD",
-    });
-    pdf.drawText(pdfMoney(line.amount, currency), LINE_COLUMNS.total[0], rowTop, {
-      fontSize: 9.5,
-      bold: true,
-      color: INK_RGB,
-      align: "right",
-      maxWidth: LINE_COLUMNS.total[1],
-      tag: "TD",
-    });
-    pdf.end();
-
-    pdf.y -= 4;
-    pdf.drawLine(48, pdf.y, 564, pdf.y, 0.5, BORDER_RGB);
-    pdf.y -= 14;
+    drawLineItemRow(pdf, line, currency);
   }
   pdf.tableHeader = null;
   pdf.end();

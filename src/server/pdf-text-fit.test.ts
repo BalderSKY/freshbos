@@ -282,4 +282,30 @@ describe("PDF text fitting", () => {
       }
     }
   });
+
+  it("continues a line item taller than a page on the next page, losing none of it", async () => {
+    const t = await setup("en");
+    const steps = Array.from({ length: 120 }, (_, i) => `Step ${i + 1}`);
+    const lines = [
+      { name: "Setup", description: "", qty: 1, unit_cost: "1.00", amount: "1.00" },
+      { name: "Log", description: steps.join("\n"), qty: 7, unit_cost: "3.00", amount: "21.00" },
+      { name: "Wrap-up", description: "", qty: 1, unit_cost: "1.00", amount: "1.00" },
+    ];
+    t.db.update(invoices).set({ rawJson: { lines } }).where(eq(invoices.sourceId, "i1")).run();
+    t.db.update(estimates).set({ rawJson: { lines } }).where(eq(estimates.sourceId, "e1")).run();
+    for (const [what, bytes] of [
+      ["invoice", generateInvoicePdfBuffer(t.db, "i1")],
+      ["estimate", generateEstimatePdfBuffer(t.db, "e1")],
+    ] as const) {
+      const boxes = check(bytes, what);
+      const drawn = boxes.filter((b) => /^(Step \d+|Setup|Log|Wrap-up|€21\.00)$/.test(b.text));
+      // In order, the line's own amount once, and all of it above the page's footer.
+      expect(
+        drawn.map((b) => b.text).filter((text) => text !== "€21.00"),
+        what,
+      ).toEqual(["Setup", "Log", ...steps, "Wrap-up"]);
+      expect(drawn.filter((b) => b.text === "€21.00").length, what).toBe(1);
+      for (const b of drawn) expect(b.y, `${what}: ${b.text}`).toBeGreaterThanOrEqual(64);
+    }
+  });
 });
