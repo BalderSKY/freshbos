@@ -3885,7 +3885,7 @@ function buildReport(
 
       for (const g of sorted) {
         const net = addMoney(g.debit, -g.credit);
-        if (toMinor(net) === 0) continue;
+        if (toMinor(Math.abs(net)) === 0) continue;
         const netDebit = net > 0 ? net : 0;
         const netCredit = net < 0 ? Math.abs(net) : 0;
         totalDebit = addMoney(totalDebit, netDebit);
@@ -4090,7 +4090,11 @@ function buildReport(
       for (const d of details) groupFor(d).entries.push(d);
 
       const sortedGroups = Array.from(byAcct.values())
-        .filter((g) => g.entries.length > 0 || toMinor(g.openingDebit) !== toMinor(g.openingCredit))
+        .filter(
+          (g) =>
+            g.entries.length > 0 ||
+            toMinor(Math.abs(addMoney(g.openingDebit, -g.openingCredit))) !== 0,
+        )
         .sort((a, b) => (Number(a.accountNumber) || 0) - (Number(b.accountNumber) || 0));
       // Too many lines to show (years of a busy business's books): each account's starting and
       // ending balance and totals; one account (from the Chart of Accounts) or a shorter period
@@ -4256,7 +4260,7 @@ function buildReport(
       let totalAssets = 0;
       for (const s of allSubs.filter((x) => x.accountType === "asset")) {
         const bal = addMoney(s.debit, -s.credit);
-        if (toMinor(bal) === 0) continue;
+        if (toMinor(Math.abs(bal)) === 0) continue;
         totalAssets = addMoney(totalAssets, bal);
         assetRows.push({
           label: bsLabel(s),
@@ -4271,7 +4275,7 @@ function buildReport(
       let totalLiabilities = 0;
       for (const s of allSubs.filter((x) => x.accountType === "liability")) {
         const bal = addMoney(s.credit, -s.debit);
-        if (toMinor(bal) === 0) continue;
+        if (toMinor(Math.abs(bal)) === 0) continue;
         totalLiabilities = addMoney(totalLiabilities, bal);
         liabilityRows.push({
           label: bsLabel(s),
@@ -4286,7 +4290,7 @@ function buildReport(
       let totalEquity = 0;
       for (const s of allSubs.filter((x) => x.accountType === "equity")) {
         const bal = addMoney(s.credit, -s.debit);
-        if (toMinor(bal) === 0) continue;
+        if (toMinor(Math.abs(bal)) === 0) continue;
         totalEquity = addMoney(totalEquity, bal);
         equityRows.push({
           label: bsLabel(s),

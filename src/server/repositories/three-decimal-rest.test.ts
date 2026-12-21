@@ -181,6 +181,75 @@ describe("three-decimal currencies keep their fils (#460)", () => {
     expect(JSON.stringify(gl.rows)).toContain("Accounts Receivable");
   });
 
+  it("keeps two-decimal reports balanced on half-cent and split opening balances", async () => {
+    t = createTestApp();
+    expect(
+      (
+        await t.request("POST", "/api/setup", {
+          business: TEST_BUSINESS,
+          owner: TEST_OWNER,
+        })
+      ).status,
+    ).toBe(200);
+    await t.request("GET", "/api/resources/journalEntryAccounts");
+    const accounts = t.db.select().from(schema.journalEntryAccounts).all();
+    const asset = accounts.find((a) => a.accountType === "asset")!;
+    const liab = accounts.find((a) => a.accountType === "liability")!;
+    const row = (
+      sourceId: string,
+      entryId: string,
+      date: string,
+      acct: typeof asset,
+      subAccountName: string,
+      debitAmount: string,
+      creditAmount: string,
+    ) => ({
+      sourceId,
+      entryId,
+      accountSourceId: acct.sourceId,
+      accountName: acct.accountName,
+      accountNumber: acct.accountNumber,
+      accountType: acct.accountType,
+      subAccountName,
+      userEnteredDate: date,
+      description: "Imported balance",
+      detailType: "manual-journal-entry",
+      debitAmount,
+      creditAmount,
+      currencyCode: "USD",
+      rawJson: {},
+    });
+    for (const entry of [
+      row("hc-1", "hc", "2026-03-01", asset, "Half Pos", "0.005", "0.00"),
+      row("hc-2", "hc", "2026-03-01", asset, "Half Neg", "0.00", "0.005"),
+      row("s8-1", "s8a", "2026-03-02", asset, "Split 008", "10.004", "0.00"),
+      row("s8-2", "s8b", "2026-03-03", asset, "Split 008", "0.00", "9.996"),
+      row("s8-3", "s8a", "2026-03-02", liab, "Split 008 Liab", "0.00", "10.004"),
+      row("s8-4", "s8b", "2026-03-03", liab, "Split 008 Liab", "9.996", "0.00"),
+      row("s1-1", "s1a", "2026-03-04", asset, "Split 001", "10.005", "0.00"),
+      row("s1-2", "s1b", "2026-03-05", asset, "Split 001", "0.00", "10.004"),
+      row("s1-3", "s1a", "2026-03-04", liab, "Split 001 Liab", "0.00", "10.005"),
+      row("s1-4", "s1b", "2026-03-05", liab, "Split 001 Liab", "10.004", "0.00"),
+    ]) {
+      t.db.insert(schema.journalEntryDetails).values(entry).run();
+    }
+
+    const report = (kind: string, start: string, end: string) =>
+      runReport(t!.db, kind, { start, end, asOf: end, currency: "USD", method: "accrual" });
+    const tb = report("trial-balance", "2026-01-01", "2026-12-31");
+    expect(tb.summaryCards?.find((c) => c.label === "Total Debits")?.value).toBe(0.013);
+    expect(tb.summaryCards?.find((c) => c.label === "Total Credits")?.value).toBe(0.013);
+    const bs = report("balance-sheet", "2026-01-01", "2026-12-31");
+    expect(bs.summaryCards?.find((c) => c.label === "Total Assets")?.value).toBe(0.008);
+    expect(bs.summaryCards?.find((c) => c.label === "Total Liabilities")?.value).toBe(0.008);
+    const gl = report("general-ledger", "2027-01-01", "2027-12-31");
+    const glText = JSON.stringify(gl.rows);
+    expect(glText).toContain("Half Pos");
+    expect(glText).toContain("Half Neg");
+    expect(glText).toContain("Split 008");
+    expect(glText).not.toContain("Split 001");
+  }, 15000);
+
   it("shows an imported invoice's percentage deposit on the PDF as Checkout charges it", async () => {
     const app = await kwdApp();
     const client = (
