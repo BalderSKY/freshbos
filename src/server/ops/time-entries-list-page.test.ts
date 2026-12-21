@@ -70,4 +70,32 @@ describe("Time entries list on the server", () => {
     await app.request("POST", `/api/resources/timeEntries/${firstId}/actions/mark_billed`, {});
     expect((await list("limit=1")).unbilledSeconds).toBe(64800 - 1800);
   });
+
+  it("gives a billed entry its invoice's number, which isn't the invoice's id", async () => {
+    t = createTestApp();
+    await t.request("POST", "/api/setup", { business: TEST_BUSINESS, owner: TEST_OWNER });
+    const app = t;
+    const post = async (path: string, body: unknown) =>
+      (await app.request("POST", `/api/resources/${path}`, body)).json.data;
+    const client = await post("clients", { organization: "Acme Inc." });
+    const log = (note: string) =>
+      post("timeEntries", {
+        clientSourceId: client.sourceId,
+        note,
+        duration: 3600,
+        startedAt: "2025-04-10T10:00:00",
+      });
+    const billed = await log("Billed");
+    await log("Unbilled");
+    const invoice = await post(`timeEntries/${billed.sourceId}/actions/generate_invoice`, {
+      rate: 100,
+    });
+    expect(invoice.invoiceNumber).not.toBe(invoice.sourceId);
+    const { rows } = (await app.request("GET", "/api/time-entries/list?limit=30")).json.data;
+    const numbers = rows.map((r: Record<string, unknown>) => [r.note, r.invoiceNumber]);
+    expect(Object.fromEntries(numbers)).toEqual({
+      Billed: invoice.invoiceNumber,
+      Unbilled: null,
+    });
+  });
 });
