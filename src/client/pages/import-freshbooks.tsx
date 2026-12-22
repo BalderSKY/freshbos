@@ -136,6 +136,9 @@ function useCallbackOutcome(): { connected: boolean; error: string | null } {
   return outcome;
 }
 
+/** One column that may be narrower than its content, so a wide field or table can't widen the card. */
+const COLUMN = { display: "grid", gridTemplateColumns: "minmax(0, 1fr)" } as const;
+
 function Section({
   step,
   title,
@@ -150,7 +153,7 @@ function Section({
   return (
     <section
       className="card pad"
-      style={{ display: "grid", gap: 12 }}
+      style={{ ...COLUMN, gap: 12, overflowWrap: "anywhere" }}
       aria-labelledby={`import-step-${step}`}
     >
       <h2
@@ -287,12 +290,12 @@ export function ImportFreshBooksPage() {
         </div>
       ) : null}
       {outcome.error ? (
-        <div className="notice warn" role="alert">
+        <div className="notice warn" role="alert" style={{ overflowWrap: "anywhere" }}>
           Connecting FreshBooks failed: {outcome.error}
         </div>
       ) : null}
       {actionError ? (
-        <div className="notice warn" role="alert">
+        <div className="notice warn" role="alert" style={{ overflowWrap: "anywhere" }}>
           {actionError}
         </div>
       ) : null}
@@ -302,7 +305,7 @@ export function ImportFreshBooksPage() {
           FreshBooks only lets apps it knows read your data, so the import uses an app that{" "}
           <strong>you</strong> create in your own FreshBooks account. It takes a minute:
         </p>
-        <ol style={{ margin: 0, paddingLeft: 20, display: "grid", gap: 6 }}>
+        <ol style={{ ...COLUMN, margin: 0, paddingLeft: 20, gap: 6 }}>
           <li>
             Open the{" "}
             <a
@@ -567,7 +570,10 @@ function ConnectForm({
           {encrypted ? "Stored encrypted. It is never shown again." : "It is never shown again."}
         </span>
       </div>
-      <div className="full" style={{ display: "flex", gap: 10, alignItems: "center" }}>
+      <div
+        className="full"
+        style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "center" }}
+      >
         <button
           type="submit"
           className="btn primary"
@@ -579,7 +585,7 @@ function ConnectForm({
               ? "Reconnect FreshBooks"
               : "Connect FreshBooks"}
         </button>
-        <span className="muted" style={{ fontSize: 13 }}>
+        <span className="muted" style={{ flex: "1 1 200px", fontSize: 13 }}>
           You'll sign in to FreshBooks and approve read-only access, then come back here.
         </span>
       </div>
@@ -800,7 +806,7 @@ function JobProgressView({ job }: { job: Job }) {
   return (
     <div
       style={{
-        display: "grid",
+        ...COLUMN,
         gap: 12,
         borderTop: "1px solid var(--border)",
         paddingTop: 14,
@@ -866,7 +872,8 @@ function JobProgressView({ job }: { job: Job }) {
 
       {ACTIVE.has(job.status) ? null : <ImportSummary job={job} />}
 
-      <div className="table-wrap">
+      {/* The table scrolls sideways on a phone: its words stay whole. */}
+      <div className="table-wrap" style={{ overflowWrap: "normal" }}>
         <table className="tbl">
           <thead>
             <tr>
