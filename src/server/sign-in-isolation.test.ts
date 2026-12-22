@@ -337,6 +337,39 @@ describe("one count of failed sign-ins per login", { timeout: 60_000 }, () => {
   });
 });
 
+describe("tries given back", { timeout: 120_000 }, () => {
+  it("gives a try back only for a sign-in that opens a session, and only once", async () => {
+    const { acme } = await install();
+    // Sam (Globex's owner) joined Acme and was suspended there.
+    acme.verifySignInEmail(SAM.email);
+    const invited = await acme.request("POST", "/api/team-members", {
+      firstName: "Sam",
+      email: SAM.email,
+      role: "contractor",
+    });
+    expect(invited.status, JSON.stringify(invited.json)).toBe(201);
+    expect((await signInAs(acme, SAM.email, SAM.password)).status).toBe(200);
+    const suspended = await acme.request("PUT", `/api/team-members/${invited.json.data.sourceId}`, {
+      status: "Suspended",
+    });
+    expect(suspended.status, JSON.stringify(suspended.json)).toBe(200);
+    acme.setCookie("");
+    const from = { "cf-connecting-ip": "203.0.113.250", ...ORIGIN };
+    const login = (identifier: string, password: string) => {
+      // Signed out each time (a sign-in that opens another business sets its cookies).
+      acme.setCookie("");
+      return acme.request("POST", "/api/auth/login", { identifier, password }, from);
+    };
+    // Wrong guesses from one address, each followed by Sam's right password at his suspended seat.
+    for (let i = 0; i < 30; i++) {
+      expect((await login(`guess.${i}@example.com`, "wrong-password-1")).status).toBe(401);
+      await login(SAM.email, SAM.password);
+    }
+    // The address has used its 30 failures: Sam's tries gave back only their own.
+    expect((await login("guess.last@example.com", "wrong-password-1")).status).toBe(429);
+  });
+});
+
 describe("the audit log", { timeout: 60_000 }, () => {
   it("records a two-factor change in the person's business when the request names another", async () => {
     const { acme, globexId } = await install();

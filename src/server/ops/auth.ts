@@ -239,7 +239,8 @@ export const login = defineOp({
     if (INACTIVE_STATUSES.has(member.status) || unconfirmedInvite || notInvited) {
       if (!passwordChecked && !(await identity.verifyPassword(member.userSourceId, password)))
         throw await failed();
-      await succeeded();
+      // No session here: the try stays counted. Opening another business gives it back (once, in
+      // openElsewhere), as any sign-in does.
       // Left (or removed from) this business but still in another (#748): open that one.
       const loginEmail = await identity.loginEmailOf(member.userSourceId);
       const elsewhere = loginEmail
