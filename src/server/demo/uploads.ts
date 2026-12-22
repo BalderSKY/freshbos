@@ -1,7 +1,7 @@
 /**
  * Demo mode's upload limits: 2 MB a file and 20 MB a demo, counted in the demo's own database.
- * Every file the app stores goes through `FileStorage.put`, except project files, which the Worker
- * streams into R2 itself: startProjectUpload reserves their room first (reserveDemoUpload).
+ * Every file goes through `FileStorage.put` in the demo's Durable Object, project files too
+ * (src/server/project-file-upload.ts).
  */
 import type { SqliteDatabase } from "../../db/client";
 import type { FileStorage } from "../file-storage";
@@ -9,6 +9,7 @@ import { OpError } from "../ops/types";
 
 export const DEMO_MAX_FILE_BYTES = 2 * 1024 * 1024;
 export const DEMO_MAX_TOTAL_BYTES = 20 * 1024 * 1024;
+export const DEMO_FILE_TOO_LARGE = "Files in the demo can be up to 2 MB.";
 /** A demo's database stops taking changes at this size (the seeded one is about 1 MB). */
 export const DEMO_MAX_DATABASE_BYTES = 50 * 1024 * 1024;
 
@@ -20,8 +21,7 @@ function ensureTable(sqlite: SqliteDatabase): void {
 
 /** Counts a file against the demo's limits, or throws 413. */
 export function reserveDemoUpload(sqlite: SqliteDatabase, key: string, size: number): void {
-  if (size > DEMO_MAX_FILE_BYTES)
-    throw new OpError(413, "Files in the demo can be up to 2 MB.", { demo: "limit" });
+  if (size > DEMO_MAX_FILE_BYTES) throw new OpError(413, DEMO_FILE_TOO_LARGE, { demo: "limit" });
   ensureTable(sqlite);
   const { used } = sqlite
     .prepare("SELECT COALESCE(SUM(size), 0) AS used FROM demo_files WHERE key != ?")

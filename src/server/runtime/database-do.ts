@@ -121,6 +121,7 @@ import { configurePdfShaper } from "../services/pdf-shaper";
 import { loadRuntimeConfig } from "./env";
 import type { RuntimeConfig, WorkerEnv } from "./env";
 import { DEMO_MAX_DATABASE_BYTES } from "../demo/uploads";
+import { demoBackgroundRoom } from "../demo/limits";
 import { demoOff } from "../demo/policy";
 import { seedDemo } from "../demo/seed";
 import type { DemoSeedInput } from "../demo/seed";
@@ -134,6 +135,8 @@ const STORED_DO_NAME_KEY = "freshbos:doName";
 const DEMO_EXPIRES_KEY = "freshbos:demoExpiresAt";
 /** Demo mode: how soon a wipe that failed is tried again. */
 const DEMO_WIPE_RETRY_MS = 60_000;
+/** Demo mode: how long a wipe waits for work still running before it leaves it to the next try. */
+const DEMO_WIPE_WAIT_MS = 20_000;
 
 export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
   private db!: DatabaseClient;
@@ -145,6 +148,8 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
   private readonly hold: HoldStore | null;
   /** Demo mode (docs/demo.md), a visitor's business: when it ends. "ended": nothing is served any more. */
   private demoEnds: number | "ended" | null = null;
+  /** A demo's calls and background work that haven't finished: its wipe waits for them. */
+  private readonly demoRunning = new Set<Promise<unknown>>();
 
   constructor(ctx: DurableObjectState, env: WorkerEnv) {
     super(ctx, env);
@@ -279,7 +284,7 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
       ),
       env: businessRuntimeEnv(this.config.runtimeEnv, this.doName === PRIMARY_DO_NAME),
       scheduleAlarm: (atMs) => this.scheduleAlarm(atMs),
-      defer: (task) => this.ctx.waitUntil(task),
+      defer: (task) => this.ctx.waitUntil(this.demoWork(task)),
       directory: this.directory(),
       businessDoName: this.doName,
       stopPushIn: async (doName, userSourceId, endpoint) => {
@@ -408,6 +413,8 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
     if (this.recovery) throw new Error(recoveryMessage(this.recovery));
     const misrouted = await this.checkRoute(input.doName);
     if (misrouted) throw new Error(misrouted.ok ? "" : misrouted.error);
+    // Ended while it waited: the wipe has been, or is about to go, through.
+    if (this.demoOver()) throw new Error("This demo has ended");
     seedDemo(this.services, input);
     booksChanged(this.db);
   }
@@ -432,6 +439,8 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
       if ((await storage.get(DEMO_EXPIRES_KEY)) === undefined) return;
       await storage.put(DEMO_EXPIRES_KEY, 0);
       await storage.setAlarm(Date.now() + DEMO_WIPE_RETRY_MS);
+      // An upload still running would store its file after the bucket was listed, for good.
+      await this.demoIdle();
       await deleteDemoFiles((this.env as { FILES?: R2Bucket }).FILES, id);
       await this.directory().endDemo(id);
       await storage.deleteAlarm();
@@ -442,16 +451,57 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
     }
   }
 
+  /** Keeps track of work in a demo until it settles. Does nothing on any other install. */
+  private demoWork<T>(work: Promise<T>): Promise<T> {
+    if (this.demoEnds !== null) {
+      const settled = work.then(
+        () => undefined,
+        () => undefined,
+      );
+      this.demoRunning.add(settled);
+      void settled.then(() => this.demoRunning.delete(settled));
+    }
+    return work;
+  }
+
+  /** Waits until nothing runs in an ended demo (nothing new starts there), or throws. */
+  private async demoIdle(): Promise<void> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<never>((_, reject) => {
+      timer = setTimeout(
+        () => reject(new Error("Requests to the demo are still running")),
+        DEMO_WIPE_WAIT_MS,
+      );
+    });
+    try {
+      // Again: a call may leave work behind (`defer`).
+      while (this.demoRunning.size) await Promise.race([Promise.all(this.demoRunning), late]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   /** A demo's alarm: wipes it when its time is up; until then, only work that stays inside it. */
   private async runDemoAlarm(): Promise<void> {
     if (demoBusinessId(this.doName) === null) return;
     if (this.demoOver()) return this.wipeDemo();
+    return this.demoWork(this.runDemoSteps());
+  }
+
+  private async runDemoSteps(): Promise<void> {
     // First, so nothing below can leave the demo without its end.
     await this.ctx.storage.setAlarm(this.demoEnds as number);
     if (await this.inRecovery()) return;
     const { recordEvent } = this.services;
-    const deps = { db: this.db, sqlite: this.sqlite!, recordEvent };
+    const room = demoBackgroundRoom(this.sqlite!, () => this.ctx.storage.sql.databaseSize);
+    const deps = {
+      db: this.db,
+      sqlite: this.sqlite!,
+      recordEvent,
+      takeRecord: room.takeRecord,
+    };
     const stripe = getStripeCheckoutConfig(this.services);
+    let nextAt: number | null = null;
     const steps: Array<() => Promise<number | null>> = [
       () => runRecurringStep({ ...deps, stripe }),
       () => runRetainersStep({ ...deps, stripe }),
@@ -460,13 +510,16 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
       () => deliverNotificationEmails(deps),
     ];
     for (const step of steps) {
+      // Full: background work ends here for good, and only the wipe's alarm stays.
+      if (this.demoOver() || !room.left()) return;
       try {
-        const next = await step();
-        if (next !== null) await this.scheduleAlarm(Math.max(next, Date.now() + 1000));
+        nextAt = earliest(nextAt, await step());
       } catch (err) {
         console.error(`[${APP_NAME}] Demo background work failed`, err);
       }
     }
+    if (nextAt !== null && room.left())
+      await this.scheduleAlarm(Math.max(nextAt, Date.now() + 1000));
   }
 
   /** Sets the alarm to `atMs` unless one is already set to fire sooner. */
@@ -886,6 +939,10 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
   /** Workers RPC: run one registered op. Never throws; errors come back as `{ ok: false, status }`. */
   async call(op: string, input: unknown, meta: RequestMeta): Promise<OpResult> {
     if (this.demoOver()) return demoEndedResult();
+    return this.demoWork(this.runCall(op, input, meta));
+  }
+
+  private async runCall(op: string, input: unknown, meta: RequestMeta): Promise<OpResult> {
     const recovery = await this.inRecovery();
     if (recovery) return recoveryOpResult(recovery);
     const misrouted = await this.checkRoute(meta.doName);

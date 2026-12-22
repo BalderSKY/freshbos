@@ -5,6 +5,7 @@
  * Scoped like expenses: a template belongs to the member who set it up (staff_source_id), and
  * members who only see their own expenses (employees) only see and change their own templates.
  */
+import { assertDemoTemplateRoom } from "../demo/limits";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { expenseCategories, projects, recurringExpenses } from "../../db/schema";
@@ -266,6 +267,7 @@ export const create = defineOp({
   run: (ctx, input) => {
     checkTemplate(ctx, input.template);
     checkDates(input.nextDate, input.endDate, { ctx, checkLookback: true });
+    assertDemoTemplateRoom(ctx.db, recurringExpenses);
     const now = new Date().toISOString();
     const sourceId = `rexp-${crypto.randomUUID()}`;
     ctx.db

@@ -65,8 +65,28 @@ even if the Worker has them.
   **Start over** and signing out do the same right away. A visitor who comes back sees "This demo has
   ended" and can start another.
 
+A wipe first waits for requests still running in the demo (an upload would otherwise store its file
+after the bucket was emptied). If they take longer than 20 seconds, it tries again a minute later.
+
 An expired demo frees its place at once. Starting over frees the place too, but still counts toward the
 visitor's daily limit. IP addresses are stored only as a hash, for the daily count.
+
+## Work limits
+
+One visitor can't make a demo grow or write for hours (`src/server/demo/limits.ts`). These come on top of
+the [size limits](limits.md) every install has.
+
+| What                                                            | Limit in a demo                             |
+| --------------------------------------------------------------- | ------------------------------------------- |
+| Requests that change something                                  | 120 a minute, 2,000 in all                  |
+| Bank statements                                                 | 500 rows each, 20 in all, previews included |
+| Recurring invoices, recurring expenses, retainers               | 20 templates of each                        |
+| Invoices and expenses made from templates by the background job | 2,000                                       |
+| The database                                                    | 50 MB                                       |
+
+Past a limit the demo says so, and **Start over** gives a fresh one. At 50 MB, or 2,000 records made from
+templates, background work stops for good and only the alarm that deletes the demo stays. Both are checked
+before every record, not only between steps.
 
 ## What's off
 

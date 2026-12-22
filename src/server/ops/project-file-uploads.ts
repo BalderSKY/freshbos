@@ -30,7 +30,6 @@ import {
   recordStoredFile,
   UPLOAD_KEY_PATTERN,
 } from "./domain-files";
-import { reserveDemoUpload } from "../demo/uploads";
 import { OpError } from "./types";
 import type { OpContext } from "./types";
 
@@ -67,7 +66,7 @@ export function assertProjectHasRoom(ctx: Pick<OpContext, "db">, projectSourceId
 
 /** Checks the size, the type (from the first bytes and the name) and the project's file limit; returns where to store it. */
 export function startProjectUpload(
-  ctx: Pick<OpContext, "db" | "sqlite" | "env">,
+  ctx: Pick<OpContext, "db">,
   projectSourceId: string,
   input: z.infer<typeof ProjectUploadStartFields>,
 ): { key: string; mediaType: string } {
@@ -78,9 +77,7 @@ export function startProjectUpload(
   assertProjectHasRoom(ctx, projectSourceId);
   const mediaType = sniffProjectFileType(input.head, input.filename);
   if (!mediaType) throw new OpError(415, PROJECT_FILE_TYPE_ERROR);
-  const key = newStorageKey(mediaType);
-  if (ctx.env.demo) reserveDemoUpload(ctx.sqlite, key, input.byteLength);
-  return { key, mediaType };
+  return { key: newStorageKey(mediaType), mediaType };
 }
 
 /**

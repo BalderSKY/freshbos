@@ -52,7 +52,8 @@ import {
 import type { Schedule } from "./recurring";
 
 export type RecurringExpense = typeof recurringExpenses.$inferSelect;
-type Deps = { db: DatabaseClient; sqlite: SqliteDatabase };
+/** `takeRecord`: see recurring.ts. */
+type Deps = { db: DatabaseClient; sqlite: SqliteDatabase; takeRecord?: () => boolean };
 type RecordEvent = (type: string, source: string, payload: Record<string, unknown>) => void;
 
 export type RecurringExpenseRun = {
@@ -214,6 +215,7 @@ export function runRecurringExpense(
       });
       continue;
     }
+    if (deps.takeRecord?.() === false) break;
     const result = createOne(deps, r, date, opts.recordEvent);
     results.push(result);
     if (result.error) {

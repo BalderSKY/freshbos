@@ -14,6 +14,8 @@
  */
 import { env } from "cloudflare:workers";
 import { requestBucketKey } from "./business-routing";
+import { isDemoMode } from "./demo/config";
+import { DEMO_FILE_TOO_LARGE, DEMO_MAX_FILE_BYTES } from "./demo/uploads";
 import {
   fileResponseHeaders,
   MAX_PROJECT_FILE_BYTES,
@@ -164,7 +166,11 @@ export async function projectFileUploadResponse(
   if (length === 0 || !request.body) throw new ApiError(400, "No file payload provided");
   if (length > MAX_PROJECT_FILE_BYTES) throw new ApiError(413, PROJECT_FILE_TOO_LARGE);
 
-  const files = bucket();
+  // In the public demo the bytes go through the business's object too: it waits for its running calls
+  // before it deletes its files, and couldn't see a stream from here (docs/demo.md).
+  const demo = isDemoMode((env as { DEMO_MODE?: unknown }).DEMO_MODE);
+  if (demo && length > DEMO_MAX_FILE_BYTES) throw new ApiError(413, DEMO_FILE_TOO_LARGE);
+  const files = demo ? null : bucket();
   if (!files) {
     if (length > MAX_UPLOAD_BYTES) throw new ApiError(413, NEEDS_R2);
     const bytes = await readBodyBytes(request, MAX_UPLOAD_BYTES, "File is too large (max 10 MB)");

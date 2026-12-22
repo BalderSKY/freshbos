@@ -1,12 +1,19 @@
 /** The public demo over HTTP: starting, the limits, isolation, and what's off (docs/demo.md). */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
+import { durableRateLimit } from "../services/auth-store";
 import { loadRuntimeConfig } from "../runtime/env";
 import type { WorkerEnv } from "../runtime/env";
 import { DEMO_DEFAULTS, TURNSTILE_TEST_SECRET_KEY } from "./config";
 import type { DemoConfig } from "./config";
 import { DEMO_MAX_FILE_BYTES, DEMO_MAX_TOTAL_BYTES, reserveDemoUpload } from "./uploads";
 import { verifyTurnstile } from "./turnstile";
+import {
+  DEMO_MAX_TEMPLATES,
+  DEMO_STATEMENTS_PER_DEMO,
+  DEMO_WRITES_PER_DEMO,
+  DEMO_WRITES_PER_MINUTE,
+} from "./limits";
 
 const DEMO: DemoConfig = {
   ttlMs: 4 * 3_600_000,
@@ -208,7 +215,150 @@ describe("in a demo", () => {
   });
 });
 
+describe("a demo's work limits", () => {
+  const statement = (rows: number) => ({
+    filename: "bank.csv",
+    institutionName: "Example Bank",
+    accountName: "Chequing",
+    content: [
+      "Date,Description,Amount",
+      ...Array.from({ length: rows }, (_, i) => `2026-01-15,Shop ${i},-${i + 1}.00`),
+    ].join("\n"),
+  });
+  const minuteLater = () => vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 61_000 });
+
+  it("a bank statement holds up to 500 rows, in a preview too", async () => {
+    const app = demoApp();
+    await start(app);
+    for (const path of ["/api/banking/import-statement", "/api/banking/parse-preview"]) {
+      const res = await app.request("POST", path, statement(501));
+      expect(res.status, path).toBe(400);
+      expect(res.json.error).toMatch(/more than 500 transactions/);
+    }
+    const fits = await app.request("POST", "/api/banking/import-statement", statement(500));
+    expect(fits.json.importedTransactionsCount).toBe(500);
+  });
+
+  it("reads a few statements a demo, so importing and removing can't loop", async () => {
+    const app = demoApp();
+    await start(app);
+    for (let i = 0; i < DEMO_STATEMENTS_PER_DEMO; i++)
+      expect(
+        (await app.request("POST", "/api/banking/import-statement", statement(1))).status,
+      ).toBeLessThan(300);
+    minuteLater();
+    const next = await app.request("POST", "/api/banking/import-statement", statement(1));
+    expect(next).toMatchObject({ status: 429, json: { demo: "limit" } });
+  });
+
+  it("takes so many changes a minute; reading and signing out still work", async () => {
+    const app = demoApp();
+    await start(app);
+    const change = () => app.request("POST", "/api/notifications/seen", {});
+    for (let i = 0; i < DEMO_WRITES_PER_MINUTE; i++) expect((await change()).status).not.toBe(429);
+    expect(await change()).toMatchObject({ status: 429, json: { demo: "limit" } });
+    expect((await app.request("GET", "/api/resources/invoices")).status).toBe(200);
+    minuteLater();
+    expect((await change()).status).not.toBe(429);
+    expect((await app.request("POST", "/api/demo/end", {})).status).toBe(200);
+  });
+
+  it("takes so many changes in all", async () => {
+    const app = demoApp();
+    const { id } = await start(app);
+    const { sqlite } = app.world.backends.get(`business:${id}`)!.services;
+    durableRateLimit(sqlite, "demo-writes", DEMO_WRITES_PER_DEMO, 3_600_000, DEMO_WRITES_PER_DEMO);
+    const res = await app.request("POST", "/api/resources/clients", { organization: "One more" });
+    expect(res.status).toBe(429);
+    expect(res.json.error).toMatch(/Start over/);
+  });
+
+  it.each([
+    [
+      "/api/expenses/recurring",
+      { frequency: "m", nextDate: "2099-01-01", template: { amount: "1.00", vendor: "Rent" } },
+    ],
+    [
+      "/api/resources/recurringProfiles",
+      { frequency: "m", nextDate: "2099-01-01", lines: [{ name: "Work", qty: 1, unitCost: "1" }] },
+    ],
+    [
+      "/api/resources/retainers",
+      { title: "Care plan", amount: "1.00", frequency: "monthly", nextIssueDate: "2099-01-01" },
+    ],
+  ])("%s stops at the template limit", async (path, body) => {
+    const app = demoApp();
+    await start(app);
+    const clients = await app.request("GET", "/api/resources/clients");
+    const clientSourceId = clients.json.data[0].sourceId;
+    const add = () => app.request("POST", path, { ...body, clientSourceId });
+    let made = 0;
+    let last = await add();
+    while (last.status < 300 && made < DEMO_MAX_TEMPLATES + 1) {
+      made++;
+      last = await add();
+    }
+    expect(made).toBeGreaterThan(DEMO_MAX_TEMPLATES / 2);
+    expect(made).toBeLessThanOrEqual(DEMO_MAX_TEMPLATES);
+    expect(last).toMatchObject({ status: 413, json: { demo: "limit" } });
+  });
+
+  it("a project file goes through the demo's object, never from the Worker to R2", async () => {
+    const app = demoApp();
+    const { id } = await start(app);
+    const put = vi.fn();
+    app.backend.bindings = { FILES: { put, get: async () => null, delete: vi.fn() } };
+    const project = (await app.request("GET", "/api/resources/projects")).json.data[0].sourceId;
+    const send = (bytes: Uint8Array<ArrayBuffer>) =>
+      app.app.request(`https://books.example.com/api/projects/${project}/files`, {
+        method: "POST",
+        headers: {
+          Cookie: app.getCookie(),
+          "X-Freshbos-Business": id,
+          "X-Filename": "notes.pdf",
+          "Content-Type": "application/pdf",
+          "Content-Length": String(bytes.byteLength),
+        },
+        body: bytes,
+      });
+    const pdf = new Uint8Array(2000);
+    pdf.set(new TextEncoder().encode("%PDF-1.4\n"));
+    expect((await send(pdf)).status).toBeLessThan(300);
+    expect(put).not.toHaveBeenCalled();
+    const { sqlite } = app.world.backends.get(`business:${id}`)!.services;
+    expect(sqlite.prepare("SELECT SUM(size) AS n FROM demo_files").get()).toEqual({ n: 2000 });
+    expect((await send(new Uint8Array(DEMO_MAX_FILE_BYTES + 1))).status).toBe(413);
+  });
+});
+
 describe("a normal install (DEMO_MODE unset)", () => {
+  it("keeps the limits every install has", async () => {
+    const app = createTestApp();
+    open.push(app);
+    await app.request("POST", "/api/setup", { business: TEST_BUSINESS, owner: TEST_OWNER });
+    const content = [
+      "Date,Description,Amount",
+      ...Array.from({ length: 501 }, (_, i) => `2026-01-15,Shop ${i},-${i + 1}.00`),
+    ].join("\n");
+    const imported = await app.request("POST", "/api/banking/import-statement", {
+      filename: "bank.csv",
+      content,
+    });
+    expect(imported.json.importedTransactionsCount).toBe(501);
+    for (let i = 0; i <= DEMO_WRITES_PER_MINUTE; i++)
+      expect((await app.request("POST", "/api/notifications/seen", {})).status).not.toBe(429);
+    for (let i = 0; i <= DEMO_MAX_TEMPLATES; i++)
+      expect(
+        (
+          await app.request("POST", "/api/expenses/recurring", {
+            frequency: "m",
+            nextDate: "2099-01-01",
+            template: { amount: "1.00", vendor: "Rent" },
+          })
+        ).status,
+      ).toBeLessThan(300);
+  });
+
   it("has no demo routes, session field, tables or limits", async () => {
     const app = createTestApp();
     open.push(app);

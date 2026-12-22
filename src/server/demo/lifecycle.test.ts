@@ -15,6 +15,9 @@ vi.mock("cloudflare:workers", () => ({
 }));
 vi.mock("cloudflare:sockets", () => ({ connect: () => null }));
 
+const { DEMO_MAX_DATABASE_BYTES } = await import("./uploads");
+const { durableRateLimit } = await import("../services/auth-store");
+const { DEMO_MAX_SCHEDULED_RECORDS } = await import("./limits");
 const { FreshbosDatabaseDO } = await import("../runtime/database-do");
 const { createTestDirectory } = await import("../directory/test-directory");
 
@@ -31,14 +34,18 @@ const HOUR = 3_600_000;
 function objectStorage() {
   const file = new DatabaseFile(":memory:");
   const kv = new Map<string, unknown>();
-  const state = { alarm: null as number | null };
+  const state = { alarm: null as number | null, size: null as (() => number) | null };
+  const base = fakeDurableObjectStorage(file);
   const tables = () =>
     (
       file
         .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")
         .all() as Array<{ name: string }>
     ).map((t) => t.name);
-  const storage = Object.assign(Object.create(fakeDurableObjectStorage(file)), {
+  const storage = Object.assign(Object.create(base), {
+    sql: Object.defineProperty(Object.create(base.sql), "databaseSize", {
+      get: () => state.size?.() ?? 1_000_000,
+    }),
     get: async (key: string) => kv.get(key),
     put: async (key: string, value: unknown) => void kv.set(key, value),
     getAlarm: async () => state.alarm,
@@ -51,7 +58,9 @@ function objectStorage() {
     }),
     getCurrentBookmark: async () => "bookmark",
   });
-  return { storage, kv, state, tables };
+  const count = (table: string) =>
+    (file.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number }).n;
+  return { file, storage, kv, state, tables, count };
 }
 
 function bucket(keys: string[]) {
@@ -224,6 +233,143 @@ describe("a demo's Durable Object", () => {
       body: null,
     });
     expect(res.status).toBe(403);
+  });
+});
+
+describe("a demo's background work", () => {
+  /** A filled demo with templates that missed ten years of days (the review's request). */
+  async function backlog(templates: number) {
+    const demo = startedDemo();
+    const store = objectStorage();
+    const object = await wake(demo.doName, store);
+    await object.startDemo(seedOf(demo));
+    const nextDate = `${new Date().getUTCFullYear() - 9}-01-01`;
+    const add = (date: string) =>
+      object.call(
+        "expenses.recurring.create",
+        {
+          frequency: "d",
+          nextDate: date,
+          template: { amount: "1.00", vendor: "x", notes: "n".repeat(5_000) },
+        },
+        {
+          ...metaFor(demo),
+          method: "POST",
+          url: "https://demo.example.com/api/expenses/recurring",
+        },
+      );
+    for (let i = 0; i < templates; i++) expect((await add(nextDate)).ok).toBe(true);
+    return { demo, store, object, add, before: store.count("expenses") };
+  }
+
+  it("refuses a start date from year 1, as every install does", async () => {
+    const { add } = await backlog(0);
+    expect(await add("0001-01-01")).toMatchObject({ ok: false, status: 400 });
+  });
+
+  it("stops for good once the database is full, and leaves only the wipe's alarm", async () => {
+    const { demo, store, object, before } = await backlog(3);
+    store.state.size = () => DEMO_MAX_DATABASE_BYTES + 1;
+    for (let i = 0; i < 3; i++) await object.alarm();
+    expect(store.count("expenses")).toBe(before);
+    expect(store.state.alarm).toBe(demo.expiresAt);
+    vi.useFakeTimers({ toFake: ["Date"], now: demo.expiresAt + 1 });
+    await object.alarm();
+    expect(store.tables()).toEqual([]);
+  });
+
+  it("stops in the middle of a step when it fills up, and forgets no date", async () => {
+    const { demo, store, object, before } = await backlog(3);
+    store.state.size = () =>
+      store.count("expenses") >= before + 5 ? DEMO_MAX_DATABASE_BYTES + 1 : 1_000_000;
+    await object.alarm();
+    expect(store.count("expenses")).toBe(before + 5);
+    expect(store.state.alarm).toBe(demo.expiresAt);
+    // Room again: it goes on with the sixth day of the first template.
+    store.state.size = null;
+    await object.alarm();
+    expect(store.count("expenses")).toBe(before + 5 + 3 * 24);
+  });
+
+  it("makes at most so many records in a demo's life", async () => {
+    const { demo, store, object, before } = await backlog(3);
+    // All but 30 of them made already.
+    const made = DEMO_MAX_SCHEDULED_RECORDS - 30;
+    durableRateLimit(store.file, "demo-scheduled-records", made, 24 * HOUR, made);
+    for (let i = 0; i < 3; i++) await object.alarm();
+    expect(store.count("expenses")).toBe(before + 30);
+    expect(store.state.alarm).toBe(demo.expiresAt);
+  });
+});
+
+describe("a demo that ends during an upload", () => {
+  /** Starts an upload whose R2 write waits for `land()`. */
+  async function uploading() {
+    const demo = startedDemo();
+    const store = objectStorage();
+    let land = () => {};
+    const landed = new Promise<void>((resolve) => (land = resolve));
+    let reached = () => {};
+    const writing = new Promise<void>((resolve) => (reached = resolve));
+    const files = Object.assign(bucket([]), {
+      put: async (key: string) => {
+        reached();
+        await landed;
+        files.objects.add(key);
+      },
+    });
+    const object = await wake(demo.doName, store, files);
+    await object.startDemo(seedOf(demo));
+    const png = new Uint8Array(64);
+    png.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    const upload = object.call(
+      "files.upload",
+      {
+        filename: "a.png",
+        bytes: png,
+        entityType: "logo",
+        entitySourceId: null,
+        relation: "logo",
+      },
+      { ...metaFor(demo), method: "POST", url: "https://demo.example.com/api/files/upload" },
+    );
+    const failed = upload.then((r) => {
+      throw new Error(JSON.stringify(r));
+    });
+    failed.catch(() => undefined);
+    await Promise.race([writing, failed]);
+    return { demo, store, files, object, upload, land };
+  }
+
+  it.each(["Start over", "its time is up"])("leaves no file behind (%s)", async (how) => {
+    const { demo, store, files, object, upload, land } = await uploading();
+    if (how !== "Start over") vi.useFakeTimers({ toFake: ["Date"], now: demo.expiresAt + 1 });
+    const wiped = how === "Start over" ? object.endDemo() : object.alarm();
+    // Long enough for a wipe that doesn't wait to finish.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    land();
+    await Promise.all([upload.catch(() => undefined), wiped]);
+    expect([...files.objects]).toEqual([]);
+    expect(store.tables()).toEqual([]);
+    expect(store.state.alarm).toBeNull();
+  });
+
+  it("tries again later when the upload doesn't finish in time", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const { store, files, object, upload, land } = await uploading();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const wiped = object.endDemo();
+    await vi.advanceTimersByTimeAsync(20_000);
+    await wiped;
+    expect(store.storage.deleteAll).not.toHaveBeenCalled();
+    expect(store.state.alarm).not.toBeNull();
+    vi.useRealTimers();
+    land();
+    await upload;
+    expect(files.objects.size).toBe(1);
+    await object.alarm();
+    expect(files.objects.size).toBe(0);
+    expect(store.tables()).toEqual([]);
   });
 });
 
