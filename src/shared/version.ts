@@ -28,3 +28,18 @@ export function compareVersions(a: string, b: string): number {
   }
   return 0;
 }
+
+/**
+ * How this front end compares with the server that answered (the database Durable Object), which can
+ * run older code for a few minutes after a deploy (#1212). "server-updating": the server is older;
+ * "page-outdated": this page was loaded before an update. Null when they match or a version is unknown.
+ * Commits aren't compared: two commits of one version don't say which is newer.
+ */
+export function versionSkew(
+  page: string,
+  server: string | undefined,
+): "server-updating" | "page-outdated" | null {
+  if (!server || page === "0.0.0" || server === "0.0.0") return null;
+  const d = compareVersions(server, page);
+  return d < 0 ? "server-updating" : d > 0 ? "page-outdated" : null;
+}
