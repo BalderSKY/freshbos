@@ -3,6 +3,7 @@ import { useEstimateWording } from "../lib/estimate-wording";
 import { LinkedAgreements } from "../components/linked-agreements";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams, useSearch } from "@tanstack/react-router";
+import { useOpenNewParam } from "../lib/new-document-search";
 import {
   Archive,
   ChevronLeft,
@@ -1532,6 +1533,19 @@ export function ClientDetailPage() {
   const currentUser = useCurrentUser();
   const userNames = useUserNameMap();
 
+  // ?new=retainer (the retainers to set up after a FreshBooks import, #435) opens Set Up Retainer.
+  // Then it's taken off the address, so a reload doesn't open it again.
+  const search = useSearch({ strict: false }) as Record<string, unknown>;
+  const openRetainer = useOpenNewParam("retainer");
+  const clientLoaded = Boolean(client);
+  useEffect(() => {
+    if (!openRetainer || !clientLoaded) return;
+    setSubTab("retainer");
+    if (can("POST", "/api/resources/retainers")) setNewRetainerOpen(true);
+    const { new: _drop, ...rest } = search;
+    void navigate({ to: ".", search: rest as never, replace: true });
+  }, [openRetainer, clientLoaded]); // eslint-disable-line react-hooks/exhaustive-deps
+
   if (isLoading) return <Loading />;
   if (!client) return <PageHeader title="Client not found" />;
 
@@ -2759,7 +2773,7 @@ export function ClientDetailPage() {
                 {clientRetainers.map((r) => (
                   <tr key={r.sourceId}>
                     <td style={{ fontWeight: 600 }}>{r.title || "Monthly Retainer"}</td>
-                    <td>{formatDate(r.issueDate)}</td>
+                    <td>{formatDate(r.startDate)}</td>
                     <td className="num">{money(r.amount, r.currencyCode ?? defaultCur)}</td>
                     <td>
                       <StatusBadge status={r.status ?? "Active"} />
@@ -3152,7 +3166,7 @@ export function ClientDetailPage() {
               title: ret.title,
               amount: ret.amount,
               currencyCode: ret.currencyCode,
-              issueDate: ret.startDate,
+              startDate: ret.startDate,
               status: "Active",
             });
             toast(`Created retainer for ${name}`, "success");

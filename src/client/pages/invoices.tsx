@@ -7,6 +7,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import { useEmailRequest } from "../lib/email-request";
 import { ThankYouModal } from "../components/thank-you-modal";
+import { RetainerSetupNotice } from "../components/RetainerSetupNotice";
 import { useOpenNewParam } from "../lib/new-document-search";
 import {
   Archive,
@@ -4243,6 +4244,9 @@ export function RetainersPage() {
           </button>
         </div>
       </div>
+
+      {/* Retainers a FreshBooks import couldn't bring over (#435) */}
+      <RetainerSetupNotice />
 
       {/* Guaranteed Income, Happier Clients Banner */}
       <OnboardingBanner

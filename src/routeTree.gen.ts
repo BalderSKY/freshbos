@@ -184,6 +184,7 @@ import { Route as ApiPortalVerifyRouteImport } from "./routes/api/portal/verify"
 import { Route as ApiPublicLogoRouteImport } from "./routes/api/public/logo"
 import { Route as ApiReportsTypeRouteImport } from "./routes/api/reports/$type"
 import { Route as ApiResourcesResourceRouteImport } from "./routes/api/resources/$resource"
+import { Route as ApiRetainersSetupRouteImport } from "./routes/api/retainers/setup"
 import { Route as ApiSettingsSectionRouteImport } from "./routes/api/settings/$section"
 import { Route as ApiSettingsOidcRouteImport } from "./routes/api/settings/oidc"
 import { Route as ApiSetupStatusRouteImport } from "./routes/api/setup/status"
@@ -300,6 +301,7 @@ import { Route as ApiPublicEstimatesTokenRouteImport } from "./routes/api/public
 import { Route as ApiPublicInvoicesTokenRouteImport } from "./routes/api/public/invoices/$token"
 import { Route as ApiReportsTypeSendRouteImport } from "./routes/api/reports/$type/send"
 import { Route as ApiResourcesResourceSourceIdRouteImport } from "./routes/api/resources/$resource/$sourceId"
+import { Route as ApiRetainersSetupDismissRouteImport } from "./routes/api/retainers/setup/dismiss"
 import { Route as ApiSettingsOidcTestRouteImport } from "./routes/api/settings/oidc/test"
 import { Route as ApiSettingsPaymentOptionsFeeExpensesPreviewRouteImport } from "./routes/api/settings/payment-options/fee-expenses-preview"
 import { Route as ApiSettingsStripeSavedCardsApplyRouteImport } from "./routes/api/settings/stripe-saved-cards/apply"
@@ -1266,6 +1268,11 @@ const ApiResourcesResourceRoute = ApiResourcesResourceRouteImport.update({
   path: "/api/resources/$resource",
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiRetainersSetupRoute = ApiRetainersSetupRouteImport.update({
+  id: "/api/retainers/setup",
+  path: "/api/retainers/setup",
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiSettingsSectionRoute = ApiSettingsSectionRouteImport.update({
   id: "/$section",
   path: "/$section",
@@ -1923,6 +1930,12 @@ const ApiResourcesResourceSourceIdRoute =
     path: "/$sourceId",
     getParentRoute: () => ApiResourcesResourceRoute,
   } as any)
+const ApiRetainersSetupDismissRoute =
+  ApiRetainersSetupDismissRouteImport.update({
+    id: "/dismiss",
+    path: "/dismiss",
+    getParentRoute: () => ApiRetainersSetupRoute,
+  } as any)
 const ApiSettingsOidcTestRoute = ApiSettingsOidcTestRouteImport.update({
   id: "/test",
   path: "/test",
@@ -2553,6 +2566,7 @@ export interface FileRoutesByFullPath {
   "/api/public/logo": typeof ApiPublicLogoRoute
   "/api/reports/$type": typeof ApiReportsTypeRouteWithChildren
   "/api/resources/$resource": typeof ApiResourcesResourceRouteWithChildren
+  "/api/retainers/setup": typeof ApiRetainersSetupRouteWithChildren
   "/api/settings/$section": typeof ApiSettingsSectionRoute
   "/api/settings/oidc": typeof ApiSettingsOidcRouteWithChildren
   "/api/setup/status": typeof ApiSetupStatusRoute
@@ -2669,6 +2683,7 @@ export interface FileRoutesByFullPath {
   "/api/public/invoices/$token": typeof ApiPublicInvoicesTokenRouteWithChildren
   "/api/reports/$type/send": typeof ApiReportsTypeSendRoute
   "/api/resources/$resource/$sourceId": typeof ApiResourcesResourceSourceIdRouteWithChildren
+  "/api/retainers/setup/dismiss": typeof ApiRetainersSetupDismissRoute
   "/api/settings/oidc/test": typeof ApiSettingsOidcTestRoute
   "/api/settings/payment-options/fee-expenses-preview": typeof ApiSettingsPaymentOptionsFeeExpensesPreviewRoute
   "/api/settings/stripe-saved-cards/apply": typeof ApiSettingsStripeSavedCardsApplyRoute
@@ -2922,6 +2937,7 @@ export interface FileRoutesByTo {
   "/api/public/logo": typeof ApiPublicLogoRoute
   "/api/reports/$type": typeof ApiReportsTypeRouteWithChildren
   "/api/resources/$resource": typeof ApiResourcesResourceRouteWithChildren
+  "/api/retainers/setup": typeof ApiRetainersSetupRouteWithChildren
   "/api/settings/$section": typeof ApiSettingsSectionRoute
   "/api/settings/oidc": typeof ApiSettingsOidcRouteWithChildren
   "/api/setup/status": typeof ApiSetupStatusRoute
@@ -3038,6 +3054,7 @@ export interface FileRoutesByTo {
   "/api/public/invoices/$token": typeof ApiPublicInvoicesTokenRouteWithChildren
   "/api/reports/$type/send": typeof ApiReportsTypeSendRoute
   "/api/resources/$resource/$sourceId": typeof ApiResourcesResourceSourceIdRouteWithChildren
+  "/api/retainers/setup/dismiss": typeof ApiRetainersSetupDismissRoute
   "/api/settings/oidc/test": typeof ApiSettingsOidcTestRoute
   "/api/settings/payment-options/fee-expenses-preview": typeof ApiSettingsPaymentOptionsFeeExpensesPreviewRoute
   "/api/settings/stripe-saved-cards/apply": typeof ApiSettingsStripeSavedCardsApplyRoute
@@ -3292,6 +3309,7 @@ export interface FileRoutesById {
   "/api/public/logo": typeof ApiPublicLogoRoute
   "/api/reports/$type": typeof ApiReportsTypeRouteWithChildren
   "/api/resources/$resource": typeof ApiResourcesResourceRouteWithChildren
+  "/api/retainers/setup": typeof ApiRetainersSetupRouteWithChildren
   "/api/settings/$section": typeof ApiSettingsSectionRoute
   "/api/settings/oidc": typeof ApiSettingsOidcRouteWithChildren
   "/api/setup/status": typeof ApiSetupStatusRoute
@@ -3408,6 +3426,7 @@ export interface FileRoutesById {
   "/api/public/invoices/$token": typeof ApiPublicInvoicesTokenRouteWithChildren
   "/api/reports/$type/send": typeof ApiReportsTypeSendRoute
   "/api/resources/$resource/$sourceId": typeof ApiResourcesResourceSourceIdRouteWithChildren
+  "/api/retainers/setup/dismiss": typeof ApiRetainersSetupDismissRoute
   "/api/settings/oidc/test": typeof ApiSettingsOidcTestRoute
   "/api/settings/payment-options/fee-expenses-preview": typeof ApiSettingsPaymentOptionsFeeExpensesPreviewRoute
   "/api/settings/stripe-saved-cards/apply": typeof ApiSettingsStripeSavedCardsApplyRoute
@@ -3663,6 +3682,7 @@ export interface FileRouteTypes {
     | "/api/public/logo"
     | "/api/reports/$type"
     | "/api/resources/$resource"
+    | "/api/retainers/setup"
     | "/api/settings/$section"
     | "/api/settings/oidc"
     | "/api/setup/status"
@@ -3779,6 +3799,7 @@ export interface FileRouteTypes {
     | "/api/public/invoices/$token"
     | "/api/reports/$type/send"
     | "/api/resources/$resource/$sourceId"
+    | "/api/retainers/setup/dismiss"
     | "/api/settings/oidc/test"
     | "/api/settings/payment-options/fee-expenses-preview"
     | "/api/settings/stripe-saved-cards/apply"
@@ -4032,6 +4053,7 @@ export interface FileRouteTypes {
     | "/api/public/logo"
     | "/api/reports/$type"
     | "/api/resources/$resource"
+    | "/api/retainers/setup"
     | "/api/settings/$section"
     | "/api/settings/oidc"
     | "/api/setup/status"
@@ -4148,6 +4170,7 @@ export interface FileRouteTypes {
     | "/api/public/invoices/$token"
     | "/api/reports/$type/send"
     | "/api/resources/$resource/$sourceId"
+    | "/api/retainers/setup/dismiss"
     | "/api/settings/oidc/test"
     | "/api/settings/payment-options/fee-expenses-preview"
     | "/api/settings/stripe-saved-cards/apply"
@@ -4401,6 +4424,7 @@ export interface FileRouteTypes {
     | "/api/public/logo"
     | "/api/reports/$type"
     | "/api/resources/$resource"
+    | "/api/retainers/setup"
     | "/api/settings/$section"
     | "/api/settings/oidc"
     | "/api/setup/status"
@@ -4517,6 +4541,7 @@ export interface FileRouteTypes {
     | "/api/public/invoices/$token"
     | "/api/reports/$type/send"
     | "/api/resources/$resource/$sourceId"
+    | "/api/retainers/setup/dismiss"
     | "/api/settings/oidc/test"
     | "/api/settings/payment-options/fee-expenses-preview"
     | "/api/settings/stripe-saved-cards/apply"
@@ -4740,6 +4765,7 @@ export interface RootRouteChildren {
   ApiPublicLogoRoute: typeof ApiPublicLogoRoute
   ApiReportsTypeRoute: typeof ApiReportsTypeRouteWithChildren
   ApiResourcesResourceRoute: typeof ApiResourcesResourceRouteWithChildren
+  ApiRetainersSetupRoute: typeof ApiRetainersSetupRouteWithChildren
   ApiSystemErrorTrackingTestRoute: typeof ApiSystemErrorTrackingTestRoute
   ApiSystemRunAlarmRoute: typeof ApiSystemRunAlarmRoute
   ApiSystemUpdateRoute: typeof ApiSystemUpdateRoute
@@ -6040,6 +6066,13 @@ declare module "@tanstack/react-router" {
       preLoaderRoute: typeof ApiResourcesResourceRouteImport
       parentRoute: typeof rootRouteImport
     }
+    "/api/retainers/setup": {
+      id: "/api/retainers/setup"
+      path: "/api/retainers/setup"
+      fullPath: "/api/retainers/setup"
+      preLoaderRoute: typeof ApiRetainersSetupRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     "/api/settings/$section": {
       id: "/api/settings/$section"
       path: "/$section"
@@ -6851,6 +6884,13 @@ declare module "@tanstack/react-router" {
       fullPath: "/api/resources/$resource/$sourceId"
       preLoaderRoute: typeof ApiResourcesResourceSourceIdRouteImport
       parentRoute: typeof ApiResourcesResourceRoute
+    }
+    "/api/retainers/setup/dismiss": {
+      id: "/api/retainers/setup/dismiss"
+      path: "/dismiss"
+      fullPath: "/api/retainers/setup/dismiss"
+      preLoaderRoute: typeof ApiRetainersSetupDismissRouteImport
+      parentRoute: typeof ApiRetainersSetupRoute
     }
     "/api/settings/oidc/test": {
       id: "/api/settings/oidc/test"
@@ -8059,6 +8099,17 @@ const ApiResourcesResourceRouteChildren: ApiResourcesResourceRouteChildren = {
 const ApiResourcesResourceRouteWithChildren =
   ApiResourcesResourceRoute._addFileChildren(ApiResourcesResourceRouteChildren)
 
+interface ApiRetainersSetupRouteChildren {
+  ApiRetainersSetupDismissRoute: typeof ApiRetainersSetupDismissRoute
+}
+
+const ApiRetainersSetupRouteChildren: ApiRetainersSetupRouteChildren = {
+  ApiRetainersSetupDismissRoute: ApiRetainersSetupDismissRoute,
+}
+
+const ApiRetainersSetupRouteWithChildren =
+  ApiRetainersSetupRoute._addFileChildren(ApiRetainersSetupRouteChildren)
+
 interface ApiWebhooksPaypalRouteChildren {
   ApiWebhooksPaypalBusinessIdRoute: typeof ApiWebhooksPaypalBusinessIdRoute
 }
@@ -8471,6 +8522,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiPublicLogoRoute: ApiPublicLogoRoute,
   ApiReportsTypeRoute: ApiReportsTypeRouteWithChildren,
   ApiResourcesResourceRoute: ApiResourcesResourceRouteWithChildren,
+  ApiRetainersSetupRoute: ApiRetainersSetupRouteWithChildren,
   ApiSystemErrorTrackingTestRoute: ApiSystemErrorTrackingTestRoute,
   ApiSystemRunAlarmRoute: ApiSystemRunAlarmRoute,
   ApiSystemUpdateRoute: ApiSystemUpdateRoute,

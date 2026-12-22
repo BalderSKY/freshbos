@@ -46,8 +46,17 @@ To see which FreshBooks features Freshbos has, and which are still missing, see
   empty in Freshbos
 
 Not imported: **retainers**. FreshBooks' API has no endpoint that lists them.
-Clients only say that they have one (`has_retainer`, `retainer_id`). Set them
-up again in Freshbos under Clients → client → Set Up Retainer.
+Clients only say that they have one (`has_retainer`, `retainer_id`), so after an
+import Freshbos lists **These clients have a retainer in FreshBooks**, in the
+import summary and on the Retainers page. Set Up Retainer next to a client opens
+the form on that client's page (Clients → client → Retainer → Set Up Retainer).
+
+- A client leaves the list once it has a retainer in Freshbos.
+- Owners and admins can take one client off with **No longer needed**, or the
+  whole list with **Dismiss all**. It stays off when you import again. A client
+  that gets a retainer in FreshBooks later is added by the next import.
+- Only team members who can create invoices see the list, and only the clients
+  their Client Access lets them see.
 
 Every record keeps its raw FreshBooks JSON in the `source_records` table.
 Passwords, payment gateway credentials and email settings are never imported.

@@ -15,6 +15,7 @@ import { Check, Copy, ExternalLink } from "lucide-react";
 import { APP_NAME } from "../../shared/app-info";
 import { ApiError, apiGet, apiSend, errorMessage } from "../lib/api";
 import { IMPORT_GUIDE_URL } from "../lib/docs-links";
+import { RetainerSetupNotice } from "../components/RetainerSetupNotice";
 import { Loading } from "../components/ui";
 import { useToast } from "../components/toast";
 import { SettingsPageFrame } from "./settings/settings-nav";
@@ -752,11 +753,12 @@ function ImportSummary({ job }: { job: Job }) {
       ) : null}
       {job.status === "completed" ? (
         <p className="muted" style={{ margin: 0, fontSize: 13 }}>
-          Retainers aren&apos;t imported: FreshBooks&apos; API doesn&apos;t list them. Set them up
-          again from each client&apos;s page. Team members come in without access: invite them from
-          Team Members.
+          Retainers aren&apos;t imported: FreshBooks&apos; API doesn&apos;t list them. Clients that
+          had one are listed here until you set it up again. Team members come in without access:
+          invite them from Team Members.
         </p>
       ) : null}
+      <RetainerSetupNotice />
       {notImported.length || skippedResources.length ? (
         <div className="notice warn" style={{ display: "grid", gap: 6 }}>
           <strong>Skipped, and why</strong>

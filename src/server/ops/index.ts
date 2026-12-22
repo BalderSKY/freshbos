@@ -25,6 +25,7 @@ import * as accessReview from "./access-review";
 import * as connectedApps from "./connected-apps";
 import { projectTeamRateOps } from "./project-team-rates";
 import { publicOps } from "./public-registry";
+import { retainerSetupOps } from "./retainer-setup";
 import * as setup from "./setup";
 import { feeExpensesPreview } from "./fee-expenses-preview";
 import { stripeCardLinkOps } from "./stripe-card-link";
@@ -77,6 +78,7 @@ export const ops = {
   ...clientPortalDownloadOps,
   ...clientPortalAgreementOps,
   ...clientMergeOps,
+  ...retainerSetupOps,
   ...documentCommentOps,
   ...agreementOps,
   ...authOps,

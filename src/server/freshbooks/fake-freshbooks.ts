@@ -277,6 +277,8 @@ function client(id: number, extra: Record<string, unknown> = {}) {
     grand_total_balance: [],
     late_fee: null,
     late_reminders: [],
+    has_retainer: false,
+    retainer_id: null,
     ...extra,
   };
 }
@@ -310,13 +312,13 @@ export function freshBooksFixtures() {
   }));
 
   const clients = [
-    client(6101),
+    client(6101, { has_retainer: true, retainer_id: 8801 }),
     client(6102, {
       late_fee: { enabled: true, repeat: false, days: 7, compounded_taxes: false, first_tax: null },
       late_reminders: [{ enabled: true, days: 3, body: "A friendly reminder." }],
       allow_late_fees: true,
     }),
-    client(6103, { language: "fr" }),
+    client(6103, { language: "fr", has_retainer: true, retainer_id: 8803 }),
     client(6104, {
       currency_code: "EUR",
       p_country: "Germany",

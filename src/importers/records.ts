@@ -220,6 +220,7 @@ export function importRecordBatch(
       | undefined;
     const wasImported = Boolean(prev);
     if (skipExisting && wasImported) {
+      if (endpointId === "clients") refreshRetainerFlag(sqlite, id, raw);
       // Written earlier in this same run (an expense brings its category along): imported now,
       // not "already imported" before (R5: a first import said 5 were left unchanged).
       if (prev?.exportId === options.exportId) result.imported += 1;
@@ -303,6 +304,27 @@ export function importRecordBatch(
     }
     return result;
   }
+}
+
+/**
+ * Whether the client has a retainer in FreshBooks: kept current on clients a re-import leaves alone.
+ * Nothing in Freshbos edits it, and the list of retainers to set up again reads it (#435,
+ * src/server/ops/retainer-setup.ts).
+ */
+function refreshRetainerFlag(sqlite: SqliteDatabase, id: string, raw: JsonRecord): void {
+  if (raw.has_retainer === undefined) return;
+  sqlite
+    .prepare(
+      `UPDATE clients SET raw_json = json_set(raw_json,
+         '$.has_retainer', json(@flag), '$.retainer_id', json(@retainerId))
+       WHERE source_id = @id
+         AND json_extract(raw_json, '$.has_retainer') IS NOT json_extract(@flag, '$')`,
+    )
+    .run({
+      id,
+      flag: JSON.stringify(raw.has_retainer),
+      retainerId: JSON.stringify(raw.retainer_id ?? null),
+    });
 }
 
 /**

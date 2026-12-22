@@ -60,6 +60,9 @@ export const SETTINGS_SECTIONS = [
   "team",
   // Mileage rates (Expenses → Mileage → Rates): { defaultRateId, rates: [{ id, periods }] }.
   "mileage",
+  // After a FreshBooks import: clients whose retainer isn't needed here ({ dismissedClientIds }),
+  // written by src/server/ops/retainer-setup.ts.
+  "retainerSetup",
 ] as const;
 
 const SECTION_SET = new Set<string>(SETTINGS_SECTIONS);
