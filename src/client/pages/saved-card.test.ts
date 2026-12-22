@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { autoPayDeclinedText, failureReason } from "./saved-card";
+import { autoPayDeclinedText, failureReason, pendingChargeText } from "./saved-card";
 
 describe("AutoPay banner", () => {
   // Was a bug: "…pay with the invoice's link.. It won't be retried automatically".
@@ -27,6 +27,23 @@ describe("AutoPay banner", () => {
       autoPayDeclinedText("The client's bank wants them to confirm this payment themselves."),
     ).toBe(
       "AutoPay declined: The client's bank wants them to confirm this payment themselves. It won't be retried automatically; the client can pay with the invoice's link.",
+    );
+  });
+});
+
+describe("pending charge notice", () => {
+  it("shows a Charge Card bank debit while it clears, not only AutoPay's (#363)", () => {
+    const text = pendingChargeText(
+      { kind: "charge", method: "bank", amount: "100.00" },
+      "Bank account ending 6789",
+      "CAD",
+    );
+    expect(text).toMatch(
+      /^Payment processing: .*100\.00 from Bank account ending 6789 is being debited\./,
+    );
+    expect(text).toContain("Bank payments take a few business days to clear");
+    expect(pendingChargeText({ method: "bank" }, "The saved bank account")).toMatch(
+      /^AutoPay: The saved bank account is being debited\./,
     );
   });
 });

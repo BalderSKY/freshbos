@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { formatDate, formatDateTime } from "../lib/format";
+import { formatDate, formatDateTime, money } from "../lib/format";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CreditCard, Landmark, RotateCw, Send } from "lucide-react";
 import { useToast } from "../components/toast";
@@ -27,6 +27,35 @@ function cardName(brand: string, last4: string): string {
 
 function shortDate(iso: string): string {
   return formatDate(iso);
+}
+
+/**
+ * What the client's saved payment method is: "card", "bank", or null when there's none, it isn't
+ * known yet, or the user can't see it. Shares the saved-card query with SavedCardBar.
+ */
+export function useSavedMethodKind(
+  clientSourceId: string | null | undefined,
+): "card" | "bank" | null {
+  const can = useCanRequest();
+  const path = `/api/clients/${encodeURIComponent(clientSourceId ?? "")}/saved-card`;
+  const canRead = Boolean(clientSourceId) && can("GET", path);
+  const q = useQuery({
+    enabled: canRead,
+    queryKey: ["saved-card", clientSourceId],
+    queryFn: () => apiGet<SavedCardResponse>(path),
+  });
+  const card = canRead ? q.data?.data : null;
+  if (!card) return null;
+  return card.kind === "bank" ? "bank" : "card";
+}
+
+/** "saved card", "saved bank account", or "saved payment method" when the kind isn't known. */
+export function savedMethodWords(kind: "card" | "bank" | null): string {
+  return kind === "bank"
+    ? "saved bank account"
+    : kind === "card"
+      ? "saved card"
+      : "saved payment method";
 }
 
 /**
@@ -176,6 +205,9 @@ export function SavedCardBar({
 
 type AutoPayResponse = {
   data: {
+    /** "charge": a Charge Card charge of the saved method, still with Stripe (#363). */
+    kind?: "autopay" | "charge";
+    amount?: string;
     status: "pending" | "paid" | "failed" | "retrying";
     method: "card" | "bank";
     paymentMethod: string | null;
@@ -208,11 +240,39 @@ export function autoPayDeclinedText(message: string | null | undefined): string 
 }
 
 /**
+ * The notice for a pending charge of the client's saved method: AutoPay's, or one staff made with
+ * Charge Card (a bank debit takes a few business days to clear).
+ */
+export function pendingChargeText(
+  state: { kind?: "autopay" | "charge"; method: "card" | "bank"; amount?: string },
+  what: string,
+  currency?: string,
+): string {
+  if (state.kind === "charge") {
+    const amount = state.amount ? `${money(state.amount, currency)} from ` : "";
+    return state.method === "bank"
+      ? `Payment processing: ${amount}${what} is being debited. Bank payments take a few business days to clear; the payment is recorded when it does.`
+      : `Payment processing: ${amount}${what} is being charged. The payment is recorded when Stripe confirms it.`;
+  }
+  return state.method === "bank"
+    ? `AutoPay: ${what} is being debited. Bank payments take a few business days to clear; the payment is recorded when it does.`
+    : `AutoPay: ${what} is being charged. The payment is recorded when Stripe confirms it.`;
+}
+
+/**
  * An invoice's automatic payment, as FreshBooks shows it: charging (a bank debit takes days),
  * Retry (failed, tried again within 24 hours) or Declined, with Retry payment for owners and admins.
- * Hidden when the invoice was never auto-billed or is paid.
+ * Also a Charge Card charge of the saved method while it clears. Hidden when the invoice was never
+ * auto-billed or charged, or is paid.
  */
-export function AutoPayBar({ invoiceSourceId }: { invoiceSourceId: string }) {
+export function AutoPayBar({
+  invoiceSourceId,
+  currency,
+}: {
+  invoiceSourceId: string;
+  /** The invoice's currency, for the amount of a pending Charge Card charge. */
+  currency?: string;
+}) {
   const qc = useQueryClient();
   const toast = useToast();
   const can = useCanRequest();
@@ -247,10 +307,7 @@ export function AutoPayBar({ invoiceSourceId }: { invoiceSourceId: string }) {
   const when = state.retryAt ? formatDateTime(state.retryAt) : null;
   let text: string;
   if (state.status === "pending") {
-    text =
-      state.method === "bank"
-        ? `AutoPay: ${what} is being debited. Bank payments take a few business days to clear; the payment is recorded when it does.`
-        : `AutoPay: ${what} is being charged. The payment is recorded when Stripe confirms it.`;
+    text = pendingChargeText(state, what, currency);
   } else if (state.status === "retrying") {
     text = `AutoPay failed: ${failureReason(state.message)}. ${what} will be tried again${when ? ` on ${when}` : " within 24 hours"}. The client was emailed.`;
   } else {

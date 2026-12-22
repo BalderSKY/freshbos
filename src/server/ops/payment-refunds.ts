@@ -233,13 +233,34 @@ function replayOf(state: ReturnType<typeof refundState>, requestId: string) {
   return { ok: true as const, data: refundStateDto(state), refund, replayed: true as const };
 }
 
+/**
+ * What the refund goes back to: "bank" when the payment was a bank debit (recorded as ACH or Bank
+ * Transfer, or Stripe gave a refund of it a `pyr_` id, #363), and null when Freshbos can't tell (a Checkout payment is recorded as Credit Card whatever the client
+ * paid with).
+ */
+export function refundMethodOf(
+  payment: { type?: string | null },
+  refunds: ReadonlyArray<{ id: string }>,
+): "bank" | null {
+  const type = String(payment.type ?? "").toLowerCase();
+  if (type === "ach" || type === "bank transfer") return "bank";
+  if (refunds.some((r) => r.id.startsWith("pyr_"))) return "bank";
+  return null;
+}
+
 export const get = defineOp({
   access: "session",
   input: RefundInfoInput,
   run: async (ctx, { sourceId }) => {
     requireAdmin(ctx);
-    const { state, warning, gateway } = await syncFromGateway(ctx, sourceId);
-    return { ok: true as const, data: refundStateDto(state), warning, gateway: gateway.name };
+    const { state, warning, gateway, payment } = await syncFromGateway(ctx, sourceId);
+    return {
+      ok: true as const,
+      data: refundStateDto(state),
+      warning,
+      gateway: gateway.name,
+      method: gateway.name === "Stripe" ? refundMethodOf(payment, state.refunds) : null,
+    };
   },
 });
 

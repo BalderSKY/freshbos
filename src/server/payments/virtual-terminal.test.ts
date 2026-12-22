@@ -513,6 +513,16 @@ describe("Charge card with the client's saved method", () => {
       card: "Bank account ending 6789 (Acme Bank)",
       method: "bank",
     });
+    // The invoice page shows it while it clears, as it does AutoPay's (#363).
+    const autopayPath = s.path.replace(/\/charge$/, "/autopay");
+    expect((await s.t.request("GET", autopayPath)).json.data).toMatchObject({
+      kind: "charge",
+      status: "pending",
+      method: "bank",
+      paymentMethod: "Bank account ending 6789 (Acme Bank)",
+      amount: "100.00",
+      canRetry: false,
+    });
     const second = await s.t.request("POST", s.path, {
       useSavedMethod: true,
       requestId: "req-bank0002",
@@ -531,6 +541,7 @@ describe("Charge card with the client's saved method", () => {
     expect(hook.status).toBe(200);
     expect(s.payments()).toEqual([expect.objectContaining({ amount: "100.00", type: "ACH" })]);
     expect((await s.t.request("GET", s.path)).json.data.pendingCharge).toBeNull();
+    expect((await s.t.request("GET", autopayPath)).json.data).toBeNull();
   });
 
   it("reports a bank debit that fails later, and lets the invoice be paid again", async () => {
