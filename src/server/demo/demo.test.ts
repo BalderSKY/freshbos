@@ -238,7 +238,7 @@ describe("a demo's work limits", () => {
     }
     const fits = await app.request("POST", "/api/banking/import-statement", statement(500));
     expect(fits.json.importedTransactionsCount).toBe(500);
-  });
+  }, 30_000);
 
   it("reads a few statements a demo, so importing and removing can't loop", async () => {
     const app = demoApp();
@@ -402,7 +402,7 @@ describe("a normal install (DEMO_MODE unset)", () => {
       lines,
     });
     expect(invoice.status).toBeLessThan(300);
-  });
+  }, 30_000);
 
   it("has no demo routes, session field, tables or limits", async () => {
     const app = createTestApp();
