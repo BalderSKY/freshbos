@@ -81,6 +81,7 @@ the [size limits](limits.md) every install has.
 | Requests that change something                                  | 120 a minute, 2,000 in all                  |
 | Bank statements                                                 | 500 rows each, 20 in all, previews included |
 | Recurring invoices, recurring expenses, retainers               | 20 templates of each                        |
+| Lines on one document (invoices, estimates, templates, entries) | 100                                         |
 | Invoices and expenses made from templates by the background job | 2,000                                       |
 | The database                                                    | 50 MB                                       |
 
