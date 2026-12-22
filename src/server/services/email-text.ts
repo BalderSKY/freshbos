@@ -4,6 +4,15 @@
  * Such text must not read as the business's own words or carry a link: see emailSafeName.
  */
 
+import { ALLOWED_UPLOAD_TYPES, PROJECT_DOCUMENT_TYPES } from "../file-storage";
+
+/** File extensions of the types Freshbos accepts for upload (".jpeg" as well as ".jpg"). */
+const UPLOAD_EXTENSIONS = new Set([
+  ...Object.values(ALLOWED_UPLOAD_TYPES),
+  ...Object.values(PROJECT_DOCUMENT_TYPES),
+  ".jpeg",
+]);
+
 /** Common TLDs detected as bare web addresses when a personal message omits a scheme or path. */
 const BARE_LINK_TLDS = new Set([
   "com",
@@ -149,20 +158,43 @@ export function inviteMessageHasLink(value: string | null | undefined): boolean 
 }
 
 /** Dots a mail program may read as one in a web address (full stop, ideographic and full-width). */
-const DOT = "[.\u3002\uFF0E\uFF61]";
-/** Any dotted name ending in two or more letters, in any script and case ("pay-acme.CO", "payé.com"). */
-const ANY_DOMAIN = new RegExp(`[\\p{L}\\p{N}-]+(?:${DOT}[\\p{L}\\p{N}-]+)*${DOT}\\p{L}{2,}`, "u");
+const DOT = "[.。．｡]";
+/** One label of a domain in any script: letters with their combining marks ("payé", "हिन्दी"), digits. */
+const LABEL = String.raw`[\p{L}\p{M}\p{N}-]+`;
+/**
+ * Any dotted name ending in a label of two or more letters (with their marks), in any script and
+ * case ("pay-acme.CO", "payé.com", "भुगतान.हिन्दी").
+ */
+const ANY_DOMAIN = new RegExp(`${LABEL}(?:${DOT}${LABEL})*${DOT}\\p{L}[\\p{L}\\p{M}]+`, "gu");
+/**
+ * A person's name written without a space after a dot: a capitalised word or initial, a dot, and a
+ * capitalised word ("J.Smith", "Dr.Lee", "St.John"). Not a web address unless the second word is a
+ * common TLD ("Go.Com").
+ */
+const DOTTED_NAME = /^\p{Lu}\p{Ll}*[.]\p{Lu}\p{Ll}+$/u;
 /** A bare IPv4 address. */
 const IPV4 = /(?<![\d.])\d{1,3}(?:\.\d{1,3}){3}(?![\d.]*\d)/;
 
+function hasDomain(value: string): boolean {
+  for (const match of value.matchAll(ANY_DOMAIN)) {
+    const found = match[0];
+    const tld = found.split(new RegExp(DOT, "u")).pop()!.toLowerCase();
+    if (DOTTED_NAME.test(found) && !BARE_LINK_TLDS.has(tld)) continue;
+    return true;
+  }
+  return false;
+}
+
 /**
  * Stricter than inviteMessageHasLink, for names: a name never needs a web address, so any dotted
- * name ending in letters counts, whatever its TLD or case, and so does an IP address. Ordinary
- * names with dots ("Acme Inc.", "J.R. Smith") have no letters after a dot inside a word.
+ * name ending in letters counts, whatever its TLD, case or script, and so does an IP address. It is
+ * read in NFKC, so a letter and its accent typed separately, or full-width letters, count the same.
+ * Ordinary names with dots ("Acme Inc.", "J.R. Smith", "J.Smith") don't count.
  */
 export function nameHasLink(value: string | null | undefined): boolean {
   if (!value) return false;
-  return inviteMessageHasLink(value) || ANY_DOMAIN.test(value) || IPV4.test(value);
+  const text = value.normalize("NFKC");
+  return inviteMessageHasLink(text) || hasDomain(text) || IPV4.test(text);
 }
 
 /** Line breaks, tabs, other control characters and invisible direction marks. */
@@ -179,6 +211,7 @@ const NOT_ONE_LINE =
 export function emailSafeName(value: string | null | undefined, max = 120): string | null {
   if (!value) return null;
   const line = value
+    .normalize("NFKC")
     .replaceAll(NOT_ONE_LINE, " ")
     .replaceAll(/\s+/g, " ")
     .trim()
@@ -189,23 +222,24 @@ export function emailSafeName(value: string | null | undefined, max = 120): stri
 }
 
 /**
- * An uploaded file's name, made safe like emailSafeName. Its last extension ("report.pdf") is
- * allowed unless it is a common TLD; the rest is checked as a name, so "pay-acme.com.pdf" and
- * "pay-acme.co" are refused.
+ * An uploaded file's name, made safe like emailSafeName. Its last extension is allowed only when it
+ * is one Freshbos accepts for upload ("report.pdf"); the rest is checked as a name, so
+ * "pay-acme.com.pdf", "pay-acme.co" and "update at pay-acme.finance" are refused.
  */
 export function emailSafeFileName(value: string | null | undefined, max = 120): string | null {
   if (!value) return null;
   const line = value
+    .normalize("NFKC")
     .replaceAll(NOT_ONE_LINE, " ")
     .replaceAll(/\s+/g, " ")
     .trim()
     .slice(0, max)
     .trim();
   if (!line) return null;
-  const ext = /\.([A-Za-z0-9]{1,10})$/.exec(line);
-  // An "extension" that is a common TLD (".co", ".com") makes the whole name a web address.
-  if (ext && BARE_LINK_TLDS.has(ext[1]!.toLowerCase())) return null;
-  const stem = ext ? line.slice(0, ext.index) : line;
+  // Only an extension Freshbos accepts for upload counts as one: ".finance" or ".co" doesn't.
+  const ext = /\.[A-Za-z0-9]{1,10}$/.exec(line);
+  const isUploadExtension = ext !== null && UPLOAD_EXTENSIONS.has(ext[0].toLowerCase());
+  const stem = isUploadExtension ? line.slice(0, ext.index) : line;
   if (!stem || nameHasLink(stem)) return null;
   return line;
 }
