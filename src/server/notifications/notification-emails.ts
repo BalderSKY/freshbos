@@ -53,7 +53,7 @@ import {
 } from "../../shared/email-templates";
 import type { EmailTemplateId } from "../../shared/email-templates";
 import { portalUrlFor } from "../services/document-assets";
-import { emailSafeName } from "../services/email-text";
+import { emailSafeFileName, emailSafeName } from "../services/email-text";
 import { portalPath } from "../business-context";
 import { clientDocumentLocale } from "../document-locale";
 import { APP_NAME, REPO_URL } from "../../shared/app-info";
@@ -1987,7 +1987,7 @@ function clientFileMessages(ctx: Context, p: Record<string, unknown>): QueuedEma
   const who =
     emailSafeName(clientName(loadClient(db, project.clientSourceId), text(p.authorName))) ??
     "A client";
-  const filename = emailSafeName(text(p.filename)) ?? "a file";
+  const filename = emailSafeFileName(text(p.filename)) ?? "a file";
   const link = ctx.appLink(`/projects/${project.sourceId}`);
   const push = { path: `/projects/${project.sourceId}`, summary: filename };
   return toOwners(ctx, "projectComment", `client_file:${text(p.fileSourceId)}`, push, (owner) => ({

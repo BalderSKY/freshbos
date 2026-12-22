@@ -148,6 +148,23 @@ export function inviteMessageHasLink(value: string | null | undefined): boolean 
   return false;
 }
 
+/** Dots a mail program may read as one in a web address (full stop, ideographic and full-width). */
+const DOT = "[.\u3002\uFF0E\uFF61]";
+/** Any dotted name ending in two or more letters, in any script and case ("pay-acme.CO", "payé.com"). */
+const ANY_DOMAIN = new RegExp(`[\\p{L}\\p{N}-]+(?:${DOT}[\\p{L}\\p{N}-]+)*${DOT}\\p{L}{2,}`, "u");
+/** A bare IPv4 address. */
+const IPV4 = /(?<![\d.])\d{1,3}(?:\.\d{1,3}){3}(?![\d.]*\d)/;
+
+/**
+ * Stricter than inviteMessageHasLink, for names: a name never needs a web address, so any dotted
+ * name ending in letters counts, whatever its TLD or case, and so does an IP address. Ordinary
+ * names with dots ("Acme Inc.", "J.R. Smith") have no letters after a dot inside a word.
+ */
+export function nameHasLink(value: string | null | undefined): boolean {
+  if (!value) return false;
+  return inviteMessageHasLink(value) || ANY_DOMAIN.test(value) || IPV4.test(value);
+}
+
 /** Line breaks, tabs, other control characters and invisible direction marks. */
 // eslint-disable-next-line no-control-regex
 const NOT_ONE_LINE =
@@ -156,7 +173,7 @@ const NOT_ONE_LINE =
 /**
  * A name typed outside the business, made safe to put into an email: one line (control characters
  * and line breaks become a space, runs of spaces one), at most `max` characters. Null when nothing is
- * left or when it holds a link or web address (inviteMessageHasLink), so the caller uses neutral
+ * left or when it holds a link, web address or IP address (nameHasLink), so the caller uses neutral
  * wording instead.
  */
 export function emailSafeName(value: string | null | undefined, max = 120): string | null {
@@ -167,6 +184,28 @@ export function emailSafeName(value: string | null | undefined, max = 120): stri
     .trim()
     .slice(0, max)
     .trim();
-  if (!line || inviteMessageHasLink(line)) return null;
+  if (!line || nameHasLink(line)) return null;
+  return line;
+}
+
+/**
+ * An uploaded file's name, made safe like emailSafeName. Its last extension ("report.pdf") is
+ * allowed unless it is a common TLD; the rest is checked as a name, so "pay-acme.com.pdf" and
+ * "pay-acme.co" are refused.
+ */
+export function emailSafeFileName(value: string | null | undefined, max = 120): string | null {
+  if (!value) return null;
+  const line = value
+    .replaceAll(NOT_ONE_LINE, " ")
+    .replaceAll(/\s+/g, " ")
+    .trim()
+    .slice(0, max)
+    .trim();
+  if (!line) return null;
+  const ext = /\.([A-Za-z0-9]{1,10})$/.exec(line);
+  // An "extension" that is a common TLD (".co", ".com") makes the whole name a web address.
+  if (ext && BARE_LINK_TLDS.has(ext[1]!.toLowerCase())) return null;
+  const stem = ext ? line.slice(0, ext.index) : line;
+  if (!stem || nameHasLink(stem)) return null;
   return line;
 }

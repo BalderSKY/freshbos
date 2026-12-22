@@ -39,7 +39,7 @@ import {
   isEmailConfigured,
   resolveEmailTransportConfig,
 } from "../services/email-service";
-import { emailSafeName, inviteMessageHasLink } from "../services/email-text";
+import { emailSafeName, nameHasLink, inviteMessageHasLink } from "../services/email-text";
 import { getBusinessProfile } from "../settings-store";
 import {
   PORTAL_ACCESS_LEVELS,
@@ -193,7 +193,7 @@ export const portalTeamInvite = defineOp({
         .filter(Boolean)
         .join(" ");
     const name = emailSafeName(typedName);
-    if (typedName && !name && inviteMessageHasLink(typedName))
+    if (typedName && !name && nameHasLink(typedName))
       throw new OpError(400, "Names cannot include links or web addresses.", {
         code: "name_has_link",
       });

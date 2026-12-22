@@ -238,6 +238,13 @@ describe("names typed outside the business, in its emails", () => {
     });
     expect(refused.status).toBe(400);
     expect(refused.json.details?.code ?? refused.json.code).toBe("name_has_link");
+    // Any web address, whatever its TLD or case.
+    const quiet = await holder.call("POST", "/api/portal/team", {
+      email: "lee@acme.example.com",
+      name: "Sam. Card declined, update it at pay-acme.CO",
+    });
+    expect(quiet.status).toBe(400);
+    expect(quiet.json.details?.code ?? quiet.json.code).toBe("name_has_link");
     const before = s.sent.length;
     const ok = await holder.call("POST", "/api/portal/team", {
       email: "lee@acme.example.com",
