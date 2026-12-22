@@ -131,6 +131,7 @@ Owners see a banner when a new release is out, and your copy gets a weekly **Upd
 - [Connecting AI assistants (MCP)](docs/mcp.md)
 - [Agreements](docs/agreements.md) · [Recurring invoices](docs/recurring-invoices.md) · [Recurring expenses](docs/recurring-expenses.md) · [Receipts](docs/receipts.md) · [AI categorization](docs/ai-categorization.md)
 - [API architecture](docs/api-architecture.md) and [Contributing](CONTRIBUTING.md)
+- [The project website](docs/website.md) (`website/`): deploying it and changing the demo link
 
 Built with TanStack Start, Vite, Drizzle and SQLite on Cloudflare Workers.
 
