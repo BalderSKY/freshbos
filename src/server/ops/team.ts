@@ -546,7 +546,7 @@ export const create = defineOp({
             ? intersectClientAccess(defaultClientAccess(readSettings(ctx.db)), clientLimit)
             : defaultClientAccess(readSettings(ctx.db))
       : undefined;
-    const created = deleted
+    const record = deleted
       ? asBadRequest(() =>
           updateTeamMemberRecord(
             ctx.db,
@@ -583,6 +583,8 @@ export const create = defineOp({
             }),
           ),
         );
+    // A deleted member brought back keeps their id, unless another login has it now.
+    const created = deleted ? await claimOwnInviteeId(ctx, record) : record;
     // Invited now (a deleted member the FreshBooks import added included): they may accept.
     markInvited(ctx.db, created.userSourceId);
     syncProjectRates(ctx, deleted ?? null, created, fields);
@@ -648,11 +650,12 @@ export const invite = defineOp({
     const clientLimit = clientAccessLimitOf(auth);
     if (clientLimit && !clientAccessWithin(effectiveClientAccess(ctx.db, member), clientLimit))
       throw new OpError(403, WIDER_CLIENT_ACCESS);
+    const invitee = await claimOwnInviteeId(ctx, member);
     // A member the FreshBooks import added may accept from here on.
-    markInvited(ctx.db, member.userSourceId);
+    markInvited(ctx.db, invitee.userSourceId);
     return {
       ok: true as const,
-      ...(await sendInvite(ctx, auth.member, member, inviteMessage({ message }))),
+      ...(await sendInvite(ctx, auth.member, invitee, inviteMessage({ message }))),
     };
   },
 });
@@ -813,6 +816,31 @@ async function readdressInvite(
   await identity.removeMember(member.userSourceId);
   moveInvitedMember(ctx, member.userSourceId, toId);
   return toId;
+}
+
+/**
+ * Before an invite goes out: a member who hasn't joined, whose id already has a login that signs in
+ * with another address, takes the id of their own address instead. A FreshBooks import (or a
+ * business's own restore) can list an id that another business's restore since made a login for;
+ * the invite is for the address on this team, never for that login.
+ */
+async function claimOwnInviteeId(
+  ctx: OpContext,
+  member: TeamMemberRecord,
+): Promise<TeamMemberRecord> {
+  if (member.status !== "Invited") return member;
+  const identity = ctx.services.identity;
+  const loginEmail = await identity.loginEmailOf(member.userSourceId);
+  if (!loginEmail || loginEmail.toLowerCase() === member.email.toLowerCase()) return member;
+  const toId = await identity.inviteeUserId(member.email.toLowerCase(), member.roleLabel);
+  if (toId === member.userSourceId) return member;
+  if (getTeamMemberByUserId(ctx.db, toId)) {
+    await identity.dropInviteeId(toId);
+    throw new OpError(409, "Another team member already uses that email");
+  }
+  await identity.removeMember(member.userSourceId);
+  moveInvitedMember(ctx, member.userSourceId, toId);
+  return getTeamMemberByUserId(ctx.db, toId) ?? member;
 }
 
 const PERSONAL_FIELDS = ["firstName", "lastName", "email"] as const;

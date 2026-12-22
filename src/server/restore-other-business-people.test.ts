@@ -153,6 +153,49 @@ describe("restoring a business on an install with several", { timeout: 60_000 },
     ).toBeUndefined();
   });
 
+  it("an invite sent later to an imported member never goes to a login another restore made", async () => {
+    const { acme, globexId, samId, directory } = await install();
+    // A FreshBooks import listed Lee: invited, never sent an invite, no link, no kept id.
+    const member = createTeamMemberRecord(
+      acme.db,
+      { firstName: "Lee", email: "lee@example.com", role: "admin" },
+      { status: "Invited" },
+    );
+    const leeId = member.userSourceId;
+    directory.service.replaceMembers(globexId, forgedRows(leeId, "sam.other@example.com"), [
+      samId,
+      leeId,
+    ]);
+    directory.service.setPassword(
+      globexId,
+      leeId,
+      { name: "Sam Other", email: "sam.other@example.com", roleLabel: null },
+      "Sams-known-password-1",
+      { revokeSessions: false },
+    );
+    acme.verifySignInEmail("sam.other@example.com");
+
+    // Acme now sends Lee the invite.
+    const sent = await acme.request("POST", `/api/team-members/${member.sourceId}/invite`, {});
+    expect(sent.status, JSON.stringify(sent.json)).toBe(200);
+    // It's for Lee's address, under an id of its own: not the login Globex's restore made.
+    const lee = getTeamMemberByUserId(acme.db, leeId);
+    expect(lee).toBeNull();
+    expect(
+      directory.sqlite
+        .prepare("SELECT 1 AS x FROM business_memberships WHERE user_id = ? AND business_id != ?")
+        .get(leeId, globexId),
+    ).toBeUndefined();
+    acme.setCookie("");
+    const res = await acme.request(
+      "POST",
+      "/api/auth/login",
+      { identifier: "lee@example.com", password: "Sams-known-password-1" },
+      { ...ip(), ...ORIGIN },
+    );
+    expect(res.status).not.toBe(200);
+  });
+
   it("an existing login invited the usual way still joins by signing in", async () => {
     const { acme, globex, acmeId, directory, janeId } = await install();
     // Sam (Globex) is invited to Acme; his address is confirmed.
