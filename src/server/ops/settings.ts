@@ -47,6 +47,8 @@ import { plaidStatus } from "../services/banking-service";
 import { TIME_ROUNDING_CHOICES } from "../../shared/time-rates";
 import { TIME_ENTRY_FORMATS } from "../../shared/time-entry-times";
 import { nonPrimaryBusinessId } from "../business-context";
+import { requirePermission } from "./domain-shared";
+import { requireAllExpenses } from "./record-scope";
 import { defineOp, OpError } from "./types";
 import type { OpContext } from "./types";
 import { FreshAuthInput, requireFreshOwnerAuth } from "./fresh-auth";
@@ -201,9 +203,8 @@ export const getSection = defineOp({
 });
 
 export const UpdateSectionInput = SectionInput.extend({
-  body: z.union([z.record(z.string(), z.unknown()), z.array(z.unknown())], {
-    error: "Body must be an object",
-  }),
+  // Never a list: it would replace the whole section, its keys included, past the checks below.
+  body: z.record(z.string(), z.unknown(), { error: "Body must be an object" }),
 });
 
 /** The `templates` map of the emails section, checked: FreshBooks' length limits and real addresses. */
@@ -296,13 +297,22 @@ function changedGatewayFields(
   return PAYMENT_GATEWAY_FIELDS.filter((key) => {
     if (!Object.hasOwn(body, key)) return false;
     const next = body[key];
-    if (key === "paypalSandbox") return Boolean(next) !== (current[key] === true);
+    // Only `true` is the sandbox, as getPayPalConfig reads it.
+    if (key === "paypalSandbox") return (next === true) !== (current[key] === true);
     if (isSecretKey(key)) {
       if (next === null) return text(current[key]) !== "";
       return text(next) !== "" && text(next) !== text(current[key]);
     }
     return text(next) !== text(current[key]);
   });
+}
+
+/** Whether this update changes the AI provider or its key: whose account expenses are sent to. */
+function changesAiAccount(current: unknown, body: Record<string, unknown>): boolean {
+  const ai = isRecord(current) ? current : {};
+  const text = (v: unknown) => (typeof v === "string" ? v.trim() : "");
+  if (body.provider !== undefined && text(body.provider) !== text(ai.provider)) return true;
+  return body.apiKey === null ? text(ai.apiKey) !== "" : text(body.apiKey) !== "";
 }
 
 /** PUT /api/settings/:section. An empty or missing secret means "unchanged"; `null` clears it. */
@@ -504,6 +514,13 @@ export const updateSection = defineOp({
           transportChangedByUserId: auth.userSourceId,
         };
       }
+    }
+    // The AI provider is sent uncategorized expenses and unmatched bank charges, so changing it
+    // takes full Expenses and Banking access.
+    if (section === "ai" && changesAiAccount(readSettings(ctx.db).ai, body)) {
+      requirePermission(ctx, "POST", "/api/expenses/ai/run");
+      requirePermission(ctx, "GET", "/api/banking/transactions");
+      requireAllExpenses(ctx);
     }
     // Email templates (Settings → Email → Email templates): only known types, checked, trimmed.
     if (section === "emails" && !Array.isArray(body) && body.templates !== undefined) {

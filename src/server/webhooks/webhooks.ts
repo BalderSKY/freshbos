@@ -16,7 +16,7 @@
  * What a payload holds: the record as the API returns it, minus FreshBooks' raw import data and any
  * credential-like field, and only when the team member who set up the webhook could open that record
  * themselves (their role's permissions and record scope). If they no longer can, or are no longer an
- * active owner or admin, nothing is sent.
+ * active owner or admin, nothing is sent. The delivery log shows each member only such records too.
  *
  * Destinations must be public https URLs; redirects aren't followed (./destination.ts).
  */
@@ -27,7 +27,11 @@ import { agreementSigners, agreements } from "../../db/schema";
 import { checkApiEndpointPermission } from "../../shared/api-permissions";
 import { APP_NAME } from "../../shared/app-info";
 import { ROLE_DEFINITIONS } from "../../shared/roles";
-import { WEBHOOK_TEST_EVENT, webhookResourceFor } from "../../shared/webhook-events";
+import {
+  WEBHOOK_TEST_EVENT,
+  webhookResourceFor,
+  webhookResourceForNoun,
+} from "../../shared/webhook-events";
 import type { WebhookAction } from "../../shared/webhook-events";
 import { assertVisible, canSeeClient } from "../ops/record-scope";
 import type { OpContext } from "../ops/types";
@@ -296,6 +300,27 @@ export function memberCanSee(
 }
 
 /**
+ * Whether `member` could open the record a queued or logged event holds: the check made when it was
+ * queued, made again for whoever reads the log, redelivers it or has saved the webhook since.
+ */
+export function memberCanSeeDelivery(
+  deps: Deps,
+  member: TeamMemberRecord,
+  row: Pick<DeliveryRow, "event_name" | "object_id" | "payload">,
+): boolean {
+  if (row.event_name === WEBHOOK_TEST_EVENT) return true;
+  const noun = row.event_name.split(".")[0]!;
+  const resource = noun === "agreement" ? "agreements" : webhookResourceForNoun(noun)?.resource;
+  if (!resource) return false;
+  try {
+    const { data } = JSON.parse(row.payload) as { data?: unknown };
+    return memberCanSee(deps, member, resource, row.object_id ?? "", data);
+  } catch {
+    return false;
+  }
+}
+
+/**
  * An agreement as sent in a payload: the agreement (without its text, which can be long: fetch it
  * from the API) and its signers' names, emails, statuses and decline reasons. No signature images,
  * IP addresses or signing links.
@@ -537,12 +562,19 @@ async function attempt(
     .get(row.webhook_source_id) as WebhookRow | undefined;
   if (!hook) return { ok: false, retry: false, error: "The webhook was deleted." };
   if (!hook.active) return { ok: false, retry: false, error: "The webhook is turned off." };
-  if (!webhookOwner(deps.db, hook.created_by_user_source_id))
+  const owner = webhookOwner(deps.db, hook.created_by_user_source_id);
+  if (!owner)
     return {
       ok: false,
       retry: false,
       error:
         "The team member who set up this webhook is no longer an active owner or admin. Delete it and set it up again.",
+    };
+  if (!memberCanSeeDelivery(deps, owner, row))
+    return {
+      ok: false,
+      retry: false,
+      error: "The team member this webhook acts for can't open this record, so it wasn't sent.",
     };
   const secret = webhookSecret(hook);
   if (!secret)

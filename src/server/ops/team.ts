@@ -47,7 +47,9 @@ import { pauseRecurringExpensesOf, stopRecurringExpensesOf } from "../recurring/
 import { deleteUserSubscriptions } from "../notifications/push";
 import { getBusinessProfile, readSettings } from "../settings-store";
 import { businessLinkParam } from "../business-context";
+import { isUnscoped } from "../services/record-scope";
 import { requirePermission } from "./domain-shared";
+import { filterVisible, scopeOf } from "./record-scope";
 import { emailLinkBase, INACTIVE_STATUSES } from "./session";
 import {
   applyProfileRatesToProjects,
@@ -224,6 +226,20 @@ const clientAccessLimitOf = (auth: AuthInfo): ClientAccess | null =>
     : null;
 
 const WIDER_CLIENT_ACCESS = "You can't give someone access to clients you can't see yourself";
+
+/**
+ * Being on a project shows it to the member, so nobody puts someone on a project they can't open
+ * themselves. Projects the member is already on (`before`) stay. An unknown id is refused alike.
+ */
+function assertProjectsVisible(ctx: OpContext, before: string[], ids: unknown): void {
+  if (!Array.isArray(ids) || isUnscoped(scopeOf(ctx))) return;
+  const added = ids.map(String).filter((id) => !before.includes(id));
+  if (added.length === 0) return;
+  const rows = ctx.db.select().from(projects).where(inJsonArray(projects.sourceId, added)).all();
+  const visible = new Set(filterVisible(ctx, "projects", rows).map((p) => p.sourceId));
+  if (added.some((id) => !visible.has(id)))
+    throw new OpError(403, "You can't put someone on a project you can't see yourself");
+}
 
 /**
  * Whether the inviter already has everything the member will have: role level, permissions and
@@ -430,6 +446,7 @@ export const create = defineOp({
       )
         throw new OpError(403, WIDER_CLIENT_ACCESS);
     }
+    assertProjectsVisible(ctx, [], body.assignedProjectIds);
     // Re-inviting a deleted member resets Client Access to the new invite's access (explicit value
     // or the team's current Default Client Access, capped at the inviter's scope) rather than
     // carrying forward the deleted record's previous Client Access. The default is read again when
@@ -634,6 +651,7 @@ export const update = defineOp({
     }
     const denied = authorizeTeamMemberChange(ctx.db, auth.member, member, body);
     if (denied) throw new OpError(403, denied);
+    assertProjectsVisible(ctx, member.assignedProjectIds, body.assignedProjectIds);
     // A login's sign-in email is the person's own: they change it in My Account (#729).
     const newEmail = typeof body.email === "string" ? body.email.trim().toLowerCase() : null;
     if (
