@@ -25,7 +25,7 @@ import {
   TEST_BUSINESS,
   TEST_OWNER,
 } from "../test-utils";
-import { decryptBytes, encryptBytes, newBackupKey } from "./encryption";
+import { backupFileLabel, decryptBytes, encryptBytes, newBackupKey } from "./encryption";
 import { encryptBytesV1 } from "./test-legacy-file";
 import { sha256Hex } from "../../shared/agreements";
 import { offsiteRestorePendingAt, parseFolderTimestamp, runOffsiteRestoreStep } from "./restore";
@@ -443,9 +443,7 @@ describe("off-site restore safety & full round-trip (#941)", () => {
       expect(bad.status, badFolder).toBe(400);
     }
 
-    // Corrupt/truncated database.sql.enc (without manifest so it streams database.sql.enc) → 400,
-    // no leftover staging tables, DB untouched.
-    s3.objects.delete(`freshbos/backups/${folder}/manifest.json.enc`);
+    // Corrupt/truncated database.sql.enc → 400, no leftover staging tables, DB untouched.
     const encDb = s3.objects.get(`freshbos/backups/${folder}/database.sql.enc`)!;
     s3.objects.set(
       `freshbos/backups/${folder}/database.sql.enc`,
@@ -1081,6 +1079,46 @@ describe("off-site files in another file's place", () => {
     const older = await restore(t, day2);
     expect(older.status).toBe(400);
     expect(older.json.error).toMatch(/older format/);
+  });
+
+  it("refuses a backup whose manifest is gone, and says when a backup is in the older format", async () => {
+    const { s3, t } = await setUp();
+    const day1 = "freshbos-2026-12-20T02-00-00-000Z";
+    const day2 = "freshbos-2026-12-21T02-00-00-000Z";
+    await runBackup(t, s3, Date.parse("2026-12-20T02:00:00Z"));
+    await runBackup(t, s3, Date.parse("2026-12-21T02:00:00Z"));
+    // The manifest deleted, and an older-format database put in the newer backup's folder.
+    s3.objects.delete(`freshbos/backups/${day2}/manifest.json.enc`);
+    s3.objects.set(
+      `freshbos/backups/${day2}/database.sql.enc`,
+      await encryptBytesV1(PASS, new TextEncoder().encode("-- nothing\n")),
+    );
+    const refused = await restore(t, day2);
+    expect(refused.status).toBe(400);
+    expect(refused.json.error).toMatch(/no manifest/);
+    // A whole backup in the older format still restores, and the answer says so.
+    const sql = await decryptBytes(
+      PASS,
+      s3.objects.get(`freshbos/backups/${day1}/database.sql.enc`)!,
+      {
+        expect: backupFileLabel({ kind: "database", folder: day1 }),
+      },
+    );
+    const manifest = await decryptBytes(
+      PASS,
+      s3.objects.get(`freshbos/backups/${day1}/manifest.json.enc`)!,
+      {
+        expect: backupFileLabel({ kind: "manifest", folder: day1 }),
+      },
+    );
+    s3.objects.set(`freshbos/backups/${day1}/database.sql.enc`, await encryptBytesV1(PASS, sql));
+    s3.objects.set(
+      `freshbos/backups/${day1}/manifest.json.enc`,
+      await encryptBytesV1(PASS, manifest),
+    );
+    const older = await restore(t, day1);
+    expect(older.status, JSON.stringify(older.json)).toBe(200);
+    expect(older.json.warning).toMatch(/older version/);
   });
 
   it("checks an older-format file against the SHA-256 its record has", async () => {

@@ -125,13 +125,18 @@ export type RestoreOffsiteDatabaseResult = {
   rows: number;
   migrated: string[];
   restorePointId: number | null;
-  /** File keys recorded in `manifest.json.enc`, or null if no manifest / legacy manifest. */
+  /** File keys recorded in `manifest.json.enc`, or null for a legacy manifest without them. */
   manifestFileKeys: string[] | null;
+  /** Said to the owner: the backup's files don't say where they belong (an older version wrote it). */
+  warning: string | null;
 };
 
+const LEGACY_WARNING =
+  "This backup was written by an older version of Freshbos, whose files don't say where they belong in it. Restore it only from storage you trust.";
+
 /**
- * Downloads and stream-decrypts `<pathPrefix>backups/<folder>/database.sql.enc` (and optional
- * `manifest.json.enc`), stages rows into `_restore_*` tables, saves a restore point if provided,
+ * Downloads and stream-decrypts `<pathPrefix>backups/<folder>/database.sql.enc` (and its
+ * `manifest.json.enc`, which must be there), stages rows into `_restore_*` tables, saves a restore point if provided,
  * and commits atomically via `runRestore`.
  *
  * A wrong passphrase, corrupt/truncated archive, or incompatible backup throws `OpError(400, ...)`
@@ -177,12 +182,18 @@ export async function restoreOffsiteDatabase(deps: {
     if (err instanceof BackupDecryptError) {
       throw new OpError(400, err.message);
     }
-    if (!isNotFoundError(err)) {
-      if (err instanceof OffsiteStorageError) {
-        throw new OpError(502, `Couldn't read the backup from storage: ${err.message}`);
-      }
-      throw err;
+    // Every off-site backup has a manifest (written with its database since the first version):
+    // without one the folder is incomplete, or was changed in storage, and the database alone
+    // can't be checked against the rest of the backup.
+    if (isNotFoundError(err))
+      throw new OpError(
+        400,
+        "This backup has no manifest: it's incomplete, or was changed in storage. Choose another backup.",
+      );
+    if (err instanceof OffsiteStorageError) {
+      throw new OpError(502, `Couldn't read the backup from storage: ${err.message}`);
     }
+    throw err;
   }
 
   let encryptedStream: ReadableStream<Uint8Array>;
@@ -211,10 +222,7 @@ export async function restoreOffsiteDatabase(deps: {
       staging.apply(stmt);
     });
     const restoreId = staging.finalize();
-    if (legacy)
-      console.warn(
-        `Off-site restore: ${folder} was written by an older version, whose files don't say where they belong; restore it only from storage you trust.`,
-      );
+    if (legacy) console.warn(`Off-site restore: ${folder}: ${LEGACY_WARNING}`);
     const point = deps.createRestorePoint ? await deps.createRestorePoint() : null;
     const committed = runRestore(deps.sqlite, { step: "commit", restoreId });
     if (committed.step !== "commit") throw new OpError(500, "Restore did not commit.");
@@ -224,6 +232,7 @@ export async function restoreOffsiteDatabase(deps: {
       migrated: committed.migrated,
       restorePointId: point?.id ?? null,
       manifestFileKeys,
+      warning: legacy ? LEGACY_WARNING : null,
     };
   } catch (err) {
     staging.abort();
