@@ -479,11 +479,16 @@ describe("cash sales tax summary", () => {
       return r.json.data;
     };
     const vendor = await post("resources/billVendors", { name: "Acme Inc.", currencyCode: "USD" });
-    const lines = Array.from({ length: 2_500 }, (_, i) => ({
+    // As many lines as a bill may have, each with two tax names of its own (10,000 in all).
+    const lines = Array.from({ length: MAX_RESOURCE_LINES }, (_, i) => ({
       category: "Office Supplies",
       amount: "1.00",
-      taxName: `Tx${i}a`,
+      taxName1: `Tx${i}a`,
+      taxPercent1: "1",
+      taxAmount1: "0.01",
       taxName2: `Tx${i}b`,
+      taxPercent2: "1",
+      taxAmount2: "0.01",
     }));
     const bill = await post("resources/bills", {
       vendorSourceId: vendor.sourceId,
@@ -503,6 +508,7 @@ describe("cash sales tax summary", () => {
       type: "Bank Transfer",
     });
     const range = { method: "cash", start: "2026-09-01", end: "2026-09-30", currency: "USD" };
-    quick(() => runReport(t.db, "tax-summary", range), 5000);
+    const report = quick(() => runReport(t.db, "tax-summary", range));
+    expect(report.rows.length).toBeGreaterThan(MAX_RESOURCE_LINES);
   });
 });
