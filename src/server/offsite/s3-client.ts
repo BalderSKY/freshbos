@@ -49,6 +49,10 @@ export const MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
 export const MAX_SMALL_RESPONSE_BYTES = 64 * 1024;
 /** Most keys one listing keeps, all pages together; a storage that lists more is refused. */
 export const MAX_LISTED_KEYS = 100_000;
+/** S3's own limit on a key's length, in UTF-8 bytes: a longer one isn't a real key. */
+export const MAX_KEY_BYTES = 1024;
+/** All the keys of one listing together, in UTF-8 bytes (real keys are well under 100 bytes each). */
+export const MAX_LISTED_BYTES = 16 * 1024 * 1024;
 /** How much of an error answer is read, for its code and message. */
 const ERROR_BODY_BYTES = 16 * 1024;
 
@@ -313,12 +317,21 @@ export function createS3Client(
     async listAll(prefix: string, delimiter?: string): Promise<string[]> {
       const out: string[] = [];
       const seenTokens = new Set<string>();
+      const encoder = new TextEncoder();
+      let listed = 0;
       let token: string | undefined;
       for (let page = 0; page < 1000; page++) {
         const res = await this.listObjects(prefix, { delimiter, continuationToken: token });
         for (const key of delimiter ? res.prefixes : res.keys) {
           if (out.length >= MAX_LISTED_KEYS)
             throw new S3Error(`The storage listed more than ${MAX_LISTED_KEYS} keys`, 200);
+          // Measured, not only counted: a few huge "keys" could fill memory as well as many small ones.
+          const bytes = encoder.encode(key).byteLength;
+          if (bytes > MAX_KEY_BYTES)
+            throw new S3Error(`The storage listed a key longer than ${MAX_KEY_BYTES} bytes`, 200);
+          listed += bytes;
+          if (listed > MAX_LISTED_BYTES)
+            throw new S3Error("The storage listed more keys than it can keep", 200);
           out.push(key);
         }
         if (!res.nextToken) break;

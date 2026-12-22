@@ -20,6 +20,8 @@ import {
 import { listOffsiteBackups } from "./restore";
 import {
   createS3Client,
+  MAX_KEY_BYTES,
+  MAX_LISTED_BYTES,
   MAX_LISTED_KEYS,
   MAX_RESPONSE_BYTES,
   MAX_SMALL_RESPONSE_BYTES,
@@ -159,6 +161,27 @@ describe("hostile storage answers", () => {
     });
     await expect(client.listAll("p/")).rejects.toThrow(/repeated a page/);
     expect(calls).toBe(2);
+  });
+
+  it("refuses keys longer than S3 allows, and listings too big to keep", async () => {
+    let n = 0;
+    const huge = createS3Client(S3, async () => {
+      n++;
+      return new Response(page([`p/${"a".repeat(4 * 1024 * 1024)}`], `token-${n}`));
+    });
+    await expect(huge.listAll("p/")).rejects.toThrow(/longer than/);
+    expect(n).toBe(1);
+    let m = 0;
+    const many = createS3Client(S3, async () => {
+      m++;
+      const keys = Array.from(
+        { length: 1000 },
+        (_, i) => `p/${m}-${i}-${"k".repeat(MAX_KEY_BYTES - 20)}`,
+      );
+      return new Response(page(keys, `token-${m}`));
+    });
+    await expect(many.listAll("p/")).rejects.toThrow(/more keys than it can keep/);
+    expect(m).toBeLessThan(MAX_LISTED_BYTES / (1000 * (MAX_KEY_BYTES - 20)) + 2);
   });
 
   it("refuses a listing with more keys than it keeps", async () => {
