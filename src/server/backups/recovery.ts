@@ -355,7 +355,7 @@ export async function handleRecovery(
   if (input.action === "status") return { status: 200, body: details };
 
   if (input.action === "retry") {
-    await deps.hold?.delete();
+    if (state.held) await deps.hold?.delete();
     console.warn(`[${APP_NAME}] Recovery: starting again.`);
     return {
       status: 200,

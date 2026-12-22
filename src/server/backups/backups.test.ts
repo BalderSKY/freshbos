@@ -1058,6 +1058,9 @@ describe("recovery mode", () => {
     expect(session.json).toMatchObject({ recovery: true, updateFailed: false });
     expect(session.json.error).not.toMatch(/update/i);
     expect((await t.request("GET", "/api/recovery")).json).toMatchObject({ updateFailed: false });
+    const hold = holdStore();
+    t.backend.hold = hold;
+    const release = vi.spyOn(hold, "delete");
     const retry = await t.request(
       "POST",
       "/api/recovery",
@@ -1067,6 +1070,7 @@ describe("recovery mode", () => {
     expect(retry.status).toBe(200);
     expect(retry.json.message).not.toMatch(/update/i);
     expect(t.backend.restarts).toBe(1);
+    expect(release).not.toHaveBeenCalled();
   });
 
   it("uses a one-time code from the log without SETUP_TOKEN", async () => {
