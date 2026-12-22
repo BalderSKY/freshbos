@@ -959,7 +959,11 @@ async function startInvoiceCheckout(
       }
       if (settled.state === "open") {
         const open = settled.session;
+        // A holder's portal Checkout that saves their card is theirs alone: paying it through the
+        // share link would make whoever pays the client's AutoPay card. Expired below instead.
+        const holdersCardCheckout = stored?.portal === true && priorSavesCard;
         if (
+          !holdersCardCheckout &&
           priorSavesCard === saveCard &&
           priorSplitMatches &&
           open.url &&

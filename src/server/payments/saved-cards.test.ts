@@ -398,6 +398,41 @@ describe("saving a card at Checkout", () => {
     expect(again.get("metadata[save_card]")).toBeNull();
   });
 
+  it("doesn't hand a share link the holder's open portal Checkout that saves a card", async () => {
+    const s = await setup();
+    const stripe = fakeStripe();
+    const invoiceId = s.sentInvoice(80);
+    await s.template({ autoBill: true, status: "paused" });
+    // The account holder started a portal Checkout for this invoice that saves their card.
+    const row = s.t.db
+      .select()
+      .from(schema.invoices)
+      .all()
+      .find((i) => i.sourceId === invoiceId)!;
+    s.t.db
+      .update(schema.invoices)
+      .set({
+        rawJson: {
+          ...(row.rawJson as Record<string, unknown>),
+          stripe_checkout: {
+            id: "cs_portal",
+            portal: true,
+            count: 1,
+            amount: "80.00",
+            save_card: true,
+          },
+        },
+      })
+      .where(eq(schema.invoices.sourceId, invoiceId))
+      .run();
+    const token = getOrCreatePublicToken(s.t.sqlite, "invoice", invoiceId);
+    const res = await s.t.request("POST", `/api/public/invoices/${token}/pay`, {});
+    expect(res.status).toBe(200);
+    expect(JSON.stringify(res.json)).not.toContain("cs_portal");
+    expect(stripe.posts("/v1/checkout/sessions/cs_portal/expire")).toHaveLength(1);
+    expect(stripe.posts("/v1/checkout/sessions")).toHaveLength(1);
+  });
+
   it("keeps the saved card when a share-link Checkout saved another while it was open", async () => {
     const s = await setup();
     const stripe = fakeStripe();
