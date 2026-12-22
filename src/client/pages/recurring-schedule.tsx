@@ -188,10 +188,14 @@ export function RecurringScheduleFields({
   const set = <K extends keyof ScheduleValues>(k: K, v: ScheduleValues[K]) =>
     onChange({ ...value, [k]: v });
   return (
-    // A date box is at least 140px wide: in a narrow panel its column keeps that and the other gives way.
+    // Expenses can have a date in either column. Stack when two 140px dates won't fit.
     <div
       className="form-grid phone-stack"
-      style={{ gridTemplateColumns: "minmax(140px, 1fr) minmax(0, 1fr)" }}
+      style={{
+        gridTemplateColumns: allowUntil
+          ? "repeat(auto-fit, minmax(max(140px, 40%), 1fr))"
+          : "minmax(140px, 1fr) minmax(0, 1fr)",
+      }}
     >
       <Field label={noun === "invoice" ? "Next Issue Date" : "Next Expense Date"} required>
         <DatePicker value={value.nextDate} onChange={(v) => set("nextDate", v)} />

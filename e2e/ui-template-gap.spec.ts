@@ -80,9 +80,16 @@ test("How Many? and Invoices Remaining stay level in the narrow panel", async ({
 test("a recurring expense's date and How Often keep their gap", async ({ page }) => {
   await page.goto("/expenses/new");
   await page.getByText("Make Recurring", { exact: true }).click();
-  for (const width of WIDTHS) {
+  await page.getByRole("button", { name: /^How Many\?/ }).click();
+  await page.getByRole("option", { name: "Until a date" }).click();
+  const lastDate = page.getByLabel("Last Expense Date");
+  // At 901px the sidebar reappears, leaving the expense form at its narrowest.
+  for (const width of [...WIDTHS, 901]) {
     await page.setViewportSize({ width, height: 900 });
     await expectScheduleFits(page, "Next Expense Date", `expense at ${width}px`);
+    const last = await boxOf(lastDate);
+    const grid = await boxOf(page.locator(".form-grid").filter({ has: lastDate }));
+    expect(last.x + last.width).toBeLessThanOrEqual(grid.x + grid.width + 1);
   }
 });
 
