@@ -96,7 +96,7 @@ import {
   resolveEmailTransportConfig,
   sendEmail,
 } from "../services/email-service";
-import { decodePngRgb, pdfImageFrom } from "../services/pdf-image";
+import { decodePngRgb, pdfImageFrom, pngDimensions } from "../services/pdf-image";
 import { perDatabase } from "../runtime/per-database";
 import { generateAgreementPdfBuffer, pdfWithFonts } from "../services/pdf-service";
 import {
@@ -1488,6 +1488,20 @@ export function markViewed(deps: AgreementDeps, token: string, req: RequestInfo)
 const MIN_INK_PIXELS = 40;
 const MIN_INK_EXTENT = 20;
 
+/** Maximum signature PNG size decoded for ink checks or PDF embedding. */
+export const MAX_SIGNATURE_DIMENSION = 1_200;
+export const MAX_SIGNATURE_PIXELS = 1_000_000;
+
+function signatureDimensionsAllowed(bytes: Uint8Array): boolean {
+  const dims = pngDimensions(bytes);
+  if (!dims) return false;
+  return (
+    dims.width <= MAX_SIGNATURE_DIMENSION &&
+    dims.height <= MAX_SIGNATURE_DIMENSION &&
+    dims.width * dims.height <= MAX_SIGNATURE_PIXELS
+  );
+}
+
 /**
  * Whether a drawn signature's PNG has a real mark on it: a blank, near-blank or tiny image (a 1×1
  * PNG sent straight to the API) is refused. The signature pad checks this too, but only in the
@@ -1495,7 +1509,7 @@ const MIN_INK_EXTENT = 20;
  */
 export async function drawnSignatureHasInk(image: string | undefined | null): Promise<boolean> {
   const bytes = signatureImageBytes(image);
-  if (!bytes) return false;
+  if (!bytes || !signatureDimensionsAllowed(bytes)) return false;
   const decoded = await decodePngRgb(bytes).catch(() => null);
   if (!decoded) return false;
   const { width, height, rgb } = decoded;
@@ -1819,13 +1833,15 @@ async function pdfSignature(
   signature: StoredSignature | null,
 ): Promise<AgreementPdfSignature> {
   const bytes = signature?.type === "drawn" ? signatureImageBytes(signature.image) : null;
+  const image =
+    bytes && signatureDimensionsAllowed(bytes) ? await pdfImageFrom(bytes).catch(() => null) : null;
   return {
     name: s.name,
     email: s.email ?? null,
     signedAt: s.signedAt,
     type: signature?.type ?? null,
     text: signature?.text ?? null,
-    image: bytes ? await pdfImageFrom(bytes).catch(() => null) : null,
+    image,
   };
 }
 
@@ -1855,6 +1871,10 @@ export async function renderAgreementPdf(
     row.contentHtml !== null
       ? { title: row.title, html: row.contentHtml }
       : renderAgreement(db, row);
+  const pdfSigners: AgreementPdfSignature[] = [];
+  for (const s of signers) {
+    pdfSigners.push(await pdfSignature(s, storedSignature(s.signatureJson)));
+  }
   const input: Parameters<typeof generateAgreementPdfBuffer>[1] = {
     sourceId: row.sourceId,
     number: row.agreementNumber,
@@ -1864,9 +1884,7 @@ export async function renderAgreementPdf(
     language: agreementLanguage(db, row),
     clientName: clientName(client) || null,
     effectiveDate: row.effectiveDate,
-    signers: await Promise.all(
-      signers.map((s) => pdfSignature(s, storedSignature(s.signatureJson))),
-    ),
+    signers: pdfSigners,
     countersign: cs
       ? await pdfSignature(
           {
@@ -1892,11 +1910,17 @@ export async function renderAgreementPdf(
  */
 export function pdfFilename(row: AgreementRow, signed: boolean) {
   const at = agreementTranslator(row.language);
-  const ascii = (text: string) =>
-    text
+  const ascii = (text: string) => {
+    const cleaned = text
+      .slice(0, 200)
       .normalize("NFD")
-      .replaceAll(/[^A-Za-z0-9-]/g, "")
-      .replaceAll(/^-+|-+$/g, "");
+      .replaceAll(/[^A-Za-z0-9-]/g, "");
+    let start = 0;
+    let end = cleaned.length;
+    while (start < end && cleaned.charCodeAt(start) === 45) start += 1;
+    while (end > start && cleaned.charCodeAt(end - 1) === 45) end -= 1;
+    return cleaned.slice(start, end);
+  };
   const word = ascii(at("agreement")) || "Agreement";
   const suffix = ascii(at("fileSigned")) || "signed";
   const number = ascii(row.agreementNumber ?? "");
@@ -1925,6 +1949,11 @@ export async function completeAgreement(
     console.error(`[${APP_NAME}] Finishing a signed agreement failed; it will be retried`, err);
   }
 }
+
+/** Signed PDF renders tried before the alarm stops retrying an agreement's finishing. */
+export const MAX_AGREEMENT_FINISH_ATTEMPTS = 5;
+/** Event recorded each time a completed agreement's signed PDF is rendered (not in the audit trail). */
+const FINISH_ATTEMPT = "finish_attempt";
 
 /**
  * A completed agreement whose signed PDF, emails or "when signed" action haven't all happened:
@@ -1970,6 +1999,9 @@ export async function finishAgreement(
       bytes = await signedPdf(deps, row);
       pdfHash = row.signedPdfHash;
     } else {
+      // Counted before rendering, so a render that runs out of memory (and restarts the object
+      // before any catch could run) still counts towards MAX_AGREEMENT_FINISH_ATTEMPTS.
+      addEvent(db, { agreementSourceId: sourceId, action: FINISH_ATTEMPT, actor: "System" });
       bytes = await renderAgreementPdf(deps, row);
       const key = signedPdfKey(sourceId);
       await deps.storage.put(key, bytes, "application/pdf");
@@ -2317,7 +2349,7 @@ export function agreementsPendingAt(
 
 /** Completed agreements whose finishing (signed PDF, emails, "when signed" action) is pending. */
 function unfinishedAgreements(db: DatabaseClient): AgreementRow[] {
-  return db
+  const rows = db
     .select()
     .from(agreements)
     .where(
@@ -2332,6 +2364,30 @@ function unfinishedAgreements(db: DatabaseClient): AgreementRow[] {
       ),
     )
     .all();
+  if (rows.length === 0) return rows;
+  const failures = db
+    .select({ agreementSourceId: agreementEvents.agreementSourceId })
+    .from(agreementEvents)
+    .where(
+      and(
+        eq(agreementEvents.action, FINISH_ATTEMPT),
+        inJsonArray(
+          agreementEvents.agreementSourceId,
+          rows.map((r) => r.sourceId),
+        ),
+      ),
+    )
+    .all();
+  const counts = new Map<string, number>();
+  for (const f of failures) {
+    counts.set(f.agreementSourceId, (counts.get(f.agreementSourceId) ?? 0) + 1);
+  }
+  // Once the PDF is stored, what's left (emails, the "when signed" action) is cheap and keeps retrying.
+  return rows.filter(
+    (r) =>
+      Boolean(r.signedPdfKey && r.signedPdfHash) ||
+      (counts.get(r.sourceId) ?? 0) < MAX_AGREEMENT_FINISH_ATTEMPTS,
+  );
 }
 
 /**

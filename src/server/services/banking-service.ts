@@ -55,6 +55,7 @@ import { fieldDateFormat } from "../../shared/field-date-format";
 import { isRealIsoDate } from "../../shared/iso-date";
 import {
   detectDecimalComma,
+  MAX_STATEMENT_DESCRIPTION,
   MAX_STATEMENT_ROWS,
   parseCsvStatement,
   parseMoneyCell,
@@ -346,12 +347,17 @@ export function clearMerchantModelCache(db: object): void {
   modelCache.delete(db);
 }
 
+const MAX_MERCHANT_TEXT = 300;
+const MAX_DATE_TEXT = 120;
+const OFX_SECTION_MAX_CHARS = 65_536;
+
 export function normalizeMerchantKey(raw: string | null | undefined): string {
   if (!raw) return "";
   return raw
+    .slice(0, MAX_MERCHANT_TEXT)
     .toLowerCase()
-    .replaceAll(/\d{4}[x*]{4,}\d{4}|[x*]{4,}\d{4}/gi, " ")
-    .replaceAll(/\d+\.\d+\s*[a-z]{3}\s*@\s*[\d.x]+/gi, " ")
+    .replaceAll(/(?:\d{4}|(?<![x*]))[x*]{4,16}\d{4}/gi, " ")
+    .replaceAll(/(?<!\d)\d{1,12}\.\d{1,6}\s{0,4}[a-z]{3}\s{0,4}@\s{0,4}[\d.x]{1,20}/gi, " ")
     .replaceAll(/https?:\/\/\S+|httpswww\.\S+|www\.\S+/gi, " ")
     .replaceAll(/\b(?:inc|llc|ltd|limited|corp|co|com|net|org|io|gmbh|bv|sarl|pty|plc)\b/gi, " ")
     .replaceAll(/[^a-z0-9\s]/g, " ")
@@ -362,14 +368,15 @@ export function normalizeMerchantKey(raw: string | null | undefined): string {
 
 export function cleanMerchantDisplayName(raw: string | null | undefined): string {
   if (!raw) return "Merchant";
-  const cleaned = raw
-    .replaceAll(/\d{4}[X*]{4,}\d{4}|[X*]{4,}\d{4}/gi, "")
-    .replaceAll(/\d+\.\d+\s*[A-Z]{3}\s*@\s*[\d.X]+/gi, "")
+  const src = raw.slice(0, MAX_MERCHANT_TEXT);
+  const cleaned = src
+    .replaceAll(/(?:\d{4}|(?<![x*]))[x*]{4,16}\d{4}/gi, "")
+    .replaceAll(/(?<!\d)\d{1,12}\.\d{1,6}\s{0,4}[a-z]{3}\s{0,4}@\s{0,4}[\d.x]{1,20}/gi, "")
     .replaceAll(/HTTPSWWW\.\S+/gi, "")
     .replaceAll(/\*{2,}[A-Z0-9-]*/gi, " ")
     .replaceAll(/\s+/g, " ")
     .trim();
-  return cleaned || raw.trim() || "Merchant";
+  return cleaned || src.trim() || "Merchant";
 }
 
 /**
@@ -1181,11 +1188,11 @@ const MONTHS =
 /** 05/06/2026: which part is the day depends on the bank. */
 const NUMERIC_DATE = /^(\d{1,2})([./-])(\d{1,2})\2(\d{2}|\d{4})$/;
 
-const withoutTime = (raw: string) =>
-  raw
-    .trim()
-    .replace(/[T\s]\d{1,2}:\d{2}.*$/i, "")
-    .trim();
+const withoutTime = (raw: string) => {
+  const s = raw.slice(0, MAX_DATE_TEXT).replaceAll("\r", " ").trim();
+  const idx = s.search(/[T\s]\d{1,2}:\d{2}/i);
+  return (idx >= 0 ? s.slice(0, idx) : s).trim();
+};
 
 /**
  * Whether a file writes the day first: one of its dates only reads that way (13/06/2026) and none
@@ -1260,17 +1267,39 @@ function statementDate(raw: string, line: number, dayFirst = false): string {
 /** OFX transaction types that are money in, used only when a file's amounts carry no sign. */
 const OFX_MONEY_IN_TYPES = new Set(["CREDIT", "DEP", "DIRECTDEP", "INT", "DIV"]);
 
+function ofxHeaderSection(content: string): string {
+  const head = content.slice(0, OFX_SECTION_MAX_CHARS);
+  const firstTrn = head.toLowerCase().indexOf("<stmttrn>");
+  return firstTrn >= 0 ? head.slice(0, firstTrn) : head;
+}
+
+function ofxTrailerSection(content: string): string {
+  const tail =
+    content.length > OFX_SECTION_MAX_CHARS ? content.slice(-OFX_SECTION_MAX_CHARS) : content;
+  const lower = tail.toLowerCase();
+  const lastEnd = Math.max(lower.lastIndexOf("</stmttrn>"), lower.lastIndexOf("</banktranlist>"));
+  return lastEnd >= 0 ? tail.slice(lastEnd) : "";
+}
+
 function extractOfxTag(block: string, tag: string): string | null {
-  // Closed XML style <TAG>val</TAG> or SGML style <TAG>val\n
-  const closedRe = new RegExp(`<${tag}>([\\s\\S]*?)<\\/${tag}>`, "i");
-  const closedMatch = block.match(closedRe);
-  if (closedMatch) return closedMatch[1].trim();
-
-  const sgmlRe = new RegExp(`<${tag}>([^<\\r\\n]+)`, "i");
-  const sgmlMatch = block.match(sgmlRe);
-  if (sgmlMatch) return sgmlMatch[1].trim();
-
-  return null;
+  const lower = block.toLowerCase();
+  const open = `<${tag.toLowerCase()}>`;
+  const start = lower.indexOf(open);
+  if (start < 0) return null;
+  const valueStart = start + open.length;
+  // Closed XML style <TAG>val</TAG>
+  const close = `</${tag.toLowerCase()}>`;
+  const closeIdx = lower.indexOf(close, valueStart);
+  if (closeIdx >= 0) return block.slice(valueStart, closeIdx).trim();
+  // SGML style <TAG>val\n or <TAG>val<NEXT>
+  let end = valueStart;
+  while (end < block.length) {
+    const ch = block.charCodeAt(end);
+    if (ch === 60 || ch === 13 || ch === 10) break;
+    end += 1;
+  }
+  const value = block.slice(valueStart, end).trim();
+  return value || null;
 }
 
 /** The account a statement goes into: the chosen connection, else one named after the bank and account. */
@@ -1355,8 +1384,12 @@ function parseStatement(
     /<STMTTRN>/i.test(content) ||
     /OFXHEADER:/i.test(content);
 
-  const accountId = isOfx ? extractOfxTag(content, "ACCTID") : null;
-  const bankId = isOfx ? extractOfxTag(content, "BANKID") || extractOfxTag(content, "ORG") : null;
+  const ofxHeader = isOfx ? ofxHeaderSection(content) : "";
+  const ofxTrailer = isOfx ? ofxTrailerSection(content) : "";
+  const accountId = isOfx ? extractOfxTag(ofxHeader, "ACCTID") : null;
+  const bankId = isOfx
+    ? extractOfxTag(ofxHeader, "BANKID") || extractOfxTag(ofxHeader, "ORG")
+    : null;
   const bankConnectionSourceId = statementConnectionSourceId(payload, bankId, accountId);
 
   // Duplicates are looked up within this account only: OFX FITIDs (and our CSV row IDs) are unique
@@ -1428,8 +1461,8 @@ function parseStatement(
     getBankingDefaults(db).baseCurrency;
 
   if (isOfx) {
-    const currencyCode = (extractOfxTag(content, "CURDEF") || defaultCurrency).toUpperCase();
-    const balStr = extractOfxTag(content, "BALAMT");
+    const currencyCode = (extractOfxTag(ofxHeader, "CURDEF") || defaultCurrency).toUpperCase();
+    const balStr = extractOfxTag(ofxTrailer, "BALAMT") || extractOfxTag(ofxHeader, "BALAMT");
     const parts = content
       .split(/<STMTTRN>/i)
       .slice(1)
@@ -1460,7 +1493,9 @@ function parseStatement(
       const legacyFitId = `ofx-${dtPosted}-${normalizeMoney(Math.abs(trnAmtRaw))}-${idx + 1}`;
       const name = extractOfxTag(rawBlock, "NAME") || "";
       const memo = extractOfxTag(rawBlock, "MEMO") || "";
-      const description = [name, memo].filter(Boolean).join(" ").trim() || "Bank Transaction";
+      const description =
+        [name, memo].filter(Boolean).join(" ").trim().slice(0, MAX_STATEMENT_DESCRIPTION) ||
+        "Bank Transaction";
       const merchant = cleanMerchantDisplayName(name || memo || description);
 
       // OFX amounts are signed from the account holder's side: negative is money out, positive is

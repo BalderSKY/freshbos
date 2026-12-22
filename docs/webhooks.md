@@ -90,7 +90,7 @@ And this body:
 
 What `data` leaves out:
 
-- FreshBooks' raw import data, and any field that looks like a credential (tokens, secrets, passwords, keys).
+- FreshBooks' raw import data, and any field that looks like a credential (tokens, secrets, passwords, keys), including the FreshBooks download token (`jwt`) of an imported receipt.
 - Anything the person who set up the webhook couldn't open themselves. A webhook acts for the owner or admin who last saved it, with their role's permissions. If that person is removed or is no longer an owner or admin, the webhook stops sending (the Settings page says so). Saving the webhook again makes it act for you, for events still waiting to be sent too.
 
 ## Retries and the delivery log

@@ -20,6 +20,8 @@ import type { PdfImage } from "../services/pdf-image";
 
 /** Images per agreement, at most: the rest are left out of the text. */
 export const MAX_AGREEMENT_IMAGES = 30;
+/** Total raw + encoded image bytes loaded into memory for one agreement PDF. */
+export const MAX_AGREEMENT_IMAGES_TOTAL_BYTES = 25 * 1024 * 1024;
 
 /** The file ids the agreement text shows, in order. */
 export function agreementImageIds(html: string | null | undefined): string[] {
@@ -116,12 +118,26 @@ export async function loadAgreementPdfImages(
 ): Promise<Map<string, PdfImage>> {
   const out = new Map<string, PdfImage>();
   if (!storage) return out;
+  let usedBytes = 0;
   for (const id of agreementImageIds(html)) {
     try {
+      const meta = db
+        .select({ byteLength: files.byteLength })
+        .from(files)
+        .where(eq(files.sourceId, id))
+        .get();
+      if (meta?.byteLength && usedBytes + meta.byteLength > MAX_AGREEMENT_IMAGES_TOTAL_BYTES) {
+        continue;
+      }
       const found = await readAgreementImage(db, storage, html, id, agreementSourceId);
       if (!found) continue;
+      if (usedBytes + found.bytes.length > MAX_AGREEMENT_IMAGES_TOTAL_BYTES) continue;
       const img = await pdfImageFrom(found.bytes);
-      if (img) out.set(id, img);
+      if (!img) continue;
+      const cost = Math.max(meta?.byteLength ?? 0, found.bytes.length, img.data.length);
+      if (usedBytes + cost > MAX_AGREEMENT_IMAGES_TOTAL_BYTES) continue;
+      usedBytes += cost;
+      out.set(id, img);
     } catch {
       // Unreadable image: left out (the PDF shows its alt text).
     }

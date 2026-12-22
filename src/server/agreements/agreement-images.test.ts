@@ -11,6 +11,7 @@ import { writeSettingsSection } from "../settings-store";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
 import { tinyGif, tinyPng } from "../test-images";
 import { readablePdf } from "../pdf-test-text";
+import { loadAgreementPdfImages, MAX_AGREEMENT_IMAGES_TOTAL_BYTES } from "./agreement-images";
 
 let t: ReturnType<typeof createTestApp>;
 let owner = "";
@@ -120,6 +121,28 @@ describe("images in agreements", () => {
       "https://books.example.com/api/public/agreements/not-a-token/images/img-logo",
     );
     expect(bad.status).toBe(404);
+  });
+
+  it("loads at most MAX_AGREEMENT_IMAGES_TOTAL_BYTES of images for the PDF", async () => {
+    await storeImage("img-third", png);
+    // Each image says it is 10 MB: the third would go past the 25 MB the PDF may hold in memory.
+    t.db
+      .update(files)
+      .set({ byteLength: 10 * 1024 * 1024 })
+      .run();
+    t.setCookie(owner);
+    const html = ["img-logo", "img-other", "img-third"]
+      .map((id) => `<img data-file-id="${id}" alt="${id}">`)
+      .join("");
+    const created = await t.request("POST", "/api/agreements", {
+      title: "Website agreement",
+      bodyHtml: `<p>Acme Inc. builds the site.</p>${html}`,
+    });
+    expect(created.status, JSON.stringify(created.json)).toBe(201);
+    const { sourceId, contentHtml, bodyHtml } = created.json.data;
+    const images = await loadAgreementPdfImages(t.db, t.storage, contentHtml ?? bodyHtml, sourceId);
+    expect(MAX_AGREEMENT_IMAGES_TOTAL_BYTES).toBe(25 * 1024 * 1024);
+    expect([...images.keys()]).toEqual(["img-logo", "img-other"]);
   });
 
   it("draws the image in the PDF", async () => {

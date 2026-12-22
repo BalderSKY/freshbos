@@ -607,11 +607,21 @@ export const ExportReceiptsInput = z
     path: ["end"],
   });
 
+function trimEdgeDotsAndDashes(s: string): string {
+  let start = 0;
+  let end = s.length;
+  while (start < end && (s.charCodeAt(start) === 45 || s.charCodeAt(start) === 46)) start += 1;
+  while (end > start && (s.charCodeAt(end - 1) === 45 || s.charCodeAt(end - 1) === 46)) end -= 1;
+  return s.slice(start, end);
+}
+
 /** A file name part: letters, digits, dot, dash and underscore. */
-const safePart = (value: unknown) =>
-  String(value ?? "")
-    .replaceAll(/[^\p{L}\p{N}._-]+/gu, "-")
-    .replaceAll(/^[-.]+|[-.]+$/g, "");
+export const safePart = (value: unknown) =>
+  trimEdgeDotsAndDashes(
+    String(value ?? "")
+      .slice(0, 200)
+      .replaceAll(/[^\p{L}\p{N}._-]+/gu, "-"),
+  );
 
 async function readBytes(body: Uint8Array | ReadableStream): Promise<Uint8Array> {
   if (body instanceof Uint8Array) return body;

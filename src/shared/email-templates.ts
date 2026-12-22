@@ -430,7 +430,7 @@ export function usesField(template: string, name: string): boolean {
  */
 export function appendSignature(body: string, signature: string): string {
   const sig = signature.trim();
-  const trimmed = body.replace(/\s+$/, "");
+  const trimmed = body.trimEnd();
   if (!sig || trimmed.endsWith(sig)) return trimmed;
   return trimmed ? `${trimmed}\n\n${sig}` : sig;
 }

@@ -230,8 +230,27 @@ export const get = defineOp({
   run: (ctx, { sourceId }) => ({ data: findTemplate(ctx, sourceId) }),
 });
 
-function checkDates(next: string | null, end: string | null | undefined) {
+/** Maximum years in the past a new or updated recurring expense schedule may start. */
+const MAX_PAST_START_YEARS = 10;
+
+function earliestAllowedStart(ctx: OpContext): string {
+  const today = businessToday(loadReportBusinessInfo(ctx.db));
+  const year = Number(today.slice(0, 4)) - MAX_PAST_START_YEARS;
+  return `${String(year).padStart(4, "0")}${today.slice(4)}`;
+}
+
+function checkDates(
+  next: string | null,
+  end: string | null | undefined,
+  opts?: { ctx: OpContext; checkLookback: boolean },
+) {
   if (next && end && end < next) throw new OpError(400, "End date cannot be before the next date");
+  if (opts?.checkLookback && next && next < earliestAllowedStart(opts.ctx)) {
+    throw new OpError(
+      400,
+      `Next date cannot be more than ${MAX_PAST_START_YEARS} years in the past`,
+    );
+  }
 }
 
 export const create = defineOp({
@@ -239,7 +258,7 @@ export const create = defineOp({
   input: CreateRecurringExpenseInput,
   run: (ctx, input) => {
     checkTemplate(ctx, input.template);
-    checkDates(input.nextDate, input.endDate);
+    checkDates(input.nextDate, input.endDate, { ctx, checkLookback: true });
     const now = new Date().toISOString();
     const sourceId = `rexp-${crypto.randomUUID()}`;
     ctx.db
@@ -321,7 +340,12 @@ export const update = defineOp({
     const next = set.nextDate ?? current.nextDate;
     // A legacy schedule with inverted dates can still be paused without editing it.
     const pauseOnly = body.status === "paused" && Object.keys(body).length === 1;
-    if (!pauseOnly) checkDates(next, body.endDate === undefined ? current.endDate : body.endDate);
+    if (!pauseOnly) {
+      checkDates(next, body.endDate === undefined ? current.endDate : body.endDate, {
+        ctx,
+        checkLookback: body.nextDate !== undefined && body.nextDate !== current.nextDate,
+      });
+    }
     // A completed template that's given more to do (a new date, more expenses, a later end) runs again.
     const total = set.totalOccurrences ?? current.totalOccurrences;
     const reopened =

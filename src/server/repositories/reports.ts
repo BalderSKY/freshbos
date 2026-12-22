@@ -3459,11 +3459,21 @@ function buildReport(
           // refund in the period), as the cash P&L gives back the refund's pre-tax share (#213).
           // A credit applied to an invoice isn't cash, like the payment it makes.
           const key = `credit:${tl.sourceId}`;
-          cashTaxLines.set(key, [...(cashTaxLines.get(key) ?? []), tl]);
+          let list = cashTaxLines.get(key);
+          if (!list) {
+            list = [];
+            cashTaxLines.set(key, list);
+          }
+          list.push(tl);
           continue;
         } else if (tl.source === "bill" && billCash) {
           const key = `bill:${tl.sourceId}`;
-          cashTaxLines.set(key, [...(cashTaxLines.get(key) ?? []), tl]);
+          let list = cashTaxLines.get(key);
+          if (!list) {
+            list = [];
+            cashTaxLines.set(key, list);
+          }
+          list.push(tl);
           continue;
         } else if (!inRange(tl.date, period.start, period.end)) continue;
         addTaxLine(tl, tl.owedMinor);
@@ -3492,12 +3502,34 @@ function buildReport(
               )
             : cashStepsInPeriod(id);
         // Keys by content, never by line position, so the split doesn't depend on line order
-        // (#859): a line's taxes, and a tax line's name and rate.
+        // (#859): a line's taxes, and a tax line's name and rate. Computed once per lineKey.
         const taxesOnLine = new Map<string, string[]>();
-        for (const tl of lines)
-          taxesOnLine.set(tl.lineKey, [...(taxesOnLine.get(tl.lineKey) ?? []), tl.taxName]);
-        const lineSignature = (lineKey: string) =>
-          `${[...(taxesOnLine.get(lineKey) ?? [])].sort().join("+")}|${lineKey}`;
+        for (const tl of lines) {
+          let list = taxesOnLine.get(tl.lineKey);
+          if (!list) {
+            list = [];
+            taxesOnLine.set(tl.lineKey, list);
+          }
+          list.push(tl.taxName);
+        }
+        const lineSignatures = new Map<string, string>();
+        for (const [lineKey, taxNames] of taxesOnLine) {
+          const joined = [...taxNames].sort().join("+");
+          if (joined.length <= 120) {
+            lineSignatures.set(lineKey, `${joined}|${lineKey}`);
+          } else {
+            let h1 = 0x811c9dc5;
+            let h2 = 0x811c9dc5;
+            for (let i = 0; i < joined.length; i++) {
+              const ch = joined.charCodeAt(i);
+              h1 = Math.imul(h1 ^ ch, 0x01000193);
+              h2 = Math.imul(h2 ^ (ch + i), 0x01000193);
+            }
+            const digest = `${(h1 >>> 0).toString(16).padStart(8, "0")}${(h2 >>> 0).toString(16).padStart(8, "0")}`;
+            lineSignatures.set(lineKey, `#${digest}|${lineKey}`);
+          }
+        }
+        const lineSignature = (lineKey: string) => lineSignatures.get(lineKey) ?? `|${lineKey}`;
         const taxKeys = lines.map(
           (tl) => `${tl.taxName}|${tl.rate ?? ""}|${lineSignature(tl.lineKey)}`,
         );
@@ -8556,25 +8588,33 @@ function buildReport(
         }
         return out;
       };
-      /**
-       * When a template with a set number of invoices stops counting as recurring revenue: one
-       * interval after its last invoice (the period that invoice pays for). Null when it has no end.
-       */
-      const projectionEnd = (p: Source): string | null => {
-        if (!current.has(p.sourceId) || p.totalOccurrences <= 0 || !p.nextDate) return null;
-        const remaining = p.totalOccurrences - p.occurrences;
-        // None left: it stops at its next issue date, with no further interval to count.
-        if (remaining <= 0) return p.nextDate.slice(0, 10);
-        const anchorDay = scheduleAnchorDay({ nextDate: p.nextDate, frequency: p.frequency });
-        let last: string | null = p.nextDate.slice(0, 10);
-        for (let i = 1; i < remaining && last; i++)
-          last = nextIssueDate(last, p.frequency, anchorDay);
-        return last ? nextIssueDate(last, p.frequency, anchorDay) : null;
-      };
       // MRR at each month end of the period (#635), from each template's history. Months after
       // today are projected from the templates and retainers running today (#972), until a
       // template's last invoice has run its course.
       const months = monthEnds(period.start, period.end);
+      const lastMonth = months.at(-1) ?? period.end;
+      /**
+       * When a template with a set number of invoices stops counting as recurring revenue: one
+       * interval after its last invoice (the period that invoice pays for). Null when it has no end
+       * or ends after the report period.
+       */
+      const projectionEnd = (p: Source): string | null => {
+        if (!current.has(p.sourceId) || p.totalOccurrences <= 0 || !p.nextDate) return null;
+        const remaining = Math.min(1000, p.totalOccurrences - p.occurrences);
+        // None left: it stops at its next issue date, with no further interval to count.
+        if (remaining <= 0) return p.nextDate.slice(0, 10);
+        const anchorDay = scheduleAnchorDay({ nextDate: p.nextDate, frequency: p.frequency });
+        let last: string | null = p.nextDate.slice(0, 10);
+        for (let i = 1; i < remaining && last; i++) {
+          if (last > lastMonth) return null;
+          const next = nextIssueDate(last, p.frequency, anchorDay);
+          if (!next || next <= last) return null;
+          last = next;
+        }
+        if (!last || last > lastMonth) return null;
+        const end = nextIssueDate(last, p.frequency, anchorDay);
+        return end && end > last ? end : null;
+      };
       const events = months.length ? loadRecurringEvents(db) : new Map();
       const monthlyByProfile = new Map<string, number[]>();
       let projectionStops = false;

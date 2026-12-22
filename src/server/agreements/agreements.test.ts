@@ -22,6 +22,7 @@ import {
   agreementsPendingAt,
   drawnSignatureHasInk,
   expiryAt,
+  MAX_AGREEMENT_FINISH_ATTEMPTS,
   pdfFilename,
   runAgreementsStep,
 } from "./agreements";
@@ -686,6 +687,27 @@ describe("a signed PDF that fails (#897)", () => {
     expect(sends.length).toBe(after);
   });
 
+  it("stops rendering a signed PDF that keeps failing after a few attempts", async () => {
+    const a = await draft({ signers: [{ name: "Sam Client", email: "sam@example.com" }] });
+    await as(owner).request("POST", `/api/agreements/${a.sourceId}/send`, {});
+    const token = tokenFor("sam@example.com");
+    // Each render fails, as one that runs out of memory would (it restarts the object, so no
+    // catch block runs: the attempt is counted before rendering).
+    const put = t.storage.put.bind(t.storage);
+    const renders = vi.spyOn(t.storage, "put").mockImplementation(async (key, ...rest) => {
+      if (String(key).endsWith("signed.pdf")) throw new Error("out of memory");
+      return put(key, ...rest);
+    });
+    t.setCookie("");
+    expect((await sign(token, { type: "typed", text: "Sam Client" })).status).toBe(200);
+    for (let i = 0; i < MAX_AGREEMENT_FINISH_ATTEMPTS + 3; i++) await runAgreementsStep(deps());
+    const tries = renders.mock.calls.filter(([key]) => String(key).endsWith("signed.pdf"));
+    expect(tries).toHaveLength(MAX_AGREEMENT_FINISH_ATTEMPTS);
+    // The alarm no longer wakes up for it.
+    expect(agreementsPendingAt(t.db)).toBeNull();
+    renders.mockRestore();
+  });
+
   it("a retried finish doesn't email anyone the signed copy twice (#910)", async () => {
     const a = await draft();
     await as(owner).request("POST", `/api/agreements/${a.sourceId}/send`, {});
@@ -987,6 +1009,16 @@ describe("agreement QA fixes (R5)", () => {
       )
       .get(a.sourceId) as { n: number };
     expect(signed.n).toBe(1);
+  });
+
+  it("refuses a drawn signature too large to decode safely", async () => {
+    // Compresses to a few kilobytes, but would need 12 MB to decode (and more for each signer).
+    const huge = await pngDataUrl(2000, 2000, (x, y) => Math.abs(x - y) < 3);
+    expect(await drawnSignatureHasInk(huge)).toBe(false);
+    // The pad's own canvas, even at twice its size, is fine.
+    expect(
+      await drawnSignatureHasInk(await pngDataUrl(1200, 320, (x, y) => Math.abs(x - y) < 3)),
+    ).toBe(true);
   });
 
   it("refuses a blank or tiny drawn signature", async () => {

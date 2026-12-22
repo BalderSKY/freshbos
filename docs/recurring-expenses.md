@@ -36,7 +36,8 @@ icon), in reports, and can be billed to a client. Attach that period's receipt t
 - **No duplicates.** Each recurring expense and date is recorded before the expense is created, so a
   retry never creates two.
 - **Catch-up.** If dates were missed (for example, you set a next date in the past), every missed
-  expense is created with its own date, up to 24 at a time.
+  expense is created with its own date, up to 24 at a time and 25 recurring expenses at a time. A
+  next date can be at most 10 years in the past ([limits](limits.md)).
 - **Locked books.** A missed date on or before the lock date (Settings → Accounting) is skipped
   instead of being back-dated into the closed period, and doesn't count toward How Many. The next
   date still moves on. You get one notification listing what was skipped, together with any

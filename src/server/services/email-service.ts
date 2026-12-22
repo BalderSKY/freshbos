@@ -902,9 +902,9 @@ function withPortalLink(
   if (!url || body.includes(url)) return body;
   const block = `${linkLine}\n${url}`;
   const sig = signature?.trim();
-  const trimmed = body.replace(/\s+$/, "");
+  const trimmed = body.trimEnd();
   if (sig && trimmed.endsWith(sig)) {
-    const before = trimmed.slice(0, trimmed.length - sig.length).replace(/\s+$/, "");
+    const before = trimmed.slice(0, trimmed.length - sig.length).trimEnd();
     return `${before ? `${before}\n\n` : ""}${block}\n\n${sig}`;
   }
   return trimmed ? `${trimmed}\n\n${block}` : block;
@@ -1031,7 +1031,7 @@ export async function sendEmail(db: DatabaseClient, input: SendEmailInput) {
       if (accountUrl && resolvedBody !== null && !resolvedBody.includes(accountUrl)) {
         const t = documentTranslator(docLocale.language, docLocale);
         const footer = `${t("portalEmailFooter", { business: businessName || APP_NAME })}\n${accountUrl}`;
-        resolvedBody = `${resolvedBody.replace(/\s+$/, "")}\n\n--\n${footer}`;
+        resolvedBody = `${resolvedBody.trimEnd()}\n\n--\n${footer}`;
       }
     }
   } else if (entityType === "credit_note" && entitySourceId && !finished) {
