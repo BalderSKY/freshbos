@@ -13,7 +13,7 @@
     "preview": "vp preview",
     "deploy": "cf deploy --durable-objects-code-update-mode immediate",
     "deploy:demo": "node scripts/deploy-demo.mjs",
-    "deploy:website": "cd website && cf deploy public",
+    "deploy:website": "node scripts/deploy-website.mjs",
     "update:freshbos": "bash scripts/update-freshbos.sh",
     "cf-typegen": "cf workers types",
     "check": "cf workers types && vp check",

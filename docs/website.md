@@ -30,31 +30,30 @@ You need a Cloudflare account and to be signed in (`pnpm exec cf auth login`). F
 repository root:
 
 ```sh
-pnpm run deploy:website
+FRESHBOS_DEMO_URL=https://freshbos-demo.<your-subdomain>.workers.dev/ pnpm run deploy:website
 ```
 
-It runs `cf deploy public` in `website/`, which uploads `website/public` as an assets-only
-Worker called `freshbos-website`. The first deploy creates the Worker; it's served at
-`https://freshbos-website.<your-subdomain>.workers.dev`. To use your own domain, add it in the
-dashboard (Workers & Pages → freshbos-website → Settings → Domains & Routes), or add
-`domains` to `website/cloudflare.config.ts`.
+`scripts/deploy-website.mjs` copies `website/public` to `website/.cloudflare/website`, writes
+`FRESHBOS_DEMO_URL` into the copy's `/demo` rule, and deploys the copy as an assets-only Worker
+called `freshbos-website`. It refuses to deploy without `FRESHBOS_DEMO_URL`. The first deploy
+creates the Worker; it's served at `https://freshbos-website.<your-subdomain>.workers.dev`. To use
+your own domain, add it in the dashboard (Workers & Pages → freshbos-website → Settings → Domains &
+Routes), or add `domains` to `website/cloudflare.config.ts`.
 
-Add `--dry-run` to check the deploy without uploading anything:
-`cd website && pnpm exec cf deploy public --dry-run`.
+Add `--dry-run` to check the deploy without uploading anything.
 
-## Change the demo URL
+## The demo URL
 
 Every **Try the demo** link on the site points at `/demo`, and `website/public/_redirects` sends
-`/demo` on to the demo. That one line is the only place the demo's address lives:
+`/demo` on to the demo. The repository keeps a placeholder there, so no account's subdomain is
+committed:
 
 ```
 /demo https://freshbos-demo.your-subdomain.workers.dev/ 302
 ```
 
-Until the demo Worker (`freshbos-demo`) is deployed, it's a placeholder. Replace the address
-with the demo's real `workers.dev` address or custom domain, then deploy the website again.
-`website/website.test.ts` checks there's exactly one `/demo` rule and that no page hard-codes
-the address.
+The real address comes from `FRESHBOS_DEMO_URL` at deploy time. `website/website.test.ts` checks
+there's exactly one `/demo` rule and that no page hard-codes the address.
 
 ## Preview it locally
 
