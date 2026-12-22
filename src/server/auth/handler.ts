@@ -33,6 +33,8 @@ export type AuthEventSink = (
 
 type AuthRequestDeps = AuthStoreDeps & {
   recordEvent: AuthEventSink;
+  /** Reconciles stored consent resources against active per-business grants before authorize. */
+  onBeforeAuthorize?: (userId: string, clientId: string) => void;
   /** Whether `userId` is an active member of the business for `resource` (when it is an MCP endpoint). */
   canConsentResource?: (userId: string, resource: string) => boolean;
   /** The member approved connecting `clientId` to the MCP endpoint `resource`. */
@@ -553,6 +555,13 @@ export async function handleAuthRequest(
   if ("error" in normalized) return normalized.error;
   const request = deserializeRequest(normalized.req);
   const auth = authFor(services, origin);
+  if (pathname0(request) === "/api/auth/oauth2/authorize" && services.onBeforeAuthorize) {
+    const clientId = extractAuthorizeClientId(normalized.req);
+    if (clientId) {
+      const session = await auth.api.getSession({ headers: request.headers }).catch(() => null);
+      if (session?.user?.id) services.onBeforeAuthorize(session.user.id, clientId);
+    }
+  }
   let response = await runAudited(services, auth, request);
   if (pathname0(request) === "/api/auth/oauth2/token")
     response = await verifyTokenGrants(services, response);
@@ -632,6 +641,28 @@ function normalizeAuthorizeResource(
 }
 
 const pathname0 = (request: Request) => new URL(request.url).pathname;
+
+/** Extracts `client_id` from a serialized `/api/auth/oauth2/authorize` GET or POST request. */
+function extractAuthorizeClientId(req: SerializedRequest): string | null {
+  const url = new URL(req.url);
+  if (req.method === "POST" && req.body) {
+    const type = (
+      req.headers.find(([name]) => name.toLowerCase() === "content-type")?.[1] ?? ""
+    ).toLowerCase();
+    if (type.includes("application/x-www-form-urlencoded")) {
+      const id = new URLSearchParams(req.body).get("client_id");
+      if (id) return id;
+    } else {
+      try {
+        const parsed = JSON.parse(req.body) as { client_id?: unknown };
+        if (typeof parsed?.client_id === "string" && parsed.client_id) return parsed.client_id;
+      } catch {
+        // fall through to query string
+      }
+    }
+  }
+  return url.searchParams.get("client_id") || null;
+}
 
 /** Protected resource metadata with `resource` set to another business's MCP endpoint. */
 async function withResource(response: Response, resource: string): Promise<Response> {

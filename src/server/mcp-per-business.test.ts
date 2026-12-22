@@ -794,4 +794,92 @@ describe("an MCP connector per business", { timeout: 30_000 }, () => {
         .get(clientId, globexId),
     ).toBeUndefined();
   });
+
+  it("prompts for consent and recovers when oauth_consent names a business with no mcp_grants row", async () => {
+    const acme = createTestApp();
+    apps.push(acme);
+    await setUp(acme, TEST_OWNER.email, "Acme Inc.");
+    const globex = createSecondBusiness(acme);
+    apps.push(globex);
+    await setUp(globex, "owner@globex.example.com", "Globex Ltd.");
+    const globexId = globex.businessId!;
+    const globexPath = `/api/mcp/${globexId}`;
+    const globexResource = `${ORIGIN}${globexPath}`;
+
+    await globex.request("POST", "/api/team-members", {
+      firstName: "Jane",
+      email: TEST_OWNER.email,
+      role: "admin",
+    });
+    acme.verifySignInEmail(TEST_OWNER.email);
+    expect((await acme.request("POST", `/api/businesses/${globexId}/accept`, {})).status).toBe(200);
+
+    // Seed a stored oauth_consent row naming Globex with no corresponding mcp_grants row
+    // (as from an earlier consent whose authorization code was never exchanged).
+    const clientId = await registerClaude(acme);
+    const userId = (
+      acme.directory.sqlite
+        .prepare("SELECT id FROM auth_user WHERE email = ?")
+        .get(TEST_OWNER.email) as { id: string }
+    ).id;
+    const now = Date.now();
+    acme.directory.sqlite
+      .prepare(
+        `INSERT INTO oauth_consent (id, client_id, user_id, resources, scopes, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        "consent_stale_globex",
+        clientId,
+        userId,
+        JSON.stringify([globexResource]),
+        JSON.stringify(["mcp:read", "mcp:write", "offline_access"]),
+        now,
+        now,
+      );
+
+    const verifier = randomBytes(32).toString("base64url");
+    const challenge = createHash("sha256").update(verifier).digest("base64url");
+    const az = await acme.request(
+      "GET",
+      `/api/auth/oauth2/authorize?${new URLSearchParams({
+        response_type: "code",
+        client_id: clientId,
+        redirect_uri: CALLBACK,
+        code_challenge: challenge,
+        code_challenge_method: "S256",
+        state: "recover",
+        scope: "mcp:read mcp:write offline_access",
+        resource: globexResource,
+      })}`,
+    );
+    expect(az.status).toBe(302);
+    const consentLoc = new URL(az.headers.get("location")!, ORIGIN);
+    expect(consentLoc.pathname).toBe("/oauth/consent");
+    expect(consentLoc.searchParams.get("code")).toBeNull();
+
+    // Approving consent records the grant and lets code exchange and MCP calls succeed.
+    const approved = await acme.request("POST", "/api/auth/oauth2/consent", {
+      accept: true,
+      oauth_query: consentLoc.search.slice(1),
+    });
+    expect(approved.status, JSON.stringify(approved.json)).toBe(200);
+    const code = new URL(approved.json.url).searchParams.get("code")!;
+    expect(code).toBeTruthy();
+
+    const tokens = await raw(acme, "/api/auth/oauth2/token", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        grant_type: "authorization_code",
+        code,
+        redirect_uri: CALLBACK,
+        code_verifier: verifier,
+        client_id: clientId,
+        resource: globexResource,
+      }).toString(),
+    });
+    expect(tokens.status, JSON.stringify(tokens.json)).toBe(200);
+    expect((await toolsList(acme, globexPath, tokens.json.access_token)).status).toBe(200);
+  });
 });

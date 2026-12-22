@@ -1448,6 +1448,41 @@ export class DirectoryService {
     return id && this.mcpPathOf(id) ? id : null;
   }
 
+  /**
+   * Prunes any MCP resource endpoints from `oauth_consent.resources` that lack a matching active
+   * `mcp_grants` row (e.g. a prior consent whose authorization code was never exchanged) so
+   * `/oauth2/authorize` prompts for fresh consent cleanly.
+   */
+  private reconcileConsentResources(userId: string, clientId: string): void {
+    const rows = this.sqlite
+      .prepare("SELECT id, resources FROM oauth_consent WHERE user_id = ? AND client_id = ?")
+      .all(userId, clientId) as Array<{ id: string; resources: string | null }>;
+    if (!rows.length) return;
+    const grantedIds = (
+      this.sqlite
+        .prepare("SELECT business_id FROM mcp_grants WHERE user_id = ? AND client_id = ?")
+        .all(userId, clientId) as Array<{ business_id: string }>
+    ).map((r) => r.business_id);
+    const grantedPaths = new Set(
+      grantedIds
+        .filter((id) => this.isMember(id, userId))
+        .map((id) => this.mcpPathOf(id))
+        .filter((p): p is string => Boolean(p)),
+    );
+    const now = Date.now();
+    for (const row of rows) {
+      const current = parseResourceList(row.resources);
+      const kept = current.filter((uri) => {
+        const path = pathnameOf(uri);
+        return !(path && isMcpPath(path) && !grantedPaths.has(path));
+      });
+      if (kept.length === current.length) continue;
+      this.sqlite
+        .prepare("UPDATE oauth_consent SET resources = ?, updated_at = ? WHERE id = ?")
+        .run(JSON.stringify(kept), now, row.id);
+    }
+  }
+
   /** Whether `userId` may consent to `resource` (active member when it is an MCP endpoint). */
   private canConsentResource(userId: string, resource: string): boolean {
     const path = pathnameOf(resource);
@@ -1929,6 +1964,7 @@ export class DirectoryService {
       {
         ...this.authDeps,
         recordEvent: (type, source, payload) => events.push({ type, source, payload }),
+        onBeforeAuthorize: (userId, clientId) => this.reconcileConsentResources(userId, clientId),
         canConsentResource: (userId, resource) => this.canConsentResource(userId, resource),
         onConsent: (userId, clientId, resource, origin) =>
           this.recordConsentGrant(userId, clientId, resource, origin),
