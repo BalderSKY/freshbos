@@ -46,6 +46,7 @@ import { OffsiteBackupBanner } from "./OffsiteBackupBanner";
 import { useToast } from "./toast";
 import { FloatingTimer, openFloatingTimer } from "./kit/FloatingTimer";
 import { LogoMark } from "./Logo";
+import { DailyLimitNotice } from "./daily-limit-notice";
 import { NoAccessScreen } from "./route-status";
 import { ApiError, apiGet, apiSend, errorMessage, useExpenses, useResourceList } from "../lib/api";
 import { useBusinessProfile } from "../lib/business";
@@ -243,20 +244,36 @@ function AuthGate({ pathname }: { pathname: string }) {
   }
 
   if (!state) {
-    // Recovery mode (the database couldn't start after an update): every API call answers 503.
+    // Recovery mode (the database couldn't start): every API call answers 503.
     const body =
-      session.error instanceof ApiError ? (session.error.body as { recovery?: boolean }) : null;
+      session.error instanceof ApiError
+        ? (session.error.body as {
+            recovery?: boolean;
+            updateFailed?: boolean;
+            dailyLimit?: boolean;
+          })
+        : null;
     if (body?.recovery) {
       return (
         <div className="auth-page">
           <div className="auth-card">
-            <h1 className="auth-title">{APP_NAME} couldn't start after an update</h1>
-            <p className="muted">
-              The database couldn't be updated. The owner can restore it to before the update.
-            </p>
-            <a className="btn primary" href="/recovery">
-              Go to recovery
-            </a>
+            {body.dailyLimit ? (
+              <DailyLimitNotice onRetry={() => session.retry()} />
+            ) : (
+              <>
+                <h1 className="auth-title">
+                  {APP_NAME} couldn't start{body.updateFailed ? " after an update" : ""}
+                </h1>
+                <p className="muted">
+                  {body.updateFailed
+                    ? "The database couldn't be updated. The owner can restore it to before the update."
+                    : "The owner can see what went wrong and try again."}
+                </p>
+                <a className="btn primary" href="/recovery">
+                  Go to recovery
+                </a>
+              </>
+            )}
           </div>
         </div>
       );

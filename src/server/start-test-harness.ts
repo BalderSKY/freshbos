@@ -115,7 +115,8 @@ const databaseNamespace = {
   get: (name: string) => {
     const backend = () => backendNamed(name);
     const run = async (op: string, input: unknown, meta: RequestMeta) => {
-      if (backend().recovery) return recoveryOpResult();
+      const recovery = backend().recovery;
+      if (recovery) return recoveryOpResult(recovery);
       checkRpcSize(input);
       return executeOp(
         {
