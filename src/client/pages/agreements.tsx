@@ -958,7 +958,7 @@ function AgreementEditor({ existing }: { existing: AgreementDetail | null }) {
   );
 
   return (
-    <div style={{ display: "contents" }} {...unsaved.captureProps}>
+    <div className="page-measure" style={{ display: "contents" }} {...unsaved.captureProps}>
       <UnsavedChangesGuard
         isDirty={unsaved.isDirty}
         message="Leave this page? Your changes to this agreement haven't been saved."
@@ -1429,7 +1429,7 @@ export function AgreementDetailPage() {
       />
 
       <div
-        className="form-two-col"
+        className="form-two-col page-measure"
         style={{
           gap: 16,
         }}

@@ -74,7 +74,7 @@ for (const kind of ["invoice", "estimate"] as const) {
     expect(printStyles.sheetPaddingTop).toBeLessThan(48);
     expect(printStyles.sheetPaddingLeft).toBeLessThan(56);
     // The gap below the sheet on screen would print a blank last page.
-    await expect(page.locator(".doc-view > :has(.ui-paper-sheet)")).toHaveCSS(
+    await expect(page.locator(".doc-main > :has(.ui-paper-sheet)")).toHaveCSS(
       "margin-bottom",
       "0px",
     );

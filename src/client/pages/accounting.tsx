@@ -640,7 +640,7 @@ export function AccountingPage() {
         <h2 style={{ margin: "0 0 14px", fontSize: 20, fontWeight: 700, color: "var(--ui-navy)" }}>
           Accounting Reports
         </h2>
-        <div className="grid cols-2">
+        <div className="grid cols-2 cols-fill">
           {ACCOUNTING_REPORTS.map((rep) => {
             const isStarred = starredReports.has(rep.id);
             return (

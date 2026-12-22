@@ -275,7 +275,11 @@ export function FormShell({
   const unsaved = useUnsavedChanges(unsavedValues);
   const guarded = unsavedValues !== undefined;
   return (
-    <div style={{ display: "contents" }} {...(guarded ? unsaved.captureProps : {})}>
+    <div
+      className="page-measure"
+      style={{ display: "contents" }}
+      {...(guarded ? unsaved.captureProps : {})}
+    >
       {guarded ? <UnsavedChangesGuard isDirty={unsaved.isDirty} message={unsavedMessage} /> : null}
       <PageHeader
         title={title}

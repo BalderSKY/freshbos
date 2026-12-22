@@ -1095,7 +1095,7 @@ export function SettingsPage() {
   };
 
   return (
-    <div style={{ maxWidth: 1080, margin: "0 auto", paddingBottom: 48 }}>
+    <div style={{ paddingBottom: 48 }}>
       <div
         style={{
           display: "flex",
@@ -3296,13 +3296,8 @@ export function SettingsDetailPage() {
   return (
     <div
       style={{
-        maxWidth: 1120,
-        margin: "0 auto",
-        // The Brand preview takes the empty space on the right, up to the invoice's full width (see
-        // styles.css). The left edge stays where it is on the other settings pages.
-        ...(section === "brand"
-          ? { maxWidth: 1524, margin: "0 0 0 max(0px, calc((min(100%, 1296px) - 1120px) / 2))" }
-          : {}),
+        // The Brand preview has the paper sheet at its full width beside the controls.
+        maxWidth: section === "brand" ? 1524 : 1120,
         paddingBottom: 48,
       }}
       {...(editable ? unsaved.captureProps : {})}
