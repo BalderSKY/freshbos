@@ -2,7 +2,7 @@
 
 Freshbos supports optional OpenID Connect (OIDC) sign-in for team members — including [Pocket ID](https://pocket-id.org), Authentik, Keycloak, Authelia, Okta, Google Workspace, and any standard OIDC provider using **Authorization Code + PKCE (`S256`)**.
 
-OIDC configuration is **install-level** (shared across all businesses on a multi-business install) and can only be viewed or changed by the **account owner** with a fresh password (and two-factor) check.
+OIDC configuration is **install-level** (shared across all businesses on a multi-business install) and can only be viewed or changed by the **account owner** of the first business with a fresh password (and two-factor) check.
 
 ## Setup (Pocket ID or generic OIDC)
 

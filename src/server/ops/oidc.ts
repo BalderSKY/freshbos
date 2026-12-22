@@ -9,6 +9,7 @@ import { z } from "zod";
 import { memberships, users } from "../../db/schema";
 import { isOidcDefaultRole } from "../auth/oidc";
 import { originOf } from "../auth/mcp-http";
+import { nonPrimaryBusinessId } from "../business-context";
 import { rateLimitIp } from "../client-ip";
 import {
   createTeamMemberRecord,
@@ -19,6 +20,7 @@ import {
 import { FreshAuthInput, requireFreshOwnerAuth, requireOwnerSession } from "./fresh-auth";
 import { INACTIVE_STATUSES } from "./session";
 import { defineOp, OpError } from "./types";
+import type { OpContext } from "./types";
 
 export const OIDC_STATE_COOKIE = "freshbos_oidc_state";
 /**
@@ -85,11 +87,24 @@ export const OidcRecordLinkedInput = z.object({
   subject: z.string().max(256),
 });
 
+/**
+ * Every business on the install shares these settings, and they can add an admin to any of them, so
+ * they are business #1's to manage: the owner of another business may own nothing else here.
+ */
+function assertInstallBusiness(ctx: OpContext): void {
+  if (nonPrimaryBusinessId(ctx.db))
+    throw new OpError(
+      403,
+      "Single Sign-On is shared by every business here. Only the owner of the first business can manage it, from that business's settings.",
+    );
+}
+
 /** GET /api/settings/oidc: owner-only config + callback URL + active businesses list. */
 export const getConfig = defineOp({
   access: "session",
   run: async (ctx) => {
     const session = requireOwnerSession(ctx, "configure Single Sign-On", "OIDC settings");
+    assertInstallBusiness(ctx);
     const config = await ctx.services.identity.getOidcConfig();
     const origin = oidcPublicOrigin(ctx.env, ctx.request);
     return {
@@ -108,6 +123,7 @@ export const saveConfig = defineOp({
   access: "session",
   input: OidcSaveInput,
   run: async (ctx, input) => {
+    assertInstallBusiness(ctx);
     const { userSourceId } = await requireFreshOwnerAuth(ctx, input, {
       what: "configure Single Sign-On",
       feature: "OIDC settings",
@@ -159,6 +175,7 @@ export const testConnection = defineOp({
   input: OidcTestInput,
   run: async (ctx, input) => {
     requireOwnerSession(ctx, "test Single Sign-On", "OIDC settings");
+    assertInstallBusiness(ctx);
     const origin = oidcPublicOrigin(ctx.env, ctx.request);
     const result = await ctx.services.identity.testOidcConnection({
       issuerUrl: input.issuerUrl,

@@ -339,6 +339,38 @@ describe("OIDC settings: owner-only, fresh auth, non-owner role, and secret seal
   });
 });
 
+describe("OIDC settings on an install with several businesses", () => {
+  it("are managed from the first business only, whoever owns another", async ({
+    onTestFinished,
+  }) => {
+    const app = await setupOwnerApp({ issuer: ISSUER, keys: [await createMockKey("ES256", "k")] });
+    onTestFinished(() => app.close());
+    const globex = createSecondBusiness(app, "Globex Ltd.");
+    onTestFinished(() => globex.close());
+    const setup = await globex.request("POST", "/api/setup", {
+      business: { ...TEST_BUSINESS, name: "Globex Ltd." },
+      owner: { ...TEST_OWNER, email: "sam@globex.example.com" },
+    });
+    expect(setup.status).toBe(200);
+
+    const acmeId = (await app.request("GET", "/api/settings/oidc")).json.data.defaultBusinessId;
+    const read = await globex.request("GET", "/api/settings/oidc");
+    expect(read.status).toBe(403);
+    expect(JSON.stringify(read.json)).not.toContain(TEST_BUSINESS.name);
+    const saved = await configureOidc(globex, {
+      autoProvision: true,
+      defaultRole: "admin",
+      defaultBusinessId: acmeId,
+    });
+    expect(saved.status).toBe(403);
+    expect(
+      (await globex.request("POST", "/api/settings/oidc/test", { issuerUrl: ISSUER })).status,
+    ).toBe(403);
+    const kept = await app.request("GET", "/api/settings/oidc");
+    expect(kept.json.data).toMatchObject({ enabled: false, issuerUrl: "", autoProvision: false });
+  });
+});
+
 describe("OIDC Authorization Code + PKCE, JWT verification, linking & auto-provisioning", () => {
   it("runs full PKCE S256 flow for RS256, ES256 & EdDSA and rejects invalid states/cookies/tokens", async ({
     onTestFinished,

@@ -28,6 +28,7 @@ import {
   redactDocumentLinks,
   sentEmailModuleAllows,
 } from "../../shared/account-emails";
+import { unwrapBody } from "../repositories/resources";
 import { listTeamMembers } from "../services/auth-service";
 import { checkApiEndpointPermission } from "../../shared/api-permissions";
 import { sessionOf } from "./domain-shared";
@@ -468,10 +469,11 @@ export function assertTimeEntryMember(
  */
 export function assertClientRefsVisible(
   ctx: OpContext,
-  body: Record<string, unknown>,
+  sentBody: Record<string, unknown>,
   opts: { scope?: RecordScope; skipClient?: boolean } = {},
 ): void {
   if (!ctx.session) return;
+  const body = unwrapBody(sentBody);
   const scope = opts.scope ?? scopeOf(ctx);
   const related = scope.clients === "related" ? clientRelatedLookup(ctx, scope) : null;
   if (!scope.clientAccess && !related) return;
@@ -492,14 +494,21 @@ export function assertClientRefsVisible(
         throw new OpError(404, `${PARENT_LABELS[table]} not found`);
     }
   }
-  if (Array.isArray(body.lines)) {
-    for (const pid of lineProjectIds(body.lines)) {
-      if (!sees(parentClient("projects", pid))) throw new OpError(404, "Project not found");
-    }
+  // A recurring template's lines may come as `linesJson`, a list or its JSON text.
+  for (const pid of lineProjectIds(body.lines ?? body.linesJson ?? body.lines_json)) {
+    if (!sees(parentClient("projects", pid))) throw new OpError(404, "Project not found");
   }
 }
 
-function lineProjectIds(lines: unknown): string[] {
+function lineProjectIds(sent: unknown): string[] {
+  let lines = sent;
+  if (typeof sent === "string") {
+    try {
+      lines = JSON.parse(sent);
+    } catch {
+      return []; // The write refuses a list it can't read.
+    }
+  }
   if (!Array.isArray(lines)) return [];
   const out: string[] = [];
   for (const line of lines) {
@@ -528,14 +537,26 @@ const PARENT_LABELS: Record<ClientParentTable, string> = {
   expenses: "Expense",
 };
 
-const CLIENT_KEYS = ["clientSourceId", "client_source_id", "customerid", "clientid", "client_id"];
+const CLIENT_KEYS = [
+  "clientSourceId",
+  "client_source_id",
+  "customerid",
+  "clientid",
+  "client_id",
+  // A client contact's client, as the FreshBooks API names it.
+  "userid",
+];
 
 /** The body keys a project create or update takes its client from. */
 export const PROJECT_CLIENT_KEYS = ["clientSourceId", "client_id", "clientid"] as const;
 
 /** Body keys that point at a record carrying a client, and that record's table. */
 const PARENT_KEYS: Array<[ClientParentTable, string[]]> = [
-  ["invoices", ["invoiceSourceId", "invoice_source_id", "invoiceid", "invoice_id"]],
+  [
+    "invoices",
+    // The last one: the invoice a credit note is made from.
+    ["invoiceSourceId", "invoice_source_id", "invoiceid", "invoice_id", "fromInvoiceSourceId"],
+  ],
   ["estimates", ["estimateSourceId", "estimate_source_id", "estimateid", "estimate_id"]],
   ["credit_notes", ["creditNoteSourceId", "credit_note_source_id", "creditid"]],
   ["projects", ["projectSourceId", "project_source_id", "projectid", "project_id"]],
