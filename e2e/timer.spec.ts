@@ -1,3 +1,4 @@
+import type { Request } from "@playwright/test";
 import {
   OWNER_STATE,
   api,
@@ -16,10 +17,28 @@ import type { Login } from "./business-helpers";
 let timerOwner: Login;
 let timerState: Awaited<ReturnType<Login["context"]["storageState"]>>;
 
+// Timer saves on their way to the server. A test that closes a tab itself waits for them first: the
+// browser never reports the end of a closed tab's save.
+const saves = new Set<Request>();
+const savesDone = () => expect.poll(() => saves.size).toBe(0);
+
 const test = baseTest.extend({
   context: async ({ browser }, provide) => {
     const ctx = await browser.newContext({ storageState: timerState });
+    // The tests share one login, so its timer has to be gone before the next test, and a save landing
+    // after the DELETE brings it back. So: no new saves (a closing page sends the one it was holding),
+    // let those on their way finish, close the pages, then delete.
+    saves.clear();
+    ctx.on("request", (r) => {
+      if (r.method() === "PUT" && r.url().endsWith("/api/timer")) saves.add(r);
+    });
+    ctx.on("requestfinished", (r) => saves.delete(r));
+    ctx.on("requestfailed", (r) => saves.delete(r));
     await provide(ctx);
+    await ctx.setOffline(true);
+    await savesDone();
+    for (const page of ctx.pages()) await page.close();
+    await api(ctx.request, "DELETE", "/api/timer");
     await ctx.close();
   },
   page: async ({ context }, provide) => {
@@ -42,10 +61,6 @@ test.beforeAll(async ({ browser }) => {
   timerState = await timerOwner.context.storageState();
   await timerOwner.context.close();
   await bootstrapCtx.close();
-});
-
-test.afterEach(async ({ page }) => {
-  await api(page, "DELETE", "/api/timer");
 });
 
 // ▶ on a logged entry while the timer still holds time that isn't logged: the timer says so and asks
@@ -318,11 +333,13 @@ test("held time with a client, same-entry resume, and cross-tab logging work tog
   const created = (await (await logged).json()).data;
   expect(created.duration).toBe(960);
   expect(created.clientSourceId).toBe(client.sourceId);
-  await popout.close();
 
-  // First tab starts the entry whose play was pressed.
+  // First tab starts the entry whose play was pressed. Only then close the pop-out: closed at once,
+  // it may not have cleared the shared timer yet.
   await expect(timer.getByRole("button", { name: "Pause" })).toBeVisible();
   await expect(timer.getByLabel("Note")).toHaveValue(note);
+  await savesDone();
+  await popout.close();
 
   // Pressing play again on the entry already being resumed carries on without asking. Minimize the
   // timer first, as a person would: the open panel can sit over the row.
@@ -365,6 +382,7 @@ test("logging a resumed entry saves the client, project, service and Billable se
       .getByRole("button", { name: "Start or resume a timer for this entry" })
       .click();
     await expect(timer).toContainText("Resuming the entry on");
+    await expect(timer.getByLabel("Note")).toHaveValue(note);
     await expect(timer).toContainText(/01:\d\d:0[1-9]/);
   };
   const log = async () => {
@@ -461,6 +479,7 @@ test("a resumed entry keeps its retainer setting, and the timer can change it", 
       .filter({ hasText: note })
       .getByRole("button", { name: "Start or resume a timer for this entry" })
       .click();
+    await expect(timer.getByLabel("Note")).toHaveValue(note);
     await expect(timer).toContainText(/01:\d\d:0[1-9]/);
     await expect(apply).not.toBeChecked();
     if (on) await apply.check();
@@ -493,6 +512,7 @@ test("logging a resumed entry that was billed meanwhile says why it can't change
     .getByRole("button", { name: "Start or resume a timer for this entry" })
     .click();
   const timer = page.getByRole("complementary", { name: "Time Tracking Timer" });
+  await expect(timer.getByLabel("Note")).toHaveValue(note);
   await expect(timer).toContainText(/01:00:0[1-9]/);
   await api(page, "PUT", `/api/resources/timeEntries/${entry.sourceId}`, { billed: true });
   await timer.getByLabel("Billable").uncheck();
@@ -525,6 +545,7 @@ test("a resumed entry deleted meanwhile: the timer says so and logs its time as 
     .getByRole("button", { name: "Start or resume a timer for this entry" })
     .click();
   const timer = page.getByRole("complementary", { name: "Time Tracking Timer" });
+  await expect(timer.getByLabel("Note")).toHaveValue(note);
   await expect(timer).toContainText(/01:00:0[1-9]/);
   await api(page, "DELETE", `/api/resources/timeEntries/${entry.sourceId}`);
 
