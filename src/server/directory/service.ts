@@ -61,7 +61,12 @@ import {
 } from "../services/auth-store";
 import type { ApiTokenRecord, IdentityProfile, TokenPurpose } from "../services/auth-store";
 import { hashPassword } from "../security/passwords";
-import { disconnectAppIn, listConnectedAppsIn, markAppUsed } from "../ops/connected-apps";
+import {
+  disconnectAppIn,
+  listConnectedAppsIn,
+  markAppUsed,
+  revokePendingAuthorizationCodesIn,
+} from "../ops/connected-apps";
 import type { ConnectedApp } from "../ops/connected-apps";
 import { BACKFILL_MCP_GRANTS, IDENTITY_TABLES } from "./schema";
 import type { IdentityTable } from "./schema";
@@ -171,6 +176,15 @@ function parseResourceList(value: string | null): string[] {
     // space-separated
   }
   return value.split(/\s+/).filter(Boolean);
+}
+
+/** Normalized pathname of a URI (without trailing slash), or null when invalid. */
+function pathnameOf(uri: string): string | null {
+  try {
+    return new URL(uri).pathname.replace(/\/$/, "");
+  } catch {
+    return null;
+  }
 }
 
 /** SHA-256 base64url (unpadded), matching Better Auth's default stored OAuth token hash. */
@@ -297,14 +311,17 @@ export class DirectoryService {
 
   /**
    * A new business: its id, and the name of the Durable Object that will hold its books
-   * (`business:<id>`). The business registers itself on its first start (registerBusiness).
+   * (`business:<id>`). Newly created businesses have no legacy identity rows to import.
    */
   createBusiness(name: string): { businessId: string; doName: string } {
     const id = newBusinessId();
     const doName = `business:${id}`;
+    const at = nowIso();
     this.sqlite
-      .prepare("INSERT INTO businesses (id, do_name, name, created_at) VALUES (?, ?, ?, ?)")
-      .run(id, doName, name, nowIso());
+      .prepare(
+        "INSERT INTO businesses (id, do_name, name, created_at, identity_imported_at) VALUES (?, ?, ?, ?, ?)",
+      )
+      .run(id, doName, name, at, at);
     // Its MCP endpoint becomes a protected resource of the next Better Auth instance.
     forgetAuthInstances(this.authDeps);
     return { businessId: id, doName };
@@ -351,23 +368,28 @@ export class DirectoryService {
     info: { memberIds: string[]; secret: string | null },
   ): { identityImportedAt: string } {
     const row = this.sqlite
-      .prepare("SELECT identity_imported_at FROM businesses WHERE id = ?")
-      .get(businessId) as { identity_imported_at: string | null } | undefined;
+      .prepare("SELECT do_name, identity_imported_at FROM businesses WHERE id = ?")
+      .get(businessId) as { do_name: string; identity_imported_at: string | null } | undefined;
     if (!row) throw new Error("Unknown business");
     if (row.identity_imported_at) return { identityImportedAt: row.identity_imported_at };
     const otherImports = this.sqlite
       .prepare(
-        "SELECT COUNT(*) AS n FROM businesses WHERE identity_imported_at IS NOT NULL AND id != ?",
+        "SELECT COUNT(*) AS n FROM businesses WHERE identity_imported_at IS NOT NULL AND do_name NOT LIKE 'business:%' AND id != ?",
       )
       .get(businessId) as { n: number };
-    if (info.secret && Number(otherImports.n) === 0) {
+    const isInitialImport = Number(otherImports.n) === 0;
+    if (info.secret && isInitialImport) {
       setMeta(this.sqlite, "better_auth_secret", info.secret);
       forgetAuthInstances(this.authDeps);
     }
     this.addMembers(businessId, info.memberIds);
-    // Connected apps copied in keep working: they're connected to business #1 (or the business
-    // their consent names).
-    this.sqlite.exec(BACKFILL_MCP_GRANTS);
+    // Initial grant backfill: run once on the first primary import of pre-0.8 auth rows, never
+    // for a newly created business or after the initial backfill has completed.
+    const backfillKey = "mcp_grants_backfilled_at";
+    if (isInitialImport && row.do_name === "primary" && !getMeta(this.sqlite, backfillKey)) {
+      this.sqlite.exec(BACKFILL_MCP_GRANTS);
+      setMeta(this.sqlite, backfillKey, nowIso());
+    }
     const at = nowIso();
     this.sqlite
       .prepare("UPDATE businesses SET identity_imported_at = ? WHERE id = ?")
@@ -1426,8 +1448,59 @@ export class DirectoryService {
     return id && this.mcpPathOf(id) ? id : null;
   }
 
-  /** A token was issued for an MCP endpoint: the app is connected to that business. */
-  private recordGrant(userId: string, clientId: string, resource: string): void {
+  /**
+   * Prunes any MCP resource endpoints from `oauth_consent.resources` that lack a matching active
+   * `mcp_grants` row (e.g. a prior consent whose authorization code was never exchanged) so
+   * `/oauth2/authorize` prompts for fresh consent cleanly.
+   */
+  private reconcileConsentResources(userId: string, clientId: string): void {
+    const rows = this.sqlite
+      .prepare("SELECT id, resources FROM oauth_consent WHERE user_id = ? AND client_id = ?")
+      .all(userId, clientId) as Array<{ id: string; resources: string | null }>;
+    if (!rows.length) return;
+    const grantedIds = (
+      this.sqlite
+        .prepare("SELECT business_id FROM mcp_grants WHERE user_id = ? AND client_id = ?")
+        .all(userId, clientId) as Array<{ business_id: string }>
+    ).map((r) => r.business_id);
+    const grantedPaths = new Set(
+      grantedIds
+        .filter((id) => this.isMember(id, userId))
+        .map((id) => this.mcpPathOf(id))
+        .filter((p): p is string => Boolean(p)),
+    );
+    const now = Date.now();
+    for (const row of rows) {
+      const current = parseResourceList(row.resources);
+      const kept = current.filter((uri) => {
+        const path = pathnameOf(uri);
+        return !(path && isMcpPath(path) && !grantedPaths.has(path));
+      });
+      if (kept.length === current.length) continue;
+      this.sqlite
+        .prepare("UPDATE oauth_consent SET resources = ?, updated_at = ? WHERE id = ?")
+        .run(JSON.stringify(kept), now, row.id);
+    }
+  }
+
+  /** Whether `userId` may consent to `resource` (active member when it is an MCP endpoint). */
+  private canConsentResource(userId: string, resource: string): boolean {
+    const path = pathnameOf(resource);
+    if (!path || !isMcpPath(path)) return true;
+    const businessId = this.businessOfMcpResource(resource);
+    return Boolean(businessId && this.isMember(businessId, userId));
+  }
+
+  /**
+   * Records a per-business MCP grant from an explicit member consent, and keeps `oauth_consent.resources`
+   * in sync with all businesses currently granted for `(userId, clientId)`.
+   */
+  private recordConsentGrant(
+    userId: string,
+    clientId: string,
+    resource: string,
+    origin: string,
+  ): void {
     const businessId = this.businessOfMcpResource(resource);
     if (!businessId || !this.isMember(businessId, userId)) return;
     this.sqlite
@@ -1435,6 +1508,79 @@ export class DirectoryService {
         "INSERT OR IGNORE INTO mcp_grants (user_id, client_id, business_id, created_at) VALUES (?, ?, ?, ?)",
       )
       .run(userId, clientId, businessId, nowIso());
+    let resourceOrigin = origin;
+    try {
+      resourceOrigin = new URL(resource).origin;
+    } catch {
+      // fall back to request origin
+    }
+    const grantedIds = (
+      this.sqlite
+        .prepare("SELECT business_id FROM mcp_grants WHERE user_id = ? AND client_id = ?")
+        .all(userId, clientId) as Array<{ business_id: string }>
+    ).map((r) => r.business_id);
+    const grantedPaths = new Set(
+      grantedIds
+        .filter((id) => this.isMember(id, userId))
+        .map((id) => this.mcpPathOf(id))
+        .filter((p): p is string => Boolean(p)),
+    );
+    const rows = this.sqlite
+      .prepare("SELECT id, resources FROM oauth_consent WHERE user_id = ? AND client_id = ?")
+      .all(userId, clientId) as Array<{ id: string; resources: string | null }>;
+    for (const row of rows) {
+      const next: string[] = [];
+      const seen = new Set<string>();
+      for (const uri of parseResourceList(row.resources)) {
+        const path = pathnameOf(uri);
+        if (path && isMcpPath(path) && !grantedPaths.has(path)) continue;
+        if (!seen.has(uri)) {
+          seen.add(uri);
+          next.push(uri);
+        }
+      }
+      for (const path of grantedPaths) {
+        const uri = `${resourceOrigin}${path}`;
+        if (!seen.has(uri)) {
+          seen.add(uri);
+          next.push(uri);
+        }
+      }
+      this.sqlite
+        .prepare("UPDATE oauth_consent SET resources = ? WHERE id = ?")
+        .run(JSON.stringify(next), row.id);
+    }
+  }
+
+  /** Whether `userId` has an active consented grant for `clientId` on the MCP endpoint `resource`. */
+  private hasConsentedGrant(userId: string, clientId: string, resource: string): boolean {
+    const businessId = this.businessOfMcpResource(resource);
+    return Boolean(
+      businessId &&
+      this.isMember(businessId, userId) &&
+      this.hasGrant(businessId, userId, clientId),
+    );
+  }
+
+  /** Revokes tokens persisted during a token exchange that did not pass consented-business checks. */
+  private revokeIssuedTokens(refreshToken: string | null, accessToken: string | null): void {
+    const now = Date.now();
+    if (refreshToken) {
+      this.sqlite
+        .prepare(
+          `UPDATE oauth_refresh_token
+           SET revoked = COALESCE(revoked, ?),
+               rotation_replay_response = NULL,
+               rotation_replay_expires_at = NULL
+           WHERE token = ?`,
+        )
+        .run(now, hashOAuthToken(refreshToken));
+    }
+    if (accessToken) {
+      this.sqlite
+        .prepare("UPDATE oauth_access_token SET revoked = COALESCE(revoked, ?) WHERE token = ?")
+        .run(now, hashOAuthToken(accessToken));
+    }
   }
 
   private hasGrant(businessId: string, userId: string, clientId: string): boolean {
@@ -1455,34 +1601,90 @@ export class DirectoryService {
   }
 
   /**
-   * Disconnects an app from this business only: its grant here, and its tokens for this business's
-   * endpoint. With no business left, Better Auth's consent goes too.
+   * Updates stored `oauth_consent.resources` after disconnecting one business so the removed
+   * endpoint requires consent again while remaining granted businesses stay authorized.
+   */
+  private pruneConsentResource(
+    userId: string,
+    clientId: string,
+    removedEndpoint: string | null,
+    remainingBusinessIds: string[],
+  ): void {
+    const rows = this.sqlite
+      .prepare("SELECT id, resources FROM oauth_consent WHERE user_id = ? AND client_id = ?")
+      .all(userId, clientId) as Array<{ id: string; resources: string | null }>;
+    const remainingPaths = new Set(
+      remainingBusinessIds.map((id) => this.mcpPathOf(id)).filter((p): p is string => Boolean(p)),
+    );
+    const now = Date.now();
+    for (const row of rows) {
+      const current = parseResourceList(row.resources);
+      let origin: string | null = null;
+      for (const uri of current) {
+        try {
+          origin = new URL(uri).origin;
+          break;
+        } catch {
+          // ignore malformed URI
+        }
+      }
+      const next: string[] = [];
+      const seen = new Set<string>();
+      for (const uri of current) {
+        const path = pathnameOf(uri);
+        if (path && removedEndpoint && path === removedEndpoint) continue;
+        if (path && isMcpPath(path) && !remainingPaths.has(path)) continue;
+        if (!seen.has(uri)) {
+          seen.add(uri);
+          next.push(uri);
+        }
+      }
+      if (origin) {
+        for (const path of remainingPaths) {
+          const uri = `${origin}${path}`;
+          if (!seen.has(uri)) {
+            seen.add(uri);
+            next.push(uri);
+          }
+        }
+      }
+      this.sqlite
+        .prepare("UPDATE oauth_consent SET resources = ?, updated_at = ? WHERE id = ?")
+        .run(JSON.stringify(next), now, row.id);
+    }
+  }
+
+  /**
+   * Disconnects an app from this business only: its grant here, pending authorization codes,
+   * its endpoint in `oauth_consent.resources`, and its tokens for this business's endpoint.
+   * With no business left, Better Auth's consent goes too.
    */
   private disconnectHere(businessId: string, userId: string, clientId: string): void {
     this.sqlite
       .prepare("DELETE FROM mcp_grants WHERE user_id = ? AND client_id = ? AND business_id = ?")
       .run(userId, clientId, businessId);
-    const remaining = this.sqlite
-      .prepare("SELECT 1 AS x FROM mcp_grants WHERE user_id = ? AND client_id = ?")
-      .get(userId, clientId);
-    if (!remaining) {
+    revokePendingAuthorizationCodesIn(this.sqlite, userId, clientId);
+    const remaining = (
+      this.sqlite
+        .prepare("SELECT business_id FROM mcp_grants WHERE user_id = ? AND client_id = ?")
+        .all(userId, clientId) as Array<{ business_id: string }>
+    ).map((r) => r.business_id);
+    if (remaining.length === 0) {
       disconnectAppIn(this.sqlite, userId, clientId);
       return;
     }
     const endpoint = this.mcpPathOf(businessId);
+    this.pruneConsentResource(userId, clientId, endpoint, remaining);
     const now = Date.now();
     for (const table of ["oauth_access_token", "oauth_refresh_token"] as const) {
       const rows = this.sqlite
         .prepare(`SELECT id, resources FROM ${table} WHERE user_id = ? AND client_id = ?`)
         .all(userId, clientId) as Array<{ id: string; resources: string | null }>;
       for (const row of rows) {
-        const forHere = parseResourceList(row.resources).some((uri) => {
-          try {
-            return new URL(uri).pathname.replace(/\/$/, "") === endpoint;
-          } catch {
-            return false;
-          }
-        });
+        const resources = parseResourceList(row.resources);
+        const forHere =
+          resources.some((uri) => pathnameOf(uri) === endpoint) ||
+          (endpoint === "/api/mcp" && resources.length === 0);
         if (!forHere) continue;
         if (table === "oauth_refresh_token") {
           this.sqlite
@@ -1762,7 +1964,14 @@ export class DirectoryService {
       {
         ...this.authDeps,
         recordEvent: (type, source, payload) => events.push({ type, source, payload }),
-        onGrant: (userId, clientId, resource) => this.recordGrant(userId, clientId, resource),
+        onBeforeAuthorize: (userId, clientId) => this.reconcileConsentResources(userId, clientId),
+        canConsentResource: (userId, resource) => this.canConsentResource(userId, resource),
+        onConsent: (userId, clientId, resource, origin) =>
+          this.recordConsentGrant(userId, clientId, resource, origin),
+        hasConsentedGrant: (userId, clientId, resource) =>
+          this.hasConsentedGrant(userId, clientId, resource),
+        onRefusedToken: (refreshToken, accessToken) =>
+          this.revokeIssuedTokens(refreshToken, accessToken),
       },
       request,
     );
