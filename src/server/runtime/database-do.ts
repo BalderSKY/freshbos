@@ -218,10 +218,17 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
 
   /**
    * Recovery mode's state, or null. At Cloudflare's free daily limit nothing is broken, so a request
-   * a minute or more after the last try starts the object again (#1178).
+   * a minute or more after the last try, or the first one after the reset at 00:00 UTC, starts the
+   * object again (#1178).
    */
   private async inRecovery(): Promise<RecoveryState | null> {
-    if (this.recovery?.dailyLimit && Date.now() - Date.parse(this.recovery.at) >= 60_000)
+    const last = this.recovery?.dailyLimit ? this.recovery.at : null;
+    const now = new Date();
+    if (
+      last &&
+      (now.getTime() - Date.parse(last) >= 60_000 ||
+        now.toISOString().slice(0, 10) !== last.slice(0, 10))
+    )
       await this.ctx.blockConcurrencyWhile(() => {
         this.recovery = null;
         return this.start();

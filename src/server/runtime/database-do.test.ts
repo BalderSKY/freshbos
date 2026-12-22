@@ -531,6 +531,17 @@ describe("start-up at Cloudflare's free daily limit", () => {
     expect((await object.call("system.health", undefined, meta)).ok).toBe(true);
   });
 
+  it("doesn't make the first visit after the reset wait", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.setSystemTime(new Date("2026-12-21T23:59:40Z"));
+    const database = oldDatabase(0);
+    const { limit, overrides } = limited(database, writes, written);
+    const { object } = await start(database, {}, overrides);
+    limit.reached = false;
+    vi.setSystemTime(new Date("2026-12-22T00:00:05Z"));
+    expect((await object.call("system.health", undefined, meta)).ok).toBe(true);
+  });
+
   it("finishes an update the limit interrupted, and offers no restore meanwhile", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
     const database = oldDatabase();
