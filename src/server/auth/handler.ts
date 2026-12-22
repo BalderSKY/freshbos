@@ -33,8 +33,14 @@ export type AuthEventSink = (
 
 type AuthRequestDeps = AuthStoreDeps & {
   recordEvent: AuthEventSink;
-  /** An access token was issued: `userId` connected `clientId` to the MCP endpoint `resource`. */
-  onGrant?: (userId: string, clientId: string, resource: string) => void;
+  /** Whether `userId` is an active member of the business for `resource` (when it is an MCP endpoint). */
+  canConsentResource?: (userId: string, resource: string) => boolean;
+  /** The member approved connecting `clientId` to the MCP endpoint `resource`. */
+  onConsent?: (userId: string, clientId: string, resource: string, origin: string) => void;
+  /** Whether `userId` has an active consented grant for `clientId` on the MCP endpoint `resource`. */
+  hasConsentedGrant?: (userId: string, clientId: string, resource: string) => boolean;
+  /** Revokes tokens returned by a token response that failed consented-business verification. */
+  onRefusedToken?: (refreshToken: string | null, accessToken: string | null) => void;
 };
 
 /** The claims of a JWT this server just issued (no need to verify it again). */
@@ -52,15 +58,20 @@ function jwtClaims(token: unknown): Record<string, unknown> | null {
   }
 }
 
-/** Notes which MCP endpoint (business) an issued access token is for (onGrant). */
-async function noteGrant(services: AuthRequestDeps, response: Response): Promise<void> {
-  if (!services.onGrant || !response.ok) return;
+const MCP_RESOURCE_PATTERN = /\/api\/mcp(\/|$)/;
+
+/**
+ * Verifies that every MCP audience in an issued access token matches an existing consented
+ * business grant. Never creates new grants from token audiences.
+ */
+async function verifyTokenGrants(services: AuthRequestDeps, response: Response): Promise<Response> {
+  if (!services.hasConsentedGrant || !response.ok) return response;
   const body = (await response
     .clone()
     .json()
-    .catch(() => null)) as { access_token?: unknown } | null;
+    .catch(() => null)) as { access_token?: unknown; refresh_token?: unknown } | null;
   const claims = jwtClaims(body?.access_token);
-  if (!claims) return;
+  if (!claims) return response;
   const userId = typeof claims.sub === "string" ? claims.sub : null;
   const clientId =
     typeof claims.azp === "string"
@@ -68,11 +79,25 @@ async function noteGrant(services: AuthRequestDeps, response: Response): Promise
       : typeof claims.client_id === "string"
         ? claims.client_id
         : null;
-  const audiences = Array.isArray(claims.aud) ? claims.aud : [claims.aud];
-  if (!userId || !clientId) return;
-  for (const aud of audiences)
-    if (typeof aud === "string" && /\/api\/mcp(\/|$)/.test(aud))
-      services.onGrant(userId, clientId, aud);
+  const audiences = (Array.isArray(claims.aud) ? claims.aud : [claims.aud]).filter(
+    (aud): aud is string => typeof aud === "string" && MCP_RESOURCE_PATTERN.test(aud),
+  );
+  if (!audiences.length) return response;
+  const allowed =
+    Boolean(userId && clientId) &&
+    audiences.every((aud) => services.hasConsentedGrant!(userId!, clientId!, aud));
+  if (allowed) return response;
+  services.onRefusedToken?.(
+    typeof body?.refresh_token === "string" ? body.refresh_token : null,
+    typeof body?.access_token === "string" ? body.access_token : null,
+  );
+  return new Response(
+    JSON.stringify({
+      error: "invalid_target",
+      error_description: "requested resource not authorized",
+    }),
+    { status: 400, headers: { "content-type": "application/json" } },
+  );
 }
 
 export type SerializedRequest = {
@@ -438,6 +463,43 @@ async function runAudited(
       body: JSON.stringify(restBody),
     });
   }
+  const forwarded = request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim();
+  const origin = originOf(request.url, forwarded);
+  let consentQuery: URLSearchParams | null = null;
+  let consentResource: string | null = null;
+  if (path === "/api/auth/oauth2/consent" && body.accept === true) {
+    consentQuery = new URLSearchParams(
+      typeof body.oauth_query === "string" ? body.oauth_query : "",
+    );
+    const rawResources = consentQuery.getAll("resource");
+    const resources = rawResources.filter((r) => r.length > 0);
+    if (rawResources.length > 1 || resources.length !== 1) {
+      return new Response(
+        JSON.stringify({
+          error: "invalid_request",
+          error_description:
+            rawResources.length > 1
+              ? "Only one resource may be approved per consent"
+              : "A single target resource is required for consent",
+        }),
+        { status: 400, headers: { "content-type": "application/json" } },
+      );
+    }
+    consentResource = resources[0]!;
+    if (
+      userId &&
+      services.canConsentResource &&
+      !services.canConsentResource(userId, consentResource)
+    ) {
+      return new Response(
+        JSON.stringify({
+          error: "access_denied",
+          error_description: "You are not an active member of the requested business",
+        }),
+        { status: 403, headers: { "content-type": "application/json" } },
+      );
+    }
+  }
   const response = await auth.handler(forwardRequest);
   if (!userId || !response.ok) return response;
   const record = (type: string, extra: Record<string, unknown> = {}) =>
@@ -448,12 +510,23 @@ async function runAudited(
     record("auth.two_factor.disable");
   } else if (path.endsWith("/generate-backup-codes")) {
     record("auth.two_factor.backup_codes");
-  } else if (body.accept === true) {
-    const query = new URLSearchParams(typeof body.oauth_query === "string" ? body.oauth_query : "");
-    record("auth.oauth.consent", {
-      clientId: query.get("client_id"),
-      scope: typeof body.scope === "string" ? body.scope : query.get("scope"),
-    });
+  } else if (body.accept === true && consentQuery && consentResource) {
+    const resBody = (await response
+      .clone()
+      .json()
+      .catch(() => null)) as { url?: unknown } | null;
+    const issuedCode =
+      typeof resBody?.url === "string"
+        ? new URL(resBody.url, origin).searchParams.has("code")
+        : false;
+    const clientId = consentQuery.get("client_id");
+    if (issuedCode && clientId) {
+      services.onConsent?.(userId, clientId, consentResource, origin);
+      record("auth.oauth.consent", {
+        clientId,
+        scope: typeof body.scope === "string" ? body.scope : consentQuery.get("scope"),
+      });
+    }
   }
   return response;
 }
@@ -471,17 +544,91 @@ export async function handleAuthRequest(
   const url = businessResource
     ? new URL("/.well-known/oauth-protected-resource/api/mcp", req.url).toString()
     : rewriteWellKnown(req.url);
-  const request = deserializeRequest(withoutDpop({ ...req, url }));
-  const forwarded = request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim();
-  const origin = originOf(request.url, forwarded);
+  const forwarded = req.headers
+    .find(([name]) => name.toLowerCase() === "x-forwarded-proto")?.[1]
+    ?.split(",")[0]
+    ?.trim();
+  const origin = originOf(url, forwarded);
+  const normalized = normalizeAuthorizeResource(withoutDpop({ ...req, url }), origin);
+  if ("error" in normalized) return normalized.error;
+  const request = deserializeRequest(normalized.req);
   const auth = authFor(services, origin);
   let response = await runAudited(services, auth, request);
-  if (pathname0(request) === "/api/auth/oauth2/token") await noteGrant(services, response);
+  if (pathname0(request) === "/api/auth/oauth2/token")
+    response = await verifyTokenGrants(services, response);
   if (businessResource && response.ok)
     response = await withResource(response, `${origin}${businessResource}`);
   const pathname = new URL(request.url).pathname;
   const served = pathname.includes("/.well-known/") ? await servedMetadataOnly(response) : response;
   return serializeResponse(await explainOriginError(served, new URL(request.url).origin));
+}
+
+/**
+ * Ensures every `/api/auth/oauth2/authorize` request targets a single business resource:
+ * - Multiple `resource` values are rejected with 400 `invalid_request`.
+ * - An omitted `resource` defaults to business #1 (`<origin>/api/mcp`) so issued authorization
+ *   codes always carry a bound resource list.
+ */
+function normalizeAuthorizeResource(
+  req: SerializedRequest,
+  origin: string,
+): { req: SerializedRequest } | { error: SerializedResponse } {
+  const url = new URL(req.url);
+  if (url.pathname !== "/api/auth/oauth2/authorize") return { req };
+  const defaultResource = `${origin}/api/mcp`;
+  const multipleError = (): { error: SerializedResponse } => ({
+    error: {
+      status: 400,
+      headers: [["content-type", "application/json"]],
+      body: JSON.stringify({
+        error: "invalid_request",
+        error_description: "Only one resource may be requested per authorization",
+      }),
+    },
+  });
+  const queryResources = url.searchParams.getAll("resource");
+  if (req.method === "POST" && req.body !== null) {
+    const type = (
+      req.headers.find(([name]) => name.toLowerCase() === "content-type")?.[1] ?? ""
+    ).toLowerCase();
+    const headers = req.headers.filter(([name]) => name.toLowerCase() !== "content-length");
+    if (type.includes("application/x-www-form-urlencoded")) {
+      const form = new URLSearchParams(req.body);
+      const bodyResources = form.getAll("resource");
+      if (queryResources.length + bodyResources.length > 1) return multipleError();
+      if (bodyResources.length === 0) {
+        form.set("resource", queryResources[0] ?? defaultResource);
+        return { req: { ...req, headers, body: form.toString() } };
+      }
+      return { req };
+    }
+    try {
+      const body = JSON.parse(req.body) as unknown;
+      if (body && typeof body === "object" && !Array.isArray(body)) {
+        const record = body as Record<string, unknown>;
+        const raw = record.resource;
+        const bodyResources = Array.isArray(raw)
+          ? raw
+          : raw !== undefined && raw !== null
+            ? [raw]
+            : [];
+        if (queryResources.length + bodyResources.length > 1) return multipleError();
+        if (bodyResources.length === 0) {
+          record.resource = queryResources[0] ?? defaultResource;
+          return { req: { ...req, headers, body: JSON.stringify(record) } };
+        }
+        return { req };
+      }
+    } catch {
+      // Malformed body: fall through to query check and let Better Auth respond.
+    }
+  }
+  if (queryResources.length > 1) return multipleError();
+  if (queryResources.length === 0) {
+    url.searchParams.set("resource", defaultResource);
+    return { req: { ...req, url: url.toString() } };
+  }
+  return { req };
 }
 
 const pathname0 = (request: Request) => new URL(request.url).pathname;

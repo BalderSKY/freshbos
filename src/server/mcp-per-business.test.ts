@@ -365,4 +365,433 @@ describe("an MCP connector per business", { timeout: 30_000 }, () => {
     expect(globexRefreshAfterRestore.status).toBe(400);
     expect(globexRefreshAfterRestore.json.error).toBe("invalid_grant");
   });
+
+  it("binds authorization requests without a resource to business #1 and refuses exchanging for another business", async () => {
+    const acme = createTestApp();
+    apps.push(acme);
+    await setUp(acme, TEST_OWNER.email, "Acme Inc.");
+    const globex = createSecondBusiness(acme);
+    apps.push(globex);
+    await setUp(globex, "owner@globex.example.com", "Globex Ltd.");
+    const globexId = globex.businessId!;
+    const globexPath = `/api/mcp/${globexId}`;
+    const globexResource = `${ORIGIN}${globexPath}`;
+
+    // Jane (Acme owner) is also an active member of Globex.
+    await globex.request("POST", "/api/team-members", {
+      firstName: "Jane",
+      email: TEST_OWNER.email,
+      role: "admin",
+    });
+    acme.verifySignInEmail(TEST_OWNER.email);
+    expect((await acme.request("POST", `/api/businesses/${globexId}/accept`, {})).status).toBe(200);
+
+    // Case 1: First-time authorize without `resource` binds to business #1 (Acme) and cannot exchange for Globex.
+    const firstClient = await registerClaude(acme);
+    const v1 = randomBytes(32).toString("base64url");
+    const c1 = createHash("sha256").update(v1).digest("base64url");
+    const firstQuery = new URLSearchParams({
+      response_type: "code",
+      client_id: firstClient,
+      redirect_uri: CALLBACK,
+      code_challenge: c1,
+      code_challenge_method: "S256",
+      state: "first",
+      scope: "mcp:read mcp:write offline_access",
+    });
+    const firstAz = await acme.request("GET", `/api/auth/oauth2/authorize?${firstQuery}`);
+    expect(firstAz.status).toBe(302);
+    const firstConsentLoc = new URL(firstAz.headers.get("location")!, ORIGIN);
+    expect(firstConsentLoc.pathname).toBe("/oauth/consent");
+    expect(firstConsentLoc.searchParams.getAll("resource")).toEqual([`${ORIGIN}/api/mcp`]);
+    const firstApproved = await acme.request("POST", "/api/auth/oauth2/consent", {
+      accept: true,
+      oauth_query: firstConsentLoc.search.slice(1),
+    });
+    expect(firstApproved.status, JSON.stringify(firstApproved.json)).toBe(200);
+    const firstCode = new URL(firstApproved.json.url).searchParams.get("code")!;
+
+    const crossFirst = await raw(acme, "/api/auth/oauth2/token", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        grant_type: "authorization_code",
+        code: firstCode,
+        redirect_uri: CALLBACK,
+        code_verifier: v1,
+        client_id: firstClient,
+        resource: globexResource,
+      }).toString(),
+    });
+    expect(crossFirst.status).toBe(400);
+    expect(crossFirst.json.error).toBe("invalid_target");
+
+    // Case 2: App approved for Acme later re-authorizes without `resource` and tries exchanging for Globex.
+    const clientId = await registerClaude(acme);
+    const acmeToken = await connect(acme, clientId, `${ORIGIN}/api/mcp`);
+    expect((await toolsList(acme, "/api/mcp", acmeToken)).status).toBe(200);
+
+    const v2 = randomBytes(32).toString("base64url");
+    const c2 = createHash("sha256").update(v2).digest("base64url");
+    const secondQuery = new URLSearchParams({
+      response_type: "code",
+      client_id: clientId,
+      redirect_uri: CALLBACK,
+      code_challenge: c2,
+      code_challenge_method: "S256",
+      state: "second",
+      scope: "mcp:read mcp:write offline_access",
+    });
+    const secondAz = await acme.request("GET", `/api/auth/oauth2/authorize?${secondQuery}`);
+    expect(secondAz.status).toBe(302);
+    const secondLoc = new URL(secondAz.headers.get("location")!, ORIGIN);
+    const secondCode = secondLoc.searchParams.get("code")!;
+    expect(secondCode).toBeTruthy();
+
+    const crossSecond = await raw(acme, "/api/auth/oauth2/token", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        grant_type: "authorization_code",
+        code: secondCode,
+        redirect_uri: CALLBACK,
+        code_verifier: v2,
+        client_id: clientId,
+        resource: globexResource,
+      }).toString(),
+    });
+    expect(crossSecond.status).toBe(400);
+    expect(crossSecond.json.error).toBe("invalid_target");
+    expect(crossSecond.json.access_token).toBeUndefined();
+
+    // No grant was created in Globex, and Globex lists no connected apps.
+    const globexApps = await acme.request("GET", "/api/auth/connected-apps", undefined, {
+      "x-freshbos-business": globexId,
+    });
+    expect(globexApps.json.data).toEqual([]);
+    expect((await toolsList(acme, globexPath, acmeToken)).status).toBe(401);
+
+    // Case 3: App approved only for Globex requests authorize without `resource` -> must prompt for Acme.
+    const globexOnlyClient = await registerClaude(acme);
+    await connect(acme, globexOnlyClient, globexResource);
+    const v3 = randomBytes(32).toString("base64url");
+    const c3 = createHash("sha256").update(v3).digest("base64url");
+    const noResAz = await acme.request(
+      "GET",
+      `/api/auth/oauth2/authorize?${new URLSearchParams({
+        response_type: "code",
+        client_id: globexOnlyClient,
+        redirect_uri: CALLBACK,
+        code_challenge: c3,
+        code_challenge_method: "S256",
+        state: "third",
+        scope: "mcp:read mcp:write offline_access",
+      })}`,
+    );
+    expect(noResAz.status).toBe(302);
+    const noResLoc = new URL(noResAz.headers.get("location")!, ORIGIN);
+    expect(noResLoc.pathname).toBe("/oauth/consent");
+    expect(noResLoc.searchParams.get("code")).toBeNull();
+    expect(noResLoc.searchParams.getAll("resource")).toEqual([`${ORIGIN}/api/mcp`]);
+  });
+
+  it("requires fresh consent and invalidates pending authorization codes after a per-business disconnect", async () => {
+    const acme = createTestApp();
+    apps.push(acme);
+    await setUp(acme, TEST_OWNER.email, "Acme Inc.");
+    const globex = createSecondBusiness(acme);
+    apps.push(globex);
+    await setUp(globex, "owner@globex.example.com", "Globex Ltd.");
+    const globexId = globex.businessId!;
+    const globexPath = `/api/mcp/${globexId}`;
+    const globexResource = `${ORIGIN}${globexPath}`;
+
+    await globex.request("POST", "/api/team-members", {
+      firstName: "Jane",
+      email: TEST_OWNER.email,
+      role: "admin",
+    });
+    acme.verifySignInEmail(TEST_OWNER.email);
+    expect((await acme.request("POST", `/api/businesses/${globexId}/accept`, {})).status).toBe(200);
+
+    // Connect the same app to Acme, then Globex.
+    const clientId = await registerClaude(acme);
+    const acmeTokens = await connectWithTokens(acme, clientId, `${ORIGIN}/api/mcp`);
+    const globexTokens = await connectWithTokens(acme, clientId, globexResource);
+    expect((await toolsList(acme, "/api/mcp", acmeTokens.accessToken)).status).toBe(200);
+    expect((await toolsList(acme, globexPath, globexTokens.accessToken)).status).toBe(200);
+
+    // Issue a fresh authorization code for Globex right before disconnecting in Globex.
+    const pendingVerifier = randomBytes(32).toString("base64url");
+    const pendingChallenge = createHash("sha256").update(pendingVerifier).digest("base64url");
+    const preDisconnectAz = await acme.request(
+      "GET",
+      `/api/auth/oauth2/authorize?${new URLSearchParams({
+        response_type: "code",
+        client_id: clientId,
+        redirect_uri: CALLBACK,
+        code_challenge: pendingChallenge,
+        code_challenge_method: "S256",
+        state: "pending",
+        scope: "mcp:read mcp:write offline_access",
+        resource: globexResource,
+      })}`,
+    );
+    expect(preDisconnectAz.status).toBe(302);
+    const pendingCode = new URL(preDisconnectAz.headers.get("location")!, ORIGIN).searchParams.get(
+      "code",
+    )!;
+    expect(pendingCode).toBeTruthy();
+
+    // Disconnect the app in Globex only.
+    const inGlobex = { "x-freshbos-business": globexId };
+    const [globexApp] = (await acme.request("GET", "/api/auth/connected-apps", undefined, inGlobex))
+      .json.data as Array<{ id: string }>;
+    expect(
+      (
+        await acme.request(
+          "DELETE",
+          `/api/auth/connected-apps/${globexApp!.id}`,
+          undefined,
+          inGlobex,
+        )
+      ).status,
+    ).toBe(200);
+
+    // 1. Pending code issued before disconnect fails to redeem and does not restore Globex access.
+    const redeemed = await raw(acme, "/api/auth/oauth2/token", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        grant_type: "authorization_code",
+        code: pendingCode,
+        redirect_uri: CALLBACK,
+        code_verifier: pendingVerifier,
+        client_id: clientId,
+        resource: globexResource,
+      }).toString(),
+    });
+    expect(redeemed.status).toBe(400);
+    expect(redeemed.json.error).toBe("invalid_grant");
+    expect((await toolsList(acme, globexPath, globexTokens.accessToken)).status).toBe(401);
+    expect(
+      (await acme.request("GET", "/api/auth/connected-apps", undefined, inGlobex)).json.data,
+    ).toEqual([]);
+
+    // 2. Re-authorizing for Globex requires consent again (does not silently issue a code).
+    const retryVerifier = randomBytes(32).toString("base64url");
+    const retryChallenge = createHash("sha256").update(retryVerifier).digest("base64url");
+    const retryAz = await acme.request(
+      "GET",
+      `/api/auth/oauth2/authorize?${new URLSearchParams({
+        response_type: "code",
+        client_id: clientId,
+        redirect_uri: CALLBACK,
+        code_challenge: retryChallenge,
+        code_challenge_method: "S256",
+        state: "retry",
+        scope: "mcp:read mcp:write offline_access",
+        resource: globexResource,
+      })}`,
+    );
+    expect(retryAz.status).toBe(302);
+    const retryLoc = new URL(retryAz.headers.get("location")!, ORIGIN);
+    expect(retryLoc.pathname).toBe("/oauth/consent");
+    expect(retryLoc.searchParams.get("code")).toBeNull();
+
+    // 3. Acme stays connected: existing token, refresh token, and re-authorization all work.
+    expect((await toolsList(acme, "/api/mcp", acmeTokens.accessToken)).status).toBe(200);
+    const acmeRefresh = await raw(acme, "/api/auth/oauth2/token", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        grant_type: "refresh_token",
+        refresh_token: acmeTokens.refreshToken,
+        client_id: clientId,
+        resource: `${ORIGIN}/api/mcp`,
+      }).toString(),
+    });
+    expect(acmeRefresh.status, JSON.stringify(acmeRefresh.json)).toBe(200);
+    expect((await toolsList(acme, "/api/mcp", acmeRefresh.json.access_token)).status).toBe(200);
+  });
+
+  it("does not restore disconnected grants when a new business is created and started", async () => {
+    const acme = createTestApp();
+    apps.push(acme);
+    await setUp(acme, TEST_OWNER.email, "Acme Inc.");
+    const globex = createSecondBusiness(acme);
+    apps.push(globex);
+    await setUp(globex, "owner@globex.example.com", "Globex Ltd.");
+    const globexId = globex.businessId!;
+    const globexPath = `/api/mcp/${globexId}`;
+    const globexResource = `${ORIGIN}${globexPath}`;
+
+    await globex.request("POST", "/api/team-members", {
+      firstName: "Jane",
+      email: TEST_OWNER.email,
+      role: "admin",
+    });
+    acme.verifySignInEmail(TEST_OWNER.email);
+    expect((await acme.request("POST", `/api/businesses/${globexId}/accept`, {})).status).toBe(200);
+
+    // Connect app to Acme and Globex, then disconnect in Globex while keeping its unexpired token.
+    const clientId = await registerClaude(acme);
+    const acmeToken = await connect(acme, clientId, `${ORIGIN}/api/mcp`);
+    const globexToken = await connect(acme, clientId, globexResource);
+    const inGlobex = { "x-freshbos-business": globexId };
+    const [globexApp] = (await acme.request("GET", "/api/auth/connected-apps", undefined, inGlobex))
+      .json.data as Array<{ id: string }>;
+    expect(
+      (
+        await acme.request(
+          "DELETE",
+          `/api/auth/connected-apps/${globexApp!.id}`,
+          undefined,
+          inGlobex,
+        )
+      ).status,
+    ).toBe(200);
+    expect((await toolsList(acme, globexPath, globexToken)).status).toBe(401);
+
+    // Create and start a third business (Initech LLC).
+    const initech = createSecondBusiness(acme, "Initech LLC");
+    apps.push(initech);
+    await setUp(initech, "owner@initech.example.com", "Initech LLC");
+    await initech.services.identity.registration();
+
+    // Even if a pre-existing unimported business row finishes import later, initial grant backfill does not re-run.
+    const lateId = acme.directory.service.registerBusiness(
+      "business:biz_late000001",
+      "Late Co.",
+    ).businessId;
+    acme.directory.service.finishIdentityImport(lateId, { memberIds: [], secret: null });
+
+    // Globex's grant stays removed and its unexpired token stays rejected; Acme keeps working.
+    expect((await toolsList(acme, globexPath, globexToken)).status).toBe(401);
+    expect(
+      (await acme.request("GET", "/api/auth/connected-apps", undefined, inGlobex)).json.data,
+    ).toEqual([]);
+    expect((await toolsList(acme, "/api/mcp", acmeToken)).status).toBe(200);
+  });
+
+  it("refuses authorization and consent requests naming more than one resource", async () => {
+    const acme = createTestApp();
+    apps.push(acme);
+    await setUp(acme, TEST_OWNER.email, "Acme Inc.");
+    const globex = createSecondBusiness(acme);
+    apps.push(globex);
+    await setUp(globex, "owner@globex.example.com", "Globex Ltd.");
+    const globexId = globex.businessId!;
+    const globexResource = `${ORIGIN}/api/mcp/${globexId}`;
+    const clientId = await registerClaude(acme);
+
+    const verifier = randomBytes(32).toString("base64url");
+    const challenge = createHash("sha256").update(verifier).digest("base64url");
+    const multiQuery = new URLSearchParams({
+      response_type: "code",
+      client_id: clientId,
+      redirect_uri: CALLBACK,
+      code_challenge: challenge,
+      code_challenge_method: "S256",
+      state: "multi",
+      scope: "mcp:read mcp:write offline_access",
+    });
+    multiQuery.append("resource", `${ORIGIN}/api/mcp`);
+    multiQuery.append("resource", globexResource);
+
+    // GET /api/auth/oauth2/authorize with repeated resource -> 400 invalid_request.
+    const getRes = await acme.request("GET", `/api/auth/oauth2/authorize?${multiQuery}`);
+    expect(getRes.status).toBe(400);
+    expect(getRes.json.error).toBe("invalid_request");
+
+    // POST /api/auth/oauth2/authorize with repeated resource -> 400 invalid_request.
+    const postRes = await raw(acme, "/api/auth/oauth2/authorize", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/x-www-form-urlencoded",
+        Cookie: acme.getCookie(),
+        Origin: ORIGIN,
+      },
+      body: multiQuery.toString(),
+    });
+    expect(postRes.status).toBe(400);
+    expect(postRes.json.error).toBe("invalid_request");
+
+    // POST /api/auth/oauth2/consent with repeated resource in oauth_query -> 400 invalid_request.
+    const consentRes = await acme.request("POST", "/api/auth/oauth2/consent", {
+      accept: true,
+      oauth_query: multiQuery.toString(),
+    });
+    expect(consentRes.status).toBe(400);
+    expect(consentRes.json.error).toBe("invalid_request");
+  });
+
+  it("refuses token exchange and creates no grant when the target business lacks an active consented grant", async () => {
+    const acme = createTestApp();
+    apps.push(acme);
+    await setUp(acme, TEST_OWNER.email, "Acme Inc.");
+    const globex = createSecondBusiness(acme);
+    apps.push(globex);
+    await setUp(globex, "owner@globex.example.com", "Globex Ltd.");
+    const globexId = globex.businessId!;
+    const globexResource = `${ORIGIN}/api/mcp/${globexId}`;
+
+    await globex.request("POST", "/api/team-members", {
+      firstName: "Jane",
+      email: TEST_OWNER.email,
+      role: "admin",
+    });
+    acme.verifySignInEmail(TEST_OWNER.email);
+    expect((await acme.request("POST", `/api/businesses/${globexId}/accept`, {})).status).toBe(200);
+
+    const clientId = await registerClaude(acme);
+    await connect(acme, clientId, `${ORIGIN}/api/mcp`);
+    await connect(acme, clientId, globexResource);
+
+    // Issue a code for Globex, then remove only the Globex grant row to verify token exchange
+    // does not create grants from token audiences.
+    const verifier = randomBytes(32).toString("base64url");
+    const challenge = createHash("sha256").update(verifier).digest("base64url");
+    const az = await acme.request(
+      "GET",
+      `/api/auth/oauth2/authorize?${new URLSearchParams({
+        response_type: "code",
+        client_id: clientId,
+        redirect_uri: CALLBACK,
+        code_challenge: challenge,
+        code_challenge_method: "S256",
+        state: "no-grant",
+        scope: "mcp:read mcp:write offline_access",
+        resource: globexResource,
+      })}`,
+    );
+    expect(az.status).toBe(302);
+    const code = new URL(az.headers.get("location")!, ORIGIN).searchParams.get("code")!;
+    expect(code).toBeTruthy();
+
+    acme.directory.sqlite
+      .prepare("DELETE FROM mcp_grants WHERE client_id = ? AND business_id = ?")
+      .run(clientId, globexId);
+
+    const exchanged = await raw(acme, "/api/auth/oauth2/token", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        grant_type: "authorization_code",
+        code,
+        redirect_uri: CALLBACK,
+        code_verifier: verifier,
+        client_id: clientId,
+        resource: globexResource,
+      }).toString(),
+    });
+    expect(exchanged.status).toBe(400);
+    expect(exchanged.json.error).toBe("invalid_target");
+    expect(exchanged.json.access_token).toBeUndefined();
+    expect(
+      acme.directory.sqlite
+        .prepare("SELECT 1 FROM mcp_grants WHERE client_id = ? AND business_id = ?")
+        .get(clientId, globexId),
+    ).toBeUndefined();
+  });
 });
