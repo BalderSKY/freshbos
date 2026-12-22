@@ -1523,7 +1523,7 @@ export function EstimateDetailPage() {
                 <input
                   className="input"
                   aria-label="Comment"
-                  placeholder="Write a comment or note..."
+                  placeholder="Write a comment..."
                   value={commentText}
                   onChange={(e) => setCommentText(e.target.value)}
                   style={{ flex: "1 1 220px" }}
