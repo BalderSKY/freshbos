@@ -1517,15 +1517,16 @@ export function EstimateDetailPage() {
             <div id="estimate-history-body" style={{ padding: "16px 24px 24px" }}>
               <form
                 onSubmit={handleAddComment}
-                style={{ display: "flex", gap: 10, marginBottom: 20 }}
+                // On a phone the button wraps under the box, so the hint fits.
+                style={{ display: "flex", flexWrap: "wrap", gap: 10, marginBottom: 20 }}
               >
                 <input
                   className="input"
                   aria-label="Comment"
-                  placeholder={w("Write a comment or note on this estimate...")}
+                  placeholder="Write a comment..."
                   value={commentText}
                   onChange={(e) => setCommentText(e.target.value)}
-                  style={{ flex: 1 }}
+                  style={{ flex: "1 1 220px" }}
                 />
                 <button type="submit" className="btn primary">
                   Add Comment

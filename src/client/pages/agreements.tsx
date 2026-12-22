@@ -330,48 +330,50 @@ export function AgreementsPage() {
         ) : (
           <>
             <div className="card">
-              <div style={{ padding: "12px 16px", display: "flex", gap: 8, alignItems: "center" }}>
-                <label htmlFor="agreement-status" className="muted" style={{ fontSize: 13 }}>
-                  Status
-                </label>
-                <select
-                  id="agreement-status"
-                  className="input"
-                  style={{ width: 220 }}
-                  value={status}
-                  onChange={(e) => setStatus(e.target.value)}
-                >
-                  <option value="">All</option>
-                  {Object.entries(AGREEMENT_STATUS_LABELS).map(([k, v]) => (
-                    <option key={k} value={k}>
-                      {v}
-                    </option>
-                  ))}
-                </select>
-                <label
-                  htmlFor="agreement-client"
-                  className="muted"
-                  style={{ fontSize: 13, marginLeft: 8 }}
-                >
-                  Client
-                </label>
-                <select
-                  id="agreement-client"
-                  className="input"
-                  style={{ width: 240 }}
-                  value={client}
-                  onChange={(e) => setClient(e.target.value)}
-                >
-                  <option value="">All clients</option>
-                  {client && !clientOptions.some(([id]) => id === client) ? (
-                    <option value={client}>This client</option>
-                  ) : null}
-                  {clientOptions.map(([id, name]) => (
-                    <option key={id} value={id}>
-                      {name}
-                    </option>
-                  ))}
-                </select>
+              <div
+                style={{ padding: "12px 16px", display: "flex", flexWrap: "wrap", gap: "8px 16px" }}
+              >
+                <div style={{ display: "flex", gap: 8, alignItems: "center", minWidth: 0 }}>
+                  <label htmlFor="agreement-status" className="muted" style={{ fontSize: 13 }}>
+                    Status
+                  </label>
+                  <select
+                    id="agreement-status"
+                    className="input"
+                    style={{ width: 220 }}
+                    value={status}
+                    onChange={(e) => setStatus(e.target.value)}
+                  >
+                    <option value="">All</option>
+                    {Object.entries(AGREEMENT_STATUS_LABELS).map(([k, v]) => (
+                      <option key={k} value={k}>
+                        {v}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div style={{ display: "flex", gap: 8, alignItems: "center", minWidth: 0 }}>
+                  <label htmlFor="agreement-client" className="muted" style={{ fontSize: 13 }}>
+                    Client
+                  </label>
+                  <select
+                    id="agreement-client"
+                    className="input"
+                    style={{ width: 240 }}
+                    value={client}
+                    onChange={(e) => setClient(e.target.value)}
+                  >
+                    <option value="">All clients</option>
+                    {client && !clientOptions.some(([id]) => id === client) ? (
+                      <option value={client}>This client</option>
+                    ) : null}
+                    {clientOptions.map(([id, name]) => (
+                      <option key={id} value={id}>
+                        {name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
               {list.isLoading ? (
                 <Loading />
