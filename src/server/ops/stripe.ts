@@ -66,10 +66,11 @@ import { createTypedResource, inTransaction, withStoredAmounts } from "../reposi
 import { recordStripeEventOnce } from "../services/auth-store";
 import { getBusinessProfile } from "../settings-store";
 import {
+  checkoutOffersOtherMethods,
   fromStripeAmount,
-  getSavedCardFromPaymentIntent,
   getStripePaymentIntentFull,
   isBankMethodType,
+  paymentMethodTypeFromIntent,
   savedMethodFromPaymentIntent,
   listStripeRefunds,
   parseStripeRefund,
@@ -472,10 +473,11 @@ export async function recordCheckoutSession(
     return { ok: true as const, ignored: true, notOurs: true };
   }
   // Read before the transaction (it awaits Stripe); a failed lookup never fails the payment.
-  const savedCard =
-    (kind === "invoice" || kind === PORTAL_CHECKOUT_KIND) && meta.save_card === "1"
-      ? await cardSavedBySession(ctx, stripe, session)
-      : null;
+  const checkout = await checkoutIntent(ctx, stripe, session, {
+    saveCard: (kind === "invoice" || kind === PORTAL_CHECKOUT_KIND) && meta.save_card === "1",
+  });
+  const savedCard = checkout.savedCard;
+  const methodType = checkout.methodType;
 
   // A card saved with the payment replaces the client's saved one, which is then detached in Stripe.
   let replaced: { clientSourceId: string; card: SavedCardRow } | null = null;
@@ -505,6 +507,7 @@ export async function recordCheckoutSession(
         currency,
         amountMinor,
         savedCard,
+        methodType,
         onReplaced,
       });
     });
@@ -539,7 +542,7 @@ export async function recordCheckoutSession(
         },
         currency,
         date: today,
-        type: "Credit Card",
+        type: paymentTypeFor(methodType),
         gateway: "Stripe",
         transactionId: chargeRef,
         note: `Paid online (Stripe ${chargeRef})`,
@@ -716,7 +719,7 @@ export async function recordCheckoutSession(
         amount: bookedRoundingMinor > 0 ? currencyNumber(invoiceMinor, currency) : amount,
         currencyCode: currency,
         date: today,
-        type: "Credit Card",
+        type: paymentTypeFor(methodType),
         gateway: "Stripe",
         transactionId: chargeRef,
         note: `Paid online via checkout link (Stripe ${chargeRef})`,
@@ -769,22 +772,39 @@ export async function recordCheckoutSession(
   return result;
 }
 
-/** The card a Checkout payment saved for auto-bill. A failed lookup never fails the payment. */
-async function cardSavedBySession(
+/**
+ * The Checkout's PaymentIntent, read before the transaction (it awaits Stripe): the method the
+ * client paid with, so a bank debit is recorded as ACH or Bank Transfer (#1224), and the card or
+ * bank account it saved for AutoPay. A failed lookup never fails the payment.
+ */
+async function checkoutIntent(
   ctx: CheckoutRecorder,
   stripe: StripeConfig,
   session: CheckoutSession,
-): Promise<SavedCardDetails | null> {
+  opts: { saveCard: boolean },
+): Promise<{ savedCard: SavedCardDetails | null; methodType: string | null }> {
   const paymentIntentId = stringOrNull(session.payment_intent);
-  if (!paymentIntentId || !stringOrNull(session.customer)) return null;
+  if (!paymentIntentId) return { savedCard: null, methodType: null };
+  const wantsSavedCard = opts.saveCard && Boolean(stringOrNull(session.customer));
+  const needsMethod = checkoutOffersOtherMethods(session);
+  if (!wantsSavedCard && !needsMethod) return { savedCard: null, methodType: "card" };
   try {
-    return await getSavedCardFromPaymentIntent(stripe, paymentIntentId);
+    const intent = await getStripePaymentIntentFull(stripe, paymentIntentId);
+    if (!intent) return { savedCard: null, methodType: null };
+    return {
+      savedCard: wantsSavedCard ? savedMethodFromPaymentIntent(intent) : null,
+      methodType: paymentMethodTypeFromIntent(intent),
+    };
   } catch (err) {
-    ctx.services.recordEvent("stripe.card_not_saved", "stripe-webhook", {
-      invoiceSourceId: stringOrNull(session.metadata?.invoice_source_id),
-      message: (err instanceof Error ? err.message : String(err)).slice(0, 300),
-    });
-    return null;
+    ctx.services.recordEvent(
+      wantsSavedCard ? "stripe.card_not_saved" : "stripe.method_type_unknown",
+      "stripe-webhook",
+      {
+        invoiceSourceId: stringOrNull(session.metadata?.invoice_source_id),
+        message: (err instanceof Error ? err.message : String(err)).slice(0, 300),
+      },
+    );
+    return { savedCard: null, methodType: null };
   }
 }
 

@@ -876,6 +876,30 @@ export async function getStripePaymentIntentFull(
   return json;
 }
 
+/**
+ * The payment method type a PaymentIntent was paid with: `card`, `acss_debit`, `us_bank_account`,
+ * `sepa_debit`, ... The charge says what was used; the PaymentIntent's own method is the fallback.
+ */
+export function paymentMethodTypeFromIntent(json: Record<string, any>): string | null {
+  const charge = json.latest_charge;
+  const chargeType =
+    charge && typeof charge === "object" ? str(charge.payment_method_details?.type) : null;
+  if (chargeType) return chargeType;
+  const pm = json.payment_method;
+  if (pm && typeof pm === "object") {
+    const pmType = str(pm.type);
+    if (pmType) return pmType;
+  }
+  const types = Array.isArray(json.payment_method_types) ? json.payment_method_types : [];
+  return str(types[0]);
+}
+
+/** Whether Checkout offered the client a method other than a card (a bank debit, say). */
+export function checkoutOffersOtherMethods(session: Record<string, any>): boolean {
+  const types = Array.isArray(session.payment_method_types) ? session.payment_method_types : [];
+  return types.some((type) => type !== "card");
+}
+
 /** A charge's balance transaction: what Stripe took as its fee, in Stripe's integer minor units. */
 export type StripeBalanceTransaction = {
   id: string;
