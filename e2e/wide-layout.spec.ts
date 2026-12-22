@@ -112,7 +112,14 @@ test("the dashboard's cards sit in columns on a wide window, in the member's ord
     for (const name of names) {
       const card = page.getByRole("region", { name, exact: true });
       await expect(card).toBeVisible();
-      boxes.push((await card.boundingBox())!);
+      // Measured in the page, which waits for the card: boundingBox() answers null when the
+      // dashboard redraws the card between the check above and the measurement.
+      boxes.push(
+        await card.evaluate((el) => {
+          const r = el.getBoundingClientRect();
+          return { x: r.x, y: r.y };
+        }),
+      );
     }
     await expect(page.getByRole("region", { name: "Monthly Recurring Revenue" })).toHaveCount(0);
     expect(new Set(boxes.map((b) => Math.round(b.x))).size, `${size.width}px`).toBe(columns);
