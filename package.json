@@ -11,7 +11,7 @@
     "dev": "cf dev",
     "build": "cf build",
     "preview": "vp preview",
-    "deploy": "cf deploy",
+    "deploy": "cf deploy --durable-objects-code-update-mode immediate",
     "update:freshbos": "bash scripts/update-freshbos.sh",
     "cf-typegen": "cf workers types",
     "check": "cf workers types && vp check",
