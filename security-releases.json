@@ -2,6 +2,36 @@
   "announcements": [],
   "advisories": [
     {
+      "ghsaId": "GHSA-44hp-5rgc-q775",
+      "severity": "medium",
+      "fixedVersion": "0.8.24"
+    },
+    {
+      "ghsaId": "GHSA-6q5h-4627-w29m",
+      "severity": "medium",
+      "fixedVersion": "0.8.24"
+    },
+    {
+      "ghsaId": "GHSA-h43f-p8h9-x823",
+      "severity": "medium",
+      "fixedVersion": "0.8.24"
+    },
+    {
+      "ghsaId": "GHSA-jhgq-m34h-94q7",
+      "severity": "medium",
+      "fixedVersion": "0.8.24"
+    },
+    {
+      "ghsaId": "GHSA-m9r8-q63j-g2x7",
+      "severity": "medium",
+      "fixedVersion": "0.8.24"
+    },
+    {
+      "ghsaId": "GHSA-572x-m757-jm7f",
+      "severity": "medium",
+      "fixedVersion": "0.8.24"
+    },
+    {
       "ghsaId": "GHSA-rp77-88vf-7gr8",
       "severity": "high",
       "fixedVersion": "0.8.23"
