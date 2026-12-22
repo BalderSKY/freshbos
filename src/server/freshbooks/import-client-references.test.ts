@@ -76,12 +76,12 @@ describe("a FreshBooks id that a record created in Freshbos already has", () => 
     // Created in Freshbos with the id FreshBooks gives another client, with its own primary contact.
     app.sqlite
       .prepare(
-        "INSERT INTO clients (source_id, organization, email, currency_code, raw_json) VALUES ('6101', 'Hooli', 'ap@hooli.example', 'USD', '{}')",
+        "INSERT INTO clients (source_id, organization, email, currency_code, raw_json) VALUES ('6101', 'Hooli', 'hooli@example.com', 'USD', '{}')",
       )
       .run();
     app.sqlite
       .prepare(
-        "INSERT INTO client_contacts (client_source_id, source_id, email, is_primary, raw_json) VALUES ('6101', 'primary', 'ap@hooli.example', 1, '{}')",
+        "INSERT INTO client_contacts (client_source_id, source_id, email, is_primary, raw_json) VALUES ('6101', 'primary', 'hooli@example.com', 1, '{}')",
       )
       .run();
     // And an invoice with an id FreshBooks uses too.
@@ -114,7 +114,7 @@ describe("a FreshBooks id that a record created in Freshbos already has", () => 
 
     // Hooli keeps its own contact, and only it.
     expect(contactsOf("6101").map((c) => [c.id, c.email])).toEqual([
-      ["primary", "ap@hooli.example"],
+      ["primary", "hooli@example.com"],
     ]);
   });
 });
