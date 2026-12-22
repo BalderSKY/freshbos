@@ -2827,7 +2827,7 @@ export function InvoiceDetailPage() {
         </button>
       </div>
 
-      <AutoPayBar invoiceSourceId={inv.sourceId} />
+      <AutoPayBar invoiceSourceId={inv.sourceId} currency={inv.currencyCode ?? defaultCurrency()} />
       <PayPalHoldBar invoiceSourceId={inv.sourceId} />
 
       {/* Client Outstanding Invoices Info Alert Banner */}
@@ -3780,7 +3780,7 @@ export function RecurringTemplatesPage() {
                 : "Until stopped"}
             </div>
             <div className="cell-sub">{r.sendEmail ? "Emails the client" : "Creates drafts"}</div>
-            {r.autoBill ? <div className="cell-sub">Charges saved card</div> : null}
+            {r.autoBill ? <div className="cell-sub">Charges the saved payment method</div> : null}
           </div>
         );
       },

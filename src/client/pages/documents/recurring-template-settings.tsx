@@ -14,7 +14,7 @@ import {
 import { useResource } from "../../lib/api";
 import { useCanRequest } from "../../lib/can";
 import { RecurringScheduleFields } from "../recurring-schedule";
-import { SavedCardBar } from "../saved-card";
+import { SavedCardBar, savedMethodWords, useSavedMethodKind } from "../saved-card";
 import type { TemplateSettingsValues } from "./recurring-template";
 import { DecimalInput } from "../../components/decimal-input";
 
@@ -43,6 +43,8 @@ export function RecurringTemplateSettings({
   const id = useId();
   const canAutoBill = useCanRequest()("POST", "/api/invoices/_/autopay");
   const client = useResource<Record<string, unknown>>("clients", clientSourceId);
+  // "saved bank account" when the client's method is one (#363).
+  const savedKind = useSavedMethodKind(clientSourceId);
   const contacts = clientEmailContacts(client.data?.data);
   const setEmail = (patch: Partial<TemplateSettingsValues["email"]>) =>
     onChange({ ...value, email: { ...value.email, ...patch } });
@@ -129,7 +131,7 @@ export function RecurringTemplateSettings({
                 disabled={!onlinePaymentsEnabled || !canAutoBill}
                 onChange={(e) => set("autoBill", e.target.checked)}
               />
-              Charge the client's saved card automatically
+              Charge the client's {savedMethodWords(savedKind)} automatically
             </label>
             {onlinePaymentsEnabled && value.autoBill && clientSourceId ? (
               // The card AutoPay charges, and Request card details when there's none yet.
@@ -137,7 +139,8 @@ export function RecurringTemplateSettings({
             ) : null}
             {!onlinePaymentsEnabled ? (
               <div className="muted" style={{ fontSize: 12 }}>
-                Turn on Online Payments to charge the client's card automatically.
+                Turn on Online Payments to charge the client's {savedMethodWords(savedKind)}{" "}
+                automatically.
               </div>
             ) : !canAutoBill ? (
               <div className="muted" style={{ fontSize: 12 }}>

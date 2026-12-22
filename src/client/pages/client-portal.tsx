@@ -1175,9 +1175,11 @@ function SavedCardSection({
   // Set the moment a click starts, so a second click in the same tick (before React re-renders the
   // disabled button) does nothing.
   const busy = useRef(false);
-  const [removed, setRemoved] = useState(false);
+  // What was removed: a bank account is named as one (#363).
+  const [removed, setRemoved] = useState<false | "card" | "bank">(false);
   const [error, setError] = useState<string | null>(null);
   const [param] = useState(() => readCardParam());
+  const bank = card?.data?.kind === "bank";
   const [setupStatus, setSetupStatus] = useState<CardSetupStatus["status"] | null>(null);
 
   const load = () =>
@@ -1208,7 +1210,7 @@ function SavedCardSection({
   if (!card || (!card.data && !card.canAdd)) {
     return removed ? (
       <div className="card pad" role="status" style={{ marginTop: 16 }}>
-        {t("cardRemoved")}
+        {t(removed === "bank" ? "bankRemoved" : "cardRemoved")}
       </div>
     ) : null;
   }
@@ -1237,7 +1239,7 @@ function SavedCardSection({
 
   const remove = async () => {
     if (busy.current) return;
-    if (!window.confirm(t("removeCardConfirm"))) return;
+    if (!window.confirm(t(bank ? "removeBankConfirm" : "removeCardConfirm"))) return;
     busy.current = true;
     setError(null);
     setState("removing");
@@ -1248,14 +1250,14 @@ function SavedCardSection({
       });
       if (res.ok) {
         // Show "Add a payment method" again straight away, under the notice.
-        setRemoved(true);
+        setRemoved(bank ? "bank" : "card");
         setSetupStatus(null);
         await load();
         return;
       }
-      setError(t("removeCardError"));
+      setError(t(bank ? "removeBankError" : "removeCardError"));
     } catch {
-      setError(t("removeCardError"));
+      setError(t(bank ? "removeBankError" : "removeCardError"));
     } finally {
       busy.current = false;
       setState("idle");
@@ -1291,7 +1293,7 @@ function SavedCardSection({
   const verifying = setupStatus === "verifying" || (setupStatus !== "saved" && card.verifying);
   const notice =
     removed && !card.data
-      ? t("cardRemoved")
+      ? t(removed === "bank" ? "bankRemoved" : "cardRemoved")
       : setupStatus === "saved"
         ? t("paymentMethodSaved")
         : verifying
@@ -1310,7 +1312,7 @@ function SavedCardSection({
       }}
     >
       <div className="label" style={{ fontWeight: 600, marginBottom: 4 }}>
-        {card.data ? t("savedCard") : t("addPaymentMethod")}
+        {card.data ? t(bank ? "savedBankAccount" : "savedCard") : t("addPaymentMethod")}
       </div>
       {notice ? (
         <p role="status" style={{ margin: "0 0 8px" }}>
@@ -1340,15 +1342,17 @@ function SavedCardSection({
         ) : null}
         {card.data && canRemove ? (
           <button type="button" className="btn" disabled={state !== "idle"} onClick={remove}>
-            {state === "removing" ? t("removingCard") : t("removeCard")}
+            {state === "removing"
+              ? t("removingCard")
+              : t(bank ? "removeBankAccount" : "removeCard")}
           </button>
         ) : null}
       </div>
       <p className="muted" style={{ margin: "8px 0 0" }}>
         {card.data
           ? card.autoBill
-            ? t("savedCardAutoBill")
-            : t("savedCardNoAutoBill")
+            ? t(bank ? "savedBankAutoBill" : "savedCardAutoBill")
+            : t(bank ? "savedBankNoAutoBill" : "savedCardNoAutoBill")
           : t("addPaymentMethodIntro")}
       </p>
       {error ? (

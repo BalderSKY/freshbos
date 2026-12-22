@@ -4,7 +4,9 @@
  * customer too.
  *
  * GET / POST /api/invoices/:sourceId/autopay: an invoice's automatic payment (charging, retrying,
- * declined) and Retry payment (owners and admins), see src/server/payments/autobill-retries.ts.
+ * declined) and Retry payment (owners and admins), see src/server/payments/autobill-retries.ts. It also
+ * reports a Charge Card charge of the saved method that's still with Stripe (a bank debit clears in
+ * days), so the invoice page shows it while it clears (#363).
  */
 import { and, eq } from "drizzle-orm";
 import { z } from "zod";
@@ -13,6 +15,7 @@ import { retryAutoBillNow, RetryError } from "../payments/autobill-retries";
 import { savedChargesPendingAt } from "../payments/saved-charge-reconcile";
 import {
   autoBillStateOf,
+  cardChargeStateOf,
   cardLabel,
   clientUsesAutoBill,
   deleteSavedCard,
@@ -108,6 +111,22 @@ function requireInvoice(ctx: OpContext, sourceId: string) {
 function autoPayDto(ctx: OpContext, sourceId: string) {
   const inv = requireInvoice(ctx, sourceId);
   const state = autoBillStateOf(inv);
+  // Charge Card on the saved method, still with Stripe: shown like AutoPay's charge while it clears.
+  const charge = cardChargeStateOf(inv);
+  if (charge?.status === "pending" && state?.status !== "pending")
+    return {
+      kind: "charge" as const,
+      status: "pending" as const,
+      method: charge.method,
+      paymentMethod: charge.card,
+      amount: charge.amount,
+      message: null,
+      attempt: 1,
+      retryAt: null,
+      at: charge.at,
+      canRetry: false,
+      savedMethod: null,
+    };
   if (!state) return null;
   const scheduled = ctx.db
     .select()
@@ -117,6 +136,7 @@ function autoPayDto(ctx: OpContext, sourceId: string) {
     )
     .get();
   return {
+    kind: "autopay" as const,
     status: state.status,
     method: state.method ?? "card",
     paymentMethod: state.card ?? null,

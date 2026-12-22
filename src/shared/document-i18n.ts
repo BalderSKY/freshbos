@@ -248,6 +248,15 @@ const EN = {
     "Remove this card? Recurring invoices will then need to be paid with their pay link.",
   cardRemoved: "Your card was removed.",
   removeCardError: "Couldn't remove the card. Please try again.",
+  savedBankAccount: "Saved bank account",
+  savedBankAutoBill: "Your recurring invoices are debited from this bank account automatically.",
+  savedBankNoAutoBill:
+    "This bank account is kept for automatic payments. No recurring invoice debits it right now.",
+  removeBankAccount: "Remove bank account",
+  removeBankConfirm:
+    "Remove this bank account? Recurring invoices will then need to be paid with their pay link.",
+  bankRemoved: "Your bank account was removed.",
+  removeBankError: "Couldn't remove the bank account. Please try again.",
   addPaymentMethod: "Add a payment method",
   updatePaymentMethod: "Update payment method",
   addPaymentMethodIntro:
@@ -723,6 +732,16 @@ const FR: Dictionary = {
     "Supprimer cette carte ? Les factures récurrentes devront alors être payées avec leur lien de paiement.",
   cardRemoved: "Votre carte a été supprimée.",
   removeCardError: "Impossible de supprimer la carte. Veuillez réessayer.",
+  savedBankAccount: "Compte bancaire enregistré",
+  savedBankAutoBill:
+    "Vos factures récurrentes sont prélevées automatiquement sur ce compte bancaire.",
+  savedBankNoAutoBill:
+    "Ce compte bancaire est conservé pour les paiements automatiques. Aucune facture récurrente n'y est prélevée pour le moment.",
+  removeBankAccount: "Supprimer le compte bancaire",
+  removeBankConfirm:
+    "Supprimer ce compte bancaire ? Les factures récurrentes devront alors être payées avec leur lien de paiement.",
+  bankRemoved: "Votre compte bancaire a été supprimé.",
+  removeBankError: "Impossible de supprimer le compte bancaire. Veuillez réessayer.",
   addPaymentMethod: "Ajouter un moyen de paiement",
   updatePaymentMethod: "Modifier le moyen de paiement",
   addPaymentMethodIntro:
@@ -1203,6 +1222,15 @@ const ES: Dictionary = {
     "¿Eliminar esta tarjeta? Las facturas recurrentes tendrán que pagarse con su enlace de pago.",
   cardRemoved: "Su tarjeta se ha eliminado.",
   removeCardError: "No se pudo eliminar la tarjeta. Inténtelo de nuevo.",
+  savedBankAccount: "Cuenta bancaria guardada",
+  savedBankAutoBill: "Sus facturas recurrentes se cargan automáticamente a esta cuenta bancaria.",
+  savedBankNoAutoBill:
+    "Esta cuenta bancaria se guarda para pagos automáticos. Ahora mismo ninguna factura recurrente se carga a ella.",
+  removeBankAccount: "Eliminar cuenta bancaria",
+  removeBankConfirm:
+    "¿Eliminar esta cuenta bancaria? Las facturas recurrentes tendrán que pagarse con su enlace de pago.",
+  bankRemoved: "Su cuenta bancaria se ha eliminado.",
+  removeBankError: "No se pudo eliminar la cuenta bancaria. Inténtelo de nuevo.",
   addPaymentMethod: "Añadir un método de pago",
   updatePaymentMethod: "Actualizar método de pago",
   addPaymentMethodIntro:
@@ -1684,6 +1712,16 @@ const DE: Dictionary = {
     "Diese Karte entfernen? Wiederkehrende Rechnungen müssen dann über ihren Zahlungslink bezahlt werden.",
   cardRemoved: "Ihre Karte wurde entfernt.",
   removeCardError: "Die Karte konnte nicht entfernt werden. Bitte versuchen Sie es erneut.",
+  savedBankAccount: "Gespeichertes Bankkonto",
+  savedBankAutoBill:
+    "Ihre wiederkehrenden Rechnungen werden automatisch von diesem Bankkonto abgebucht.",
+  savedBankNoAutoBill:
+    "Dieses Bankkonto ist für automatische Zahlungen gespeichert. Derzeit wird es von keiner wiederkehrenden Rechnung belastet.",
+  removeBankAccount: "Bankkonto entfernen",
+  removeBankConfirm:
+    "Dieses Bankkonto entfernen? Wiederkehrende Rechnungen müssen dann über ihren Zahlungslink bezahlt werden.",
+  bankRemoved: "Ihr Bankkonto wurde entfernt.",
+  removeBankError: "Das Bankkonto konnte nicht entfernt werden. Bitte versuchen Sie es erneut.",
   addPaymentMethod: "Zahlungsmethode hinzufügen",
   updatePaymentMethod: "Zahlungsmethode ändern",
   addPaymentMethodIntro:
@@ -2170,6 +2208,16 @@ const IT: Dictionary = {
     "Rimuovere questa carta? Le fatture ricorrenti dovranno poi essere pagate con il relativo link di pagamento.",
   cardRemoved: "La tua carta è stata rimossa.",
   removeCardError: "Impossibile rimuovere la carta. Riprova.",
+  savedBankAccount: "Conto bancario salvato",
+  savedBankAutoBill:
+    "Le tue fatture ricorrenti vengono addebitate automaticamente su questo conto bancario.",
+  savedBankNoAutoBill:
+    "Questo conto bancario è conservato per i pagamenti automatici. Al momento nessuna fattura ricorrente lo addebita.",
+  removeBankAccount: "Rimuovi conto bancario",
+  removeBankConfirm:
+    "Rimuovere questo conto bancario? Le fatture ricorrenti dovranno poi essere pagate con il relativo link di pagamento.",
+  bankRemoved: "Il tuo conto bancario è stato rimosso.",
+  removeBankError: "Impossibile rimuovere il conto bancario. Riprova.",
   addPaymentMethod: "Aggiungi un metodo di pagamento",
   updatePaymentMethod: "Aggiorna il metodo di pagamento",
   addPaymentMethodIntro:
@@ -2650,6 +2698,16 @@ const NL: Dictionary = {
     "Deze kaart verwijderen? Terugkerende facturen moeten dan met hun betaallink worden betaald.",
   cardRemoved: "Uw kaart is verwijderd.",
   removeCardError: "De kaart kon niet worden verwijderd. Probeer het opnieuw.",
+  savedBankAccount: "Opgeslagen bankrekening",
+  savedBankAutoBill:
+    "Uw terugkerende facturen worden automatisch van deze bankrekening afgeschreven.",
+  savedBankNoAutoBill:
+    "Deze bankrekening is bewaard voor automatische betalingen. Er wordt nu geen terugkerende factuur van afgeschreven.",
+  removeBankAccount: "Bankrekening verwijderen",
+  removeBankConfirm:
+    "Deze bankrekening verwijderen? Terugkerende facturen moeten dan met hun betaallink worden betaald.",
+  bankRemoved: "Uw bankrekening is verwijderd.",
+  removeBankError: "De bankrekening kon niet worden verwijderd. Probeer het opnieuw.",
   addPaymentMethod: "Betaalmethode toevoegen",
   updatePaymentMethod: "Betaalmethode wijzigen",
   addPaymentMethodIntro:
@@ -3121,6 +3179,16 @@ const PT: Dictionary = {
     "Remover este cartão? As faturas recorrentes terão então de ser pagas com o respetivo link de pagamento.",
   cardRemoved: "O seu cartão foi removido.",
   removeCardError: "Não foi possível remover o cartão. Tente novamente.",
+  savedBankAccount: "Conta bancária guardada",
+  savedBankAutoBill:
+    "As suas faturas recorrentes são debitadas automaticamente nesta conta bancária.",
+  savedBankNoAutoBill:
+    "Esta conta bancária está guardada para pagamentos automáticos. Neste momento nenhuma fatura recorrente a debita.",
+  removeBankAccount: "Remover conta bancária",
+  removeBankConfirm:
+    "Remover esta conta bancária? As faturas recorrentes terão então de ser pagas com o respetivo link de pagamento.",
+  bankRemoved: "A sua conta bancária foi removida.",
+  removeBankError: "Não foi possível remover a conta bancária. Tente novamente.",
   addPaymentMethod: "Adicionar um método de pagamento",
   updatePaymentMethod: "Atualizar método de pagamento",
   addPaymentMethodIntro:
@@ -3592,6 +3660,15 @@ const SV: Dictionary = {
     "Ta bort det här kortet? Återkommande fakturor måste då betalas via sin betalningslänk.",
   cardRemoved: "Ditt kort har tagits bort.",
   removeCardError: "Det gick inte att ta bort kortet. Försök igen.",
+  savedBankAccount: "Sparat bankkonto",
+  savedBankAutoBill: "Dina återkommande fakturor dras automatiskt från det här bankkontot.",
+  savedBankNoAutoBill:
+    "Det här bankkontot är sparat för automatiska betalningar. Ingen återkommande faktura drar från det just nu.",
+  removeBankAccount: "Ta bort bankkonto",
+  removeBankConfirm:
+    "Ta bort det här bankkontot? Återkommande fakturor måste då betalas via sin betalningslänk.",
+  bankRemoved: "Ditt bankkonto har tagits bort.",
+  removeBankError: "Det gick inte att ta bort bankkontot. Försök igen.",
   addPaymentMethod: "Lägg till en betalningsmetod",
   updatePaymentMethod: "Uppdatera betalningsmetod",
   addPaymentMethodIntro:
@@ -4062,6 +4139,15 @@ const DA: Dictionary = {
     "Fjern dette kort? Tilbagevendende fakturaer skal så betales via deres betalingslink.",
   cardRemoved: "Dit kort er fjernet.",
   removeCardError: "Kortet kunne ikke fjernes. Prøv igen.",
+  savedBankAccount: "Gemt bankkonto",
+  savedBankAutoBill: "Dine tilbagevendende fakturaer trækkes automatisk fra denne bankkonto.",
+  savedBankNoAutoBill:
+    "Denne bankkonto er gemt til automatiske betalinger. Ingen tilbagevendende faktura trækker på den lige nu.",
+  removeBankAccount: "Fjern bankkonto",
+  removeBankConfirm:
+    "Fjern denne bankkonto? Tilbagevendende fakturaer skal så betales via deres betalingslink.",
+  bankRemoved: "Din bankkonto er fjernet.",
+  removeBankError: "Bankkontoen kunne ikke fjernes. Prøv igen.",
   addPaymentMethod: "Tilføj en betalingsmetode",
   updatePaymentMethod: "Opdater betalingsmetode",
   addPaymentMethodIntro:
@@ -4532,6 +4618,15 @@ const NB: Dictionary = {
     "Fjerne dette kortet? Gjentakende fakturaer må da betales med betalingslenken sin.",
   cardRemoved: "Kortet ditt er fjernet.",
   removeCardError: "Kortet kunne ikke fjernes. Prøv igjen.",
+  savedBankAccount: "Lagret bankkonto",
+  savedBankAutoBill: "De gjentakende fakturaene dine trekkes automatisk fra denne bankkontoen.",
+  savedBankNoAutoBill:
+    "Denne bankkontoen er lagret for automatiske betalinger. Ingen gjentakende faktura trekker fra den nå.",
+  removeBankAccount: "Fjern bankkonto",
+  removeBankConfirm:
+    "Fjerne denne bankkontoen? Gjentakende fakturaer må da betales med betalingslenken sin.",
+  bankRemoved: "Bankkontoen din er fjernet.",
+  removeBankError: "Bankkontoen kunne ikke fjernes. Prøv igjen.",
   addPaymentMethod: "Legg til en betalingsmetode",
   updatePaymentMethod: "Oppdater betalingsmetode",
   addPaymentMethodIntro:
@@ -5002,6 +5097,15 @@ const HR: Dictionary = {
     "Ukloniti ovu karticu? Ponavljajući računi tada će se morati platiti putem poveznice za plaćanje.",
   cardRemoved: "Vaša kartica je uklonjena.",
   removeCardError: "Karticu nije moguće ukloniti. Pokušajte ponovno.",
+  savedBankAccount: "Spremljeni bankovni račun",
+  savedBankAutoBill: "Vaši ponavljajući računi automatski se terete s ovog bankovnog računa.",
+  savedBankNoAutoBill:
+    "Ovaj bankovni račun spremljen je za automatska plaćanja. Trenutačno ga ne tereti nijedan ponavljajući račun.",
+  removeBankAccount: "Ukloni bankovni račun",
+  removeBankConfirm:
+    "Ukloniti ovaj bankovni račun? Ponavljajući računi tada će se morati platiti putem poveznice za plaćanje.",
+  bankRemoved: "Vaš bankovni račun je uklonjen.",
+  removeBankError: "Bankovni račun nije moguće ukloniti. Pokušajte ponovno.",
   addPaymentMethod: "Dodajte način plaćanja",
   updatePaymentMethod: "Ažurirajte način plaćanja",
   addPaymentMethodIntro:
@@ -5474,6 +5578,15 @@ const ET: Dictionary = {
     "Kas eemaldada see kaart? Korduvad arved tuleb siis tasuda nende makselingi kaudu.",
   cardRemoved: "Sinu kaart eemaldati.",
   removeCardError: "Kaarti ei õnnestunud eemaldada. Proovi uuesti.",
+  savedBankAccount: "Salvestatud pangakonto",
+  savedBankAutoBill: "Sinu korduvad arved võetakse sellelt pangakontolt automaatselt.",
+  savedBankNoAutoBill:
+    "See pangakonto on salvestatud automaatsete maksete jaoks. Praegu ükski korduv arve seda ei kasuta.",
+  removeBankAccount: "Eemalda pangakonto",
+  removeBankConfirm:
+    "Kas eemaldada see pangakonto? Korduvad arved tuleb siis tasuda nende makselingi kaudu.",
+  bankRemoved: "Sinu pangakonto eemaldati.",
+  removeBankError: "Pangakontot ei õnnestunud eemaldada. Proovi uuesti.",
   addPaymentMethod: "Lisa makseviis",
   updatePaymentMethod: "Uuenda makseviisi",
   addPaymentMethodIntro:
@@ -5940,6 +6053,16 @@ const EL: Dictionary = {
     "Να αφαιρεθεί αυτή η κάρτα; Τα επαναλαμβανόμενα τιμολόγια θα πρέπει τότε να πληρώνονται με τον σύνδεσμο πληρωμής τους.",
   cardRemoved: "Η κάρτα σας αφαιρέθηκε.",
   removeCardError: "Δεν ήταν δυνατή η αφαίρεση της κάρτας. Δοκιμάστε ξανά.",
+  savedBankAccount: "Αποθηκευμένος τραπεζικός λογαριασμός",
+  savedBankAutoBill:
+    "Τα επαναλαμβανόμενα τιμολόγιά σας χρεώνονται αυτόματα σε αυτόν τον τραπεζικό λογαριασμό.",
+  savedBankNoAutoBill:
+    "Αυτός ο τραπεζικός λογαριασμός φυλάσσεται για αυτόματες πληρωμές. Προς το παρόν κανένα επαναλαμβανόμενο τιμολόγιο δεν τον χρεώνει.",
+  removeBankAccount: "Αφαίρεση τραπεζικού λογαριασμού",
+  removeBankConfirm:
+    "Να αφαιρεθεί αυτός ο τραπεζικός λογαριασμός; Τα επαναλαμβανόμενα τιμολόγια θα πρέπει τότε να πληρώνονται με τον σύνδεσμο πληρωμής τους.",
+  bankRemoved: "Ο τραπεζικός λογαριασμός σας αφαιρέθηκε.",
+  removeBankError: "Δεν ήταν δυνατή η αφαίρεση του τραπεζικού λογαριασμού. Δοκιμάστε ξανά.",
   addPaymentMethod: "Προσθήκη τρόπου πληρωμής",
   updatePaymentMethod: "Ενημέρωση τρόπου πληρωμής",
   addPaymentMethodIntro:
@@ -6424,6 +6547,15 @@ const RO: Dictionary = {
     "Eliminați acest card? Facturile recurente vor trebui apoi plătite prin linkul lor de plată.",
   cardRemoved: "Cardul dumneavoastră a fost eliminat.",
   removeCardError: "Cardul nu a putut fi eliminat. Încercați din nou.",
+  savedBankAccount: "Cont bancar salvat",
+  savedBankAutoBill: "Facturile recurente vă sunt debitate automat din acest cont bancar.",
+  savedBankNoAutoBill:
+    "Acest cont bancar este păstrat pentru plăți automate. În prezent nicio factură recurentă nu îl debitează.",
+  removeBankAccount: "Eliminați contul bancar",
+  removeBankConfirm:
+    "Eliminați acest cont bancar? Facturile recurente vor trebui apoi plătite prin linkul lor de plată.",
+  bankRemoved: "Contul dumneavoastră bancar a fost eliminat.",
+  removeBankError: "Contul bancar nu a putut fi eliminat. Încercați din nou.",
   addPaymentMethod: "Adăugați o metodă de plată",
   updatePaymentMethod: "Actualizați metoda de plată",
   addPaymentMethodIntro:
@@ -6905,6 +7037,15 @@ const RU: Dictionary = {
     "Удалить эту карту? Тогда регулярные счета нужно будет оплачивать по ссылке на оплату.",
   cardRemoved: "Ваша карта удалена.",
   removeCardError: "Не удалось удалить карту. Попробуйте ещё раз.",
+  savedBankAccount: "Сохранённый банковский счёт",
+  savedBankAutoBill: "Ваши регулярные счета автоматически списываются с этого банковского счёта.",
+  savedBankNoAutoBill:
+    "Этот банковский счёт сохранён для автоматических платежей. Сейчас ни один регулярный счёт с него не списывается.",
+  removeBankAccount: "Удалить банковский счёт",
+  removeBankConfirm:
+    "Удалить этот банковский счёт? Тогда регулярные счета нужно будет оплачивать по ссылке на оплату.",
+  bankRemoved: "Ваш банковский счёт удалён.",
+  removeBankError: "Не удалось удалить банковский счёт. Попробуйте ещё раз.",
   addPaymentMethod: "Добавить способ оплаты",
   updatePaymentMethod: "Изменить способ оплаты",
   addPaymentMethodIntro:

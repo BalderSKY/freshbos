@@ -1092,11 +1092,19 @@ export type StripeRefund = {
   paymentSourceId?: string | null;
 };
 
+/**
+ * Whether an id is a Stripe Refund's. Card refunds start `re_`; refunds of bank debits (Canadian
+ * pre-authorized debits, ACH, SEPA) start `pyr_` (#363).
+ */
+export function isStripeRefundId(id: unknown): id is string {
+  return typeof id === "string" && (id.startsWith("re_") || id.startsWith("pyr_"));
+}
+
 /** A Stripe Refund object (from the API or a webhook) in Freshbos' terms; null when it isn't one. */
 export function parseStripeRefund(obj: unknown): StripeRefund | null {
   if (!obj || typeof obj !== "object") return null;
   const r = obj as Record<string, any>;
-  if (typeof r.id !== "string" || !r.id.startsWith("re_")) return null;
+  if (!isStripeRefundId(r.id)) return null;
   const currency = String(r.currency ?? "").toUpperCase();
   const pi = typeof r.payment_intent === "string" ? r.payment_intent : r.payment_intent?.id;
   return {

@@ -78,7 +78,7 @@ import { clientCsvRowToBody, unknownClientCsvHeaders } from "../lib/client-csv";
 import { fetchClientsNamed, useClientsByIds } from "../lib/client-picker";
 import { clientCsvRow } from "../lib/client-csv";
 import { ClientCreditBar, ClientCreditsPanel } from "./client-credits";
-import { SavedCardBar } from "./saved-card";
+import { SavedCardBar, savedMethodWords, useSavedMethodKind } from "./saved-card";
 import {
   dismissDuplicatesPath,
   MergeClientsModal,
@@ -1531,6 +1531,8 @@ export function ClientDetailPage() {
   const today = useToday();
   const currentUser = useCurrentUser();
   const userNames = useUserNameMap();
+  // What AutoPay charges: "saved bank account" when it's one (#363).
+  const savedKind = useSavedMethodKind(clientId);
 
   if (isLoading) return <Loading />;
   if (!client) return <PageHeader title="Client not found" />;
@@ -2572,7 +2574,7 @@ export function ClientDetailPage() {
                       r.sourceNumber ||
                       r.sourceId
                     }
-                    secondary={t.autoBill ? "Charges the saved card" : name}
+                    secondary={t.autoBill ? `Charges the ${savedMethodWords(savedKind)}` : name}
                   />
                 );
               },
