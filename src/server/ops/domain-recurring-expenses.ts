@@ -7,14 +7,14 @@
  */
 import { eq } from "drizzle-orm";
 import { z } from "zod";
-import { expenseCategories, recurringExpenses } from "../../db/schema";
+import { expenseCategories, projects, recurringExpenses } from "../../db/schema";
 import { parseFrequency } from "../recurring/recurring";
 import { deleteRecurringExpenses, resumeNextDate } from "../recurring/recurring-expenses";
 import { businessToday, loadReportBusinessInfo } from "../repositories/business-info";
-import { actorOf, isoDateField, PathId } from "./domain-shared";
+import { actorOf, isoDateField, PathId, stringOrNull } from "./domain-shared";
 import { hasDuplicateTax } from "../repositories/validation";
 import { ExpenseWriteSchema } from "./domain-expenses";
-import { assertClientRefsVisible, ownExpensesSql } from "./record-scope";
+import { assertClientRefsVisible, clientFilterOf, ownExpensesSql } from "./record-scope";
 import { defineOp, OpError } from "./types";
 import type { OpContext } from "./types";
 import { moneyAmountProblem } from "../../shared/money";
@@ -168,14 +168,44 @@ function present(row: Record<string, unknown>) {
 
 export type RecurringExpenseView = ReturnType<typeof present>;
 
-/** The template, or 404 when it doesn't exist or is someone else's and the member sees only their own. */
+/** Client Access check for a recurring expense template (its direct client and its project's client). */
+function templateClientVisible(
+  ctx: OpContext,
+  view: RecurringExpenseView,
+  projectClients: Map<string, string | null> = new Map(),
+): boolean {
+  const allow = clientFilterOf(ctx);
+  if (!allow) return true;
+  const tpl = (view.template ?? {}) as Record<string, unknown>;
+  const clientId = stringOrNull(tpl.clientSourceId ?? tpl.client_source_id)?.trim() || null;
+  if (clientId && !allow(clientId)) return false;
+  const projectId = stringOrNull(tpl.projectSourceId ?? tpl.project_source_id)?.trim() || null;
+  if (projectId) {
+    let projClient = projectClients.get(projectId);
+    if (projClient === undefined) {
+      projClient =
+        ctx.db
+          .select({ clientSourceId: projects.clientSourceId })
+          .from(projects)
+          .where(eq(projects.sourceId, projectId))
+          .get()?.clientSourceId ?? null;
+      projectClients.set(projectId, projClient);
+    }
+    if (projClient && !allow(projClient)) return false;
+  }
+  return true;
+}
+
+/** The template, or 404 when it doesn't exist or is outside the member's scope. */
 function findTemplate(ctx: OpContext, sourceId: string): RecurringExpenseView {
   const own = ownExpensesSql(ctx, "r");
   const row = ctx.sqlite
     .prepare(selectSql(`WHERE r.source_id = ?${own ? ` AND ${own.clause}` : ""}`))
     .get(sourceId, ...(own?.params ?? [])) as Record<string, unknown> | undefined;
   if (!row) throw new OpError(404, "Recurring expense not found");
-  return present(row);
+  const view = present(row);
+  if (!templateClientVisible(ctx, view)) throw new OpError(404, "Recurring expense not found");
+  return view;
 }
 
 export const list = defineOp({
@@ -187,7 +217,10 @@ export const list = defineOp({
         selectSql(`${own ? `WHERE ${own.clause}` : ""} ORDER BY r.created_at DESC, r.id DESC`),
       )
       .all(...(own?.params ?? [])) as Array<Record<string, unknown>>;
-    return { data: rows.map(present) };
+    const projectClients = new Map<string, string | null>();
+    return {
+      data: rows.map(present).filter((view) => templateClientVisible(ctx, view, projectClients)),
+    };
   },
 });
 

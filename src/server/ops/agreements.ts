@@ -5,7 +5,7 @@
  */
 import { desc, eq, isNotNull, isNull } from "drizzle-orm";
 import { z } from "zod";
-import { agreementSigners, agreements, clients } from "../../db/schema";
+import { agreementSigners, agreements, clients, recurringProfiles } from "../../db/schema";
 import { isRecord } from "../app-helpers";
 import {
   AgreementError,
@@ -47,9 +47,9 @@ import { richTextFileIds } from "../../shared/rich-text";
 import { assertInlineImagesAllowed } from "./inline-images";
 import { publicRateLimit } from "./public-shared";
 import type { BinaryResult } from "./public";
-import { canSeeClient } from "./record-scope";
+import { assertClientRefsVisible, canSeeClient } from "./record-scope";
 import { emailLinkBase } from "./session";
-import { sessionOf } from "./domain-shared";
+import { sessionOf, stringOrNull } from "./domain-shared";
 import { defineOp, OpError } from "./types";
 import type { OpContext } from "./types";
 
@@ -300,6 +300,23 @@ export const get = defineOp({
   }),
 });
 
+/** Checks every client and linked-record reference in an agreement create or update body. */
+function assertAgreementRefsVisible(ctx: OpContext, data: AgreementInput): void {
+  const clientId = stringOrNull(data.clientSourceId)?.trim() || null;
+  if (clientId && !canSeeClient(ctx, clientId)) throw new OpError(404, "Client not found");
+  assertClientRefsVisible(ctx, data as Record<string, unknown>);
+  const recurringId = stringOrNull(data.recurringProfileSourceId)?.trim() || null;
+  if (recurringId) {
+    const profile = ctx.db
+      .select({ clientSourceId: recurringProfiles.clientSourceId })
+      .from(recurringProfiles)
+      .where(eq(recurringProfiles.sourceId, recurringId))
+      .get();
+    if (profile?.clientSourceId && !canSeeClient(ctx, profile.clientSourceId))
+      throw new OpError(404, "Recurring template not found");
+  }
+}
+
 /** POST /api/agreements: a new draft (optionally from a template). */
 export const create = defineOp({
   access: "session",
@@ -307,8 +324,7 @@ export const create = defineOp({
   run: async (ctx, body) => {
     const data = input(body);
     assertImagesReadable(ctx, data.bodyHtml);
-    if (typeof data.clientSourceId === "string" && !canSeeClient(ctx, data.clientSourceId))
-      throw new OpError(404, "Client not found");
+    assertAgreementRefsVisible(ctx, data);
     const row = await run(() => createAgreement(ctx.db, data, actor(ctx)));
     ctx.services.recordEvent("agreements.create", "agreements", {
       userSourceId: actor(ctx).userSourceId,
@@ -330,8 +346,7 @@ export const update = defineOp({
     const existing = visible(ctx, sourceId);
     const data = input(body);
     assertImagesReadable(ctx, data.bodyHtml, existing.bodyHtml);
-    if (typeof data.clientSourceId === "string" && !canSeeClient(ctx, data.clientSourceId))
-      throw new OpError(404, "Client not found");
+    assertAgreementRefsVisible(ctx, data);
     const row = await run(() => updateAgreement(ctx.db, sourceId, data));
     ctx.services.recordEvent("agreements.update", "agreements", {
       userSourceId: actor(ctx).userSourceId,
@@ -497,8 +512,9 @@ export const signers = defineOp({
   access: "session",
   input: SuggestInput,
   run: (ctx, { clientSourceId }) => {
-    if (!canSeeClient(ctx, clientSourceId)) throw new OpError(404, "Client not found");
-    return { ok: true as const, data: suggestedSigners(ctx.db, clientSourceId) };
+    const trimmed = clientSourceId.trim();
+    if (!canSeeClient(ctx, trimmed)) throw new OpError(404, "Client not found");
+    return { ok: true as const, data: suggestedSigners(ctx.db, trimmed) };
   },
 });
 

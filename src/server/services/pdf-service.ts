@@ -447,7 +447,7 @@ function rawLineTaxPercent(l: Record<string, unknown>, slot: 1 | 2): number {
   return num(l[`taxPercent${slot}`] ?? l[`taxRate${slot}`] ?? l[`taxAmount${slot}`]);
 }
 
-function findInvoice(db: DatabaseClient, id: string) {
+export function findInvoice(db: DatabaseClient, id: string) {
   return (
     db.select().from(invoices).where(eq(invoices.sourceId, id)).get() ??
     db.select().from(invoices).where(eq(invoices.invoiceNumber, id)).get() ??
@@ -455,7 +455,7 @@ function findInvoice(db: DatabaseClient, id: string) {
   );
 }
 
-function findEstimate(db: DatabaseClient, id: string) {
+export function findEstimate(db: DatabaseClient, id: string) {
   return (
     db.select().from(estimates).where(eq(estimates.sourceId, id)).get() ??
     db.select().from(estimates).where(eq(estimates.estimateNumber, id)).get() ??
