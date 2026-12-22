@@ -210,11 +210,7 @@ test("forms fit a phone: no field is cut off, squeezed or covered", async ({ pag
 
   await page.goto(`/projects/${project.sourceId}`);
   await button("New Time Entry").tap();
-  await expectFormFits(
-    page,
-    page.locator("#project-new-entry-service").locator("xpath=../.."),
-    "Project, New Time Entry",
-  );
+  await expectFormFits(page, page.locator(".time-entry-fields"), "Project, New Time Entry");
 
   await page.goto("/mileage");
   await button("Log Trip").tap();
