@@ -35,7 +35,11 @@ const card = (id: string, last4: string, exp: [number, number] = [4, 2031], cust
 });
 
 /** A Stripe account with `customers` (newest first) and each one's payment methods. */
-function fakeStripe(customers: Customer[], methods: Record<string, Record<string, any>[]> = {}) {
+function fakeStripe(
+  customers: Customer[],
+  methods: Record<string, Record<string, any>[]> = {},
+  payments: Record<string, Record<string, any>[]> = {},
+) {
   const calls: Call[] = [];
   vi.stubGlobal(
     "fetch",
@@ -52,6 +56,11 @@ function fakeStripe(customers: Customer[], methods: Record<string, Record<string
         const data = customers.slice(start, start + limit);
         return Response.json({ data, has_more: start + limit < customers.length });
       }
+      if (u.pathname === "/v1/payment_intents")
+        return Response.json({
+          data: payments[u.searchParams.get("customer") ?? ""] ?? [],
+          has_more: false,
+        });
       const cus = /^\/v1\/customers\/([^/]+)$/.exec(u.pathname);
       if (cus) {
         const found = customers.find((c) => c.id === cus[1]);
@@ -235,9 +244,15 @@ describe("Link saved cards from Stripe", () => {
     } while (cursor);
     expect(pages).toBe(3);
     expect(seen).toEqual(customers.map((c) => c.id));
-    // One customers call per page; defaults need no per-customer calls.
-    expect(stripe.calls).toHaveLength(3);
-    expect(stripe.calls.every((c) => c.query.get("limit") === String(PAGE_SIZE))).toBe(true);
+    // One customers call per page; defaults need no card lists. Untagged customers' payments are
+    // read once each (whose they are).
+    const pageCalls = stripe.calls.filter((c) => c.path === "/v1/customers");
+    expect(pageCalls).toHaveLength(3);
+    expect(pageCalls.every((c) => c.query.get("limit") === String(PAGE_SIZE))).toBe(true);
+    expect(stripe.calls.filter((c) => c.path === "/v1/payment_intents")).toHaveLength(
+      customers.length,
+    );
+    expect(stripe.calls).toHaveLength(3 + customers.length);
   });
 
   it("links the chosen cards so AutoPay can charge them, and never charges", async () => {
@@ -627,14 +642,20 @@ describe("Link saved cards from Stripe", () => {
         invoice_settings: { default_payment_method: card("pm_many_email", "8888") },
       },
     ]);
-    const res = await preview(t);
-    expect(res.status, JSON.stringify(res.json)).toBe(200);
-    expect(res.json.data[21]).toMatchObject({
+    const rows: any[] = [];
+    let cursor: string | null = null;
+    do {
+      const res = await preview(t, cursor);
+      expect(res.status, JSON.stringify(res.json)).toBe(200);
+      rows.push(...res.json.data);
+      cursor = res.json.nextCursor;
+    } while (cursor);
+    expect(rows[21]).toMatchObject({
       status: "ready",
       candidates: [{ sourceId: "bulk-105" }],
     });
-    expect(res.json.data[22].status).toBe("ambiguous");
-    expect(res.json.data[22].candidates).toHaveLength(110);
+    expect(rows[22].status).toBe("ambiguous");
+    expect(rows[22].candidates).toHaveLength(110);
   });
 });
 
@@ -707,6 +728,46 @@ describe("Link saved cards from Stripe, with a Stripe account shared by two busi
     expect(res.json.data.map((r: any) => r.status)).toEqual(["skipped", "skipped"]);
     expect(getSavedCard(t.db, "101")).toBeNull();
     expect(getSavedCard(t.db, "102")).toBeNull();
+  });
+});
+
+describe("untagged customers of a shared Stripe account", () => {
+  const OTHER = { freshbos_business: "b-globex" };
+
+  it("leaves out and won't link an untagged customer whose payments are another business's", async () => {
+    const t = await setup();
+    // Made by Globex's portal Checkout (customer_creation): no tag of its own, but its payment has.
+    const customers = [
+      {
+        id: "cus_checkout",
+        email: "billing@globex.example.com",
+        metadata: {},
+        invoice_settings: { default_payment_method: card("pm_checkout", "4242") },
+      },
+      // Copied from another account: no tag, no Freshbos payment. Still linkable by hand.
+      {
+        id: "cus_copied",
+        email: "copied@example.com",
+        metadata: {},
+        invoice_settings: { default_payment_method: card("pm_copied", "4343") },
+      },
+    ];
+    fakeStripe(customers, {}, { cus_checkout: [{ id: "pi_1", metadata: OTHER }] });
+    const res = await preview(t);
+    expect(res.status).toBe(200);
+    const ids = res.json.data.map((r: any) => r.customerId);
+    expect(ids).not.toContain("cus_checkout");
+    expect(JSON.stringify(res.json)).not.toContain("billing@globex.example.com");
+    expect(ids).toContain("cus_copied");
+    const applied = await t.request("POST", "/api/settings/stripe-saved-cards/apply", {
+      links: [
+        { customerId: "cus_checkout", paymentMethodId: "pm_checkout", clientSourceId: "101" },
+        { customerId: "cus_copied", paymentMethodId: "pm_copied", clientSourceId: "102" },
+      ],
+    });
+    expect(applied.status).toBe(200);
+    expect(applied.json.data.map((r: any) => r.status)).toEqual(["skipped", "linked"]);
+    expect(getSavedCard(t.db, "101")).toBeNull();
   });
 });
 

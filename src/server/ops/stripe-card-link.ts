@@ -33,6 +33,7 @@ import { inTransaction } from "../repositories/resources";
 import { clientDisplayName } from "../repositories/record-labels";
 import {
   businessTagOfStripeObject,
+  customerPaidAnotherBusiness,
   getStripeCustomer,
   getStripeCustomerPaymentMethod,
   listStripeCustomerPaymentMethods,
@@ -47,10 +48,16 @@ import { assertVisible, canSeeClient, filterVisible } from "./record-scope";
 import { defineOp, OpError } from "./types";
 import type { OpContext } from "./types";
 
-/** Customers per preview call: with one payment-method list each, well under 50 subrequests. */
-export const PAGE_SIZE = 25;
-/** Links per apply call (two Stripe reads each: the customer, then its method): under 50 subrequests. */
-export const APPLY_MAX = 20;
+/**
+ * Customers per preview call: with one payment-method list and one payments list each, under 50
+ * subrequests.
+ */
+export const PAGE_SIZE = 15;
+/**
+ * Links per apply call (up to three Stripe reads each: the customer, its payments when it has no
+ * business tag, then its method): under 50 subrequests.
+ */
+export const APPLY_MAX = 15;
 
 type ClientRow = typeof clients.$inferSelect;
 
@@ -326,6 +333,14 @@ export const preview = defineOp({
     for (const customer of customers) {
       const customerId = String(customer.id);
       const match = matchCustomer(customer, cands, business);
+      // No business named on it: its payments say whose it is (another business's Checkout made it).
+      if (businessTagOfStripeObject(customer) === null) {
+        try {
+          if (await customerPaidAnotherBusiness(stripe, customerId, business)) continue;
+        } catch (err) {
+          throw stripeFailure(err);
+        }
+      }
       const visibleClients = filterVisible(ctx, "clients", match.clients);
       // Omit Stripe customers matched exclusively to clients outside the caller's Client Access.
       if (match.clients.length > 0 && visibleClients.length === 0) continue;
@@ -464,7 +479,13 @@ export const apply = defineOp({
         // A customer, or card, that another business sharing the Stripe account made is theirs:
         // never saved here, where Charge Card could charge it and removing it would detach it.
         const customer = await getStripeCustomer(stripe, link.customerId);
-        if (!customer || stripeObjectOfOtherBusiness(customer, business)) {
+        if (
+          !customer ||
+          stripeObjectOfOtherBusiness(customer, business) ||
+          // Untagged: its payments say whose it is (another business's Checkout made it).
+          (businessTagOfStripeObject(customer) === null &&
+            (await customerPaidAnotherBusiness(stripe, link.customerId, business)))
+        ) {
           skip("Stripe has no customer with that id for this business");
           continue;
         }
