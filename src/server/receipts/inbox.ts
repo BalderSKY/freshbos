@@ -24,7 +24,7 @@ import { MAX_UPLOAD_BYTES, sniffMediaType } from "../file-storage";
 import { storeFile } from "../ops/domain-files";
 import { ExpenseWriteSchema } from "../ops/domain-expenses";
 import { findLoginMember } from "../services/auth-service";
-import { rateLimit } from "../services/auth-store";
+import { durableRateLimit } from "../services/auth-store";
 import { MAX_RECEIPT_ATTACHMENTS, normalizeAddress } from "./types";
 import type { InboundReceiptEmail, IngestResult } from "./types";
 
@@ -58,7 +58,15 @@ export async function ingestReceiptEmail(
   if (!member || member.status !== "Active" || !member.permissions.modules.expenses) {
     // Anyone whose domain passes DMARC gets this far: one event a day, not one per message, so a
     // stream of them can't push the team's notifications and sign-in records out.
-    if (rateLimit(services.sqlite, "receipts:rejected:not-a-member", 1, REJECTED_EVENT_WINDOW_MS))
+    // Kept in the database, so a restart of the object doesn't start the day again.
+    if (
+      durableRateLimit(
+        services.sqlite,
+        "receipts:rejected:not-a-member",
+        1,
+        REJECTED_EVENT_WINDOW_MS,
+      ).allowed
+    )
       services.recordEvent("receipts.email.rejected", "receipt-inbox", {
         reason: "not-a-member",
       });

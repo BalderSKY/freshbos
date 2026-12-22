@@ -8,6 +8,7 @@ import { configureAiBinding } from "../ai/decider";
 import type { WorkersAiBinding } from "../ai/decider";
 import { ensureDefaultExpenseCategories } from "../repositories/expense-categories";
 import { createTeamMemberRecord } from "../services/auth-service";
+import { resetRateLimit } from "../services/auth-store";
 import { writeSettingsSection } from "../settings-store";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
 import { opCaller } from "../ops/domain-test-helpers";
@@ -416,6 +417,18 @@ describe("receipts emailed in", () => {
       .prepare("SELECT COUNT(*) AS n FROM app_events WHERE type = 'receipts.email.rejected'")
       .get() as { n: number };
     expect(rows.n).toBe(1);
+    // The object restarts (its memory is gone): the day's limit is still kept.
+    resetRateLimit(t.sqlite, "receipts:rejected:not-a-member");
+    await deliver({
+      from: "jane.roe@example.org",
+      subject: "Hello",
+      messageId: "<m-after-restart@example.org>",
+      attachments: [{ filename: "receipt.png", bytes: PNG }],
+    });
+    const after = t.sqlite
+      .prepare("SELECT COUNT(*) AS n FROM app_events WHERE type = 'receipts.email.rejected'")
+      .get() as { n: number };
+    expect(after.n).toBe(1);
   });
 
   it("keeps the team's notifications in the bell however many outsiders write", async () => {
