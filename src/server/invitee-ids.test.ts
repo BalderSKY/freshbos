@@ -309,4 +309,25 @@ describe("invited addresses on an install with several businesses", { timeout: 6
       expect(fromGlobex.data.userSourceId).toBe(first.data.userSourceId);
     });
   });
+
+  // A team edit can't make a pending invite Active (only accepting does), so it answers a later
+  // name edit like any pending invite.
+  it("answers a name edit the same for an invite marked Active, login or not", async () => {
+    const { globex } = await install();
+    const lee = await invite(globex, "lee@example.com");
+    const jane = await invite(globex, TEST_OWNER.email, "Jane");
+    const answers: number[] = [];
+    for (const m of [lee, jane]) {
+      const active = await globex.request("PUT", `/api/team-members/${m.data.sourceId}`, {
+        status: "Active",
+      });
+      expect(active.status, JSON.stringify(active.json)).toBe(200);
+      expect(active.json.member.status).toBe("Invited");
+      const renamed = await globex.request("PUT", `/api/team-members/${m.data.sourceId}`, {
+        firstName: "Other",
+      });
+      answers.push(renamed.status);
+    }
+    expect(answers).toEqual([200, 200]);
+  });
 });
