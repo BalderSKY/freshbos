@@ -21,7 +21,9 @@ import {
   AGREEMENTS_RETRY_MS,
   agreementsPendingAt,
   drawnSignatureHasInk,
+  AGREEMENT_FINISH_GIVE_UP_MS,
   expiryAt,
+  MAX_AGREEMENT_FINISH_ATTEMPTS,
   pdfFilename,
   runAgreementsStep,
 } from "./agreements";
@@ -686,6 +688,64 @@ describe("a signed PDF that fails (#897)", () => {
     expect(sends.length).toBe(after);
   });
 
+  it("backs off a signed PDF that keeps failing, then tells the owner after a week", async () => {
+    const a = await draft({ signers: [{ name: "Sam Client", email: "sam@example.com" }] });
+    await as(owner).request("POST", `/api/agreements/${a.sourceId}/send`, {});
+    const token = tokenFor("sam@example.com");
+    // Each render fails, as one that runs out of memory would (it restarts the object, so no
+    // catch block runs: the attempt is counted before rendering).
+    const put = t.storage.put.bind(t.storage);
+    const renders = vi.spyOn(t.storage, "put").mockImplementation(async (key, ...rest) => {
+      if (String(key).endsWith("signed.pdf")) throw new Error("out of memory");
+      return put(key, ...rest);
+    });
+    const events: string[] = [];
+    const stepDeps = { ...deps(), recordEvent: (type: string) => void events.push(type) };
+    const tries = () =>
+      renders.mock.calls.filter(([key]) => String(key).endsWith("signed.pdf")).length;
+    t.setCookie("");
+    expect((await sign(token, { type: "typed", text: "Sam Client" })).status).toBe(200);
+    const start = Date.now();
+    // The first few tries run at the alarm's usual pace...
+    for (let i = 0; i < MAX_AGREEMENT_FINISH_ATTEMPTS + 3; i++)
+      await runAgreementsStep(stepDeps, new Date(start));
+    expect(tries()).toBe(MAX_AGREEMENT_FINISH_ATTEMPTS);
+    // ...then it waits longer between them, and the alarm sleeps until the next one.
+    const next = agreementsPendingAt(t.db, start)!;
+    expect(next - start).toBeGreaterThan(AGREEMENTS_RETRY_MS);
+    await runAgreementsStep(stepDeps, new Date(next + 1000));
+    expect(tries()).toBe(MAX_AGREEMENT_FINISH_ATTEMPTS + 1);
+    expect(events).not.toContain("agreements.finish_failed");
+    // A week on, it stops and tells the owner, once.
+    const later = new Date(start + AGREEMENT_FINISH_GIVE_UP_MS + 60_000);
+    await runAgreementsStep(stepDeps, later);
+    await runAgreementsStep(stepDeps, later);
+    expect(tries()).toBe(MAX_AGREEMENT_FINISH_ATTEMPTS + 1);
+    expect(events.filter((e) => e === "agreements.finish_failed")).toHaveLength(1);
+    expect(agreementsPendingAt(t.db, later.getTime())).toBeNull();
+    renders.mockRestore();
+  });
+
+  it("sends the signed copy when storage comes back after hours of trouble", async () => {
+    const a = await draft({ signers: [{ name: "Sam Client", email: "sam@example.com" }] });
+    await as(owner).request("POST", `/api/agreements/${a.sourceId}/send`, {});
+    const token = tokenFor("sam@example.com");
+    const put = t.storage.put.bind(t.storage);
+    const failing = vi.spyOn(t.storage, "put").mockImplementation(async (key, ...rest) => {
+      if (String(key).endsWith("signed.pdf")) throw new Error("R2 is down");
+      return put(key, ...rest);
+    });
+    t.setCookie("");
+    expect((await sign(token, { type: "typed", text: "Sam Client" })).status).toBe(200);
+    const start = Date.now();
+    for (let i = 0; i < MAX_AGREEMENT_FINISH_ATTEMPTS + 1; i++)
+      await runAgreementsStep(deps(), new Date(start));
+    failing.mockRestore();
+    // Storage is back hours later: the alarm's next try, whenever it falls, finishes it.
+    await runAgreementsStep(deps(), new Date(agreementsPendingAt(t.db, start)! + 1000));
+    expect(agreementRow(a.sourceId).signedPdfKey).toMatch(/signed\.pdf$/);
+  });
+
   it("a retried finish doesn't email anyone the signed copy twice (#910)", async () => {
     const a = await draft();
     await as(owner).request("POST", `/api/agreements/${a.sourceId}/send`, {});
@@ -987,6 +1047,16 @@ describe("agreement QA fixes (R5)", () => {
       )
       .get(a.sourceId) as { n: number };
     expect(signed.n).toBe(1);
+  });
+
+  it("refuses a drawn signature too large to decode safely", async () => {
+    // Compresses to a few kilobytes, but would need 12 MB to decode (and more for each signer).
+    const huge = await pngDataUrl(2000, 2000, (x, y) => Math.abs(x - y) < 3);
+    expect(await drawnSignatureHasInk(huge)).toBe(false);
+    // The pad's own canvas, even at twice its size, is fine.
+    expect(
+      await drawnSignatureHasInk(await pngDataUrl(1200, 320, (x, y) => Math.abs(x - y) < 3)),
+    ).toBe(true);
   });
 
   it("refuses a blank or tiny drawn signature", async () => {

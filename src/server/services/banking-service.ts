@@ -55,6 +55,7 @@ import { fieldDateFormat } from "../../shared/field-date-format";
 import { isRealIsoDate } from "../../shared/iso-date";
 import {
   detectDecimalComma,
+  MAX_STATEMENT_DESCRIPTION,
   MAX_STATEMENT_ROWS,
   parseCsvStatement,
   parseMoneyCell,
@@ -346,12 +347,16 @@ export function clearMerchantModelCache(db: object): void {
   modelCache.delete(db);
 }
 
+const MAX_MERCHANT_TEXT = 300;
+const MAX_DATE_TEXT = 120;
+
 export function normalizeMerchantKey(raw: string | null | undefined): string {
   if (!raw) return "";
   return raw
+    .slice(0, MAX_MERCHANT_TEXT)
     .toLowerCase()
-    .replaceAll(/\d{4}[x*]{4,}\d{4}|[x*]{4,}\d{4}/gi, " ")
-    .replaceAll(/\d+\.\d+\s*[a-z]{3}\s*@\s*[\d.x]+/gi, " ")
+    .replaceAll(/(?:\d{4}|(?<![x*]))[x*]{4,16}\d{4}/gi, " ")
+    .replaceAll(/(?<!\d)\d{1,12}\.\d{1,6}\s{0,4}[a-z]{3}\s{0,4}@\s{0,4}[\d.x]{1,20}/gi, " ")
     .replaceAll(/https?:\/\/\S+|httpswww\.\S+|www\.\S+/gi, " ")
     .replaceAll(/\b(?:inc|llc|ltd|limited|corp|co|com|net|org|io|gmbh|bv|sarl|pty|plc)\b/gi, " ")
     .replaceAll(/[^a-z0-9\s]/g, " ")
@@ -362,14 +367,15 @@ export function normalizeMerchantKey(raw: string | null | undefined): string {
 
 export function cleanMerchantDisplayName(raw: string | null | undefined): string {
   if (!raw) return "Merchant";
-  const cleaned = raw
-    .replaceAll(/\d{4}[X*]{4,}\d{4}|[X*]{4,}\d{4}/gi, "")
-    .replaceAll(/\d+\.\d+\s*[A-Z]{3}\s*@\s*[\d.X]+/gi, "")
+  const src = raw.slice(0, MAX_MERCHANT_TEXT);
+  const cleaned = src
+    .replaceAll(/(?:\d{4}|(?<![x*]))[x*]{4,16}\d{4}/gi, "")
+    .replaceAll(/(?<!\d)\d{1,12}\.\d{1,6}\s{0,4}[a-z]{3}\s{0,4}@\s{0,4}[\d.x]{1,20}/gi, "")
     .replaceAll(/HTTPSWWW\.\S+/gi, "")
     .replaceAll(/\*{2,}[A-Z0-9-]*/gi, " ")
     .replaceAll(/\s+/g, " ")
     .trim();
-  return cleaned || raw.trim() || "Merchant";
+  return cleaned || src.trim() || "Merchant";
 }
 
 /**
@@ -1181,11 +1187,11 @@ const MONTHS =
 /** 05/06/2026: which part is the day depends on the bank. */
 const NUMERIC_DATE = /^(\d{1,2})([./-])(\d{1,2})\2(\d{2}|\d{4})$/;
 
-const withoutTime = (raw: string) =>
-  raw
-    .trim()
-    .replace(/[T\s]\d{1,2}:\d{2}.*$/i, "")
-    .trim();
+const withoutTime = (raw: string) => {
+  const s = raw.slice(0, MAX_DATE_TEXT).replaceAll("\r", " ").trim();
+  const idx = s.search(/[T\s]\d{1,2}:\d{2}/i);
+  return (idx >= 0 ? s.slice(0, idx) : s).trim();
+};
 
 /**
  * Whether a file writes the day first: one of its dates only reads that way (13/06/2026) and none
@@ -1260,16 +1266,38 @@ function statementDate(raw: string, line: number, dayFirst = false): string {
 /** OFX transaction types that are money in, used only when a file's amounts carry no sign. */
 const OFX_MONEY_IN_TYPES = new Set(["CREDIT", "DEP", "DIRECTDEP", "INT", "DIV"]);
 
+/** Where `needle` (ASCII) first appears in `hay` at or after `from`, ignoring case; -1 if nowhere. */
+function indexOfIgnoreCase(hay: string, needle: string, from = 0): number {
+  // A literal pattern scans once, and offsets are in `hay` itself: lowercasing first would move
+  // them wherever a letter changes length (Turkish "İ" lowercases to two characters).
+  // OFX tag names are letters and digits, and "<", "/" and ">" mean nothing in a pattern.
+  const re = new RegExp(needle, "gi");
+  re.lastIndex = from;
+  return re.exec(hay)?.index ?? -1;
+}
+
+/**
+ * The first `<TAG>` value in `block`, as the pattern this replaces read it: up to the first
+ * `</TAG>` after it (XML style), else to the end of its line or the next tag (SGML style). Linear:
+ * one scan for the opening tag and one for the closing one.
+ */
 function extractOfxTag(block: string, tag: string): string | null {
-  // Closed XML style <TAG>val</TAG> or SGML style <TAG>val\n
-  const closedRe = new RegExp(`<${tag}>([\\s\\S]*?)<\\/${tag}>`, "i");
-  const closedMatch = block.match(closedRe);
-  if (closedMatch) return closedMatch[1].trim();
-
-  const sgmlRe = new RegExp(`<${tag}>([^<\\r\\n]+)`, "i");
-  const sgmlMatch = block.match(sgmlRe);
-  if (sgmlMatch) return sgmlMatch[1].trim();
-
+  const open = `<${tag}>`;
+  const start = indexOfIgnoreCase(block, open);
+  if (start < 0) return null;
+  const valueStart = start + open.length;
+  const closeIdx = indexOfIgnoreCase(block, `</${tag}>`, valueStart);
+  if (closeIdx >= 0) return block.slice(valueStart, closeIdx).trim();
+  // SGML style: the first opening tag with a value (each scan stops at the next tag or line end).
+  for (let at = start; at >= 0; at = indexOfIgnoreCase(block, open, at + open.length)) {
+    let end = at + open.length;
+    while (end < block.length) {
+      const ch = block.charCodeAt(end);
+      if (ch === 60 || ch === 13 || ch === 10) break;
+      end += 1;
+    }
+    if (end > at + open.length) return block.slice(at + open.length, end).trim();
+  }
   return null;
 }
 
@@ -1460,7 +1488,9 @@ function parseStatement(
       const legacyFitId = `ofx-${dtPosted}-${normalizeMoney(Math.abs(trnAmtRaw))}-${idx + 1}`;
       const name = extractOfxTag(rawBlock, "NAME") || "";
       const memo = extractOfxTag(rawBlock, "MEMO") || "";
-      const description = [name, memo].filter(Boolean).join(" ").trim() || "Bank Transaction";
+      const description =
+        [name, memo].filter(Boolean).join(" ").trim().slice(0, MAX_STATEMENT_DESCRIPTION) ||
+        "Bank Transaction";
       const merchant = cleanMerchantDisplayName(name || memo || description);
 
       // OFX amounts are signed from the account holder's side: negative is money out, positive is

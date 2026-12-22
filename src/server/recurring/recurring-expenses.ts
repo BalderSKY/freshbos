@@ -250,11 +250,15 @@ export function runRecurringExpense(
   return results;
 }
 
-/** One alarm step: runs every due recurring expense. Returns when to run next. */
+/** Recurring expense templates processed per alarm step (matching recurring invoices). */
+export const RECURRING_EXPENSES_PER_RUN = 25;
+
+/** One alarm step: runs a bounded batch of due recurring expenses. Returns when to run next. */
 export async function runRecurringExpensesStep(
   deps: Deps & { recordEvent: RecordEvent; lockedSkips?: LockedSkip[] },
 ): Promise<number | null> {
-  for (const r of dueRecurringExpenses(deps.db)) {
+  const due = dueRecurringExpenses(deps.db);
+  for (const r of due.slice(0, RECURRING_EXPENSES_PER_RUN)) {
     try {
       const results = runRecurringExpense(deps, r, {
         recordEvent: deps.recordEvent,
@@ -275,6 +279,7 @@ export async function runRecurringExpensesStep(
       });
     }
   }
+  if (due.length > RECURRING_EXPENSES_PER_RUN) return Date.now() + 1_000;
   return recurringExpensesPendingAt(deps.db);
 }
 

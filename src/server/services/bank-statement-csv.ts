@@ -320,6 +320,12 @@ function detectDelimiter(sample: string): string {
   return counts[0][1] > 0 ? counts[0][0] : ",";
 }
 
+/** Columns a statement may have: bank exports have a dozen or so. */
+export const MAX_CSV_COLUMNS = 100;
+/** A payee and a description are cut to these lengths, as a transaction edited by hand is. */
+export const MAX_STATEMENT_MERCHANT = 500;
+export const MAX_STATEMENT_DESCRIPTION = 2_000;
+
 export function parseCsvStatement(
   content: string,
   amountSign: AmountSign = "auto",
@@ -334,7 +340,16 @@ export function parseCsvStatement(
   if (rawLines.length > MAX_STATEMENT_ROWS + EXTRA_LINES) throw tooManyStatementRows();
 
   const delimiter = detectDelimiter(rawLines.slice(0, 5).join("\n"));
-  const lines = rawLines.map((l) => splitCsvLine(l, delimiter));
+  const lines: string[][] = [];
+  for (const rawLine of rawLines) {
+    const cols = splitCsvLine(rawLine, delimiter);
+    if (cols.length > MAX_CSV_COLUMNS) {
+      throw new Error(
+        `This CSV has too many columns (maximum ${MAX_CSV_COLUMNS}). Export only the transaction columns and try again.`,
+      );
+    }
+    lines.push(cols);
+  }
 
   let headerAt = findHeader(lines);
   // A one-line header with no date column ("Description,Amount") still counts as a header.
@@ -374,8 +389,12 @@ export function parseCsvStatement(
       .map((idx) => cols[idx] ?? "")
       .filter(Boolean)
       .join(" ")
-      .trim();
-    const merch = columns.merchant >= 0 ? (cols[columns.merchant] ?? "") : "";
+      .trim()
+      .slice(0, MAX_STATEMENT_DESCRIPTION);
+    const merch = (columns.merchant >= 0 ? (cols[columns.merchant] ?? "") : "").slice(
+      0,
+      MAX_STATEMENT_MERCHANT,
+    );
     let signed: number | null = null;
     for (const idx of columns.amounts) {
       signed = money(idx);
@@ -385,7 +404,7 @@ export function parseCsvStatement(
       line: i + 1,
       rawDate,
       description: desc || merch,
-      merchant: merch || desc,
+      merchant: (merch || desc).slice(0, MAX_STATEMENT_MERCHANT),
       currency,
       signed,
       debit: columns.debit >= 0 ? money(columns.debit) : null,

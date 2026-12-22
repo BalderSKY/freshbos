@@ -129,6 +129,11 @@ Open the `https://….trycloudflare.com` address it prints, sign in there, and
 register that address's redirect URI in your FreshBooks app (or set `APP_URL`
 to it in `.dev.vars`). The address changes each time the quick tunnel starts.
 
+Anyone with the tunnel's address reaches your dev server. It won't serve the
+checkout's `data/` and `backups/` folders (where `pnpm run freshbooks:import`
+keeps its database and FreshBooks token, and `pnpm run backup` its copies), or
+any `.sqlite`, `*token*.json` or `.env` file. Stop the tunnel when you're done.
+
 ## 2. Connect
 
 In step 2, paste the Client ID and Client Secret and click **Connect

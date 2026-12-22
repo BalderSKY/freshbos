@@ -139,9 +139,11 @@ the merge fields it takes (`{{client_first_name}}`, `{{amount_paid}}`…).
   client's language. Text you write is sent as written.
 - The signature and reply-to fall back to the ones at the top of Settings →
   Email (and the reply-to to the From address).
-- Share links and sign-in links are put into the email when it's sent but left
-  out of the copy kept in Sent Emails, so nobody can open a client's documents
-  from the log.
+- Sign-in links (team invites, password resets, client portal sign-in) are put
+  into the email when it's sent but left out of the copy kept in Sent Emails.
+  Share links to invoices, estimates and agreements are kept in the copy, so you
+  can see what the client got, but a team member who can't open that kind of
+  document sees "[link removed]" in their place.
 
 Which notification emails go out (to you and to clients) is set in Settings →
 Notifications. Credit and credit refund emails are sent when you tick "Email the

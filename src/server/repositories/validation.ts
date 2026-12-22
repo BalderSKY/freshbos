@@ -1,5 +1,6 @@
 import { invalidDateMessage, isRealIsoDay } from "../../shared/iso-date";
 import { z } from "zod";
+import { MAX_LINE_DESCRIPTION_LENGTH } from "../../shared/text-limits";
 
 /**
  * Input validation for the generic resource API (create/update). It checks the shape of
@@ -47,6 +48,126 @@ const currency = z
 const optional = <T extends z.ZodTypeAny>(schema: T) =>
   z.preprocess((v) => (isBlank(v) ? undefined : v), schema.optional());
 
+/**
+ * Size limits for text and rows written through the resource API (docs/limits.md). They are far above
+ * what real invoices, imports and time billing produce, and keep one record from holding enough text
+ * or rows to stall the business's database while it is read.
+ */
+export const MAX_DOCUMENT_NUMBER_LENGTH = 100;
+/** Names, vendors, emails, titles, references and other one-line fields. */
+export const MAX_SHORT_TEXT_LENGTH = 500;
+/** A line's name (an item, or a project and service from billed time). */
+export const MAX_LINE_NAME_LENGTH = 1_000;
+/** Notes, terms and descriptions. */
+export const MAX_LONG_TEXT_LENGTH = 100_000;
+/** A line's description: far longer, for grouped time billing (src/shared/text-limits.ts). */
+export { MAX_LINE_DESCRIPTION_LENGTH };
+export const MAX_RESOURCE_LINES = 5_000;
+export const MAX_TOTAL_OCCURRENCES = 1_000;
+
+const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/;
+
+/**
+ * A text field as the write will store it: the writers turn whatever is sent into text with
+ * String(), so a list or number is measured the same way (["x…"] is stored as x…). Objects that the
+ * writers read fields from (an invoice's `email` settings) count as their own text only when they
+ * are lists.
+ */
+const asStoredText = (v: unknown): string | undefined => {
+  if (v === undefined || v === null) return undefined;
+  if (typeof v === "string") return v;
+  if (typeof v === "number" || typeof v === "boolean" || typeof v === "bigint") return String(v);
+  if (Array.isArray(v)) return String(v);
+  return undefined;
+};
+
+const maxText = (max: number) =>
+  z.preprocess(asStoredText, z.string().max(max, `must be at most ${max} characters`).optional());
+
+const documentNumber = z.preprocess(
+  asStoredText,
+  z
+    .string()
+    .trim()
+    .max(MAX_DOCUMENT_NUMBER_LENGTH, `must be at most ${MAX_DOCUMENT_NUMBER_LENGTH} characters`)
+    .refine((s) => !CONTROL_CHAR_RE.test(s), "cannot contain control characters")
+    .optional(),
+);
+
+const totalOccurrencesField = z.preprocess(
+  (v) => (isBlank(v) ? undefined : typeof v === "string" ? Number(v) : v),
+  z
+    .number()
+    .finite()
+    .min(0, `must be between 0 and ${MAX_TOTAL_OCCURRENCES}`)
+    .max(MAX_TOTAL_OCCURRENCES, `must be between 0 and ${MAX_TOTAL_OCCURRENCES}`)
+    .optional(),
+);
+
+const SHORT_TEXT_FIELDS = [
+  "vendor",
+  "vendor_name",
+  "vendorName",
+  "tname",
+  "categoryName",
+  "category_name",
+  "sourceName",
+  "source",
+  "sku",
+  "code",
+  "taxNumber",
+  "tax_number",
+  "name",
+  "fname",
+  "lname",
+  "firstName",
+  "lastName",
+  "first_name",
+  "last_name",
+  "organization",
+  "companyName",
+  "company_name",
+  "email",
+  "phone",
+  "title",
+  "category",
+  "poNumber",
+  "po_number",
+  "taxName1",
+  "taxName2",
+  "tax_name1",
+  "tax_name2",
+  "tax_name_1",
+  "tax_name_2",
+  "accountName",
+  "account_name",
+  "reference",
+] as const;
+
+const DOCUMENT_NUMBER_FIELDS = [
+  "invoiceNumber",
+  "invoice_number",
+  "estimateNumber",
+  "estimate_number",
+  "creditNumber",
+  "credit_number",
+  "billNumber",
+  "bill_number",
+  "number",
+  "profileNumber",
+  "profile_number",
+] as const;
+
+const LONG_TEXT_FIELDS = [
+  "notes",
+  "note",
+  "terms",
+  "description",
+  "memo",
+  "comment",
+  "comments",
+] as const;
+
 const DATE_FIELDS = [
   "date",
   "createDate",
@@ -84,6 +205,19 @@ const MONEY_FIELDS = [
 
 const lineSchema = z
   .object({
+    name: maxText(MAX_LINE_NAME_LENGTH),
+    description: maxText(MAX_LINE_DESCRIPTION_LENGTH),
+    category: maxText(MAX_SHORT_TEXT_LENGTH),
+    sku: maxText(MAX_SHORT_TEXT_LENGTH),
+    notes: maxText(MAX_LONG_TEXT_LENGTH),
+    note: maxText(MAX_LONG_TEXT_LENGTH),
+    memo: maxText(MAX_LONG_TEXT_LENGTH),
+    taxName1: maxText(MAX_SHORT_TEXT_LENGTH),
+    taxName2: maxText(MAX_SHORT_TEXT_LENGTH),
+    tax_name1: maxText(MAX_SHORT_TEXT_LENGTH),
+    tax_name2: maxText(MAX_SHORT_TEXT_LENGTH),
+    tax_name_1: maxText(MAX_SHORT_TEXT_LENGTH),
+    tax_name_2: maxText(MAX_SHORT_TEXT_LENGTH),
     qty: optional(numeric),
     quantity: optional(numeric),
     unitCost: optional(numeric),
@@ -101,11 +235,21 @@ const lineSchema = z
 
 const bodySchema = z
   .object({
+    ...Object.fromEntries(SHORT_TEXT_FIELDS.map((k) => [k, maxText(MAX_SHORT_TEXT_LENGTH)])),
+    ...Object.fromEntries(DOCUMENT_NUMBER_FIELDS.map((k) => [k, documentNumber])),
+    ...Object.fromEntries(LONG_TEXT_FIELDS.map((k) => [k, maxText(MAX_LONG_TEXT_LENGTH)])),
     ...Object.fromEntries(DATE_FIELDS.map((k) => [k, optional(isoDate)])),
     ...Object.fromEntries(MONEY_FIELDS.map((k) => [k, optional(numeric)])),
+    totalOccurrences: totalOccurrencesField,
+    total_occurrences: totalOccurrencesField,
+    numberOfInvoices: totalOccurrencesField,
     currencyCode: optional(currency),
     currency_code: optional(currency),
-    lines: optional(z.array(lineSchema)),
+    lines: optional(
+      z
+        .array(lineSchema)
+        .max(MAX_RESOURCE_LINES, `cannot have more than ${MAX_RESOURCE_LINES} lines`),
+    ),
   })
   .passthrough();
 
@@ -121,8 +265,29 @@ export function hasDuplicateTax(row: Record<string, unknown>): boolean {
   return a !== "" && a === b;
 }
 
+/** Other names the writers accept for a document's lines (recurring templates, journal entries). */
+const LINE_ALIASES = ["linesJson", "lines_json", "details", "entries"] as const;
+
+/** The lines sent under another name (a list, or a JSON string of one), if any. */
+function linesFromAlias(body: Record<string, unknown>): unknown[] | undefined {
+  for (const key of LINE_ALIASES) {
+    let sent = body[key];
+    if (typeof sent === "string") {
+      try {
+        sent = JSON.parse(sent);
+      } catch {
+        continue;
+      }
+    }
+    if (Array.isArray(sent)) return sent;
+  }
+  return undefined;
+}
+
 /** Throws an Error (mapped to HTTP 400 by the routes) describing every invalid field. */
-export function validateResourceBody(body: Record<string, unknown>): void {
+export function validateResourceBody(input: Record<string, unknown>): void {
+  const aliasLines = input.lines === undefined ? linesFromAlias(input) : undefined;
+  const body = aliasLines ? { ...input, lines: aliasLines } : input;
   const result = bodySchema.safeParse(body);
   if (!result.success) {
     const problems = result.error.issues.map((i) => `${i.path.join(".") || "body"}: ${i.message}`);

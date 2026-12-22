@@ -1136,11 +1136,15 @@ function buildNotification(
         "agreements.sent": `${label} was sent for signature`,
         "agreements.completion_resent": `Signed copy of ${label} resent to ${by}`,
         "agreements.completion_resend_failed": `Resending signed copy of ${label} to ${by} failed`,
+        "agreements.finish_failed": `The signed copy of ${label} couldn't be made`,
         "agreements.invoice_sent": `Invoice sent because ${label} was signed`,
         "agreements.recurring_activated": `Recurring template started because ${label} was signed`,
       };
       title = agreementTitles[ev.type] ?? title;
       if (ev.type === "agreements.declined" && p.reason) message = String(p.reason).slice(0, 300);
+      if (ev.type === "agreements.finish_failed")
+        message =
+          "Everyone signed, but the signed PDF couldn't be made or stored for a week, so it wasn't emailed. Downloading it from the agreement tries again and, once it works, emails it to everyone.";
       linkUrl = `/agreements/${entitySourceId}`;
     } else if (ev.type === "document.comment_added") {
       // "[Client] commented on invoice 0042 ($500.00) - [preview]", as FreshBooks words it (#353).
