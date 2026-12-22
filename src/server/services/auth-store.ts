@@ -905,12 +905,16 @@ export type PublicEntityType =
    */
   | "invoice_limited"
   | "estimate"
+  /** The same for an estimate: the invoice links its page gives out are limited ones too. */
+  | "estimate_limited"
   | "checkout_link"
   | "agreement_signer";
 
 /** The token types an entity type's lookups and revocations also cover. */
 function tokenTypesOf(entityType: PublicEntityType): PublicEntityType[] {
-  return entityType === "invoice" ? ["invoice", "invoice_limited"] : [entityType];
+  if (entityType === "invoice") return ["invoice", "invoice_limited"];
+  if (entityType === "estimate") return ["estimate", "estimate_limited"];
+  return [entityType];
 }
 
 export function getOrCreatePublicToken(
@@ -955,6 +959,16 @@ export function isLimitedInvoiceToken(sqlite: SqlLike, token: string): boolean {
     sqlite
       .prepare("SELECT 1 AS hit FROM public_tokens WHERE token = ? AND entity_type = ?")
       .get(token, "invoice_limited"),
+  );
+}
+
+/** Whether this is an estimate's limited link: the invoice links it leads to are limited too. */
+export function isLimitedEstimateToken(sqlite: SqlLike, token: string): boolean {
+  if (!token || token.length < 16 || token.length > 200) return false;
+  return Boolean(
+    sqlite
+      .prepare("SELECT 1 AS hit FROM public_tokens WHERE token = ? AND entity_type = ?")
+      .get(token, "estimate_limited"),
   );
 }
 

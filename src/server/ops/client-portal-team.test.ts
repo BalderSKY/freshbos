@@ -518,6 +518,22 @@ describe("client portal team: invoices and estimates only (#555)", () => {
     expect(limitedInv.token).not.toBe(fullInv.token);
     expect(limitedInv.url).toBe(`/view/invoice/${limitedInv.token}`);
 
+    // Their estimate links are limited too, so an estimate's invoice link is the limited one.
+    const kimEst = (await kim.call("GET", "/api/portal/documents")).json.data.estimates[0];
+    const holderEst = (await holder.call("GET", "/api/portal/documents")).json.data.estimates[0];
+    expect(kimEst.token).not.toBe(holderEst.token);
+    expect(kimEst.url).toBe(`/view/estimate/${kimEst.token}`);
+    expect(
+      (
+        s.t.sqlite
+          .prepare("SELECT entity_type FROM public_tokens WHERE token = ?")
+          .get(kimEst.token) as { entity_type: string }
+      ).entity_type,
+    ).toBe("estimate_limited");
+    expect((await s.browser().call("GET", `/api/public/estimates/${kimEst.token}`)).status).toBe(
+      200,
+    );
+
     // The share page doesn't get the portal cookie: the member's link has no payments without it.
     const anon = s.browser();
     for (const who of [kim, anon]) {

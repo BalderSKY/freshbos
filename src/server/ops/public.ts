@@ -70,6 +70,7 @@ import { invoiceLateFeeMinor, invoiceSchedule } from "../repositories/payment-sc
 import type { AttachmentDocumentKind } from "../repositories/files";
 import {
   getOrCreatePublicToken,
+  isLimitedEstimateToken,
   isLimitedInvoiceToken,
   resolvePublicToken,
 } from "../services/auth-store";
@@ -1048,7 +1049,7 @@ export const getEstimate = defineOp({
       .all();
     const raw = isRecord(est.rawJson) ? est.rawJson : {};
     const signature = isRecord(raw.signature) ? raw.signature : null;
-    const deposit = estimateDeposit(ctx, est);
+    const deposit = estimateDeposit(ctx, est, isLimitedEstimateToken(ctx.sqlite, token));
     return {
       ok: true as const,
       data: {
@@ -1141,7 +1142,7 @@ function estimateInvoiceDeleted(ctx: OpContext, estimateSourceId: string): boole
 }
 
 /** An estimate's deposit for the portal: what it asks for, its status, and whether the client can pay it now. */
-function estimateDeposit(ctx: OpContext, est: EstimateRow) {
+function estimateDeposit(ctx: OpContext, est: EstimateRow, limited = false) {
   const { amountMinor } = requestedDepositMinor(
     est.rawJson,
     currencyMinor(est.amount, est.currencyCode),
@@ -1174,7 +1175,7 @@ function estimateDeposit(ctx: OpContext, est: EstimateRow) {
       // A draft invoice isn't the client's to see yet.
       invoiceUrl: isInvoiceDraft(inv)
         ? null
-        : `${publicBase(ctx)}/view/invoice/${getOrCreatePublicToken(ctx.sqlite, "invoice", inv.sourceId)}`,
+        : `${publicBase(ctx)}/view/invoice/${getOrCreatePublicToken(ctx.sqlite, limited ? "invoice_limited" : "invoice", inv.sourceId)}`,
     };
   }
   const { dueMinor, status } = depositProgress(amountMinor, 0);
@@ -1225,7 +1226,7 @@ export const estimateCheckout = defineOp({
     // Before the estimate is converted: a currency Stripe can't charge is refused up front (#461).
     assertStripeCurrency(ctx, stripe, found.currencyCode || getBusinessProfile(ctx.db).currency);
     // The deposit the share page shows the client: the charge must be exactly that.
-    const shown = estimateDeposit(ctx, found);
+    const shown = estimateDeposit(ctx, found, isLimitedEstimateToken(ctx.sqlite, input.token));
     const invoiceToken = await oneAtATime(ctx.db, `estimate:${found.sourceId}`, async () =>
       invoiceForEstimatePayment(ctx, input.token),
     );
@@ -1296,7 +1297,12 @@ async function invoiceForEstimatePayment(ctx: OpContext, token: string): Promise
     throw new OpError(409, "This estimate's invoice can't be paid online.", {
       code: "not_payable",
     });
-  return getOrCreatePublicToken(ctx.sqlite, "invoice", inv.sourceId);
+  // An estimate's limited link leads to the invoice's limited link (no payment records).
+  return getOrCreatePublicToken(
+    ctx.sqlite,
+    isLimitedEstimateToken(ctx.sqlite, token) ? "invoice_limited" : "invoice",
+    inv.sourceId,
+  );
 }
 
 export const estimatePdf = defineOp({

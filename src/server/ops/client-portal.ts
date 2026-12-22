@@ -652,16 +652,24 @@ export const portalDocuments = defineOp({
           !isDeleted(est) &&
           !isDraftStatus(est.status, est.uiStatus, est.displayStatus, est.v3Status),
       )
-      .map((est) => ({
-        token: getOrCreatePublicToken(sqlite, "estimate", est.sourceId),
-        estimateNumber: est.estimateNumber ?? "",
-        status: est.uiStatus ?? est.v3Status ?? est.displayStatus ?? est.status ?? "",
-        isProposal: Boolean(est.isProposal),
-        createDate: est.createDate ?? "",
-        amount: fromThousandths(toThousandths(est.amount)),
-        currencyCode: est.currencyCode || fallbackCurrency,
-        url: `/view/estimate/${getOrCreatePublicToken(sqlite, "estimate", est.sourceId)}`,
-      }));
+      .map((est) => {
+        // A limited member's estimate link leads only to limited invoice links (no payment records).
+        const estToken = getOrCreatePublicToken(
+          sqlite,
+          full ? "estimate" : "estimate_limited",
+          est.sourceId,
+        );
+        return {
+          token: estToken,
+          estimateNumber: est.estimateNumber ?? "",
+          status: est.uiStatus ?? est.v3Status ?? est.displayStatus ?? est.status ?? "",
+          isProposal: Boolean(est.isProposal),
+          createDate: est.createDate ?? "",
+          amount: fromThousandths(toThousandths(est.amount)),
+          currencyCode: est.currencyCode || fallbackCurrency,
+          url: `/view/estimate/${estToken}`,
+        };
+      });
 
     // Payments on this client's visible invoices, plus payments recorded against the client directly.
     const invoiceNumbers = new Map(invoiceRows.map((inv) => [inv.sourceId, inv.invoiceNumber]));

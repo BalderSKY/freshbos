@@ -1751,6 +1751,41 @@ describe("Stripe Checkout for an invoice", () => {
     expect(stripe.created).toEqual([3000]);
   });
 
+  it("gives an estimate's limited link only the invoice's limited link", async () => {
+    const t = await setup({ stripeSecretKey: "sk_test_x", stripeWebhookSecret: "whsec_test" });
+    writeSettingsSection(t.db, "payments", { stripe: true, stripeWebhookSecret: "whsec_test" });
+    const est = createTypedResource(t.db, "estimates", {
+      currencyCode: "USD",
+      depositAmount: 30,
+      lines: [{ name: "Design", qty: 1, unitCost: "100.00" }],
+    }) as Record<string, any>;
+    const estId = String(est.sourceId);
+    await executeResourceAction(t.db, "estimates", estId, "mark_sent");
+    await executeResourceAction(t.db, "estimates", estId, "accept");
+    const limited = getOrCreatePublicToken(t.sqlite, "estimate_limited", estId);
+    t.signOut();
+    fakeStripe();
+    const typeOf = (url: string) =>
+      (
+        t.sqlite
+          .prepare("SELECT entity_type FROM public_tokens WHERE token = ?")
+          .get(decodeURIComponent(url.split("/view/invoice/")[1]!)) as { entity_type: string }
+      ).entity_type;
+    const paid = data(
+      await t.run(
+        "public.estimateCheckout",
+        { token: limited, pay: "deposit" },
+        "POST",
+        `/api/public/estimates/${limited}/checkout`,
+      ),
+    );
+    expect(typeOf(paid.invoiceUrl)).toBe("invoice_limited");
+    const page = data(
+      await t.run("public.estimate", { token: limited }, "GET", `/api/public/estimates/${limited}`),
+    ).data;
+    expect(typeOf(page.deposit.invoiceUrl)).toBe("invoice_limited");
+  });
+
   it("pays an accepted estimate's deposit on the invoice it becomes", async () => {
     const t = await setup({ stripeSecretKey: "sk_test_x", stripeWebhookSecret: "whsec_test" });
     writeSettingsSection(t.db, "payments", { stripe: true, stripeWebhookSecret: "whsec_test" });
