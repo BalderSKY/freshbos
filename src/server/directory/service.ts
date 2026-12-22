@@ -488,6 +488,15 @@ export class DirectoryService {
     return userId;
   }
 
+  /** Whether a business other than `businessId` keeps `userId` for an address it invited. */
+  private keptElsewhere(businessId: string, userId: string): boolean {
+    return Boolean(
+      this.sqlite
+        .prepare("SELECT 1 AS x FROM invitee_ids WHERE user_id = ? AND business_id != ? LIMIT 1")
+        .get(userId, businessId),
+    );
+  }
+
   /** The business no longer invites `userId` (the invite was deleted, or its address changed). */
   dropInviteeId(businessId: string, userId: string): void {
     this.sqlite
@@ -905,6 +914,9 @@ export class DirectoryService {
       .prepare("SELECT COUNT(*) AS n FROM business_memberships WHERE user_id = ?")
       .get(userId) as { n: number };
     if (Number(others.n) > 0) return;
+    // Another business still invites the address under this id: its link and the login it sets up
+    // are that business's, so they stay.
+    if (this.keptElsewhere(businessId, userId)) return;
     this.sqlite.prepare("DELETE FROM auth_tokens WHERE user_source_id = ?").run(userId);
     for (const table of ["oauth_access_token", "oauth_refresh_token", "oauth_consent"])
       this.sqlite.prepare(`DELETE FROM ${table} WHERE user_id = ?`).run(userId);
@@ -1302,7 +1314,12 @@ export class DirectoryService {
   /** Cancels open invite/reset links (an invitee's email was corrected). */
   revokeUserTokens(userId: string, businessId: string | null = null): void {
     if (businessId) this.revokeBusinessInviteToken(businessId, userId);
-    if (!businessId || !this.hasEstablishedLogin(businessId, userId))
+    // Only this business's link when the login is established, or another business still invites
+    // the address under the same id (its link is its own).
+    if (
+      !businessId ||
+      (!this.hasEstablishedLogin(businessId, userId) && !this.keptElsewhere(businessId, userId))
+    )
       this.sqlite.prepare("DELETE FROM auth_tokens WHERE user_source_id = ?").run(userId);
   }
 

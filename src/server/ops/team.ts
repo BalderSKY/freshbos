@@ -502,8 +502,12 @@ export const create = defineOp({
     const existingLogin = email ? await ctx.services.identity.findUserByEmail(email) : null;
     // One id per address in every business that invites it, login or not (the login's when it has
     // one): the id an invite answers with tells the inviter nothing about the address.
+    // Not for an address already on this team: that invite is refused, and the id kept for the
+    // existing member (createInvitedRecord's clean-up would drop it) stays theirs.
+    const onTeam =
+      Boolean(email) && listTeamMembers(ctx.db).some((m) => m.email.toLowerCase() === email);
     const inviteeId =
-      email && !deleted ? await ctx.services.identity.inviteeUserId(email) : undefined;
+      email && !deleted && !onTeam ? await ctx.services.identity.inviteeUserId(email) : undefined;
     // Someone with a login keeps the name typed here until they accept (then their own, from My
     // Account): the invite doesn't tell the inviter that the address has an account.
     if (deleted) {

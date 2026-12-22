@@ -10,14 +10,42 @@
  *   invite moves to the new address's id and the old address's link and invitation end.
  * - A restore makes no login for an id another business keeps for an address it invited.
  */
-import { afterEach, describe, expect, it } from "vite-plus/test";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import { writeSettingsSection } from "./settings-store";
 import { createSecondBusiness, createTestApp, TEST_BUSINESS, TEST_OWNER } from "./test-utils";
 
 type App = ReturnType<typeof createTestApp>;
 const apps: App[] = [];
 afterEach(() => {
   while (apps.length) apps.pop()!.close();
+  vi.unstubAllGlobals();
 });
+
+/** Each business sends with its own (faked) Resend account; returns the emails sent. */
+function emailFrom(...businesses: App[]) {
+  const sent: Array<{ to: string[]; text: string }> = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (_url: unknown, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body ?? "{}"));
+      sent.push({ to: body.to, text: body.text });
+      return new Response(JSON.stringify({ id: `m${sent.length}` }), { status: 200 });
+    }),
+  );
+  for (const app of businesses)
+    writeSettingsSection(app.db, "emails", {
+      provider: "resend",
+      apiKey: "re_test",
+      smtpFrom: "books@example.com",
+      transportChangedByRole: "owner",
+    });
+  return sent;
+}
+
+const emailedToken = (sent: Array<{ to: string[]; text: string }>, to: string, n: number) => {
+  const mail = sent.filter((m) => m.to.includes(to))[n];
+  return decodeURIComponent(/reset=([^&\s]+)/.exec(mail?.text ?? "")?.[1] ?? "");
+};
 
 let ipCounter = 0;
 const ip = () => ({ "cf-connecting-ip": `198.51.100.${(ipCounter++ % 250) + 1}` });
@@ -184,5 +212,101 @@ describe("invited addresses on an install with several businesses", { timeout: 6
       [samId, leeId],
     );
     expect(directory.service.loginEmailOf(leeId)).toBeNull();
+  });
+
+  describe("each business's invitation stays its own", () => {
+    /** Whether `token` still opens a set-password form at `app`. */
+    async function linkWorks(app: App, businessId: string | null, token: string) {
+      app.setCookie("");
+      const res = await app.request(
+        "GET",
+        `/api/auth/reset-password?token=${encodeURIComponent(token)}`,
+        undefined,
+        { ...ip(), ...(businessId ? { "x-freshbos-business": businessId } : {}) },
+      );
+      return res.status === 200;
+    }
+
+    it("deleting one business's invite leaves the other's link working", async () => {
+      const { acme, globex, acmeId } = await install();
+      const fromGlobex = await invite(globex, "lee@example.com");
+      const fromAcme = await invite(acme, "lee@example.com");
+      const deleted = await globex.request(
+        "DELETE",
+        `/api/team-members/${fromGlobex.data.sourceId}`,
+      );
+      expect(deleted.status, JSON.stringify(deleted.json)).toBe(200);
+      expect(await linkWorks(acme, acmeId, tokenOf(fromAcme.inviteUrl))).toBe(true);
+      // Lee can still set up a login with it.
+      const set = await acme.request(
+        "POST",
+        "/api/auth/reset-password",
+        { token: tokenOf(fromAcme.inviteUrl), password: PASSWORD },
+        { ...ip(), "x-freshbos-business": acmeId },
+      );
+      expect(set.status, JSON.stringify(set.json)).toBe(200);
+    });
+
+    it("correcting one business's invite leaves the other's link working", async () => {
+      const { acme, globex, acmeId } = await install();
+      const fromGlobex = await invite(globex, "lee@example.com");
+      const fromAcme = await invite(acme, "lee@example.com");
+      const fixed = await globex.request("PUT", `/api/team-members/${fromGlobex.data.sourceId}`, {
+        email: "lee.b@example.com",
+      });
+      expect(fixed.status, JSON.stringify(fixed.json)).toBe(200);
+      expect(await linkWorks(acme, acmeId, tokenOf(fromAcme.inviteUrl))).toBe(true);
+    });
+
+    it("using one business's emailed link first leaves the other's to accept with", async () => {
+      const { acme, globex, acmeId, globexId } = await install();
+      const sent = emailFrom(acme, globex);
+      await invite(globex, "lee@example.com");
+      await invite(acme, "lee@example.com");
+      const globexToken = emailedToken(sent, "lee@example.com", 0);
+      const acmeToken = emailedToken(sent, "lee@example.com", 1);
+      expect(globexToken && acmeToken).toBeTruthy();
+      const fromAcme = { inviteUrl: `https://books.example.com/login?reset=${acmeToken}` };
+      globex.setCookie("");
+      const set = await globex.request(
+        "POST",
+        "/api/auth/reset-password",
+        { token: globexToken, password: PASSWORD },
+        { ...ip(), "x-freshbos-business": globexId },
+      );
+      expect(set.status, JSON.stringify(set.json)).toBe(200);
+      // Acme's link still works: signing in with it accepts Acme's invitation.
+      expect(await linkWorks(acme, acmeId, tokenOf(fromAcme.inviteUrl))).toBe(true);
+      acme.setCookie("");
+      const login = await acme.request(
+        "POST",
+        "/api/auth/login",
+        {
+          identifier: "lee@example.com",
+          password: PASSWORD,
+          inviteToken: tokenOf(fromAcme.inviteUrl),
+        },
+        { ...ip(), ...ORIGIN },
+      );
+      expect(login.status, JSON.stringify(login.json)).toBe(200);
+      const after = (await acme.request("GET", "/api/businesses")).json.data as Array<{
+        businessId: string;
+        status: string;
+      }>;
+      expect(after.find((b) => b.businessId === acmeId)?.status).toBe("active");
+    });
+
+    it("a refused second invite of the same address keeps the id the first one has", async () => {
+      const { acme, globex } = await install();
+      const first = await invite(acme, "lee@example.com");
+      const again = await acme.request("POST", "/api/team-members", {
+        firstName: "Lee",
+        email: "lee@example.com",
+        role: "employee",
+      });
+      expect(again.status).toBe(400);
+      const fromGlobex = await invite(globex, "lee@example.com");
+      expect(fromGlobex.data.userSourceId).toBe(first.data.userSourceId);
+    });
   });
 });
