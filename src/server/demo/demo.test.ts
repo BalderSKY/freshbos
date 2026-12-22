@@ -9,6 +9,7 @@ import type { DemoConfig } from "./config";
 import { DEMO_MAX_FILE_BYTES, DEMO_MAX_TOTAL_BYTES, reserveDemoUpload } from "./uploads";
 import { verifyTurnstile } from "./turnstile";
 import {
+  DEMO_MAX_DOCUMENT_LINES,
   DEMO_MAX_TEMPLATES,
   DEMO_STATEMENTS_PER_DEMO,
   DEMO_WRITES_PER_DEMO,
@@ -263,6 +264,39 @@ describe("a demo's work limits", () => {
     expect((await app.request("POST", "/api/demo/end", {})).status).toBe(200);
   });
 
+  it.each([
+    ["POST", "/api/resources/invoices"],
+    ["POST", "/api/resources/recurringProfiles"],
+    ["POST", "/api/resources/creditNotes"],
+  ])("%s %s holds up to 100 lines", async (method, path) => {
+    const app = demoApp();
+    await start(app);
+    const clients = await app.request("GET", "/api/resources/clients");
+    const clientSourceId = clients.json.data[0].sourceId;
+    const lines = (n: number) =>
+      Array.from({ length: n }, (_, i) => ({ name: `Line ${i}`, qty: 1, unitCost: "1" }));
+    const body = { clientSourceId, frequency: "m", nextDate: "2099-01-01" };
+    const tooMany = await app.request(method, path, {
+      ...body,
+      lines: lines(DEMO_MAX_DOCUMENT_LINES + 1),
+    });
+    expect(tooMany).toMatchObject({ status: 413, json: { demo: "limit" } });
+    const asJson = await app.request(method, path, {
+      ...body,
+      linesJson: JSON.stringify(lines(DEMO_MAX_DOCUMENT_LINES + 1)),
+    });
+    expect(asJson.status).toBe(413);
+    const wrapped = await app.request(method, path, {
+      body: { ...body, lines: lines(DEMO_MAX_DOCUMENT_LINES + 1) },
+    });
+    expect(wrapped.status).toBe(413);
+    const fits = await app.request(method, path, {
+      ...body,
+      lines: lines(DEMO_MAX_DOCUMENT_LINES),
+    });
+    expect(fits.status).toBeLessThan(300);
+  });
+
   it("takes so many changes in all", async () => {
     const app = demoApp();
     const { id } = await start(app);
@@ -357,6 +391,17 @@ describe("a normal install (DEMO_MODE unset)", () => {
           })
         ).status,
       ).toBeLessThan(300);
+    const clients = await app.request("GET", "/api/resources/clients");
+    const lines = Array.from({ length: DEMO_MAX_DOCUMENT_LINES + 1 }, (_, i) => ({
+      name: `Line ${i}`,
+      qty: 1,
+      unitCost: "1",
+    }));
+    const invoice = await app.request("POST", "/api/resources/invoices", {
+      clientSourceId: clients.json.data[0]?.sourceId,
+      lines,
+    });
+    expect(invoice.status).toBeLessThan(300);
   });
 
   it("has no demo routes, session field, tables or limits", async () => {
