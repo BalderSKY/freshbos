@@ -1,3 +1,4 @@
+import { sha256Hex } from "../security/passwords";
 import { EMAIL_PROVIDER_NAMES } from "../../shared/email-providers";
 import { formatBusinessDate } from "../../shared/field-date-format";
 import type { EmailProvider } from "../../shared/email-providers";
@@ -391,6 +392,20 @@ export function resolveEmailTransportConfig(db: DatabaseClient): EmailTransportC
 }
 
 /**
+ * A fingerprint of where this business's email goes and the account it signs in with (provider,
+ * server, port, user, password, key). Recorded in the directory with whoever saved it, so a later
+ * restore that points the same record at another server no longer matches (account-mail.ts).
+ */
+export function emailTransportFingerprint(db: DatabaseClient): string {
+  const cfg = resolveEmailTransportConfig(db) as Record<string, unknown>;
+  const pick = ["provider", "host", "port", "secure", "user", "pass", "apiKey"].map((k) => [
+    k,
+    cfg[k] ?? null,
+  ]);
+  return sha256Hex(JSON.stringify(pick));
+}
+
+/**
  * What stops email from being sent with the provider in use, or null when it's ready. Said in the
  * "not configured" errors and on Settings → Email, so a missing piece is named instead of guessed.
  */
@@ -461,7 +476,17 @@ export function businessEmailIsInstallOwned(db: DatabaseClient): boolean {
   if (!isEmailConfigured(db)) return false;
   const cfg = resolveEmailTransportConfig(db);
   if (cfg.provider === "cloudflare") return true;
-  if (cfg.provider === "smtp") return str(readEnv("SMTP_HOST")) !== null;
+  if (cfg.provider === "smtp") {
+    // The Worker's server with a user and password from Settings → Email is the business's own
+    // account on that server (its Sent folder or log may be readable): install-owned only when
+    // the credentials in use come from the Worker too, or there are none.
+    if (str(readEnv("SMTP_HOST")) === null) return false;
+    const envUser = str(readEnv("SMTP_USER"));
+    const envPass = str(readEnv("SMTP_PASS"));
+    return (
+      (cfg.user === null || cfg.user === envUser) && (cfg.pass === null || cfg.pass === envPass)
+    );
+  }
   const envKey =
     str(readEnv("EMAIL_API_KEY")) ??
     (cfg.provider === "resend"
@@ -479,6 +504,14 @@ export function emailTransportChangedByRole(db: DatabaseClient): string | null {
   const emails = isRecord(settings.emails) ? settings.emails : null;
   const role = emails?.transportChangedByRole;
   return typeof role === "string" && role.trim() ? role.trim().toLowerCase() : null;
+}
+
+/** User id of whoever last saved this business's sending setup, or null when unknown. */
+export function emailTransportChangedByUserId(db: DatabaseClient): string | null {
+  const settings = readSettings(db) as Record<string, unknown>;
+  const emails = isRecord(settings.emails) ? settings.emails : null;
+  const id = emails?.transportChangedByUserId;
+  return typeof id === "string" && id.trim() ? id.trim() : null;
 }
 
 /**
