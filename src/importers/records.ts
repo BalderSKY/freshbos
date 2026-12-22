@@ -9,7 +9,15 @@
 import { foldSeededExpenseCategory } from "./expenses";
 import { journalEntryDate } from "./journal-and-team";
 import { importDomainRecord, normalizeEstimateStatus, normalizeInvoiceStatus } from "./index";
-import { decodeJwtPayload, isRecord, money, numberOrNull, sourceId, stringOrNull } from "./context";
+import {
+  decodeJwtPayload,
+  isRecord,
+  money,
+  numberOrNull,
+  refOrNull,
+  sourceId,
+  stringOrNull,
+} from "./context";
 import type { ImportContext, ImportIdentity, JsonRecord } from "./context";
 import type { SqliteDatabase } from "../db/d1-adapter";
 import { countryToCode } from "../shared/countries";
@@ -161,6 +169,58 @@ export function importLockDate(sqlite: SqliteDatabase): string | null {
 }
 
 /**
+ * The clients and invoices a FreshBooks record points to (its client, the invoice it pays or is
+ * billed on), wherever the importers read them from.
+ */
+function referencedParents(
+  endpointId: string,
+  raw: JsonRecord,
+): { clients: unknown[]; invoices: unknown[] } {
+  const clients: unknown[] = [];
+  const invoices: unknown[] = [];
+  const add = (from: JsonRecord) => {
+    if (endpointId !== "clients") clients.push(from.clientid, from.customerid, from.client_id);
+    if (endpointId !== "invoices") invoices.push(from.invoiceid, from.invoice_id);
+  };
+  add(raw);
+  if (isRecord(raw.entry)) add(raw.entry);
+  if (isRecord(raw.expense_profile)) add(raw.expense_profile);
+  if (endpointId === "invoicePaymentOptions") {
+    const resp = isRecord(raw.response) ? raw.response : raw;
+    const po = isRecord(resp.payment_options) ? resp.payment_options : resp;
+    invoices.push(raw.parentSourceId ?? po.entity_id);
+  }
+  return { clients, invoices };
+}
+
+/**
+ * Whether a record points to a client or invoice created in Freshbos (a row no import wrote) that
+ * happens to have the id FreshBooks uses for its own: importing it would file another client's
+ * documents, contacts, payments or time under that one.
+ */
+function localReferenceCheck(
+  sqlite: SqliteDatabase,
+  endpointId: string,
+): (raw: JsonRecord) => boolean {
+  const localOnly = (table: string, endpoint: string) =>
+    sqlite.prepare(
+      `SELECT 1 FROM "${table}" t WHERE t.source_id = ? AND NOT EXISTS (
+         SELECT 1 FROM source_records s WHERE s.endpoint_id = '${endpoint}' AND s.source_id = t.source_id
+       ) LIMIT 1`,
+    );
+  const localClient = localOnly("clients", "clients");
+  const localInvoice = localOnly("invoices", "invoices");
+  return (raw) => {
+    const { clients, invoices } = referencedParents(endpointId, raw);
+    const ids = (values: unknown[]) =>
+      new Set(values.map(refOrNull).filter((id): id is string => id !== null));
+    for (const id of ids(clients)) if (localClient.get(id)) return true;
+    for (const id of ids(invoices)) if (localInvoice.get(id)) return true;
+    return false;
+  };
+}
+
+/**
  * Imports one batch of raw records of an endpoint in a single transaction: the raw JSON in
  * `source_records`, the normalized rows (importDomainRecord), and the summary rows. When the
  * batch fails, each record is retried on its own so one bad record doesn't stop the rest; the
@@ -172,7 +232,7 @@ export function importRecordBatch(
   endpointId: string,
   records: unknown[],
 ): BatchResult {
-  const ctx = { ...context, overwrites: options.mode === "refresh" };
+  const ctx = { ...context, overwrites: options.mode === "refresh", runId: options.exportId };
   const { sqlite } = ctx;
   // Report snapshots are read-only data from FreshBooks, so they are always refreshed.
   const skipExisting = options.mode === "merge" && !endpointId.startsWith("report:");
@@ -184,6 +244,7 @@ export function importRecordBatch(
   const locallyCreated = localTable
     ? sqlite.prepare(`SELECT 1 FROM "${localTable}" WHERE source_id = ? LIMIT 1`)
     : null;
+  const pointsAtLocalRecord = localReferenceCheck(sqlite, endpointId);
   const issuedHere =
     endpointId === "invoiceProfiles"
       ? sqlite.prepare(
@@ -231,6 +292,12 @@ export function importRecordBatch(
     const claimsSeeded =
       endpointId === "expenseCategories" && !wasImported && foldSeededExpenseCategory(ctx, raw);
     if (!wasImported && !claimsSeeded && locallyCreated?.get(id)) {
+      result.conflicts.push(id);
+      return;
+    }
+    // Filed under a client (or against an invoice) created in Freshbos that has the same id as
+    // FreshBooks' own: that's someone else's, so the record isn't imported either.
+    if (pointsAtLocalRecord(raw)) {
       result.conflicts.push(id);
       return;
     }
@@ -578,8 +645,13 @@ export function linkTimeEntriesToInvoices(sqlite: SqliteDatabase): void {
     )
     .all() as Array<{ invoice_source_id: string; modern_time_entries_json: string }>;
 
+  // Only between records the import wrote: never onto a time entry created in Freshbos, or from
+  // an invoice created here, that shares an id with FreshBooks' own.
   const updateTe = sqlite.prepare(
-    "UPDATE time_entries SET invoice_source_id = ? WHERE source_id = ?",
+    `UPDATE time_entries SET invoice_source_id = ?
+     WHERE source_id = ?
+       AND EXISTS (SELECT 1 FROM source_records WHERE endpoint_id = 'timeEntries' AND source_id = ?)
+       AND EXISTS (SELECT 1 FROM source_records WHERE endpoint_id = 'invoices' AND source_id = ?)`,
   );
   for (const row of rows) {
     try {
@@ -587,7 +659,7 @@ export function linkTimeEntriesToInvoices(sqlite: SqliteDatabase): void {
       if (!Array.isArray(parsed)) continue;
       for (const item of parsed) {
         const teId = isRecord(item) ? stringOrNull(item.id) : stringOrNull(item);
-        if (teId) updateTe.run(row.invoice_source_id, teId);
+        if (teId) updateTe.run(row.invoice_source_id, teId, teId, row.invoice_source_id);
       }
     } catch {
       // ignore malformed JSON

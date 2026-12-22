@@ -42,7 +42,7 @@ import {
   publicRateLimit,
 } from "./public-shared";
 import { clientProject, projectIsDeleted } from "./projects";
-import { assertVisible, scopeWriteBody } from "./record-scope";
+import { assertVisible, mayHoldClientLink, scopeWriteBody } from "./record-scope";
 import { defineOp, OpError } from "./types";
 import type { OpContext } from "./types";
 import { rateLimitIp } from "../client-ip";
@@ -495,8 +495,9 @@ export const staffList = defineOp({
       ok: true as const,
       data: staffDto(ctx, listFor(ctx, kind, doc.sourceId)),
       // The page the client sees, for "View as client" (a project's client signs in instead).
+      // Only for those who may hold the client's link (mayHoldClientLink): a read creates none.
       shareUrl:
-        kind === "project"
+        kind === "project" || !mayHoldClientLink(ctx, kind)
           ? null
           : `/view/${kind}/${getOrCreatePublicToken(ctx.sqlite, kind, doc.sourceId)}`,
     };

@@ -20,7 +20,9 @@ import {
   deleteTeamMemberRecord,
   effectiveClientAccess,
   findTeamMemberByIdentifier,
+  isNotYetInvited,
   listTeamMembers,
+  markInvited,
   normalizeRoleName,
   parseRoleName,
   permissionsExceedEditor,
@@ -591,6 +593,8 @@ export const invite = defineOp({
     const clientLimit = clientAccessLimitOf(auth);
     if (clientLimit && !clientAccessWithin(effectiveClientAccess(ctx.db, member), clientLimit))
       throw new OpError(403, WIDER_CLIENT_ACCESS);
+    // A member the FreshBooks import added may accept from here on.
+    markInvited(ctx.db, member.userSourceId);
     return {
       ok: true as const,
       ...(await sendInvite(ctx, auth.member, member, inviteMessage({ message }))),
@@ -614,6 +618,15 @@ export const sendPasswordReset = defineOp({
     if (auth.member.role !== "owner" && member.level > auth.member.level) {
       throw new OpError(403, "You cannot modify a member with a higher role than yours");
     }
+    // The link signs whoever opens it in as the member, so (as for an invite) only someone who
+    // already has everything the member has may send it.
+    if (!inviterCovers(ctx, auth.member, member))
+      throw new OpError(
+        403,
+        "You cannot send a reset link to a member with more access than yours",
+      );
+    if (isNotYetInvited(ctx.db, member.userSourceId))
+      throw new OpError(400, "This member hasn't been invited yet. Send them an invite instead.");
     if (!canSendAccountEmail(ctx)) throw new EmailNotConfiguredError(ctx.db);
     // A login shared with other businesses is the person's own (#831): the link goes only through
     // mail no business reads (src/server/services/account-mail.ts), never through mail the sender
@@ -703,6 +716,22 @@ export const update = defineOp({
     }
     const denied = authorizeTeamMemberChange(ctx.db, auth.member, member, body);
     if (denied) throw new OpError(403, denied);
+    // A pending invite becomes Active only when its person accepts it (that applies the Client
+    // Access it waits for), as an archived or suspended one comes back Invited.
+    if (member.status === "Invited" && next.status === "Active")
+      body = { ...body, status: "Invited" };
+    const newEmail = typeof body.email === "string" ? body.email.trim().toLowerCase() : null;
+    const emailChange = newEmail !== null && newEmail !== member.email.toLowerCase();
+    // Bringing back a deleted member, or sending a member's links to another address, can hand
+    // their account to the editor: only someone who already has everything the member has may.
+    const restoring = member.status === "Deleted" && next.status !== "Deleted";
+    if ((restoring || emailChange) && !inviterCovers(ctx, auth.member, member))
+      throw new OpError(
+        403,
+        restoring
+          ? "You cannot restore a member with more access than yours"
+          : "You cannot change the email of a member with more access than yours",
+      );
     if (
       body.role !== undefined &&
       body.role !== null &&
@@ -718,12 +747,7 @@ export const update = defineOp({
     }
     assertProjectsVisible(ctx, member.assignedProjectIds, body.assignedProjectIds);
     // A login's sign-in email is the person's own: they change it in My Account (#729).
-    const newEmail = typeof body.email === "string" ? body.email.trim().toLowerCase() : null;
-    if (
-      newEmail !== null &&
-      newEmail !== member.email.toLowerCase() &&
-      (await ctx.services.identity.hasEstablishedLogin(member.userSourceId))
-    )
+    if (emailChange && (await ctx.services.identity.hasEstablishedLogin(member.userSourceId)))
       throw new OpError(
         400,
         "This person signs in with their own email. They can change it in My Account.",

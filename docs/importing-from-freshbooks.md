@@ -36,10 +36,15 @@ To see which FreshBooks features Freshbos has, and which are still missing, see
   of accounts. FreshBooks' chart of accounts is also kept for reference.
 - Team members, without access: they get no password and no invite email, and
   keep their FreshBooks role (admin, manager, employee, accountant or
-  contractor). Send each one an invite from Team Members when they should sign
-  in. People who are no longer active in FreshBooks come in archived. You (the
-  owner running the import) and anyone already on your team aren't added again.
-  This needs the `user:teams:read` scope, like every Read scope (see below).
+  contractor; a FreshBooks owner comes in as an admin). They can't sign in or
+  reset a password until you send them an invite from Team Members. People who
+  are no longer active in FreshBooks come in archived. You (the owner running
+  the import) and anyone already on your team aren't added again. An admin
+  running the import adds no one with more than they have themselves (role,
+  modules, permissions and clients, as with their invites), and none at all
+  without Invite Team Members. A role or status you change here stays when you
+  import again. This needs the `user:teams:read` scope, like every Read scope
+  (see below).
 - FreshBooks reports (invoice details, manual journal entries, payments collected, profit and loss,
   tax summary, trial balance), kept for reference
 - Your business details and logo, used only to fill settings that are still
@@ -202,7 +207,14 @@ run already rewrote every record imported earlier, so a first import makes no
 extra calls.
 If a FreshBooks record happens to have the same ID as a record you created in
 Freshbos, that FreshBooks record is not imported and the import lists it in
-its messages.
+its messages. So are the records that belong to it: when a FreshBooks client is
+skipped this way, its invoices, estimates, payments, credits, projects, time
+and expenses are skipped too, so none of them (or their contacts) land on your
+client with that ID.
+
+In the default mode, the contacts of a client imported earlier stay as you left
+them: a contact you removed or changed doesn't come back with a new invoice. A
+contact you kept out of the client portal stays out in both modes.
 
 Receipts that were already downloaded are not downloaded again.
 

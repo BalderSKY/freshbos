@@ -134,7 +134,7 @@ import {
   currencyUnsupportedMessage,
   stripeCanCharge,
 } from "../payments/stripe-currencies";
-import { canSeeClient } from "./record-scope";
+import { canSeeClient, mayHoldClientLink } from "./record-scope";
 import {
   FIRST_CHECK_MS,
   isCheckoutRecorded,
@@ -201,6 +201,14 @@ export const shareLink = defineOp({
       .where(eq(spec.table.sourceId, sourceId))
       .get();
     if (!row) throw new OpError(404, `${spec.label} not found`);
+    // The link acts as the client: not for a read-only token or app, or read-only Invoices access.
+    if (kind !== "checkout_link" && !mayHoldClientLink(ctx, kind))
+      throw new OpError(
+        403,
+        ctx.session?.readOnly
+          ? "This access token is read-only"
+          : `You can't share this ${kind} with read-only access`,
+      );
     // Client Access: no share link for a document of a client the member can't see.
     if (kind !== "checkout_link") {
       const doc = ctx.sqlite

@@ -13,7 +13,7 @@ import { isRecord, money, numberOrNull, stringOrNull } from "./context";
 import type { ImportContext, JsonRecord } from "./context";
 import { DEFAULT_CHART_OF_ACCOUNTS } from "../server/repositories/chart-of-accounts";
 import { formatMinor, moneyScale, parseMinor } from "../shared/money";
-import { parseRoleName } from "../shared/roles";
+import { NOT_INVITED_KEY, parseRoleName, roleWithin } from "../shared/roles";
 import type { RoleName } from "../shared/roles";
 
 const pad = (n: number) => String(n).padStart(2, "0");
@@ -371,11 +371,37 @@ export function teamRoleFor(value: unknown): RoleName {
 }
 
 /**
+ * What an imported person gets on the team: Invited, marked as not invited yet (NOT_INVITED_KEY: no
+ * reset or invite link lets them in until someone sends an invite), never Owner, and nothing beyond
+ * what the member running the import could give them in an invite (ctx.teamLimits). Client Access
+ * waits for the invite to be accepted (the team default then), within the importer's own.
+ */
+export function importedMemberAccess(ctx: ImportContext, freshbooksRole: unknown) {
+  const limits = ctx.teamLimits ?? null;
+  const { role, customPermissions } = roleWithin(teamRoleFor(freshbooksRole), limits);
+  return {
+    role,
+    customPermissions,
+    clientAccess: null,
+    clientAccessPending: true,
+    clientAccessCap: limits?.clientAccessCap ?? null,
+    [NOT_INVITED_KEY]: true,
+  };
+}
+
+/** Whether this import may add people to the team (TeamImportLimits.mayAddMembers). */
+export function mayImportTeam(ctx: ImportContext): boolean {
+  return !ctx.teamLimits || ctx.teamLimits.mayAddMembers;
+}
+
+/**
  * Adds a FreshBooks team member as a Freshbos team member without access (status Invited, no
- * password, no invite sent). Skips the person running the import and anyone already on the team
- * (same email); a member imported earlier is left as it is, so changes made in Freshbos are kept.
+ * password, no invite sent: importedMemberAccess). Skips the person running the import and anyone
+ * already on the team (same email); a member imported earlier is left as it is, so changes made in
+ * Freshbos are kept.
  */
 export function importTeamMember(ctx: ImportContext, raw: JsonRecord): void {
+  if (!mayImportTeam(ctx)) return;
   const uuid = stringOrNull(raw.uuid ?? raw.id);
   const email = stringOrNull(raw.email)?.trim().toLowerCase();
   if (!uuid || !email) return;
@@ -388,7 +414,8 @@ export function importTeamMember(ctx: ImportContext, raw: JsonRecord): void {
 
   const firstName = stringOrNull(raw.first_name)?.trim() || email.split("@")[0]!;
   const lastName = stringOrNull(raw.last_name)?.trim() ?? "";
-  const role = teamRoleFor(raw.business_role_name ?? raw.role);
+  const access = importedMemberAccess(ctx, raw.business_role_name ?? raw.role);
+  const role = access.role;
   const active = raw.active !== false;
   const status = active ? "Invited" : "Archived";
   const vis = active ? 0 : 1;
@@ -407,14 +434,12 @@ export function importTeamMember(ctx: ImportContext, raw: JsonRecord): void {
     username,
     email,
     phone,
-    role,
     jobTitle,
     billableRate: 0,
     status,
     vis_state: vis,
     assignedProjectIds: [],
-    clientAccess: null,
-    clientAccessPending: true,
+    ...access,
     freshbooks_team_member_uuid: uuid,
   };
 
@@ -458,7 +483,6 @@ export function importTeamMember(ctx: ImportContext, raw: JsonRecord): void {
         name: [firstName, lastName].filter(Boolean).join(" "),
         visibilityState: vis,
         active,
-        customPermissions: null,
         ...common,
       }),
     );

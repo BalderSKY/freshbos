@@ -211,12 +211,34 @@ export function canSeeSentEmail(ctx: OpContext, row: unknown): boolean {
 }
 
 /**
- * A sent email as this member may read it: links in its body that open a document they can't see
- * without signing in are removed (redactDocumentLinks). Owners see it as stored.
+ * Whether the caller may be handed a client's link to this document (its public page, where anyone
+ * holding the link acts as the client: accepts, comments, pays). Not a read-only token or app,
+ * which may not change anything, nor a member whose Invoices access is read-only (an Accountant):
+ * only those who may send the document hold the link that goes with it.
+ */
+export function mayHoldClientLink(ctx: OpContext, kind: "invoice" | "estimate"): boolean {
+  const session = ctx.session;
+  if (!session || session.readOnly === true) return false;
+  if (session.member.role === "owner") return true;
+  const { modules, capabilities } = session.member.permissions;
+  return kind === "invoice"
+    ? modules.invoices === true && capabilities.canCreateInvoices === true
+    : modules.estimates === true;
+}
+
+/**
+ * A sent email as this member may read it: links in its body that open a document without signing
+ * in are removed (redactDocumentLinks) unless they may hold that link (mayHoldClientLink). Owners
+ * see it as stored, except through a read-only token or app.
  */
 export function visibleSentEmail<T>(ctx: OpContext, row: T): T {
-  if (!ctx.session || ctx.session.member.role === "owner" || !isRecord(row)) return row;
-  const modules = ctx.session.member.permissions.modules;
+  if (!ctx.session || !isRecord(row)) return row;
+  if (ctx.session.member.role === "owner" && ctx.session.readOnly !== true) return row;
+  const modules = {
+    ...ctx.session.member.permissions.modules,
+    invoices: mayHoldClientLink(ctx, "invoice"),
+    estimates: mayHoldClientLink(ctx, "estimate"),
+  };
   const out: Record<string, unknown> = { ...row };
   for (const k of ["body", "bodyHtml", "body_html", "message", "previewUrl", "preview_url"])
     if (typeof out[k] === "string") out[k] = redactDocumentLinks(out[k] as string, modules);
