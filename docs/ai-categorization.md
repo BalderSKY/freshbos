@@ -79,6 +79,6 @@ The other providers work locally with their API keys.
 - `POST /api/expenses/ai/suggestions/:expenseSourceId` `{ action: "accept" | "reject", categorySourceId? }`
 - `GET /api/banking/transactions/:transactionId/ai-category`: the AI's category for an unmatched bank charge, with `confident`, `probability`, `model` and `reason` (Banking access, cached on the transaction).
 
-These work on every expense in the business, so they're limited to roles that can see all expenses (not employees).
+These work on every expense in the business, so they're limited to roles that can see all expenses (not employees). Changing the provider or its key in Settings → AI also requires Banking access.
 
 Code: `src/server/ai/decider.ts` (the provider interface), `src/server/ai/categorize.ts` (the categorizer and background job), `src/server/ai/bank-category.ts` (bank transactions).

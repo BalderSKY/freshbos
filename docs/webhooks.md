@@ -91,7 +91,7 @@ And this body:
 What `data` leaves out:
 
 - FreshBooks' raw import data, and any field that looks like a credential (tokens, secrets, passwords, keys).
-- Anything the person who set up the webhook couldn't open themselves. A webhook acts for the owner or admin who last saved it, with their role's permissions. If that person is removed or is no longer an owner or admin, the webhook stops sending (the Settings page says so). Saving the webhook again makes it act for you.
+- Anything the person who set up the webhook couldn't open themselves. A webhook acts for the owner or admin who last saved it, with their role's permissions. If that person is removed or is no longer an owner or admin, the webhook stops sending (the Settings page says so). Saving the webhook again makes it act for you, for events still waiting to be sent too.
 
 ## Retries and the delivery log
 
@@ -101,7 +101,7 @@ Deliveries are sent by the database's background job (the Durable Object alarm),
 
 Delivery is **at least once**: if a send is cut off, it's sent again. Use `Freshbos-Event-Id` (or `id` in the body) to ignore an event you've already handled.
 
-**Deliveries** on each webhook shows the last 50: the event, the status, what your URL answered and the body that was sent. **Redeliver** sends an event again (with the same event id and body). The log keeps 30 days.
+**Deliveries** on each webhook shows the last 50: the event, the status, what your URL answered and the body that was sent. **Redeliver** sends an event again (with the same event id and body). You see and redeliver only events for records you can open yourself. The log keeps 30 days.
 
 ## Which URLs are allowed
 

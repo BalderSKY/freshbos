@@ -8,7 +8,9 @@
  * for, or moved to, a hidden client.
  */
 import { beforeAll, describe, expect, it } from "vite-plus/test";
+import { readSettings } from "../settings-store";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
+import { deliverWebhooks, queueWebhookEvents } from "../webhooks/webhooks";
 import { opCaller } from "./domain-test-helpers";
 
 type App = ReturnType<typeof createTestApp>;
@@ -560,6 +562,173 @@ describe("webhooks", () => {
       n: number;
     };
     expect(after.n).toBe(before.n + 1);
+  });
+
+  /** The owner's webhook, with an event for a Globex invoice, a Globex agreement and an Acme invoice. */
+  async function ownersWebhook() {
+    as("owner");
+    const hook = await t.request("POST", "/api/integrations/webhooks", {
+      url: "https://hooks.example.com/owner",
+      events: ["invoice.create", "agreement.signed"],
+    });
+    expect(hook.status).toBe(201);
+    const invoice = async (clientSourceId: string, notes: string) => {
+      const res = await t.request("POST", "/api/resources/invoices", {
+        clientSourceId,
+        notes,
+        lines: [{ name: "Advice", qty: 1, unitCost: 5 }],
+      });
+      expect(res.status).toBe(201);
+      return res.json.data.sourceId as string;
+    };
+    const hidden = await invoice(globex, "Globex merger work");
+    const agreement = await t.request("POST", "/api/agreements", {
+      title: "Globex merger agreement",
+      bodyHtml: "<p>Advice.</p>",
+      clientSourceId: globex,
+      signers: [{ name: "Sam Client", email: "sam@example.com" }],
+    });
+    expect(agreement.status, JSON.stringify(agreement.json)).toBe(201);
+    queueWebhookEvents({ db: t.db, sqlite: t.sqlite }, "agreements.signed", {
+      sourceId: agreement.json.data.sourceId,
+    });
+    const shown = await invoice(acme, "Acme work");
+    return {
+      id: hook.json.data.id as string,
+      hidden: [hidden, agreement.json.data.sourceId as string],
+      shown,
+    };
+  }
+
+  it("the log and Redeliver leave out a hidden client's records", async () => {
+    const hook = await ownersWebhook();
+    t.sqlite.prepare("UPDATE webhook_deliveries SET status = 'succeeded'").run();
+    const log = async (who: "owner" | "admin") =>
+      (await as(who).request("GET", `/api/integrations/webhooks/${hook.id}/deliveries`)).json
+        .data as Array<{ id: string; objectId: string }>;
+    const all = await log("owner");
+    expect(all.map((d) => d.objectId).sort()).toEqual([...hook.hidden, hook.shown].sort());
+    const visible = await log("admin");
+    expect(visible.map((d) => d.objectId)).toEqual([hook.shown]);
+    expect(JSON.stringify(visible)).not.toContain("Globex");
+
+    const redeliver = async (who: "owner" | "admin", id: string) =>
+      (await as(who).request("POST", `/api/integrations/webhook-deliveries/${id}/redeliver`, {}))
+        .status;
+    for (const d of all)
+      expect(await redeliver("admin", d.id)).toBe(d.objectId === hook.shown ? 201 : 404);
+    for (const d of all) expect(await redeliver("owner", d.id)).toBe(201);
+  });
+
+  it("an event still waiting is checked again when someone else saves the webhook", async () => {
+    const hook = await ownersWebhook();
+    const moved = await as("admin").request("PUT", `/api/integrations/webhooks/${hook.id}`, {
+      url: "https://hooks.example.net/admins-own",
+    });
+    expect(moved.status).toBe(200);
+    const sent: string[] = [];
+    await deliverWebhooks(
+      { db: t.db, sqlite: t.sqlite },
+      {
+        fetch: async (url, init) => {
+          if (url === "https://hooks.example.net/admins-own") sent.push(String(init?.body));
+          return new Response("ok");
+        },
+        resolve: async () => ["93.184.215.14"],
+      },
+    );
+    expect(sent.map((body) => JSON.parse(body).object_id)).toEqual([hook.shown]);
+    const states = t.sqlite
+      .prepare("SELECT status FROM webhook_deliveries WHERE webhook_source_id = ? ORDER BY id")
+      .all(hook.id) as Array<{ status: string }>;
+    expect(states.map((s) => s.status)).toEqual(["failed", "failed", "succeeded"]);
+  });
+});
+
+describe("project team", () => {
+  it("a member limited to some clients can't put anyone on a hidden client's project", async () => {
+    const acmeProject = (
+      await as("owner").request("POST", "/api/resources/projects", {
+        title: "Acme Website",
+        clientSourceId: acme,
+      })
+    ).json.data.sourceId as string;
+    const assign = (who: "owner" | "admin", assignedProjectIds: string[]) =>
+      as(who).request("PUT", `/api/team-members/${teamIds.employee}`, { assignedProjectIds });
+
+    expect((await assign("admin", [globexProject])).status).toBe(403);
+    expect((await assign("admin", ["no-such-project"])).status).toBe(403);
+    expect((await assign("admin", [acmeProject])).status).toBe(200);
+    const invited = await as("admin").request("POST", "/api/team-members", {
+      firstName: "Casey",
+      lastName: "Second",
+      email: "second@example.com",
+      role: "employee",
+      assignedProjectIds: [globexProject],
+    });
+    expect(invited.status).toBe(403);
+
+    // A project the owner put them on stays when the admin saves the member.
+    expect((await assign("owner", [acmeProject, globexProject])).status).toBe(200);
+    const kept = await assign("admin", [globexProject]);
+    expect(kept.status).toBe(200);
+    expect(kept.json.data.assignedProjectIds).toEqual([globexProject]);
+  });
+});
+
+describe("the AI provider", () => {
+  it("only someone who sees every expense picks where expenses are sent", async () => {
+    const made = await as("owner").request("POST", "/api/team-members", {
+      firstName: "Casey",
+      lastName: "Noexpenses",
+      email: "no-expenses@example.com",
+      role: "admin",
+      permissions: { modules: { expenses: false } },
+    });
+    expect(made.status, JSON.stringify(made.json)).toBe(201);
+    t.setCookie("");
+    const token = new URL(made.json.inviteUrl).searchParams.get("reset");
+    await t.request("POST", "/api/auth/reset-password", { token, password: "a-long-password-1" });
+    const noExpenses = t.getCookie();
+    expect((await t.request("GET", "/api/resources/expenses")).status).toBe(403);
+
+    const madeNoBanking = await as("owner").request("POST", "/api/team-members", {
+      firstName: "Casey",
+      lastName: "Nobanking",
+      email: "no-banking@example.com",
+      role: "admin",
+      permissions: { modules: { banking: false } },
+    });
+    expect(madeNoBanking.status, JSON.stringify(madeNoBanking.json)).toBe(201);
+    t.setCookie("");
+    const tokenNoBanking = new URL(madeNoBanking.json.inviteUrl).searchParams.get("reset");
+    await t.request("POST", "/api/auth/reset-password", {
+      token: tokenNoBanking,
+      password: "a-long-password-1",
+    });
+    const noBanking = t.getCookie();
+
+    const save = (cookie: string, body: Record<string, unknown>) => {
+      t.setCookie(cookie);
+      return t.request("PUT", "/api/settings/ai", body);
+    };
+    const ai = () => readSettings(t.db).ai as Record<string, unknown>;
+    for (const cookie of [noExpenses, noBanking, cookies.admin]) {
+      const res = await save(cookie, { provider: "openai", apiKey: "sk-admins-own" });
+      expect(res.status).toBe(403);
+    }
+    expect(ai()).toMatchObject({ provider: "", apiKey: "" });
+
+    expect((await save(owner, { provider: "openai", apiKey: "sk-owners" })).status).toBe(200);
+    for (const cookie of [noExpenses, noBanking, cookies.admin]) {
+      expect((await save(cookie, { apiKey: "sk-admins-own" })).status).toBe(403);
+      expect((await save(cookie, { apiKey: null })).status).toBe(403);
+      expect((await save(cookie, { provider: "gemini" })).status).toBe(403);
+      // The page saves the whole form: with the provider and key as they are, that still works.
+      const same = await save(cookie, { provider: "openai", apiKey: "", autoApplyThreshold: 90 });
+      expect(same.status, JSON.stringify(same.json)).toBe(200);
+    }
+    expect(ai()).toMatchObject({ provider: "openai", apiKey: "sk-owners" });
   });
 });
 

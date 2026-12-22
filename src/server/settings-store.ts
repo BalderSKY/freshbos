@@ -354,8 +354,8 @@ function mergeSection(current: unknown, update: unknown): unknown {
     if (/Set$/.test(k) && isSecretKey(k.slice(0, -3))) continue; // derived flag, never stored
     if (isSecretKey(k)) {
       if (v === null) delete base[k];
-      else if (typeof v === "string" && v.length > 0) base[k] = v;
-      // "" or undefined: unchanged
+      else if (typeof v === "string" && v.trim().length > 0) base[k] = v;
+      // Blank or undefined: unchanged
       continue;
     }
     base[k] = isRecord(v) && isRecord(base[k]) ? mergeSection(base[k], v) : v;
