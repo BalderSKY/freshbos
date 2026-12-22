@@ -4,7 +4,8 @@
  * can't read when the login isn't that business's alone. See docs/multiple-businesses.md.
  */
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
-import { configureEmailBinding } from "./services/email-service";
+import { configureEmailBinding, emailTransportFingerprint } from "./services/email-service";
+import { updateTeamMemberRecord } from "./services/auth-service";
 import { writeSettingsSection } from "./settings-store";
 import { createSecondBusiness, createTestApp, TEST_BUSINESS, TEST_OWNER } from "./test-utils";
 
@@ -43,14 +44,18 @@ function fakeResend() {
  * The business's own Resend account, saved by its owner `ownerEmail`: whoever set it up reads
  * everything sent through it.
  */
-const ownMail = (app: App, key: string, from: string, ownerEmail: string) =>
+const ownMail = async (app: App, key: string, from: string, ownerEmail: string) => {
+  const userId = app.world.directory.service.findUserByEmail(ownerEmail)!.userId;
   writeSettingsSection(app.db, "emails", {
     provider: "resend",
     apiKey: key,
     smtpFrom: from,
     transportChangedByRole: "owner",
-    transportChangedByUserId: app.world.directory.service.findUserByEmail(ownerEmail)!.userId,
+    transportChangedByUserId: userId,
   });
+  // As saving Settings → Email does: the directory notes who saved this setup.
+  await app.services.identity.noteMailTransportSaver(userId, emailTransportFingerprint(app.db));
+};
 
 const INSTALL_MAIL = {
   vars: {
@@ -85,8 +90,8 @@ async function install(env: Parameters<typeof createTestApp>[0] = {}) {
   apps.push(globex);
   await setUp(globex, SAM, "Globex Ltd.");
   fakeResend();
-  ownMail(acme, "re_acme", "books@acme.example.com", TEST_OWNER.email);
-  ownMail(globex, "re_globex", "books@globex.example.com", SAM.email);
+  await ownMail(acme, "re_acme", "books@acme.example.com", TEST_OWNER.email);
+  await ownMail(globex, "re_globex", "books@globex.example.com", SAM.email);
   const settle = async () => {
     await Promise.all(deferred.splice(0));
     await new Promise((r) => setTimeout(r, 20));
@@ -104,7 +109,7 @@ describe("account links and a business's own mail", { timeout: 60_000 }, () => {
     apps.push(acme);
     await setUp(acme, TEST_OWNER, "Acme Inc.");
     fakeResend();
-    ownMail(acme, "re_acme", "books@acme.example.com", TEST_OWNER.email);
+    await ownMail(acme, "re_acme", "books@acme.example.com", TEST_OWNER.email);
     acme.setCookie("");
     const res = await acme.request(
       "POST",
@@ -346,6 +351,30 @@ describe("a shared login's links and the mail of one business", { timeout: 60_00
     await forgot(globex, TEST_OWNER.email);
     await settle();
     expect(sent.filter((m) => m.text.includes("reset="))).toEqual([]);
+  });
+
+  it("a restore that rewrites who owns a business and saved its mail doesn't route resets there", async () => {
+    const { globex, jane, settle } = await janeInGlobex();
+    // Sam makes Jane an Owner of Globex too. Globex's mail is Sam's.
+    expect(
+      (
+        await globex.request("PUT", `/api/team-members/${jane}`, {
+          role: "owner",
+          password: SAM.password,
+        })
+      ).status,
+    ).toBe(200);
+    // A backup Sam edited and restored: he's an Admin in it, and Jane saved its mail setup.
+    const sam = globex.world.directory.service.findUserByEmail(SAM.email)!.userId;
+    updateTeamMemberRecord(globex.db, sam, { role: "admin" }, { ceiling: null });
+    writeSettingsSection(globex.db, "emails", {
+      transportChangedByRole: "owner",
+      transportChangedByUserId: jane,
+    });
+    sent = [];
+    await forgot(globex, TEST_OWNER.email);
+    await settle();
+    expect(sent.filter((m) => m.key === "re_globex")).toEqual([]);
   });
 
   it("an owner's reset goes through a business's mail only if they saved its setup", async () => {

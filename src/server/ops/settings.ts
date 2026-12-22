@@ -18,6 +18,7 @@ import { listTeamMembers } from "../services/auth-service";
 import {
   createEmailTransport,
   emailSetupProblem,
+  emailTransportFingerprint,
   emailTransportNeedsOwnerReview,
   fromAddressIsBusinessEmail,
   isEmailConfigured,
@@ -678,6 +679,13 @@ export const updateSection = defineOp({
     );
     // A replaced or removed logo: its downscaled document copy goes too (#587).
     if (section === "business") await dropReplacedLogoCopy(ctx, beforeAll.business, data);
+    // The Owner who changed where the business's email goes: recorded in the directory with the
+    // setup it now has, where a restore can't rewrite it (account-mail.ts).
+    if (section === "emails" && changedEmailFields.length > 0 && auth.member.role === "owner")
+      await ctx.services.identity.noteMailTransportSaver(
+        auth.userSourceId,
+        emailTransportFingerprint(ctx.db),
+      );
     // Notify the owner(s) via the previous email setup whenever outgoing email transport changes.
     if (
       section === "emails" &&

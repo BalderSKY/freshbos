@@ -1,3 +1,4 @@
+import { sha256Hex } from "../security/passwords";
 import { EMAIL_PROVIDER_NAMES } from "../../shared/email-providers";
 import { formatBusinessDate } from "../../shared/field-date-format";
 import type { EmailProvider } from "../../shared/email-providers";
@@ -388,6 +389,20 @@ export function resolveEmailTransportConfig(db: DatabaseClient): EmailTransportC
   if (!apiKey && provider === "postmark") apiKey = str(readEnv("POSTMARK_SERVER_TOKEN"));
   if (!apiKey) apiKey = str(emails.apiKey);
   return { ...smtp, provider, apiKey };
+}
+
+/**
+ * A fingerprint of where this business's email goes and the account it signs in with (provider,
+ * server, port, user, password, key). Recorded in the directory with whoever saved it, so a later
+ * restore that points the same record at another server no longer matches (account-mail.ts).
+ */
+export function emailTransportFingerprint(db: DatabaseClient): string {
+  const cfg = resolveEmailTransportConfig(db) as Record<string, unknown>;
+  const pick = ["provider", "host", "port", "secure", "user", "pass", "apiKey"].map((k) => [
+    k,
+    cfg[k] ?? null,
+  ]);
+  return sha256Hex(JSON.stringify(pick));
 }
 
 /**

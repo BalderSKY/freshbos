@@ -25,7 +25,9 @@
  * For a shared login, the Owner exception (and the relay to a business they own, which asks that
  * business the same question) is narrower still: the person must be the business's only active
  * Owner and must have saved its sending setup themselves. Any owner can make a teammate an Owner,
- * and the mail account is whoever saved it, so otherwise someone else could read the link.
+ * and the mail account is whoever saved it, so otherwise someone else could read the link. Both are
+ * checked in the directory too (sole active Owner there; the saver and a fingerprint of the setup,
+ * noted when an Owner changed it), since a restored backup rewrites the business's own records.
  */
 import type { OpContext } from "../ops/types";
 import { countActiveOwners, getTeamMemberByUserId } from "./auth-service";
@@ -33,6 +35,7 @@ import {
   businessEmailIsInstallOwned,
   emailTransportChangedByRole,
   emailTransportChangedByUserId,
+  emailTransportFingerprint,
   installEmailConfig,
   isEmailConfigured,
   sendEmail,
@@ -75,13 +78,18 @@ export async function accountMailRoute(
   if (facts.onlyHere && businessMailAllowed) return { via: "business", sentBy: here };
   if (installEmailConfig(ctx.db)) return { via: "install", sentBy: "install" };
   if (!ownerFallback) return { via: "none" };
+  // The business's own records say so, and so does the directory, which a restore of this business
+  // can't rewrite: they're its only active Owner, and the sending setup is the one they last saved.
   const ownMailHere =
     businessMailAllowed &&
     facts.ownerHere &&
+    facts.soleOwnerHere &&
     member?.role === "owner" &&
     member.status === "Active" &&
     countActiveOwners(ctx.db) === 1 &&
-    emailTransportChangedByUserId(ctx.db) === userId;
+    emailTransportChangedByUserId(ctx.db) === userId &&
+    facts.transportSaver?.userId === userId &&
+    facts.transportSaver.fingerprint === emailTransportFingerprint(ctx.db);
   if (ownMailHere) return { via: "business", sentBy: here };
   if (facts.ownerOf) return { via: "relay", businessId: facts.ownerOf };
   return { via: "none" };

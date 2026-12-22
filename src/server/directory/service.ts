@@ -2077,7 +2077,13 @@ export class DirectoryService {
   accountMailFacts(
     businessId: string,
     userId: string,
-  ): { onlyHere: boolean; ownerHere: boolean; ownerOf: string | null } {
+  ): {
+    onlyHere: boolean;
+    ownerHere: boolean;
+    ownerOf: string | null;
+    soleOwnerHere: boolean;
+    transportSaver: { userId: string; fingerprint: string } | null;
+  } {
     const rows = this.listBusinessesOf(userId);
     const here = rows.find((b) => b.businessId === businessId);
     const elsewhere = this.sqlite
@@ -2087,11 +2093,46 @@ export class DirectoryService {
     const owned = others
       .filter((b) => b.status === "active" && b.roleLabel === "Owner")
       .sort((a, b) => String(b.lastUsedAt ?? "").localeCompare(String(a.lastUsedAt ?? "")));
+    const owners = this.sqlite
+      .prepare(
+        "SELECT COUNT(*) AS n FROM business_memberships WHERE business_id = ? AND status = 'active' AND role_label = 'Owner'",
+      )
+      .get(businessId) as { n: number };
+    const saver = this.mailTransportSaver(businessId);
     return {
       onlyHere: !elsewhere && (!here || here.status === "active"),
       ownerHere: here?.status === "active" && here.roleLabel === "Owner",
       ownerOf: owned[0]?.businessId ?? null,
+      // Held by the directory, which a business's restore doesn't rewrite (account-mail.ts).
+      soleOwnerHere: here?.status === "active" && here.roleLabel === "Owner" && owners.n === 1,
+      transportSaver: saver,
     };
+  }
+
+  /**
+   * Who last changed a business's sending setup, and a fingerprint of that setup, as the business
+   * reported it when the Owner saved it. Kept here, not in the business's settings, so a restored
+   * backup can't name someone else as its saver or swap the server behind the same record.
+   */
+  noteMailTransportSaver(businessId: string, userId: string, fingerprint: string): void {
+    setMeta(
+      this.sqlite,
+      `mail-transport-saver:${businessId}`,
+      JSON.stringify({ userId, fingerprint }),
+    );
+  }
+
+  private mailTransportSaver(businessId: string): { userId: string; fingerprint: string } | null {
+    const raw = getMeta(this.sqlite, `mail-transport-saver:${businessId}`);
+    if (!raw) return null;
+    try {
+      const parsed = JSON.parse(raw) as { userId?: unknown; fingerprint?: unknown };
+      return typeof parsed.userId === "string" && typeof parsed.fingerprint === "string"
+        ? { userId: parsed.userId, fingerprint: parsed.fingerprint }
+        : null;
+    } catch {
+      return null;
+    }
   }
 
   // -------------------------------------------------------------------------
@@ -3194,6 +3235,7 @@ export const DIRECTORY_METHODS = [
   "accessReviewSince",
   "clearAccessReview",
   "accountMailFacts",
+  "noteMailTransportSaver",
   "authRequest",
   "verifyTwoFactorCode",
   "exportMembers",

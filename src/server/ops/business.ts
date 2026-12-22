@@ -1,6 +1,7 @@
 /**
  * Business profile and the businesses list: GET/PUT /api/business-profile, GET /api/businesses.
  */
+import { emailTransportFingerprint, isEmailConfigured } from "../services/email-service";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { businesses } from "../../db/schema";
@@ -260,6 +261,11 @@ export const initializeBusiness = defineOp({
           : {}),
         ...(replyTo ? { replyToEmail: replyTo } : {}),
       });
+      if (input.emails.transportChangedByRole === "owner" && isEmailConfigured(ctx.db))
+        await ctx.services.identity.noteMailTransportSaver(
+          userId,
+          emailTransportFingerprint(ctx.db),
+        );
     }
     ctx.services.recordEvent("setup.completed", "auth-api", { userSourceId: userId });
     return { ok: true as const, businessId: await ctx.services.identity.businessId() };
