@@ -10,6 +10,7 @@ import {
   activateInvitedMember,
   findLoginMember,
   getTeamMemberByUserId,
+  isNotYetInvited,
   isValidEmail,
   parseSessionTokenFromHeaders,
   TeamMemberError,
@@ -229,7 +230,9 @@ export const login = defineOp({
       if (await identity.confirmEmailedInvite(member.userSourceId, input.inviteToken.trim()))
         unconfirmedInvite = false;
     }
-    if (INACTIVE_STATUSES.has(member.status) || unconfirmedInvite) {
+    // Imported from FreshBooks and never invited: signing in doesn't join, as for a disabled account.
+    const notInvited = isNotYetInvited(db, member.userSourceId);
+    if (INACTIVE_STATUSES.has(member.status) || unconfirmedInvite || notInvited) {
       if (!passwordChecked && !(await identity.verifyPassword(member.userSourceId, password)))
         throw await failed();
       // Left (or removed from) this business but still in another (#748): open that one.
@@ -247,7 +250,9 @@ export const login = defineOp({
         403,
         unconfirmedInvite
           ? "First confirm your email address, then accept the invitation."
-          : "This account is disabled. Ask an owner to reactivate it.",
+          : notInvited
+            ? "This account hasn't been invited yet. Ask an owner to send you an invite."
+            : "This account is disabled. Ask an owner to reactivate it.",
       );
     }
 
@@ -515,6 +520,8 @@ export const forgotPassword = defineOp({
 
     const member = findLoginMember(db, identifier);
     if (!member || INACTIVE_STATUSES.has(member.status) || !member.email) return generic;
+    // Imported from FreshBooks and never invited: no way in until someone sends an invite.
+    if (isNotYetInvited(db, member.userSourceId)) return generic;
 
     // Always to the address the person signs in with, never one a business set for them.
     const loginEmail = await ctx.services.identity.loginEmailOf(member.userSourceId);
@@ -640,14 +647,18 @@ export const resetPassword = defineOp({
         404,
         "This link is for another business. Open it again from the email, without changing it.",
       );
-    // An invite link never sets or overwrites the password of a login that already has one (#954).
+    // An invite link is for a pending invite only (as checkResetToken says), and never sets or
+    // overwrites the password of a login that already has one (#954).
     if (
       peeked.purpose === "invite" &&
-      ((await identity.hasCredential(peeked.userSourceId)) ||
+      (found.status !== "Invited" ||
+        (await identity.hasCredential(peeked.userSourceId)) ||
         (await identity.hasEstablishedLogin(peeked.userSourceId)))
     )
       throw new OpError(400, INVALID_LINK);
     if (INACTIVE_STATUSES.has(found.status)) throw new OpError(403, "This account is disabled.");
+    // Imported from FreshBooks and never invited: a reset link doesn't stand in for the invite.
+    if (isNotYetInvited(db, found.userSourceId)) throw new OpError(400, INVALID_LINK);
     const consumed = await identity.consumeUserToken(input.token);
     if (!consumed || consumed.userSourceId !== found.userSourceId)
       throw new OpError(400, INVALID_LINK);
@@ -667,15 +678,18 @@ export const resetPassword = defineOp({
     });
     markHasPassword(sqlite, member.userSourceId);
     await stopPushEverywhere(ctx, member.userSourceId);
-    if (viaInvite) activateInvitedMember(db, member.userSourceId);
-    else await afterPasswordChange(ctx, member, "reset");
+    // Joining (by the invite link, or a reset standing in for it) applies what accepting does:
+    // the Client Access the invite was waiting for.
+    if (joining) activateInvitedMember(db, member.userSourceId);
+    if (!viaInvite) await afterPasswordChange(ctx, member, "reset");
+    const signedIn = joining ? (getTeamMemberByUserId(db, member.userSourceId) ?? member) : member;
     // With two-factor authentication on, a reset link alone doesn't sign in: the member signs in
     // with the new password and their second factor. Nor does one for a business they're only
     // invited to.
     const payload =
       (await identity.hasTwoFactor(member.userSourceId)) || (invitedHere && !joining)
         ? { ...(await buildSessionPayload(ctx.services, null)), ok: true as const }
-        : await signedInPayload(ctx, member);
+        : await signedInPayload(ctx, signedIn);
     ctx.services.recordEvent(
       consumed.purpose === "invite" ? "auth.invite_accepted" : "auth.password_reset",
       "auth-api",

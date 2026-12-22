@@ -2,6 +2,7 @@ import { storedEmailBody } from "../shared/account-emails";
 import { formatMinor, moneyDecimals, parseScaled } from "../shared/money";
 import { proposalSectionFileIds, richTextFileIds } from "../shared/rich-text";
 import { simplefinConnectionId, simplefinTransactionId } from "../shared/simplefin-ids";
+import { markImportedMembers } from "./imported-members";
 import { mergeUncategorizedCategories } from "./merge-uncategorized";
 import { INVOICE_REMINDERS_WHERE_SQL } from "./invoice-reminders-index";
 import { SECURITY_ADVISORY_WHERE_SQL } from "./security-advisory-index";
@@ -2078,6 +2079,15 @@ export const MIGRATIONS: Migration[] = [
       const cols = db.prepare(`PRAGMA table_info("expenses")`).all() as Array<{ name: string }>;
       if (!cols.some((c) => c.name === "is_personal"))
         db.exec(`ALTER TABLE expenses ADD COLUMN is_personal INTEGER`);
+    },
+  },
+  {
+    id: 65,
+    name: "imported_members_not_invited",
+    // People the FreshBooks import added before imports marked them: not invited yet until someone
+    // sends an invite, and never an Owner (markImportedMembers). Data only. Safe to re-run.
+    up(db) {
+      markImportedMembers(db);
     },
   },
 ];

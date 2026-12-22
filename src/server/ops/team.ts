@@ -20,7 +20,9 @@ import {
   deleteTeamMemberRecord,
   effectiveClientAccess,
   findTeamMemberByIdentifier,
+  isNotYetInvited,
   listTeamMembers,
+  markInvited,
   normalizeRoleName,
   parseRoleName,
   permissionsExceedEditor,
@@ -132,6 +134,46 @@ async function confirmOwnerRoleAction(
 }
 
 /** 400 for a role that isn't one (instead of quietly making the member an employee). */
+/** Member fields the team routes take as text: anything else (an array, an object) is refused. */
+const TEXT_FIELDS = [
+  "email",
+  "firstName",
+  "first_name",
+  "lastName",
+  "last_name",
+  "username",
+  "role",
+  "type",
+  "jobTitle",
+  "job_title",
+  "phone",
+  "address",
+  "timezone",
+  "language",
+  "status",
+] as const;
+
+/**
+ * Text fields are text: a value the checks would read one way and the write (String()) another,
+ * such as `["ada@example.com"]`, never gets through.
+ */
+function assertTextFields(body: Record<string, unknown>): void {
+  for (const field of TEXT_FIELDS) {
+    const value = body[field];
+    if (value !== undefined && value !== null && typeof value !== "string")
+      throw new OpError(400, `${field} must be text`);
+  }
+}
+
+/** The email a team change would write (updateTeamMemberRecord's cleanString), or null for none. */
+function emailWritten(body: Record<string, unknown>): string | null {
+  if (body.email === undefined) return null;
+  return String(body.email ?? "")
+    .trim()
+    .slice(0, 254)
+    .toLowerCase();
+}
+
 function assertValidRole(value: unknown): void {
   if (value === undefined || value === null || value === "") return;
   if (!parseRoleName(value)) {
@@ -418,6 +460,7 @@ export const create = defineOp({
       "canInviteTeamMembers",
       "You do not have permission to invite team members",
     );
+    assertTextFields(body);
     assertValidRole(body.role ?? body.type);
     const role = normalizeRoleName(body.role ?? body.type);
     if (role === "owner" && auth.member.role !== "owner")
@@ -528,6 +571,8 @@ export const create = defineOp({
             clientAccessCap: clientLimit,
           }),
         );
+    // Invited now (a deleted member the FreshBooks import added included): they may accept.
+    markInvited(ctx.db, created.userSourceId);
     syncProjectRates(ctx, deleted ?? null, created, fields);
     const invite =
       existingLogin && !deleted
@@ -591,6 +636,8 @@ export const invite = defineOp({
     const clientLimit = clientAccessLimitOf(auth);
     if (clientLimit && !clientAccessWithin(effectiveClientAccess(ctx.db, member), clientLimit))
       throw new OpError(403, WIDER_CLIENT_ACCESS);
+    // A member the FreshBooks import added may accept from here on.
+    markInvited(ctx.db, member.userSourceId);
     return {
       ok: true as const,
       ...(await sendInvite(ctx, auth.member, member, inviteMessage({ message }))),
@@ -614,6 +661,15 @@ export const sendPasswordReset = defineOp({
     if (auth.member.role !== "owner" && member.level > auth.member.level) {
       throw new OpError(403, "You cannot modify a member with a higher role than yours");
     }
+    // The link signs whoever opens it in as the member, so (as for an invite) only someone who
+    // already has everything the member has may send it.
+    if (!inviterCovers(ctx, auth.member, member))
+      throw new OpError(
+        403,
+        "You cannot send a reset link to a member with more access than yours",
+      );
+    if (isNotYetInvited(ctx.db, member.userSourceId))
+      throw new OpError(400, "This member hasn't been invited yet. Send them an invite instead.");
     if (!canSendAccountEmail(ctx)) throw new EmailNotConfiguredError(ctx.db);
     // A login shared with other businesses is the person's own (#831): the link goes only through
     // mail no business reads (src/server/services/account-mail.ts), never through mail the sender
@@ -692,6 +748,7 @@ export const update = defineOp({
     );
     const { password, code, ...cleanBody } = body;
     body = cleanBody;
+    assertTextFields(body);
     assertValidRole(body.role);
     const member = findMember(ctx, sourceId);
     // An update that sets the deleted state is a delete: same permission, guards and result as DELETE.
@@ -703,6 +760,22 @@ export const update = defineOp({
     }
     const denied = authorizeTeamMemberChange(ctx.db, auth.member, member, body);
     if (denied) throw new OpError(403, denied);
+    // A pending invite becomes Active only when its person accepts it (that applies the Client
+    // Access it waits for), as an archived or suspended one comes back Invited.
+    if (member.status === "Invited" && next.status === "Active")
+      body = { ...body, status: "Invited" };
+    const newEmail = emailWritten(body);
+    const emailChange = newEmail !== null && newEmail !== member.email.toLowerCase();
+    // Bringing back a deleted member, or sending a member's links to another address, can hand
+    // their account to the editor: only someone who already has everything the member has may.
+    const restoring = member.status === "Deleted" && next.status !== "Deleted";
+    if ((restoring || emailChange) && !inviterCovers(ctx, auth.member, member))
+      throw new OpError(
+        403,
+        restoring
+          ? "You cannot restore a member with more access than yours"
+          : "You cannot change the email of a member with more access than yours",
+      );
     if (
       body.role !== undefined &&
       body.role !== null &&
@@ -718,12 +791,7 @@ export const update = defineOp({
     }
     assertProjectsVisible(ctx, member.assignedProjectIds, body.assignedProjectIds);
     // A login's sign-in email is the person's own: they change it in My Account (#729).
-    const newEmail = typeof body.email === "string" ? body.email.trim().toLowerCase() : null;
-    if (
-      newEmail !== null &&
-      newEmail !== member.email.toLowerCase() &&
-      (await ctx.services.identity.hasEstablishedLogin(member.userSourceId))
-    )
+    if (emailChange && (await ctx.services.identity.hasEstablishedLogin(member.userSourceId)))
       throw new OpError(
         400,
         "This person signs in with their own email. They can change it in My Account.",
@@ -794,6 +862,8 @@ export const updatePermissions = defineOp({
     );
     const { password, code, ...cleanBody } = body;
     body = cleanBody;
+    if (body.role !== undefined && body.role !== null && typeof body.role !== "string")
+      throw new OpError(400, "role must be text");
     assertValidRole(body.role);
     const member = findMember(ctx, sourceId);
     const isObject = (v: unknown): v is Record<string, unknown> =>

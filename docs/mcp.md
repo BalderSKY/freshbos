@@ -82,7 +82,7 @@ Sign-in for MCP clients uses [Better Auth](https://www.better-auth.com)'s OAuth 
 ### Permissions & Safeguards
 
 - **RBAC inheritance**: Every token, and every app connected with OAuth, belongs to the team member who created or approved it and enforces the same role and module permissions as the web UI and REST API.
-- **Read-only tokens**: Write tools are hidden from `tools/list` and blocked at execution time if invoked directly.
+- **Read-only tokens**: Write tools are hidden from `tools/list` and blocked at execution time if invoked directly. They never get a client's share link either (the link lets anyone act as the client): the share-link routes refuse them, comments come without `shareUrl`, and document links are removed from sent email bodies.
 - **Blocked tables**: Identity, credential, session, and raw settings tables (`users`, `memberships`, `businessSettings`, etc.) are never accessible via MCP.
 - **Token management**: Personal access tokens cannot mint or revoke other tokens, approve OAuth requests or manage connected apps; that only works from a signed-in browser session.
 - **Connected apps**: Disconnecting an app in **AI Assistants** revokes its tokens at once. Removing a team member disconnects their apps. Backups leave connected apps out, so apps connect again after a restore.

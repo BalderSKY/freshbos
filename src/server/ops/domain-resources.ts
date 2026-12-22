@@ -41,6 +41,7 @@ import {
   isTypedResource,
   listPageFromSql,
   listResources,
+  matchesQuery,
   normalizeVisibilityFields,
   recurringTemplatePricingChanged,
   unwrapBody,
@@ -114,6 +115,7 @@ import {
   PROJECT_CLIENT_KEYS,
   scopeWriteBody,
   assertTimeEntryMember,
+  redactsSentEmails,
   visibleSentEmail,
 } from "./record-scope";
 import {
@@ -240,10 +242,16 @@ export const ListResourcesInput = z.object({
  * Rows as this member may read them: clients without their balances for members without Invoices
  * (#681), sent emails without links to documents they can't see.
  */
-function shownRows<T>(ctx: OpContext, resource: string, data: T): T {
+function shownRows<T>(ctx: OpContext, resource: string, data: T, q?: string): T {
   if (resource !== "sentEmails") return scopeClientBalances(ctx, resource, data);
-  if (Array.isArray(data)) return data.map((r) => visibleSentEmail(ctx, r)) as T;
-  return visibleSentEmail(ctx, data);
+  if (!Array.isArray(data)) return visibleSentEmail(ctx, data);
+  const shown = data.map((r) => visibleSentEmail(ctx, r));
+  // A search matches the email as this caller reads it (links removed: redactsSentEmails).
+  return (
+    q?.trim() && redactsSentEmails(ctx)
+      ? shown.filter((r) => matchesQuery(r as Record<string, unknown>, q))
+      : shown
+  ) as T;
 }
 
 export const list = defineOp({
@@ -264,11 +272,11 @@ export const list = defineOp({
         // Sent emails are always checked (canSeeSentEmail: account emails are the owner's).
         seesEveryRecord(ctx, name) && name !== "sentEmails" ? undefined : listPageScope(ctx, name),
       );
-      if (page) return { data: shownRows(ctx, name, page) };
+      if (page) return { data: shownRows(ctx, name, page, q) };
     }
     // Otherwise scope before paging, so a page holds only rows the member may see.
     const all = () =>
-      shownRows(ctx, name, filterVisible(ctx, name, listResources(ctx.db, name, q, filters)));
+      shownRows(ctx, name, filterVisible(ctx, name, listResources(ctx.db, name, q, filters)), q);
     if (limit === undefined && !offset) return { data: all() };
     const rows = pagedList(ctx, JSON.stringify([name, q ?? "", filters]), all);
     if (!Array.isArray(rows)) return { data: rows };

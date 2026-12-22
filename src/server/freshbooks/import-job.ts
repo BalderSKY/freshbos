@@ -26,7 +26,15 @@ import {
   mergeUncategorizedCategories,
 } from "../../db/merge-uncategorized";
 import { isRecord, resolveImportIdentity, sourceId, stringOrNull } from "../../importers/context";
-import type { ImportContext, ImportIdentity, JsonRecord } from "../../importers/context";
+import type {
+  ImportContext,
+  ImportIdentity,
+  JsonRecord,
+  TeamImportLimits,
+} from "../../importers/context";
+import { restrictsClients } from "../../shared/client-access";
+import { ALL_CAPABILITY_KEYS, ALL_MODULE_KEYS } from "../../shared/roles";
+import { getTeamMemberByUserId } from "../services/auth-service";
 import {
   cleanupStaleRows,
   DELETION_ENDPOINTS,
@@ -373,7 +381,7 @@ export function startImport(
 }
 
 /** Resumes the latest job from where it stopped (after a failure or a cancel). */
-export function retryImport(deps: ImportJobDeps): ImportJobView {
+export function retryImport(deps: ImportJobDeps, startedBy?: string): ImportJobView {
   const { sqlite } = deps;
   const row = latestRow(sqlite);
   if (!row) throw new ImportJobError(404, "There is no import to retry.");
@@ -384,9 +392,10 @@ export function retryImport(deps: ImportJobDeps): ImportJobView {
   const now = nowOf(deps);
   sqlite
     .prepare(
-      "UPDATE freshbooks_import_jobs SET status = 'queued', attempts = 0, next_run_at = ?, last_error = NULL, finished_at = NULL, updated_at = ? WHERE id = ?",
+      // Whoever resumes it runs it from here on, with their own limits (teamLimitsOf).
+      "UPDATE freshbooks_import_jobs SET status = 'queued', attempts = 0, next_run_at = ?, last_error = NULL, finished_at = NULL, started_by = COALESCE(?, started_by), updated_at = ? WHERE id = ?",
     )
-    .run(now, new Date(now).toISOString(), row.id);
+    .run(now, startedBy ?? null, new Date(now).toISOString(), row.id);
   return toView(latestRow(sqlite)!);
 }
 
@@ -546,11 +555,44 @@ async function clientFor(
   });
 }
 
+/** Nothing: what the import applies when it can't tell who runs it. */
+const NO_TEAM_LIMITS: TeamImportLimits = {
+  mayAddMembers: false,
+  level: 0,
+  modules: Object.fromEntries(
+    ALL_MODULE_KEYS.map((k) => [k, false]),
+  ) as TeamImportLimits["modules"],
+  capabilities: Object.fromEntries(
+    ALL_CAPABILITY_KEYS.map((k) => [k, false]),
+  ) as TeamImportLimits["capabilities"],
+  clientAccessCap: { mode: "specific", clientIds: [] },
+};
+
+/**
+ * What the member running the import may give the team members it adds, read at every step (a
+ * change to their access applies at once): nothing more than an invite from them could (team.ts).
+ * None for an owner.
+ */
+function teamLimitsOf(deps: ImportJobDeps, startedBy: string | null): TeamImportLimits | undefined {
+  const member = startedBy && deps.db ? getTeamMemberByUserId(deps.db, startedBy) : null;
+  if (!member || ["Suspended", "Archived", "Deleted"].includes(member.status))
+    return NO_TEAM_LIMITS;
+  if (member.role === "owner") return undefined;
+  return {
+    mayAddMembers: member.permissions.capabilities.canInviteTeamMembers === true,
+    level: member.level,
+    modules: member.permissions.modules,
+    capabilities: member.permissions.capabilities,
+    clientAccessCap: restrictsClients(member.clientAccess) ? member.clientAccess : null,
+  };
+}
+
 function importContext(deps: ImportJobDeps, row: JobRow, identity: ImportIdentity): ImportContext {
   return {
     sqlite: deps.sqlite,
     importedAt: row.created_at,
     identity,
+    teamLimits: teamLimitsOf(deps, row.started_by),
     db: deps.db,
   };
 }
