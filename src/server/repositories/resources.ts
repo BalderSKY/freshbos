@@ -1416,13 +1416,16 @@ export function normalizeVisibilityFields(rawBody: Body): {
   return { body: next, visibilityState: found };
 }
 
-function unwrapBody(body: Body): Body {
-  for (const key of WRAPPER_KEYS) {
-    if (isRecord(body[key])) {
-      return { ...body, ...(body[key] as Body) };
-    }
-  }
-  return body;
+/**
+ * A body sent as `{ invoice: {...} }`, flat. The access checks and the write both use this, and no
+ * wrapper is left in the result, so a second call changes nothing: what was checked is what's saved.
+ */
+export function unwrapBody(body: Body): Body {
+  const wrapper = WRAPPER_KEYS.find((key) => isRecord(body[key]));
+  if (!wrapper) return body;
+  const flat: Body = { ...body, ...(body[wrapper] as Body) };
+  for (const key of WRAPPER_KEYS) if (isRecord(flat[key])) delete flat[key];
+  return flat;
 }
 
 function matchesVisibility(

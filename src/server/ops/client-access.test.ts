@@ -358,6 +358,96 @@ describe("REST", () => {
     }
   });
 
+  it("checks the fields a write takes from a wrapper object", async () => {
+    // The manager sees every client but Globex.
+    const lines = [{ name: "Work", qty: 1, unitCost: 1 }];
+    const invoicesBefore = (await as("owner").request("GET", "/api/resources/invoices")).json.data
+      .length;
+    for (const [method, path, wrapper, fields] of [
+      ["POST", "invoices", "invoice", { clientSourceId: globex, lines }],
+      ["POST", "estimates", "estimate", { clientSourceId: globex, lines }],
+      ["POST", "expenses", "expense", { clientSourceId: globex, vendor: "Vendor", amount: 1 }],
+      ["POST", "payments", "payment", { invoiceSourceId: globexInvoice, amount: 1 }],
+      ["POST", "clientContacts", "client", { clientSourceId: globex, email: "a@example.com" }],
+      ["PUT", `invoices/${acmeInvoice}`, "invoice", { clientSourceId: globex }],
+      ["POST", "invoices", "client", { clientSourceId: globex, lines, invoice: { notes: "x" } }],
+    ] as const) {
+      const res = await as("manager").request(method, `/api/resources/${path}`, {
+        [wrapper]: fields,
+      });
+      expect(res.status, `${path} in ${wrapper}`).toBeGreaterThanOrEqual(400);
+      expect(JSON.stringify(res.json), `${path} in ${wrapper}`).not.toContain("Globex");
+    }
+    const after = await as("owner").request("GET", "/api/resources/invoices");
+    expect(after.json.data).toHaveLength(invoicesBefore);
+    const moved = await as("owner").request("GET", `/api/resources/invoices/${acmeInvoice}`);
+    expect(moved.json.data.clientSourceId).toBe(acme);
+    // A wrapper in a wrapper isn't read, by the check or the write.
+    const nested = await as("manager").request("POST", "/api/resources/invoices", {
+      client: { invoice: { clientSourceId: globex, lines } },
+    });
+    expect(nested.json.data?.clientSourceId ?? null).toBeNull();
+    // One the member may write still works wrapped.
+    const own = await as("manager").request("POST", "/api/resources/expenses", {
+      expense: { clientSourceId: acme, vendor: "Wrapped", amount: 1 },
+    });
+    expect(own.status).toBe(201);
+    expect(own.json.data).toMatchObject({ clientSourceId: acme, vendor: "Wrapped" });
+  });
+
+  it("checks a new contact's client under the key the FreshBooks API uses", async () => {
+    const contact = (userid: string) =>
+      as("manager").request("POST", "/api/resources/clientContacts", {
+        userid,
+        firstName: "Sam",
+        email: "sam@example.com",
+      });
+    expect((await contact(globex)).status).toBe(404);
+    expect((await contact(acme)).status).toBe(201);
+  });
+
+  it("no credit note from a hidden client's invoice", async () => {
+    const credit = (fromInvoiceSourceId: string) =>
+      as("manager").request("POST", "/api/resources/creditNotes", { fromInvoiceSourceId });
+    const hidden = await credit(globexInvoice);
+    expect(hidden.status).toBe(404);
+    expect(JSON.stringify(hidden.json)).not.toContain("Design");
+    expect((await credit(acmeInvoice)).status).toBe(201);
+  });
+
+  it("checks a recurring template's lines however they are sent", async () => {
+    const template = (line: Record<string, unknown>, key: string, asText = false) =>
+      as("manager").request("POST", "/api/resources/recurringProfiles", {
+        clientSourceId: acme,
+        frequency: "m",
+        nextDate: "2031-01-01",
+        [key]: asText ? JSON.stringify([line]) : [line],
+      });
+    const work = { name: "Work", qty: 1, unitCost: 1 };
+    const hidden = { ...work, projectSourceId: globexProject };
+    for (const [key, asText] of [
+      ["lines", false],
+      ["linesJson", false],
+      ["linesJson", true],
+      ["lines_json", false],
+    ] as const)
+      expect((await template(hidden, key, asText)).status, `${key} ${asText}`).toBe(404);
+    expect((await template(work, "linesJson", true)).status).toBe(201);
+  });
+
+  it("an employee's wrapped time entry is their own, on a client they work with", async () => {
+    const ownerId = (await as("owner").request("GET", "/api/auth/session")).json.user.sourceId;
+    const log = (fields: Record<string, unknown>) =>
+      as("employee").request("POST", "/api/resources/timeEntries", {
+        client: { duration: 60, ...fields },
+      });
+    expect((await log({ identitySourceId: ownerId })).status).toBe(403);
+    expect((await log({ clientSourceId: globex })).status).toBe(404);
+    expect((await as("employee").request("GET", `/api/resources/clients/${globex}`)).status).toBe(
+      404,
+    );
+  });
+
   it("no credits, refunds or client emails for a hidden client", async () => {
     const outbox = () =>
       (t.sqlite.prepare("SELECT COUNT(*) AS n FROM notification_emails").get() as { n: number }).n;

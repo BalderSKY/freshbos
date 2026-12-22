@@ -60,8 +60,9 @@ the longest of the CRA's six years and the IRS's seven years for business record
 
 Freshbos supports optional OpenID Connect sign-in (Pocket ID or any standard OIDC provider) with
 PKCE (`S256`), account linking in My Account, and opt-in automatic non-owner user provisioning.
-Configure it in **Settings → Single Sign-On (OIDC)** as the account owner. Local email and password
-sign-in always stays available as a break-glass fallback. See [docs/oidc.md](oidc.md).
+Configure it in **Settings → Single Sign-On (OIDC)** as the account owner of the first business.
+Local email and password sign-in always stays available as a break-glass fallback. See
+[docs/oidc.md](oidc.md).
 
 ## Email
 
@@ -122,8 +123,9 @@ A single-business install works as before with the business's own email.
 
 Freshbos supports optional OpenID Connect sign-in (Pocket ID or any standard OIDC provider) with
 PKCE (`S256`), account linking in My Account, and opt-in automatic non-owner user provisioning.
-Configure it in **Settings → Single Sign-On (OIDC)** as the account owner. Local email and password
-sign-in always stays available as a break-glass fallback. See [docs/oidc.md](oidc.md).
+Configure it in **Settings → Single Sign-On (OIDC)** as the account owner of the first business.
+Local email and password sign-in always stays available as a break-glass fallback. See
+[docs/oidc.md](oidc.md).
 
 ## Email templates
 
