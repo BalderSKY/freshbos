@@ -1144,11 +1144,17 @@ export function recordSystemOtherIncome(
     amountMinor: number;
     currency: string;
     note: string;
+    /**
+     * The client of the invoice it came from: the record names them and their invoice, so Client
+     * Access must see it as theirs.
+     */
+    clientSourceId?: string | null;
     /** Kept on the record's raw JSON: what it was booked for (a Card Rounding's payment). */
     extra?: Record<string, unknown>;
   },
 ): Record<string, unknown> {
   const currency = input.currency.toUpperCase();
+  const clientSourceId = input.clientSourceId?.trim() || null;
   const sourceId = nextNumericSourceId(db, otherIncomes);
   const amountVal = formatCurrencyMinor(Math.max(0, Math.trunc(input.amountMinor)), currency);
   const nowFb = fbTimestamp();
@@ -1162,7 +1168,7 @@ export function recordSystemOtherIncome(
     amount: { amount: amountVal, code: currency },
     note: input.note,
     taxes: [],
-    clientid: null,
+    clientid: clientSourceId === null ? null : Number(clientSourceId) || clientSourceId,
     vis_state: 0,
     updated: nowFb,
     ...input.extra,
@@ -1170,7 +1176,7 @@ export function recordSystemOtherIncome(
   db.insert(otherIncomes)
     .values({
       sourceId,
-      clientSourceId: null,
+      clientSourceId,
       categoryName: input.categoryName,
       paymentType: input.paymentType,
       sourceName: input.sourceName,

@@ -2082,6 +2082,29 @@ export const MIGRATIONS: Migration[] = [
     },
   },
   {
+    id: 64,
+    name: "system_income_client",
+    // Tips and Card Rounding income from online payments name the invoice's client and number, but
+    // were stored with no client, so Client Access let every member read them. Fill in the client
+    // of the invoice each came from (raw_json tip / card_rounding .invoice_source_id). Safe to re-run.
+    up(db) {
+      const invoiceOf = `COALESCE(
+        json_extract(other_incomes.raw_json, '$.tip.invoice_source_id'),
+        json_extract(other_incomes.raw_json, '$.card_rounding.invoice_source_id'))`;
+      const clientOf = `(SELECT i.client_source_id FROM invoices i
+        WHERE i.source_id = CAST(${invoiceOf} AS TEXT) LIMIT 1)`;
+      db.exec(`
+        UPDATE other_incomes
+        SET client_source_id = ${clientOf},
+            raw_json = json_set(raw_json, '$.clientid', ${clientOf})
+        WHERE (client_source_id IS NULL OR client_source_id = '')
+          AND json_valid(raw_json)
+          AND ${invoiceOf} IS NOT NULL
+          AND ${clientOf} IS NOT NULL
+      `);
+    },
+  },
+  {
     id: 65,
     name: "imported_members_not_invited",
     // People the FreshBooks import added before imports marked them: not invited yet until someone
