@@ -1858,6 +1858,11 @@ function projectCommentMessages(
   const toTeamMembers = teamEmails();
   if (!project.clientAccess || project.internal) return toTeamMembers;
   if (parent && parent.authorType !== "client") return toTeamMembers;
+  // A post of the project's earlier client (the project moved to another client): the portal hides
+  // it and its replies from this client (clientThread in src/server/ops/document-comments.ts), so a
+  // reply to it isn't emailed to them either.
+  if (parent && parent.clientSourceId && parent.clientSourceId !== project.clientSourceId)
+    return toTeamMembers;
   const clientEmail = parseAddress(text(client?.email));
   if (!clientEmail) return toTeamMembers;
   // The comment reply template (Settings → Email), with the project name as {{project}}. The link
@@ -2823,12 +2828,20 @@ export async function sendPaymentThankYou(
     cc?: string | null;
     subject: string;
     body: string;
+    /** False for a sender who may not open invoices: no link to the invoice goes out (left blank). */
+    includeLink?: boolean;
   },
 ) {
+  const includeLink = input.includeLink !== false;
   const links = resolveShareLinks(
     deps.db,
-    input.body.replaceAll(THANK_YOU_LINK_FIELD, shareLinkMarker("invoice", input.invoiceSourceId)),
-    { entityType: "invoice", entitySourceId: input.invoiceSourceId },
+    input.body.replaceAll(
+      THANK_YOU_LINK_FIELD,
+      includeLink ? shareLinkMarker("invoice", input.invoiceSourceId) : "",
+    ),
+    includeLink
+      ? { entityType: "invoice", entitySourceId: input.invoiceSourceId }
+      : { entityType: null, entitySourceId: null },
   );
   return sendEmail(deps.db, {
     toEmail: input.to,

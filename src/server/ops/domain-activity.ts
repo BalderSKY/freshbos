@@ -246,6 +246,19 @@ function resolveEmailedDocument(
 }
 
 /**
+ * The hourly limit on emails a member sends (60 an hour), shared by every route that emails on a
+ * member's behalf: POST /api/emails/send, send_by_email, reminders, Generate Now on a recurring
+ * template, agreement emails and payment thank-yous. Nothing to count without a member.
+ */
+export function assertEmailHourlyLimit(ctx: OpContext): void {
+  const userSourceId = ctx.session?.userSourceId;
+  if (!userSourceId) return;
+  if (!rateLimit(ctx.sqlite, `email-send:${userSourceId}`, 60, 60 * 60 * 1000)) {
+    throw new OpError(429, "Too many emails sent. Try again later.");
+  }
+}
+
+/**
  * The checks every email a member sends gets, whichever route sends it (POST /api/emails/send, or
  * the send_by_email action on an invoice, estimate or credit note): the hourly limit, the
  * document's module and Create Invoices, and Client Access on the client and the document.
@@ -262,9 +275,7 @@ export function assertMaySendEmail(
   },
 ) {
   const auth = sessionOf(ctx);
-  if (!rateLimit(ctx.sqlite, `email-send:${auth.userSourceId}`, 60, 60 * 60 * 1000)) {
-    throw new OpError(429, "Too many emails sent. Try again later.");
-  }
+  assertEmailHourlyLimit(ctx);
   // Invite, reset and sign-in emails are sent by the app only (and shown to owners only).
   if (isAccountEmailType(payload.entityType))
     throw new OpError(400, "This email type is sent by the app and can't be sent here");
@@ -891,8 +902,30 @@ function buildNotification(
       }
       linkUrl = entitySourceId ? `/invoices/${entitySourceId}` : "/payments";
     } else if (ev.type === LOCKED_SKIP_EVENT) {
-      ({ title, message } = lockedSkipsNotification(p));
-      linkUrl = "/settings/accounting";
+      // Each template's line names its client: Client Access leaves out the hidden ones.
+      const limited = clientFilterOf(ctx);
+      ({ title, message } = lockedSkipsNotification(p, (skip) => {
+        if (!limited) return true;
+        const client =
+          skip.kind === "recurring_invoice"
+            ? db
+                .select({ c: recurringProfiles.clientSourceId })
+                .from(recurringProfiles)
+                .where(eq(recurringProfiles.sourceId, String(skip.sourceId)))
+                .get()?.c
+            : skip.kind === "retainer"
+              ? db
+                  .select({ c: retainers.clientSourceId })
+                  .from(retainers)
+                  .where(eq(retainers.sourceId, String(skip.sourceId)))
+                  .get()?.c
+              : null;
+        // A template that's gone can't be checked: left out for a limited member.
+        if (skip.kind !== "recurring_expense" && client === undefined) return false;
+        return limited(client ?? null);
+      }));
+      // Nothing left to show: not a notification.
+      linkUrl = message ? "/settings/accounting" : "/";
     } else if (ev.type === "invoice.autobill_retrying") {
       entityType = "invoice";
       entitySourceId = stringOrNull(p.invoiceSourceId);
@@ -1319,7 +1352,14 @@ function buildNotification(
         entityType = "project";
         entitySourceId = projectId;
         linkUrl = `/projects/${projectId}`;
-      } else linkUrl = "/time-tracking";
+      } else {
+        // Logged straight to a client: the client decides who sees it (Client Access).
+        if (entry?.clientSourceId) {
+          entityType = "client";
+          entitySourceId = entry.clientSourceId;
+        }
+        linkUrl = "/time-tracking";
+      }
     } else if (ev.type.startsWith("auth.") && typeof p.userSourceId === "string") {
       // "Jane Doe reset their password" (#762): who, and Team Members, never a bare "/".
       const who = memberNameOf(p.userSourceId);
@@ -1435,6 +1475,18 @@ function notificationVisible(
 ): boolean {
   // The client an event names (a statement email, a recurring error, a payment) decides it first.
   if (item.clientSourceId && !canSeeClient(ctx, item.clientSourceId)) return false;
+  // A statement is about its client: members who see only the clients they work with (employees)
+  // see it only for those, as they'd see the client itself.
+  if (item.entityType === "statement" || item.entityType === "client_statement") {
+    const client = item.clientSourceId ?? item.entitySourceId;
+    if (!client) return false;
+    try {
+      assertClientRefsVisible(ctx, { clientSourceId: client });
+      return true;
+    } catch {
+      return false;
+    }
+  }
   const limited = Boolean(clientFilterOf(ctx));
   let id = item.entitySourceId;
   if (item.entityType === "recurring_template") {

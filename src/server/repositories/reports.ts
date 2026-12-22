@@ -184,6 +184,7 @@ import {
 } from "../../shared/audit-filters";
 import type { AuditChangeType, AuditEntryType } from "../../shared/audit-filters";
 import type { ModuleKey } from "../../shared/roles";
+import { sentEmailModuleAllows } from "../../shared/account-emails";
 
 export type ReportColumn = {
   key: string;
@@ -1808,6 +1809,11 @@ export type ReportOptions = {
   ownExpenses?: { ownerIds: ReadonlySet<string> } | null;
   /** Members who may see the team's billable and cost rates (owners and admins, #935). */
   seesRates?: boolean;
+  /**
+   * Whether the member may open time entries (Time Tracking or Projects). The Retainer Summary
+   * lists a period's entries (who, notes) only then; its usage overview stays. Unset: yes.
+   */
+  seesTime?: boolean;
   /** The member running the report (the Audit Log's Your Changes, #976). */
   currentUserSourceId?: string;
   /**
@@ -7435,7 +7441,11 @@ function buildReport(
       // project's cost rate for them, else their profile Cost Rate). Cost rates are in the base
       // currency, so labour is counted in the base-currency report only.
       const costRates = memberRateBook(db);
-      const countLabour = currency === baseCurrency.toUpperCase();
+      // Cost rates are for owners and admins (team.ts, #935): for anyone else Labour Cost is left
+      // out, since cost over hours gives the rate back, and Net Profit and Margin leave it out too.
+      // Unset (internal callers): shown.
+      const showLabour = options.seesRates !== false;
+      const countLabour = showLabour && currency === baseCurrency.toUpperCase();
       const labourMinorOf = (t: (typeof allEntries)[number]) => {
         if (!countLabour) return 0;
         const rate = costRates.costRate(t.projectSourceId, t.identitySourceId);
@@ -7563,7 +7573,7 @@ function buildReport(
           hoursText(f.secs),
           fromMinor(f.billedMinor),
           fromMinor(f.expMinor),
-          fromMinor(f.labourMinor),
+          showLabour ? fromMinor(f.labourMinor) : "—",
           fromMinor(profit),
           marginOf(profit, f.billedMinor),
           fromMinor(f.unbilledMinor),
@@ -7740,7 +7750,7 @@ function buildReport(
                 hoursText(m.secs),
                 "",
                 "",
-                fromMinor(m.labourMinor),
+                showLabour ? fromMinor(m.labourMinor) : "—",
                 "",
                 "",
                 "",
@@ -7801,7 +7811,9 @@ function buildReport(
       const footnotes = [
         "Revenue is the pre-tax amount, after discounts, of the invoice lines billed for each project on invoices dated up to this date, less credit note lines marked with the project. A line that lists time from several projects is split by hours; lines for no project (a late fee, a line added by hand) are not attributed. Draft invoices are left out.",
         "Expenses are the project's expenses dated up to this date, at their cost: less any recoverable sales tax, as Profit and Loss counts them.",
-        "Labour Cost is the time logged to the project at each team member's cost rate: their cost rate on the project, else the Cost Rate on their team member profile. Net Profit is revenue less expenses and labour.",
+        showLabour
+          ? "Labour Cost is the time logged to the project at each team member's cost rate: their cost rate on the project, else the Cost Rate on their team member profile. Net Profit is revenue less expenses and labour."
+          : "Labour Cost is shown only to members who may see the team's cost rates; Net Profit here is revenue less expenses.",
         "Unbilled is billable time and billable expenses that weren't on an invoice dated up to this date, valued at their billing rates, and what was left of each flat-rate project's price.",
       ];
       if (showTeamMembers) {
@@ -7810,7 +7822,7 @@ function buildReport(
         );
       }
       // Cost rates are in the base currency (#971): say so rather than show a silent zero.
-      if (!countLabour && total.secs > 0) {
+      if (showLabour && !countLabour && total.secs > 0) {
         footnotes.push(
           `Labour Cost is 0 in ${currency}: team member cost rates are in ${baseCurrency.toUpperCase()}, so labour is counted in the ${baseCurrency.toUpperCase()} report only.`,
         );
@@ -8284,7 +8296,8 @@ function buildReport(
       const periodEntries = retainerPeriodEntries(db, retainerId, view.periodStart, view.periodEnd);
       // Client Access: only time of a client the member sees (an entry moved to another client
       // keeps its retainer link), as with every other report.
-      const listed = periodEntries.filter(ownEntry).filter(entryVisible);
+      const listed =
+        options.seesTime === false ? [] : periodEntries.filter(ownEntry).filter(entryVisible);
       const hiddenCount = periodEntries.length - listed.length;
 
       const memberName = teamMemberNamer(db);
@@ -9476,6 +9489,14 @@ function buildReport(
             records.find("invoice", idText(payload.invoiceSourceId)).clientId ||
             records.find("estimate", idText(payload.estimateSourceId)).clientId ||
             records.find("project", idText(payload.projectSourceId)).clientId;
+          // An email event needs the module of the email's document, as Sent Emails does (an
+          // estimate's email needs Estimates, not just Invoices).
+          if (
+            entryType === "email" &&
+            limitedTypes &&
+            !sentEmailModuleAllows(idText(payload.entityType) || "custom", options.modules ?? {})
+          )
+            continue;
           // A merge is the deleted duplicate's event too.
           const mergedId = idText(payload.mergedClientSourceId);
           if (

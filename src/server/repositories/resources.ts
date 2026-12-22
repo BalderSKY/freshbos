@@ -201,6 +201,7 @@ import {
 import { emptyUnbilledTime, monthlyProfitLoss, summarizeUnbilledTime } from "./reports";
 import { expenseCost, loadRecoverableExpenseTaxMinor } from "./income";
 import { bankTransactionListRow } from "../services/reconciliation-service";
+import type { TransactionMatch } from "../services/reconciliation-service";
 import {
   canonicalUncategorized,
   isUncategorizedName,
@@ -328,6 +329,8 @@ export type ListResourcesOptions = {
   limit?: number | null;
   /** Rows to skip before the page starts. */
   offset?: number | null;
+  /** Bank transactions: the match as the reader may see it (Client Access hides other clients'). */
+  visibleMatch?: (match: TransactionMatch | null) => TransactionMatch | null;
 };
 
 type Body = Record<string, unknown>;
@@ -1144,11 +1147,17 @@ export function recordSystemOtherIncome(
     amountMinor: number;
     currency: string;
     note: string;
+    /**
+     * The client of the invoice it came from: the record names them and their invoice, so Client
+     * Access must see it as theirs.
+     */
+    clientSourceId?: string | null;
     /** Kept on the record's raw JSON: what it was booked for (a Card Rounding's payment). */
     extra?: Record<string, unknown>;
   },
 ): Record<string, unknown> {
   const currency = input.currency.toUpperCase();
+  const clientSourceId = input.clientSourceId?.trim() || null;
   const sourceId = nextNumericSourceId(db, otherIncomes);
   const amountVal = formatCurrencyMinor(Math.max(0, Math.trunc(input.amountMinor)), currency);
   const nowFb = fbTimestamp();
@@ -1162,7 +1171,7 @@ export function recordSystemOtherIncome(
     amount: { amount: amountVal, code: currency },
     note: input.note,
     taxes: [],
-    clientid: null,
+    clientid: clientSourceId === null ? null : Number(clientSourceId) || clientSourceId,
     vis_state: 0,
     updated: nowFb,
     ...input.extra,
@@ -1170,7 +1179,7 @@ export function recordSystemOtherIncome(
   db.insert(otherIncomes)
     .values({
       sourceId,
-      clientSourceId: null,
+      clientSourceId,
       categoryName: input.categoryName,
       paymentType: input.paymentType,
       sourceName: input.sourceName,
@@ -3421,7 +3430,7 @@ function listResourcesUnpaged(
         .orderBy(desc(bankTransactions.date), desc(bankTransactions.id))
         .all();
       return applyCommonFilters(
-        rows.map((r) => bankTransactionListRow(db, r)),
+        rows.map((r) => bankTransactionListRow(db, r, opts?.visibleMatch)),
         query,
         { ...opts, visibilityState: "all" },
       );
@@ -16024,6 +16033,11 @@ function executeSyncResourceAction(
       const exp = db.select().from(expenses).where(eq(expenses.sourceId, sourceId)).get();
       if (!exp) return { ok: false, error: "Expense not found" };
       const shouldArchive = Boolean(body.archive ?? body.resolution === "archive");
+      // Archiving a deleted expense brings it back into the books, as archive does above.
+      if (shouldArchive && Number(exp.visibilityState ?? 0) === 1) {
+        const problem = expensePaidAsBillProblem(db, exp as unknown as Record<string, unknown>);
+        if (problem) return { ok: false, error: problem };
+      }
       const raw: Record<string, unknown> = isRecord(exp.rawJson)
         ? { ...exp.rawJson, isduplicate: false }
         : { isduplicate: false };

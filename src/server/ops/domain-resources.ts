@@ -18,7 +18,7 @@ import {
   editConflictMessage,
   recordVersion,
 } from "../../shared/record-version";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { z } from "zod";
 import { diffValues } from "../../shared/audit-changes";
 import {
@@ -26,6 +26,7 @@ import {
   bankTransactions,
   businessResources,
   clients,
+  expenseCategories,
   timeEntries,
 } from "../../db/schema";
 import type { DatabaseClient } from "../../db/client";
@@ -55,6 +56,7 @@ import {
 } from "../audit/record-changes";
 import { isUnscoped, SCOPED_RESOURCES } from "../services/record-scope";
 import { isCreditAccount } from "../../shared/bank-account-kind";
+import { mayEditServiceCatalog } from "../../shared/api-permissions";
 import { checkedBankAccountMapping } from "../repositories/account-mapping";
 import {
   assertBankMatchUnlocked,
@@ -76,7 +78,10 @@ import {
 import {
   assertAccountCurrencyChangeable,
   assertAccountTypeChangeable,
+  bankTransactionListRow,
 } from "../services/reconciliation-service";
+import type { TransactionMatch } from "../services/reconciliation-service";
+import { visibleTransactionMatch, withoutHiddenSuggestion } from "./domain-reconciliation";
 import { revokePublicToken } from "../services/auth-store";
 import {
   BLOCKED_GENERIC_RESOURCES,
@@ -205,8 +210,77 @@ function writableResource(
 ): ResourceName {
   if (BLOCKED_GENERIC_RESOURCES.has(resource) || resource === "businesses")
     throw new OpError(405, READ_ONLY_ERROR);
+  // History notes are append-only: a note keeps the author, time and text it was written with
+  // (document-notes.ts). Adding one is POST; nothing edits, deletes or runs an action on one.
+  if (resource.toLowerCase() === "auditlogs" && (method !== "POST" || sourceId !== undefined))
+    throw new OpError(405, "Notes in a document's history can't be changed or deleted");
   assertResourceAllowed(ctx, method, resource, sourceId);
+  // A member who may not read business-wide records may not change or delete them either.
+  assertNotBusinessWide(ctx, resource);
   return resource as ResourceName;
+}
+
+/**
+ * A new service from a member who may not edit services (the timer's "add a service"): a name and
+ * description only, billable like every new service. The rate, taxes and the rest need Items &
+ * Services or Create Invoices, as an edit does (checkApiEndpointPermission).
+ */
+const NEW_SERVICE_KEYS_ANYONE = new Set(["name", "title", "description", "billable"]);
+
+function assertNewServiceAllowed(ctx: OpContext, body: Record<string, unknown>): void {
+  const perms = ctx.session?.member.permissions;
+  if (!perms || mayEditServiceCatalog(perms)) return;
+  const extra = Object.keys(body).filter(
+    (key) => body[key] !== undefined && !NEW_SERVICE_KEYS_ANYONE.has(key),
+  );
+  if (extra.length || (body.billable !== undefined && body.billable !== true))
+    throw new OpError(
+      403,
+      "Setting a service's rate, taxes or billing needs Items & Services or Create Invoices",
+    );
+}
+
+/**
+ * An expense category's ledger account and its Cost of Goods Sold flag decide where its expenses
+ * post, for the whole business: changing either needs the chart of accounts, as a bank account's
+ * Posts To does. A name, parent or visibility change doesn't.
+ */
+function assertExpenseCategoryPostingAllowed(
+  ctx: OpContext,
+  body: Record<string, unknown>,
+  existing?: Record<string, unknown>,
+): void {
+  const accountIn =
+    body.accountSourceId !== undefined ? body.accountSourceId : body.account_source_id;
+  // Read exactly as the write reads them (repositories/resources.ts: mappedAccountFromBody and
+  // `isCogs ?? is_cogs`), so a null first alias can't hide the second.
+  const cogsIn = body.isCogs ?? body.is_cogs;
+  let cogsBefore = Boolean(existing?.isCogs);
+  if (!existing) {
+    // A new category is COGS when its parent is, unless the body says otherwise.
+    const parentId = stringOrNull(body.parentSourceId ?? body.parentid)?.trim() || null;
+    cogsBefore = parentId
+      ? Boolean(
+          ctx.db
+            .select({ isCogs: expenseCategories.isCogs })
+            .from(expenseCategories)
+            .where(
+              and(
+                eq(expenseCategories.sourceId, parentId),
+                // As the write does: a deleted parent passes nothing on.
+                sql`coalesce(${expenseCategories.visibilityState}, 0) <> 1`,
+              ),
+            )
+            .get()?.isCogs,
+        )
+      : false;
+  }
+  const accountChanges =
+    accountIn !== undefined &&
+    (!existing || stringOrNull(accountIn) !== stringOrNull(existing.accountSourceId));
+  const cogsChanges = cogsIn !== undefined && Boolean(cogsIn) !== cogsBefore;
+  if (accountChanges || cogsChanges)
+    requirePermission(ctx, "POST", "/api/resources/journalEntryAccounts");
 }
 
 const optionalText = z.string().max(500).optional();
@@ -243,6 +317,12 @@ export const ListResourcesInput = z.object({
  * (#681), sent emails without links to documents they can't see.
  */
 function shownRows<T>(ctx: OpContext, resource: string, data: T, q?: string): T {
+  if (resource === "bankTransactions") {
+    // A list's rows already carry the match as the member may see it (listResources' visibleMatch);
+    // a single record (get, or the answer to a save or an action) is checked here.
+    if (Array.isArray(data)) return data.map((r) => withoutHiddenSuggestion(ctx, r)) as T;
+    return withoutHiddenSuggestion(ctx, visibleBankMatch(ctx, resource, data));
+  }
   if (resource !== "sentEmails") return scopeClientBalances(ctx, resource, data);
   if (!Array.isArray(data)) return visibleSentEmail(ctx, data);
   const shown = data.map((r) => visibleSentEmail(ctx, r));
@@ -260,7 +340,14 @@ export const list = defineOp({
   run: (ctx, { resource, q, ...opts }) => {
     const name = readableResource(ctx, resource);
     assertNotBusinessWide(ctx, name);
-    const { limit, offset, ...filters } = opts;
+    const { limit, offset, ...listFilters } = opts;
+    const filters =
+      name === "bankTransactions"
+        ? {
+            ...listFilters,
+            visibleMatch: (m: TransactionMatch | null) => visibleTransactionMatch(ctx, m),
+          }
+        : listFilters;
     // A page of the big lists is read in SQL (fast in large books). For a member who doesn't see
     // every record, it's filled with only the rows they may see (filterVisible), narrowed in SQL.
     if (limit !== undefined) {
@@ -374,6 +461,23 @@ function resolvedLookupFor(
     ? stringOrNull(existing.clientSourceId)?.trim() || null
     : null;
   return clientId ? { clientSourceId: clientId } : fallback;
+}
+
+/** A bank transaction's match label, as Client Access lets the member see it. */
+function visibleBankMatch<T>(ctx: OpContext, resource: string, data: T): T {
+  if (resource !== "bankTransactions" || !ctx.session || !isRecord(data)) return data;
+  const row = data as Record<string, unknown>;
+  if (!row.matchLabel) return data;
+  const tx = ctx.db
+    .select()
+    .from(bankTransactions)
+    .where(eq(bankTransactions.sourceId, String(row.sourceId)))
+    .get();
+  if (!tx) return data;
+  return {
+    ...row,
+    ...bankTransactionListRow(ctx.db, tx, (m) => visibleTransactionMatch(ctx, m)),
+  } as T;
 }
 
 export const get = defineOp({
@@ -823,6 +927,21 @@ function normalizeUnbilledOption(raw: unknown): Record<string, unknown> | null {
 }
 
 /**
+ * A template's unbilled line pulls in every team member's unbilled time and expenses for the
+ * client and marks them billed, like Generate Invoice across entries: setting one up (or running
+ * a template that has one) needs access to everyone's time, or everyone's expenses, as that does.
+ */
+function assertTemplateUnbilledAllowed(ctx: OpContext, unbilled: unknown): void {
+  const u = normalizeUnbilledOption(unbilled);
+  if (!u || !ctx.session) return;
+  const scope = scopeOf(ctx);
+  if (u.time && scope.timeEntries !== "all")
+    throw new OpError(403, "Invoicing unbilled time needs access to everyone's time");
+  if (u.expenses && scope.expenses !== "all")
+    throw new OpError(403, "Invoicing unbilled expenses needs access to everyone's expenses");
+}
+
+/**
  * Lifting a `portalRestricted` marker on a client or contact is an explicit owner-only action.
  * Non-owner admins and other roles cannot clear it by passing `portalRestricted: false`.
  */
@@ -952,6 +1071,8 @@ async function createResource(ctx: OpContext, input: z.infer<typeof CreateResour
   const resource = writableResource(ctx, "POST", input);
   const body = scopeWriteBody(ctx, resource, stripProtectedKeys(input.body, resource));
   if (resource === "expenses") assertReceiptAllowed(ctx, body);
+  if (resource === "services") assertNewServiceAllowed(ctx, body);
+  if (resource === "expenseCategories") assertExpenseCategoryPostingAllowed(ctx, body);
   const sendClientInvite = resource === "projects" && takeSendClientInvite(body, ctx);
   // Duplicate Project (#615): the copy keeps the source's settings, team and team rates.
   const duplicateOf = resource === "projects" ? takeDuplicateOf(ctx, body) : null;
@@ -967,7 +1088,10 @@ async function createResource(ctx: OpContext, input: z.infer<typeof CreateResour
   }
   if (resource === "estimates") assertProposalImagesReadable(ctx, body);
   if (resource === "invoices" || resource === "estimates") assertClientBillable(ctx.db, body);
-  if (isRecurringResource(resource)) assertRecurringAutoBillAllowed(ctx, resource, body);
+  if (isRecurringResource(resource)) {
+    assertRecurringAutoBillAllowed(ctx, resource, body);
+    assertTemplateUnbilledAllowed(ctx, unwrapBody(body, resource).unbilled);
+  }
   if (resource === "clients") assertClientEmail(body);
   if (resource === "billVendors") assertVendorEmail(body);
   if (resource === "projects") {
@@ -1084,7 +1208,12 @@ export const update = defineOp({
     const saved = result.data
       ? getResource(ctx.db, resource, input.sourceId, savedLookup)
       : undefined;
-    return { ...result, ...(saved ? { version: recordVersion(saved) } : {}) };
+    // Members without Invoices don't see a client's balances (#681), in the answer to a save too.
+    return {
+      ...result,
+      data: shownRows(ctx, resource, result.data),
+      ...(saved ? { version: recordVersion(saved) } : {}),
+    };
   },
 });
 
@@ -1110,6 +1239,8 @@ async function updateResource(ctx: OpContext, input: z.infer<typeof UpdateResour
   const sendClientInvite = resource === "projects" && takeSendClientInvite(body, ctx);
   if (resource === "estimates") assertProposalImagesReadable(ctx, body, existing);
   if (resource === "expenses") assertReceiptAllowed(ctx, body);
+  if (resource === "expenseCategories")
+    assertExpenseCategoryPostingAllowed(ctx, body, existing as Record<string, unknown>);
   if (resource === "projects") {
     assertProjectClientExists(db, body, existing as Record<string, unknown>);
     checkProjectManager(ctx, body, existing as Record<string, unknown>);
@@ -1121,8 +1252,17 @@ async function updateResource(ctx: OpContext, input: z.infer<typeof UpdateResour
     return { ok: true as const, data: getResource(db, resource, sourceId, exactLookup) };
   }
   const existingRecord = existing as Record<string, unknown>;
-  if (isRecurringResource(resource))
+  if (isRecurringResource(resource)) {
     assertRecurringAutoBillAllowed(ctx, resource, body, existingRecord);
+    const nextUnbilled = unwrapBody(body, resource).unbilled;
+    const savedRaw = isRecord(existingRecord.rawJson) ? existingRecord.rawJson : {};
+    // Any change to a template that keeps an unbilled line (its next date, schedule, client, …)
+    // decides when and whose time and expenses get invoiced and marked billed, like generate_now.
+    assertTemplateUnbilledAllowed(
+      ctx,
+      nextUnbilled !== undefined ? nextUnbilled : savedRaw.unbilled,
+    );
+  }
   if (resource === "clients" || resource === "clientContacts")
     assertPortalRestrictionLiftAllowed(ctx, resource, body);
   if (resource === "clients") assertClientEmail(body);
@@ -1642,13 +1782,17 @@ const LOCKED_PERIOD_ACTIONS = new Set(["mark_sent", "undelete", "restore"]);
 /** Actions that mark a draft invoice sent, which posts it; one sent already isn't changed by them. */
 const DRAFT_POSTING_ACTIONS = new Set(["send_by_email", "share_link"]);
 
-/** Actions that also write invoices, so they need the invoice permission as well as the URL's. */
+/**
+ * Actions that also write invoices (or delete), so they need that permission as well as the URL's.
+ */
 const ACTION_ALSO_NEEDS: Record<string, [method: string, path: string]> = {
   convert_to_invoice: ["POST", "/api/resources/invoices"],
   convert_to_project: ["POST", "/api/resources/projects"],
   generate_invoice: ["POST", "/api/resources/invoices"],
   unbilled_summary: ["POST", "/api/resources/invoices"],
   apply_credit: ["PUT", "/api/resources/invoices/_"],
+  // Removes a refund outright (no soft delete), so it needs Delete Records like DELETE does.
+  delete_refund: ["DELETE", "/api/resources/creditNotes/_"],
   generate_now: ["POST", "/api/resources/invoices"],
   invoice_excess: ["POST", "/api/resources/invoices"],
 };
@@ -1673,6 +1817,11 @@ export const action = defineOp({
     let body = stripProtectedKeys(input.body, resource);
     let expenseCounts: { expensesAdded: number; expensesOtherCurrency: number } | null = null;
     if (input.action === "generate_invoice" && resource === "projects") {
+      // A project's invoice (and its preview) holds everyone's unbilled time on it: notes, hours
+      // and rates. Like invoicing time across entries, that needs access to everyone's time; a
+      // project manager without Invoices gets only the totals (below).
+      if (!asManager && scopeOf(ctx).timeEntries !== "all")
+        throw new OpError(403, "Invoicing a project's time needs access to everyone's time");
       assertClientRefsVisible(ctx, body, { resource });
       const prepared = projectInvoiceBody(ctx, input.sourceId, body, asManager);
       body = prepared.body;
@@ -1751,6 +1900,22 @@ export const action = defineOp({
     } else {
       throw new OpError(404, "Not found");
     }
+    if (input.action === "generate_invoice" && resource === "timeEntries" && existing) {
+      // An empty list of ids on one entry makes the repository pick time by client and project,
+      // like the "all" id above: everyone's time, so the same check.
+      const ids = body.timeEntryIds ?? body.sourceIds;
+      if (Array.isArray(ids) && ids.length === 0 && scopeOf(ctx).timeEntries !== "all")
+        throw new OpError(403, "Invoicing time across entries needs access to everyone's time");
+    }
+    if (input.action === "duplicate" && existing) {
+      // A copy is a new record: the same permission and scope checks as creating one (a member who
+      // can't add projects can't copy one, nor log time again in a teammate's name).
+      assertResourceAllowed(ctx, "POST", resource);
+      const copy: Record<string, unknown> = { ...(existing as Record<string, unknown>) };
+      delete copy.id;
+      delete copy.sourceId;
+      scopeWriteBody(ctx, resource, copy);
+    }
     if (
       (input.action === "mark_billed" ||
         input.action === "generate_invoice" ||
@@ -1813,6 +1978,16 @@ export const action = defineOp({
     }
     if (input.action === "convert_to_project")
       return convertEstimateToProject(ctx, input.sourceId, body);
+    if (
+      isRecurringResource(resource) &&
+      (input.action === "generate_now" ||
+        input.action === "duplicate" ||
+        RESTORE_ACTIONS.has(input.action))
+    ) {
+      // Running, copying or bringing back a template with an unbilled line invoices everyone's time.
+      const templateRaw = (existing as Record<string, unknown> | undefined)?.rawJson;
+      assertTemplateUnbilledAllowed(ctx, isRecord(templateRaw) ? templateRaw.unbilled : null);
+    }
     if (input.action === "generate_now") {
       if (
         Boolean((existing as Record<string, unknown> | undefined)?.autoBill) &&
@@ -1822,6 +1997,15 @@ export const action = defineOp({
           403,
           "Only owners and admins can generate and charge an automatic-billing recurring invoice",
         );
+      // A template that emails its invoice sends an email for the member: the same checks (and
+      // hourly limit) as any email they send.
+      const template = existing as Record<string, unknown> | undefined;
+      if (template?.sendEmail)
+        assertMaySendEmail(ctx, {
+          entityType: "invoice",
+          entitySourceId: null,
+          clientSourceId: stringOrNull(template.clientSourceId),
+        });
       // Recurring template → invoice now (src/server/recurring), dated today and delivered as the
       // template says (emailed or a draft; AutoPay charges the saved card).
       try {
@@ -1857,6 +2041,14 @@ export const action = defineOp({
       }
     }
     if (input.action === "send_reminder") {
+      // A reminder is an email the member sends: the same checks and hourly limit as any other.
+      assertMaySendEmail(ctx, {
+        entityType: "invoice",
+        entitySourceId: input.sourceId,
+        clientSourceId: stringOrNull(
+          (existing as Record<string, unknown> | undefined)?.clientSourceId,
+        ),
+      });
       try {
         const email = await sendReminderNow(
           { db: ctx.db, sqlite: ctx.sqlite, appUrl: ctx.env.appUrl },
@@ -1891,8 +2083,16 @@ export const action = defineOp({
     }
     // Lock Date: actions that change a transaction in the locked period (sending a draft into the
     // books, bringing a deleted one back) are refused like an edit.
+    // A deleted transaction is out of the books and an archived one is in them, so archiving a
+    // deleted one (or archiving it as a resolved duplicate) brings it back like restore does.
+    const archivesDeleted =
+      (input.action === "archive" ||
+        (input.action === "resolve_duplicate" &&
+          Boolean(body.archive ?? body.resolution === "archive"))) &&
+      Number((existing as Record<string, unknown> | undefined)?.visibilityState ?? 0) === 1;
     if (
       LOCKED_PERIOD_ACTIONS.has(input.action) ||
+      archivesDeleted ||
       (DRAFT_POSTING_ACTIONS.has(input.action) &&
         resource === "invoices" &&
         isDraftInvoice(existing as Parameters<typeof isDraftInvoice>[0]))
@@ -2029,10 +2229,34 @@ export const action = defineOp({
     if (!result.ok) ctx.setStatus(400);
     if (expenseCounts && result.ok) Object.assign(result, expenseCounts);
     // A project manager made the draft but can't open invoices: they get its id, not the invoice.
+    // A preview comes back as its totals only: its lines carry each teammate's rate and every
+    // colleague's billable expenses, which a manager without Invoices doesn't see.
     if (asManager) {
-      const { data: _invoice, ...rest } = result as Record<string, unknown>;
-      return { ...rest, ok: result.ok };
+      const { data: _invoice, preview, ...rest } = result as Record<string, unknown>;
+      return {
+        ...rest,
+        ok: result.ok,
+        ...(isRecord(preview)
+          ? {
+              preview: {
+                currencyCode: preview.currencyCode,
+                total: preview.total,
+                entriesCount: preview.entriesCount,
+              },
+            }
+          : {}),
+      };
     }
+    // An archived or restored client comes back without its balances for members without
+    // Invoices (#681), as GET sends it.
+    if (
+      (resource === "clients" || resource === "bankTransactions") &&
+      isRecord((result as { data?: unknown }).data)
+    )
+      return {
+        ...result,
+        data: shownRows(ctx, resource, (result as { data: Record<string, unknown> }).data),
+      };
     return result;
   },
 });
