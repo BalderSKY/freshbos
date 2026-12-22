@@ -9,6 +9,7 @@ import {
   agreements,
   appEvents,
   clients,
+  creditNotes,
   documentComments,
   estimates,
   invoices,
@@ -29,7 +30,7 @@ import {
 } from "../services/auth-store";
 import { assertDocumentNotDeleted, assertInvoiceNotArchived } from "../repositories/resources";
 import { listSentEmails, sendEmail } from "../services/email-service";
-import { statementCurrencyProblem } from "../services/pdf-service";
+import { findEstimate, findInvoice, statementCurrencyProblem } from "../services/pdf-service";
 import { getTeamMemberByUserId } from "../services/auth-service";
 import { moduleForEvent } from "../notifications/event-modules";
 import { formatMoney, getBusinessProfile, readSettings } from "../settings-store";
@@ -181,6 +182,58 @@ export const emailTemplates = defineOp({
 });
 
 /**
+ * Resolves an emailed document once (by canonical sourceId, or by document number where PDF
+ * generation accepts it) so visibility checks, status guards, PDF attachment, and sent_emails
+ * logging all operate on the same record.
+ */
+function resolveEmailedDocument(
+  ctx: OpContext,
+  type: string,
+  entitySourceId: string | null,
+): {
+  resource: "invoices" | "estimates" | "creditNotes";
+  row: Record<string, unknown>;
+  canonicalId: string;
+} | null {
+  if (!entitySourceId) return null;
+  if (type === "invoice") {
+    const inv = findInvoice(ctx.db, entitySourceId);
+    return inv
+      ? {
+          resource: "invoices",
+          row: inv as unknown as Record<string, unknown>,
+          canonicalId: inv.sourceId,
+        }
+      : null;
+  }
+  if (type === "estimate" || type === "proposal") {
+    const est = findEstimate(ctx.db, entitySourceId);
+    return est
+      ? {
+          resource: "estimates",
+          row: est as unknown as Record<string, unknown>,
+          canonicalId: est.sourceId,
+        }
+      : null;
+  }
+  if (type === "credit_note") {
+    const cn = ctx.db
+      .select()
+      .from(creditNotes)
+      .where(eq(creditNotes.sourceId, entitySourceId))
+      .get();
+    return cn
+      ? {
+          resource: "creditNotes",
+          row: cn as unknown as Record<string, unknown>,
+          canonicalId: cn.sourceId,
+        }
+      : null;
+  }
+  return null;
+}
+
+/**
  * The checks every email a member sends gets, whichever route sends it (POST /api/emails/send, or
  * the send_by_email action on an invoice, estimate or credit note): the hourly limit, the
  * document's module and Create Invoices, and Client Access on the client and the document.
@@ -210,23 +263,24 @@ export function assertMaySendEmail(
   const estimateEmail = type === "estimate" || type === "proposal" || type === "agreement";
   if (!sentEmailModuleAllows(type, modules) || (!estimateEmail && !capabilities.canCreateInvoices))
     throw new OpError(403, `Role '${role}' can't send this email`);
+  const resolved = resolveEmailedDocument(ctx, type, payload.entitySourceId);
+  if (resolved) assertVisible(ctx, resolved.resource, resolved.row);
+  const canonicalEntityId = resolved?.canonicalId ?? payload.entitySourceId;
   // Client Access: no emails to (or about the documents of) clients the member can't see.
   assertClientRefsVisible(ctx, {
     clientSourceId: payload.clientSourceId ?? null,
-    ...(payload.entityType === "invoice" ? { invoiceSourceId: payload.entitySourceId } : {}),
-    ...(payload.entityType === "estimate" || payload.entityType === "proposal"
-      ? { estimateSourceId: payload.entitySourceId }
-      : {}),
-    ...(payload.entityType === "credit_note" ? { creditNoteSourceId: payload.entitySourceId } : {}),
+    ...(type === "invoice" ? { invoiceSourceId: canonicalEntityId } : {}),
+    ...(type === "estimate" || type === "proposal" ? { estimateSourceId: canonicalEntityId } : {}),
+    ...(type === "credit_note" ? { creditNoteSourceId: canonicalEntityId } : {}),
     // A blank clientSourceId falls back to the statement's client, as sendEmail does.
-    ...(payload.entityType === "statement" || payload.entityType === "client_statement"
-      ? { clientSourceId: payload.clientSourceId || payload.entitySourceId }
+    ...(type === "statement" || type === "client_statement"
+      ? { clientSourceId: payload.clientSourceId || canonicalEntityId }
       : {}),
   });
-  if (payload.entityType === "statement" || payload.entityType === "client_statement") {
+  if (type === "statement" || type === "client_statement") {
     const periodProblem = statementPeriodProblem(payload.periodStart, payload.periodEnd);
     if (periodProblem) throw new OpError(400, periodProblem);
-    const statementClientId = payload.clientSourceId || payload.entitySourceId;
+    const statementClientId = payload.clientSourceId || canonicalEntityId;
     if (statementClientId && payload.statementCurrency) {
       const found = ctx.db
         .select({ sourceId: clients.sourceId, currencyCode: clients.currencyCode })
@@ -243,6 +297,7 @@ export function assertMaySendEmail(
 const EMAILED_DOCUMENTS = new Map([
   ["invoice", "invoices"],
   ["estimate", "estimates"],
+  ["proposal", "estimates"],
   ["credit_note", "creditNotes"],
 ] as const);
 
@@ -252,14 +307,18 @@ export const sendEmailOp = defineOp({
   run: async (ctx, body) => {
     // Trimmed, as sendEmail reads them: the checks below see the record that's sent.
     const trimmed = (value: string | null | undefined) => value?.trim() || null;
+    const entityType = trimmed(body.entityType);
+    const normalizedType = (entityType ?? "custom").toLowerCase();
+    const rawEntitySourceId = trimmed(body.entitySourceId);
+    const resolvedDoc = resolveEmailedDocument(ctx, normalizedType, rawEntitySourceId);
     const payload = {
       ...body,
-      entityType: trimmed(body.entityType),
-      entitySourceId: trimmed(body.entitySourceId),
+      entityType,
+      entitySourceId: resolvedDoc?.canonicalId ?? rawEntitySourceId,
       clientSourceId: trimmed(body.clientSourceId),
     };
     const auth = assertMaySendEmail(ctx, payload);
-    const document = EMAILED_DOCUMENTS.get(payload.entityType as "invoice");
+    const document = EMAILED_DOCUMENTS.get(normalizedType as "invoice");
     if (document && payload.entitySourceId) {
       assertDocumentNotDeleted(ctx.db, document, payload.entitySourceId, "send_by_email");
       if (document === "invoices") assertInvoiceNotArchived(ctx.db, payload.entitySourceId);

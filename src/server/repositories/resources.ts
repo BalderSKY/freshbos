@@ -332,6 +332,14 @@ export type ListResourcesOptions = {
 
 type Body = Record<string, unknown>;
 
+/** Disambiguates lookups for resources whose sourceId is scoped to a parent (e.g. clientContacts). */
+export type ResourceLookupOptions = {
+  /** Explicit client filter (e.g. from query string or an already-resolved row). */
+  clientSourceId?: string | null;
+  /** Fallback client from a write body, used only when sourceId is ambiguous across clients. */
+  bodyClientSourceId?: string | null;
+};
+
 /** The signed-in user performing a write, for audit trails. */
 export type ResourceActor = { userSourceId: string; name: string };
 export type ResourceWriteOptions = {
@@ -343,6 +351,8 @@ export type ResourceWriteOptions = {
    * invoice right before it is emailed and marked sent.
    */
   allowDraftInvoice?: boolean;
+  /** Optional Client Access filter for actions that scan across clients (e.g. generate_invoice). */
+  canSeeClient?: ((clientSourceId: string | null) => boolean) | null;
 };
 
 /** Error carrying an HTTP status for the route error handler (e.g. 409 for a refused delete). */
@@ -1416,15 +1426,25 @@ export function normalizeVisibilityFields(rawBody: Body): {
   return { body: next, visibilityState: found };
 }
 
+/** Legitimate inner object fields on a resource that share a name with WRAPPER_KEYS. */
+const INNER_OBJECT_FIELDS: Partial<Record<string, ReadonlySet<string>>> = {
+  bills: new Set(["tax"]),
+};
+
 /**
  * A body sent as `{ invoice: {...} }`, flat. The access checks and the write both use this, and no
  * wrapper is left in the result, so a second call changes nothing: what was checked is what's saved.
  */
-export function unwrapBody(body: Body): Body {
-  const wrapper = WRAPPER_KEYS.find((key) => isRecord(body[key]));
+export function unwrapBody(body: Body, resource?: string): Body {
+  const keep = resource ? INNER_OBJECT_FIELDS[resource] : undefined;
+  const keys = keep ? WRAPPER_KEYS.filter((k) => !keep.has(k)) : WRAPPER_KEYS;
+  const wrapper = keys.find((key) => isRecord(body[key]));
   if (!wrapper) return body;
   const flat: Body = { ...body, ...(body[wrapper] as Body) };
-  for (const key of WRAPPER_KEYS) if (isRecord(flat[key])) delete flat[key];
+  const innerKeep = keep ?? (wrapper === "bill" ? INNER_OBJECT_FIELDS.bills : undefined);
+  for (const key of keys) {
+    if (!innerKeep?.has(key) && isRecord(flat[key])) delete flat[key];
+  }
   return flat;
 }
 
@@ -3527,7 +3547,54 @@ function projectNames(db: DatabaseClient) {
   });
 }
 
-export function getResource(db: DatabaseClient, resource: ResourceName, sourceId: string) {
+/**
+ * Resolves a single `client_contacts` row. Because every client's primary contact shares
+ * `source_id = "primary"` (and imported contacts may share ids across clients), an ambiguous
+ * `sourceId` requires an explicit `clientSourceId` so reads and writes always target one row.
+ */
+function findClientContact(db: DatabaseClient, sourceId: string, lookup?: ResourceLookupOptions) {
+  const explicitClient = lookup?.clientSourceId?.trim() || null;
+  const fallbackClient = lookup?.bodyClientSourceId?.trim() || null;
+  if (sourceId === "primary") {
+    const clientId = explicitClient ?? fallbackClient;
+    if (!clientId) return undefined;
+    return db
+      .select()
+      .from(clientContacts)
+      .where(
+        and(eq(clientContacts.clientSourceId, clientId), eq(clientContacts.sourceId, sourceId)),
+      )
+      .get();
+  }
+  const rows = db
+    .select()
+    .from(clientContacts)
+    .where(eq(clientContacts.sourceId, sourceId))
+    .limit(2)
+    .all();
+  if (rows.length > 1) {
+    const clientId = explicitClient ?? fallbackClient;
+    if (!clientId) return undefined;
+    return db
+      .select()
+      .from(clientContacts)
+      .where(
+        and(eq(clientContacts.clientSourceId, clientId), eq(clientContacts.sourceId, sourceId)),
+      )
+      .get();
+  }
+  const row = rows[0];
+  if (!row) return undefined;
+  if (explicitClient && row.clientSourceId !== explicitClient) return undefined;
+  return row;
+}
+
+export function getResource(
+  db: DatabaseClient,
+  resource: ResourceName,
+  sourceId: string,
+  lookup?: ResourceLookupOptions,
+) {
   const baseCurrency = loadReportBusinessInfo(db).baseCurrency;
   switch (resource) {
     case "clients": {
@@ -3541,7 +3608,7 @@ export function getResource(db: DatabaseClient, resource: ResourceName, sourceId
       return { ...client, contacts };
     }
     case "clientContacts":
-      return db.select().from(clientContacts).where(eq(clientContacts.sourceId, sourceId)).get();
+      return findClientContact(db, sourceId, lookup);
     case "sentEmails":
       return db.select().from(sentEmails).where(eq(sentEmails.sourceId, sourceId)).get();
     case "invoices": {
@@ -6982,7 +7049,7 @@ export function previewExpenseTotal(
   db: DatabaseClient,
   rawBody: Body,
 ): { total: number; currencyCode: string; date: string; vendor: string | null } | null {
-  const body = unwrapBody(rawBody);
+  const body = unwrapBody(rawBody, "expenses");
   const biz = loadReportBusinessInfo(db);
   if (body.amount === undefined || body.amount === null || body.amount === "") return null;
   const currencyCode = (
@@ -7654,7 +7721,7 @@ export function createTypedResource(
   rawBody: Body,
   options: ResourceWriteOptions = {},
 ) {
-  validateResourceBody(unwrapBody(rawBody));
+  validateResourceBody(unwrapBody(rawBody, resource));
   return inTransaction(db, () => {
     const created = createTypedResourceImpl(db, resource, rawBody, options);
     const createdId = str((created as Record<string, unknown> | undefined)?.sourceId);
@@ -7691,7 +7758,7 @@ function createTypedResourceImpl(
   rawBody: Body,
   options: ResourceWriteOptions,
 ) {
-  let body = linesJsonAlias(resource, unwrapBody(rawBody));
+  let body = linesJsonAlias(resource, unwrapBody(rawBody, resource));
   const actor = options.actor ?? null;
   const nowIso = new Date().toISOString();
   const nowFb = fbTimestamp();
@@ -9839,7 +9906,7 @@ function createTypedResourceImpl(
           rawJson: { userid: sourceId, fname: firstName, lname: lastName, email },
         })
         .run();
-      return getResource(db, "clientContacts", sourceId);
+      return getResource(db, "clientContacts", sourceId, { clientSourceId });
     }
 
     default:
@@ -9888,11 +9955,12 @@ export function updateTypedResource(
   resource: ResourceName,
   sourceId: string,
   rawBody: Body,
+  lookup?: ResourceLookupOptions,
 ) {
-  validateResourceBody(unwrapBody(rawBody));
+  validateResourceBody(unwrapBody(rawBody, resource));
   return inTransaction(db, () => {
     const tracked = resource === "items" ? itemTracksInventory(db, sourceId) : false;
-    const updated = updateTypedResourceImpl(db, resource, sourceId, rawBody);
+    const updated = updateTypedResourceImpl(db, resource, sourceId, rawBody, lookup);
     afterInventoryWrite(
       db,
       resource,
@@ -9943,13 +10011,16 @@ function updateTypedResourceImpl(
   resource: ResourceName,
   sourceId: string,
   rawBody: Body,
+  lookup?: ResourceLookupOptions,
 ) {
-  const existing = getResource(db, resource, sourceId) as Record<string, unknown> | undefined;
+  const existing = getResource(db, resource, sourceId, lookup) as
+    | Record<string, unknown>
+    | undefined;
   if (!existing) return null;
 
   const { body: normalizedBody, visibilityState: requestedVis } =
     normalizeVisibilityFields(rawBody);
-  let body = linesJsonAlias(resource, unwrapBody(normalizedBody));
+  let body = linesJsonAlias(resource, unwrapBody(normalizedBody, resource));
   assertRecordUpdatable(db, resource, sourceId, existing, body);
   if (requestedVis === 2) assertDocumentNotDeleted(db, resource, sourceId, "archive");
   const nowFb = fbTimestamp();
@@ -12853,6 +12924,7 @@ function updateTypedResourceImpl(
 
     case "clientContacts": {
       // A contact's client and primary flag stay as they are: the primary contact is the client itself.
+      const rowId = Number(existing.id);
       const pick = (keys: string[], current: unknown) => {
         const key = keys.find((k) => body[k] !== undefined);
         return key ? str(body[key]) : ((current as string | null) ?? null);
@@ -12870,9 +12942,9 @@ function updateTypedResourceImpl(
           mobilePhone: pick(["mobilePhone", "mobPhone"], existing.mobilePhone),
           rawJson: { ...prevRaw, fname: firstName, lname: lastName, email },
         })
-        .where(eq(clientContacts.sourceId, sourceId))
+        .where(and(eq(clientContacts.id, rowId), eq(clientContacts.sourceId, sourceId)))
         .run();
-      return getResource(db, "clientContacts", sourceId);
+      return db.select().from(clientContacts).where(eq(clientContacts.id, rowId)).get();
     }
 
     default:
@@ -13037,17 +13109,29 @@ function rematchRestoredExpense(db: DatabaseClient, expenseSourceId: string) {
 }
 
 /** Transactional entry point: every statement of the write commits or rolls back together. */
-export function deleteTypedResource(db: DatabaseClient, resource: ResourceName, sourceId: string) {
+export function deleteTypedResource(
+  db: DatabaseClient,
+  resource: ResourceName,
+  sourceId: string,
+  lookup?: ResourceLookupOptions,
+) {
   return inTransaction(db, () => {
-    const res = deleteTypedResourceImpl(db, resource, sourceId);
+    const res = deleteTypedResourceImpl(db, resource, sourceId, lookup);
     afterInventoryWrite(db, resource, sourceId);
     afterRecurringWrite(db, resource, sourceId);
     return res;
   });
 }
 
-function deleteTypedResourceImpl(db: DatabaseClient, resource: ResourceName, sourceId: string) {
-  const existing = getResource(db, resource, sourceId) as Record<string, unknown> | undefined;
+function deleteTypedResourceImpl(
+  db: DatabaseClient,
+  resource: ResourceName,
+  sourceId: string,
+  lookup?: ResourceLookupOptions,
+) {
+  const existing = getResource(db, resource, sourceId, lookup) as
+    | Record<string, unknown>
+    | undefined;
   assertRecordDeletable(db, resource, sourceId);
   const nowFb = fbTimestamp();
 
@@ -13346,9 +13430,14 @@ function deleteTypedResourceImpl(db: DatabaseClient, resource: ResourceName, sou
             .run()
         : db.delete(journalEntryAccounts).where(eq(journalEntryAccounts.sourceId, sourceId)).run();
     }
-    case "clientContacts":
-      // Contacts have no archive state: deleting one removes it, as in FreshBooks.
-      return db.delete(clientContacts).where(eq(clientContacts.sourceId, sourceId)).run();
+    case "clientContacts": {
+      // Contacts have no archive state: deleting one removes only that resolved row, as in FreshBooks.
+      if (!existing) return { changes: 0 };
+      return db
+        .delete(clientContacts)
+        .where(eq(clientContacts.id, Number(existing.id)))
+        .run();
+    }
     default:
       return db
         .update(businessResources)
@@ -13426,6 +13515,7 @@ function generateInvoiceFromTime(
   sourceId: string,
   body: Body,
   today: string,
+  canSeeClient?: ((clientSourceId: string | null) => boolean) | null,
 ): ActionResult {
   const format = timeInvoiceFormat(body.format);
   if (!format)
@@ -13446,7 +13536,7 @@ function generateInvoiceFromTime(
   const range = timeInvoiceRange(body);
   if (typeof range === "string") return { ok: false, error: range };
   const projectSet = Array.isArray(body.projectSourceIds)
-    ? new Set((body.projectSourceIds as unknown[]).map((v) => (v == null ? "" : String(v))))
+    ? new Set((body.projectSourceIds as unknown[]).map((v) => (v == null ? "" : String(v).trim())))
     : null;
   const rates = timeRateResolver(db);
   const clientOf = (te: { clientSourceId: string | null; projectSourceId: string | null }) =>
@@ -13467,6 +13557,7 @@ function generateInvoiceFromTime(
       : allTe.filter(
           (t) =>
             billable(t) &&
+            (!canSeeClient || canSeeClient(clientOf(t))) &&
             (!clientFilter || clientOf(t) === clientFilter) &&
             (!projectFilter || t.projectSourceId === projectFilter) &&
             (!projectSet || projectSet.has(t.projectSourceId ?? "")) &&
@@ -13505,6 +13596,7 @@ function generateInvoiceFromTime(
   // their price too, as one invoiced from its own page does (#242).
   if (targetIds.length === 0 && !projectFilter && (clientFilter || projectSet) && !unbilledLine) {
     for (const p of flatProjectsWithoutTime(db)) {
+      if (canSeeClient && !canSeeClient(p.clientSourceId)) continue;
       if (clientFilter && p.clientSourceId !== clientFilter) continue;
       if (projectSet && !projectSet.has(p.sourceId)) continue;
       flatIds.add(p.sourceId);
@@ -13540,6 +13632,8 @@ function generateInvoiceFromTime(
     };
   }
   const clientSourceId = Array.from(clientIds)[0] ?? null;
+  if (clientSourceId && canSeeClient && !canSeeClient(clientSourceId))
+    throw httpError(404, "Client not found");
   const client = clientSourceId
     ? db.select().from(clients).where(eq(clients.sourceId, clientSourceId)).get()
     : undefined;
@@ -14395,7 +14489,7 @@ function assertCreditDatedBy(
  * really came in through Stripe or PayPal is still recorded whatever the invoice's state.
  */
 export function assertInvoiceTakesPayments(db: DatabaseClient, rawBody: Body): void {
-  const body = unwrapBody(rawBody);
+  const body = unwrapBody(rawBody, "payments");
   const invoiceSourceId = str(body.invoiceSourceId ?? body.invoiceid);
   if (!invoiceSourceId) return;
   const inv = db.select().from(invoices).where(eq(invoices.sourceId, invoiceSourceId)).get();
@@ -14460,6 +14554,8 @@ function resolvePaymentLinks(
   if (input.creditNoteSourceId && (!cn || (cn.visibilityState ?? 0) === 1))
     throw httpError(404, "Credit note not found");
   if (cn) {
+    if (invRow && (cn.clientSourceId ?? null) !== (invRow.clientSourceId ?? null))
+      throw httpError(409, "That credit belongs to another client");
     if (cn.clientSourceId && clientSourceId && cn.clientSourceId !== clientSourceId)
       throw httpError(409, "That credit belongs to another client");
     const cnCurrency = (cn.currencyCode || baseCurrency).toUpperCase();
@@ -15156,6 +15252,8 @@ function executeSyncResourceAction(
         .get();
       if (!cn || (cn.visibilityState ?? 0) === 1)
         return { ok: false, error: "Credit note not found" };
+      if (!inv.clientSourceId || !cn.clientSourceId || inv.clientSourceId !== cn.clientSourceId)
+        throw httpError(409, "That credit belongs to another client");
       // The same checks as recording the payment directly (#231): the invoice's client, their credit.
       const links = resolvePaymentLinks(
         db,
@@ -15586,7 +15684,7 @@ function executeSyncResourceAction(
       // Retainers are invoiced by src/server/recurring/retainers.ts (the action op routes them there).
       if (resource === "retainers")
         return { ok: false, error: "Retainers are invoiced through the retainer action." };
-      return generateInvoiceFromTime(db, resource, sourceId, body, today);
+      return generateInvoiceFromTime(db, resource, sourceId, body, today, options.canSeeClient);
     }
 
     case "link_bill":

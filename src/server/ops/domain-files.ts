@@ -270,11 +270,24 @@ function unlinkedAllowed(
 }
 
 function fileLinksOf(ctx: OpContext, fileSourceId: string): LinkRef[] {
-  return (
+  const fromLinks = (
     ctx.sqlite
       .prepare("SELECT entity_type, entity_source_id FROM file_links WHERE file_source_id = ?")
       .all(fileSourceId) as Array<{ entity_type: string; entity_source_id: string }>
   ).map((l) => ({ entityType: l.entity_type, entitySourceId: l.entity_source_id }));
+  const seen = new Set(fromLinks.map((l) => `${l.entityType}\u0000${l.entitySourceId}`));
+  const attachments = ctx.sqlite
+    .prepare("SELECT expense_source_id FROM expense_attachments WHERE file_source_id = ?")
+    .all(fileSourceId) as Array<{ expense_source_id: string | null }>;
+  for (const row of attachments) {
+    const id = row.expense_source_id;
+    if (!id) continue;
+    const key = `expense\u0000${id}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    fromLinks.push({ entityType: "expense", entitySourceId: id });
+  }
+  return fromLinks;
 }
 
 /**
@@ -291,23 +304,34 @@ export function inboxOrigin(row: Record<string, unknown>): "upload" | "email" | 
     : null;
 }
 
-/** 404 (not 403, so IDs leak nothing) when the file is linked to a record the member can't use. */
+/** 404 (not 403, so IDs leak nothing) when the file is missing or linked to a record the member can't use. */
 export function assertFileAllowed(ctx: OpContext, fileSourceId: string, access: FileAccess): void {
-  const links = fileLinksOf(ctx, fileSourceId);
+  const id = fileSourceId.trim();
+  if (!id) throw new OpError(404, "File not found");
+  const links = fileLinksOf(ctx, id);
   if (!linksAllowed(ctx, links, access)) throw new OpError(404, "File not found");
   if (links.length === 0) {
-    const row = ctx.sqlite
-      .prepare("SELECT raw_json FROM files WHERE source_id = ?")
-      .get(fileSourceId) as { raw_json?: unknown } | undefined;
-    if (row && !unlinkedAllowed(ctx, rawJsonOf(row.raw_json), access, false))
+    const row = ctx.sqlite.prepare("SELECT raw_json FROM files WHERE source_id = ?").get(id) as
+      | { raw_json?: unknown }
+      | undefined;
+    if (!row || !unlinkedAllowed(ctx, rawJsonOf(row.raw_json), access, false))
       throw new OpError(404, "File not found");
   }
 }
 
 /** A receipt picked by id (receiptFileSourceId) is linked like POST /api/files/:id/link: the member must be able to open it. */
 export function assertReceiptAllowed(ctx: OpContext, body: Record<string, unknown>): void {
-  const id = body.receiptFileSourceId;
-  if (id != null && id !== "") assertFileAllowed(ctx, String(id), "read");
+  for (const key of ["receiptFileSourceId", "receipt_file_source_id"] as const) {
+    const raw = body[key];
+    if (raw === undefined || raw === null) continue;
+    const trimmed = String(raw).trim();
+    if (trimmed === "") {
+      body[key] = null;
+      continue;
+    }
+    body[key] = trimmed;
+    assertFileAllowed(ctx, trimmed, "read");
+  }
 }
 
 export const ListFilesInput = z.object({
