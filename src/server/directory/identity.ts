@@ -445,6 +445,9 @@ export function createIdentity(deps: Deps) {
     async accountMailFacts(userId: string) {
       return dir.accountMailFacts(await businessId(), userId);
     },
+    async mailTransportSaver() {
+      return dir.mailTransportSaverOf(await businessId());
+    },
     async noteMailTransportSaver(userId: string, fingerprint: string) {
       return dir.noteMailTransportSaver(await businessId(), userId, fingerprint);
     },

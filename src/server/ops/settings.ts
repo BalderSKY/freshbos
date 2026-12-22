@@ -16,6 +16,7 @@ import { APP_NAME } from "../../shared/app-info";
 import { runAfterResponse } from "../app-context";
 import { listTeamMembers } from "../services/auth-service";
 import {
+  businessEmailIsInstallOwned,
   createEmailTransport,
   emailSetupProblem,
   emailTransportFingerprint,
@@ -117,10 +118,25 @@ function stripeCurrenciesStatus(services: Parameters<typeof getStripeConfig>[0])
   };
 }
 
+/**
+ * Whether Owners should see the notice to review and save Settings → Email (#953): the business's
+ * own record says no Owner saved its sending setup, or the directory, which a restore can't rewrite
+ * (account-mail.ts), has no saver recorded for the setup it has now.
+ */
+async function transportNeedsOwnerReview(
+  ctx: Pick<OpContext, "db" | "services">,
+): Promise<boolean> {
+  if (emailTransportNeedsOwnerReview(ctx.db)) return true;
+  if (!isEmailConfigured(ctx.db) || businessEmailIsInstallOwned(ctx.db)) return false;
+  const saver = await ctx.services.identity.mailTransportSaver();
+  return saver === null || saver.fingerprint !== emailTransportFingerprint(ctx.db);
+}
+
 /** GET /api/settings: every section, redacted, plus whether email and Stripe are usable. */
 export const getAll = defineOp({
   access: "session",
-  run: ({ db, env }) => {
+  run: async (ctx) => {
+    const { db, env } = ctx;
     const raw = readSettings(db) as Record<string, any>;
     const all = redactSettings(raw) as Record<string, any>;
     all["time-tracking"] = withDefaultHourlyRate(db, all["time-tracking"]);
@@ -133,7 +149,7 @@ export const getAll = defineOp({
       /** The provider mail goes through: EMAIL_PROVIDER (Worker variable) or the saved setting. */
       activeProvider: resolveEmailTransportConfig(db).provider,
       /** True when a business sending setup wasn't saved/confirmed by an owner yet (#953). */
-      transportNeedsOwnerReview: emailTransportNeedsOwnerReview(db),
+      transportNeedsOwnerReview: await transportNeedsOwnerReview(ctx),
     };
     const stripe = getStripeStatus({ db, env });
     const paypal = getPayPalStatus({ db });
@@ -197,7 +213,8 @@ function withDefaultHourlyRate(db: OpContext["db"], section: unknown): Record<st
 export const getSection = defineOp({
   access: "session",
   input: SectionInput,
-  run: ({ db }, { section }) => {
+  run: async (ctx, { section }) => {
+    const { db } = ctx;
     const all = readSettings(db) as Record<string, unknown>;
     if (section === "reminders") return normalizeRemindersSettings(all.reminders);
     if (section === "time-tracking") return withDefaultHourlyRate(db, all[section]);
@@ -205,7 +222,7 @@ export const getSection = defineOp({
       const redacted = redactSettings(Object.hasOwn(all, section) ? all[section] : {});
       return {
         ...(isRecord(redacted) ? redacted : {}),
-        transportNeedsOwnerReview: emailTransportNeedsOwnerReview(db),
+        transportNeedsOwnerReview: await transportNeedsOwnerReview(ctx),
       };
     }
     return redactSettings(Object.hasOwn(all, section) ? all[section] : {});
@@ -681,7 +698,9 @@ export const updateSection = defineOp({
     if (section === "business") await dropReplacedLogoCopy(ctx, beforeAll.business, data);
     // The Owner who changed where the business's email goes: recorded in the directory with the
     // setup it now has, where a restore can't rewrite it (account-mail.ts).
-    if (section === "emails" && changedEmailFields.length > 0 && auth.member.role === "owner")
+    // Any save of this page by an Owner counts, unchanged too: that is how an Owner confirms a
+    // setup the directory has no record of (one from before the record was kept).
+    if (section === "emails" && auth.member.role === "owner")
       await ctx.services.identity.noteMailTransportSaver(
         auth.userSourceId,
         emailTransportFingerprint(ctx.db),
@@ -763,7 +782,7 @@ export const updateSection = defineOp({
                 ...(isRecord(redactSettings(data))
                   ? (redactSettings(data) as Record<string, unknown>)
                   : {}),
-                transportNeedsOwnerReview: emailTransportNeedsOwnerReview(ctx.db),
+                transportNeedsOwnerReview: await transportNeedsOwnerReview(ctx),
               }
             : redactSettings(data),
     };

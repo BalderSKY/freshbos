@@ -2166,6 +2166,11 @@ export class DirectoryService {
     );
   }
 
+  /** Who the directory records as having last saved this business's sending setup, or null. */
+  mailTransportSaverOf(businessId: string): { userId: string; fingerprint: string } | null {
+    return this.mailTransportSaver(businessId);
+  }
+
   private mailTransportSaver(businessId: string): { userId: string; fingerprint: string } | null {
     const raw = getMeta(this.sqlite, `mail-transport-saver:${businessId}`);
     if (!raw) return null;
@@ -3283,6 +3288,7 @@ export const DIRECTORY_METHODS = [
   "clearAccessReview",
   "accountMailFacts",
   "noteMailTransportSaver",
+  "mailTransportSaverOf",
   "authRequest",
   "verifyTwoFactorCode",
   "exportMembers",

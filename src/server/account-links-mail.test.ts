@@ -401,6 +401,33 @@ describe("a shared login's links and the mail of one business", { timeout: 60_00
     expect(sent.filter((m) => m.key === "re_globex")).toEqual([]);
   });
 
+  it("an owner confirms a setup saved before the directory kept its saver by saving it unchanged", async () => {
+    const { acme, globexId, settle } = await janeInGlobex();
+    // Upgraded: Acme's setup is Jane's own, but the directory has no record of who saved it.
+    acme.world.directory.sqlite
+      .prepare("DELETE FROM app_meta WHERE key LIKE 'mail-transport-saver:%' AND key != ?")
+      .run(`mail-transport-saver:${globexId}`);
+    const owner = acme.getCookie();
+    const notice = async () =>
+      (await acme.request("GET", "/api/settings/emails")).json.transportNeedsOwnerReview;
+    expect(await notice()).toBe(true);
+    sent = [];
+    await forgot(acme, TEST_OWNER.email);
+    await settle();
+    expect(sent.filter((m) => m.key === "re_acme")).toEqual([]);
+    // Jane saves Settings → Email as it is: that records her as its saver.
+    acme.setCookie(owner);
+    const saved = await acme.request("PUT", "/api/settings/emails", {
+      smtpFrom: "books@acme.example.com",
+    });
+    expect(saved.status, JSON.stringify(saved.json)).toBe(200);
+    expect(await notice()).toBe(false);
+    sent = [];
+    await forgot(acme, TEST_OWNER.email);
+    await settle();
+    expect(sent.filter((m) => m.text.includes("reset=")).map((m) => m.key)).toEqual(["re_acme"]);
+  });
+
   it("a membership suspended in another business still makes the login shared", async () => {
     const { acme, globex, globexId, settle } = await install();
     // Bob: a manager in Acme (a new login, from Acme's invite), then a contractor in Globex.
