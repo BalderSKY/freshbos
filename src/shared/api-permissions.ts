@@ -364,6 +364,27 @@ export function checkApiEndpointPermission(
       "Only owners and admins can import data",
     );
 
+  // Clients whose FreshBooks retainer still has to be set up here (#435): for members who can set up
+  // a retainer from the client's page. Taking a client off the list does so for everyone.
+  if (pathname === "/api/retainers/setup" || pathname === "/api/retainers/setup/dismiss") {
+    if (!perms.modules.invoices) return denyModule(perms, "invoices", "Invoices");
+    if (!perms.modules.clients) return denyModule(perms, "clients", "Clients");
+    if (!perms.capabilities.canCreateInvoices)
+      return {
+        allowed: false,
+        requiredCapability: "canCreateInvoices",
+        reason: `Role '${perms.role}' can't set up retainers`,
+      };
+    if (pathname.endsWith("/dismiss"))
+      return adminWithModule(
+        perms,
+        "invoices",
+        "Invoices",
+        "Only owners and admins can dismiss retainers to set up",
+      );
+    return { allowed: true };
+  }
+
   // Discarding an emailed receipt waiting for review isn't deleting a record (a draft never reached
   // the books), so it doesn't need Delete Records. The op lets a member without it discard only their
   // own drafts (src/server/ops/domain-expense-drafts.ts); the Expenses module check below still applies.
