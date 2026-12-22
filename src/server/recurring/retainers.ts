@@ -344,6 +344,10 @@ export async function runRetainer(
       );
       continue;
     }
+    if (deps.takeRecord?.() === false) {
+      next = dates[i];
+      break;
+    }
     results.push(
       await issuePeriod(deps, r, dates[i], {
         send: sendAutomatically && i === dates.length - 1,

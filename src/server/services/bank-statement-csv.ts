@@ -23,12 +23,14 @@ export const AMOUNT_SIGNS = ["auto", "positive-in", "positive-out"] as const;
  * splitting it into two or more CSVs"). OFX files are held to the same number.
  */
 export const MAX_STATEMENT_ROWS = 10_000;
+/** The same in the public demo (docs/demo.md). */
+export const DEMO_MAX_STATEMENT_ROWS = 500;
 /** Lines a CSV may have besides its transactions (a bank's preamble, the header, totals). */
 const EXTRA_LINES = 50;
 
-export function tooManyStatementRows(): Error {
+export function tooManyStatementRows(max = MAX_STATEMENT_ROWS): Error {
   return new Error(
-    `This statement has more than ${MAX_STATEMENT_ROWS.toLocaleString("en-US")} transactions. Split it into two or more files and import each one.`,
+    `This statement has more than ${max.toLocaleString("en-US")} transactions. Split it into two or more files and import each one.`,
   );
 }
 
