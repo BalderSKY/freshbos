@@ -34,11 +34,14 @@ async function backUp(t: App) {
 }
 
 async function restore(t: App, sql: string) {
+  const answers: any[] = [];
   await restoreBackup(parseBackupSql(sql), async (body) => {
     const res = await t.request("POST", "/api/admin/restore", body, auth);
     if (res.status !== 200) throw new Error(`${res.status}: ${res.json.error}`);
+    answers.push(res.json);
     return res.json;
   });
+  return answers.at(-1);
 }
 
 const signIn = (t: App, identifier: string, password: string) => {
@@ -193,3 +196,43 @@ it("a restore that sets a login's password drops its earlier email confirmations
   expect(dir.isEmailVerified(leeId, acmeId)).toBe(false);
   expect(dir.isEmailVerified(leeId)).toBe(false);
 });
+
+it("says how many members a backup restored to a new install leaves without a password", async () => {
+  const acme = createTestApp({}, { adminToken: TOKEN });
+  apps.push(acme);
+  expect(
+    (await acme.request("POST", "/api/setup", { business: TEST_BUSINESS, owner: TEST_OWNER }))
+      .status,
+  ).toBe(200);
+  acme.verifySignInEmail(TEST_OWNER.email);
+  const { businessId, doName } = acme.world.directory.service.createBusiness("Globex Ltd.");
+  const globex = createTestApp({}, { world: acme.world, doName, businessId, adminToken: TOKEN });
+  apps.push(globex);
+  expect(
+    (
+      await globex.request("POST", "/api/setup", {
+        business: { ...TEST_BUSINESS, name: "Globex Ltd." },
+        owner: { ...TEST_OWNER, firstName: "Sam", email: "sam@globex.example.com" },
+      })
+    ).status,
+  ).toBe(200);
+  const sam = globex.getCookie();
+  // Jane (Acme's owner) joins Globex: the backup leaves out her password.
+  await globex.request("POST", "/api/team-members", {
+    firstName: "Jane",
+    email: TEST_OWNER.email,
+    role: "admin",
+  });
+  expect((await acme.request("POST", `/api/businesses/${businessId}/accept`, {})).status).toBe(200);
+  globex.setCookie(sam);
+  const backup = await backUp(globex);
+
+  // A new install, with nothing of the old one's logins.
+  const moved = createTestApp({}, { adminToken: TOKEN });
+  apps.push(moved);
+  const committed = await restore(moved, backup.sql);
+  expect(committed.step).toBe("commit");
+  expect(committed.membersWithoutPassword).toBe(1);
+  expect((await signIn(moved, "sam@globex.example.com", TEST_OWNER.password)).status).toBe(200);
+  expect((await signIn(moved, TEST_OWNER.email, TEST_OWNER.password)).status).toBe(401);
+}, 60_000);

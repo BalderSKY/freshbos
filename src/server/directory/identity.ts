@@ -291,8 +291,15 @@ export async function mirrorIdentity(deps: Deps & { businessId: string }): Promi
   })();
 }
 
-/** After a backup file was restored: the directory takes the restored members' sign-in data. */
-export async function pushRestoredIdentity(deps: Deps & { businessId: string }): Promise<void> {
+/**
+ * After a backup file was restored: the directory takes the restored members' sign-in data. Returns
+ * how many active members have no password afterwards: a backup leaves out the password of anyone
+ * who also belonged to another business, so restored to a new install they need a reset (or
+ * `pnpm run auth:set-password`) before they can sign in.
+ */
+export async function pushRestoredIdentity(
+  deps: Deps & { businessId: string },
+): Promise<{ membersWithoutPassword: number }> {
   const { sqlite } = deps;
   const all = (table: string) =>
     tableExists(sqlite, table)
@@ -314,6 +321,13 @@ export async function pushRestoredIdentity(deps: Deps & { businessId: string }):
     memberIds(deps.db),
     inactiveMemberIds(deps.db),
   );
+  const active = listTeamMembers(deps.db)
+    .filter((m) => m.status === "Active")
+    .map((m) => m.userSourceId);
+  const withPassword = new Set(
+    active.length ? await deps.directory.usersWithCredentials(active) : [],
+  );
+  return { membersWithoutPassword: active.filter((id) => !withPassword.has(id)).length };
 }
 
 /** The business's sign-in calls, with its id and its members' profiles filled in. */

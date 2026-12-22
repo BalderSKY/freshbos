@@ -207,7 +207,9 @@ export const restore = defineOp({
       APP_VERSION,
     );
     const result = runRestore(ctx.sqlite, step);
-    await forgetRestoredCaches(ctx.services);
+    // Members of other businesses have no password in a backup: restored to a new install, they
+    // need a reset before they can sign in (docs/multiple-businesses.md).
+    const { membersWithoutPassword } = await forgetRestoredCaches(ctx.services);
     grantsOf(ctx.sqlite).delete(token);
     // After the commit: the backup brought its own activity log.
     ctx.services.recordEvent("backup.restored", "backups", {
@@ -216,7 +218,7 @@ export const restore = defineOp({
       rows: result.rows,
       restorePointId: point?.id ?? null,
     });
-    return { ...result, restorePointId: point?.id ?? null };
+    return { ...result, restorePointId: point?.id ?? null, membersWithoutPassword };
   },
 });
 

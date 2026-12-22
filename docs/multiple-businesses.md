@@ -156,6 +156,12 @@ set up before you added a business keeps working.
   change anyone's password or two-factor. Restoring a backup file signs out
   the people who sign in to that business only, and gives them the backup's
   passwords, two-factor and access tokens. Anyone who also belongs to another business keeps their sign-in as it is (password, two-factor, sessions and access tokens).
+- A backup leaves out the password and two-factor of anyone who also belongs
+  to another business on the install: they keep their own. Restored to a
+  **new** install, those people have no password there yet. The restore says
+  how many (`membersWithoutPassword`); each uses **Forgot password?** (with
+  email set up), or whoever runs the install sets one with
+  `pnpm run auth:set-password`.
 - From the command line, `pnpm run backup` and `pnpm run restore` take
   `--business biz_...` (or `FRESHBOS_BUSINESS`). Without it they use business
   #1. See [deploy-cloudflare.md](deploy-cloudflare.md#backups).
