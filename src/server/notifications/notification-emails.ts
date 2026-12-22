@@ -2872,7 +2872,7 @@ export async function sendPaymentThankYou(
           entitySourceId: input.invoiceSourceId,
           clientSourceId: input.clientSourceId,
         }
-      : { entityType: null, entitySourceId: null },
+      : { entityType: null, entitySourceId: null, clientSourceId: null },
   );
   return sendEmail(deps.db, {
     toEmail: input.to,
