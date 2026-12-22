@@ -27,6 +27,7 @@ import { apiGet, apiSend, errorMessage, useResource, useResourceList } from "../
 import { ClientPicker } from "../components/client-picker";
 import type { GenericRow } from "../lib/api";
 import { useCanRequest } from "../lib/can";
+import { refetchAfterMutation } from "../lib/query-cache";
 import { formatDate } from "../lib/format";
 import { usePageTitle } from "../lib/page-title";
 import { frequencyLabel } from "./recurring-schedule";
@@ -223,7 +224,7 @@ export function AgreementsPage() {
         "POST",
         {},
       );
-      await qc.invalidateQueries({ queryKey: ["agreement-templates"] });
+      await refetchAfterMutation(qc, ["agreement-templates"]);
       toast(`Restored "${row.name}"`, "success");
     } catch (err) {
       toast(errorMessage(err), "error");
@@ -594,7 +595,7 @@ function TemplateModal({ template, onClose }: { template: Template | null; onClo
         ? `/api/agreements/templates/${encodeURIComponent(template.sourceId)}`
         : "/api/agreements/templates";
       await apiSend(path, template ? "PUT" : "POST", { name, title, bodyHtml: body });
-      await qc.invalidateQueries({ queryKey: ["agreement-templates"] });
+      await refetchAfterMutation(qc, ["agreement-templates"]);
       toast(template ? "Template saved" : "Template created", "success");
       onClose();
     } catch (err) {
@@ -612,7 +613,7 @@ function TemplateModal({ template, onClose }: { template: Template | null; onClo
       return;
     try {
       await apiSend(`/api/agreements/templates/${encodeURIComponent(template.sourceId)}`, "DELETE");
-      await qc.invalidateQueries({ queryKey: ["agreement-templates"] });
+      await refetchAfterMutation(qc, ["agreement-templates"]);
       toast("Template deleted", "success");
       onClose();
     } catch (err) {

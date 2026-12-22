@@ -6,6 +6,7 @@
 import { useEffect, useRef } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiGet, apiSend } from "../../lib/api";
+import { writeQueryData } from "../../lib/query-cache";
 import { useMediaQuery } from "../../lib/use-media-query";
 
 export type DashboardLayout = { order: string[]; hidden: string[] };
@@ -176,9 +177,9 @@ export function useDashboardLayout() {
             (r) => r.data,
           )
         : apiSend<{ data: null }>("/api/dashboard/layout", "DELETE").then(() => null),
-    onMutate: (layout) => {
+    onMutate: async (layout) => {
       // Show the change at once; the server's answer replaces it.
-      qc.setQueryData(QUERY_KEY, layout);
+      await writeQueryData(qc, QUERY_KEY, layout);
     },
     onSettled: () => void qc.invalidateQueries({ queryKey: QUERY_KEY }),
   });

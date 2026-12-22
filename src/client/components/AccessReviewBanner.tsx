@@ -7,6 +7,7 @@ import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ShieldAlert } from "lucide-react";
 import { apiGet, apiSend } from "../lib/api";
+import { writeQueryData } from "../lib/query-cache";
 import { useToast } from "./toast";
 
 type AccessReview = {
@@ -48,7 +49,7 @@ export function AccessReviewBanner() {
           : "Kept your existing access.",
         "success",
       );
-      queryClient.setQueryData(["access-review"], { ...data, pending: false });
+      await writeQueryData(queryClient, ["access-review"], { ...data, pending: false });
       void queryClient.invalidateQueries({ queryKey: ["auth-tokens"] });
       void queryClient.invalidateQueries({ queryKey: ["connected-apps"] });
       void queryClient.invalidateQueries({ queryKey: ["oidc-link"] });

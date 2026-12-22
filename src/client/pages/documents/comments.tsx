@@ -9,6 +9,7 @@ import { MessageSquare, Paperclip, X } from "lucide-react";
 import { useToast } from "../../components/toast";
 import { apiGet, apiSend, errorMessage } from "../../lib/api";
 import { useCanRequest } from "../../lib/can";
+import { writeQueryData } from "../../lib/query-cache";
 import { formatDateTime, formatFileSize } from "../../lib/format";
 import { useEstimateWording } from "../../lib/estimate-wording";
 import {
@@ -118,7 +119,7 @@ export function DocumentComments({
         body: replyText,
         parentSourceId,
       });
-      qc.setQueryData(key, res.data);
+      await writeQueryData(qc, key, res.data);
       setReplyText("");
       setReplyTo(null);
       toast("Reply posted.", "success");
@@ -172,7 +173,7 @@ export function DocumentComments({
         body: text,
         ...(pending.length ? { fileSourceIds: pending.map((f) => f.fileSourceId) } : {}),
       });
-      qc.setQueryData(key, res.data);
+      await writeQueryData(qc, key, res.data);
       setText("");
       if (pending.length) {
         setPending([]);
