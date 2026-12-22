@@ -155,12 +155,14 @@ describe("document numbers", () => {
       });
     const long = `${"A".repeat(60)}1`;
     expect((await credit({ creditNumber: long })).status).toBe(201);
-    // Durable Object SQLite refuses GLOB patterns over 50 bytes: the prefix is compared with substr.
-    const prepare = vi.spyOn(t.sqlite, "prepare");
+    // Durable Object SQLite (and the test database, test-durable-object-storage.ts) refuses GLOB
+    // patterns over 50 bytes: the prefix is compared with substr.
     const next = await credit({});
     expect(next.status, JSON.stringify(next.json)).toBe(201);
     expect(next.json.data.creditNumber).toBe(`${"A".repeat(60)}2`);
-    for (const [sql] of prepare.mock.calls) expect(String(sql)).not.toMatch(/GLOB \?/);
+    // A prefix with GLOB's special characters is still matched literally.
+    expect((await credit({ creditNumber: "CN[*?]-0009" })).status).toBe(201);
+    expect((await credit({})).json.data.creditNumber).toBe("CN[*?]-0010");
   });
 });
 
@@ -210,12 +212,15 @@ describe("merchant names and bank statements", () => {
     const sqlite = new Database(":memory:");
     migrateDatabase(sqlite);
     const db = drizzle(sqlite, { schema }) as unknown as DatabaseClient;
-    const cell = `2026-01-05${" 1:00".repeat(40_000)}\r`;
-    expect(() =>
-      quick(() =>
-        parseStatementRaw(db, { content: `Date,Description,Amount\n${cell},Acme,-5.00` }),
-      ),
-    ).not.toThrow(/timed out/);
+    // A lone carriage return (lines split on \r?\n only) after many time-like pieces.
+    const cell = `2026-01-05${" 1:00".repeat(40_000)}\rx`;
+    quick(() => {
+      try {
+        parseStatementRaw(db, { content: `Date,Description,Amount\n${cell},Acme,-5.00` });
+      } catch {
+        // An unreadable date is refused; what matters is how long reading it takes.
+      }
+    });
     sqlite.close();
   });
 });
@@ -332,8 +337,9 @@ describe("cash allocation", () => {
 
 describe("PDF layout of long text", () => {
   it("wraps a long line without measuring it again for each word", () => {
-    const text = Array.from({ length: 3_000 }, () => `a${"\u200b".repeat(200)}`).join(" ");
-    const lines = quick(() => wrapPdfWords(text, 500, 10, false));
+    // Zero-width characters keep a line from filling; a line wider than any text does the same here.
+    const text = Array.from({ length: 40_000 }, () => "ab").join(" ");
+    const lines = quick(() => wrapPdfWords(text, 1e9, 10, false));
     expect(Math.max(...lines.map((l) => l.length))).toBeLessThanOrEqual(500);
     expect(wrapPdfWords("Design work for the new website", 500, 10, false)).toEqual([
       "Design work for the new website",
