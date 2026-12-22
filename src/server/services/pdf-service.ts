@@ -2067,8 +2067,8 @@ const MAX_PDF_LINE_CHARS = 500;
 const MAX_PDF_WRAP_LINES = 5_000;
 const MAX_PDF_PAGES = 200;
 
-let graphemeSegmenter: Intl.Segmenter | null = null;
-const graphemes = () => (graphemeSegmenter ??= new Intl.Segmenter());
+/** Grapheme segmenter: stateless, so one is shared. */
+const GRAPHEMES = new Intl.Segmenter();
 
 /** A word in pieces that fit `maxWidthPt`, broken anywhere and without hyphens, like the page's `overflow-wrap: anywhere`. */
 function breakPdfWord(word: string, maxWidthPt: number, fontSize: number, bold: boolean) {
@@ -2076,7 +2076,7 @@ function breakPdfWord(word: string, maxWidthPt: number, fontSize: number, bold: 
   let piece = "";
   let width = 0;
   // By grapheme, so an accented letter is never split from its accent; summed, so a long word stays linear.
-  for (const { segment } of graphemes().segment(word)) {
+  for (const { segment } of GRAPHEMES.segment(word)) {
     const w = pdfTextWidth(segment, fontSize, bold);
     if (piece && (width + w > maxWidthPt || piece.length + segment.length > MAX_PDF_LINE_CHARS)) {
       out.push(piece);
