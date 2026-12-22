@@ -535,10 +535,12 @@ export function findDuplicateGroups(
         if (list[i].day !== null && list[j].day !== null && list[j].day! - list[i].day! > maxDays) {
           break;
         }
+        // Every pair looked at counts towards the cap, skipped ones too: identical rows are all
+        // skipped once grouped, and must not loop past it.
+        checked += 1;
         // Once two entries are already in the same group with a max score, skip redundant scoring.
         const ri = find(list[i].raw.sourceId);
         if (ri === find(list[j].raw.sourceId) && (best.get(ri)?.score ?? 0) >= 100) continue;
-        checked += 1;
         link(list[i], list[j]);
       }
     }

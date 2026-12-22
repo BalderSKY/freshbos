@@ -24,7 +24,7 @@
  * Signer emails carry the signing link, so they go straight through the transport; the copy kept
  * in the client's email history has the link left out.
  */
-import { and, asc, desc, eq, isNotNull, isNull, or } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, isNull, or } from "drizzle-orm";
 import type { DatabaseClient } from "../../db/client";
 import type { SqliteDatabase } from "../../db/d1-adapter";
 import {
@@ -104,6 +104,8 @@ import {
   loadAgreementPdfImages,
   storedFileExists,
   undrawableAgreementImages,
+  agreementImagesBytes,
+  MAX_AGREEMENT_IMAGES_TOTAL_BYTES,
 } from "./agreement-images";
 import type { AgreementPdfSignature } from "../services/pdf-service";
 import { getBusinessProfile } from "../settings-store";
@@ -1221,6 +1223,13 @@ export async function sendAgreement(deps: AgreementDeps, sourceId: string, actor
     );
   if (richTextBlocks(rendered.html).length === 0)
     throw new AgreementError(400, "Write the agreement first.");
+  const imageBytes = agreementImagesBytes(db, rendered.html);
+  if (imageBytes > MAX_AGREEMENT_IMAGES_TOTAL_BYTES)
+    throw new AgreementError(
+      400,
+      `The images in this agreement add up to ${Math.ceil(imageBytes / (1024 * 1024))} MB, and the signed PDF can hold ${MAX_AGREEMENT_IMAGES_TOTAL_BYTES / (1024 * 1024)} MB. Use smaller images (a photo resized to about 2000 pixels wide is usually under 1 MB).`,
+      "images_too_large",
+    );
   const undrawable = await undrawableAgreementImages(db, deps.storage, rendered.html);
   if (undrawable.length)
     throw new AgreementError(
@@ -1950,10 +1959,20 @@ export async function completeAgreement(
   }
 }
 
-/** Signed PDF renders tried before the alarm stops retrying an agreement's finishing. */
+/**
+ * Signed PDF renders the alarm retries at its usual pace (every AGREEMENTS_RETRY_MS). After that it
+ * backs off, doubling the wait up to AGREEMENT_FINISH_MAX_BACKOFF_MS, so a render that can't succeed
+ * (one that runs out of memory restarts the whole business's object) stops repeating every few
+ * minutes, while storage trouble that lasts hours still ends with the signed copy sent.
+ */
 export const MAX_AGREEMENT_FINISH_ATTEMPTS = 5;
+export const AGREEMENT_FINISH_MAX_BACKOFF_MS = 6 * 60 * 60 * 1000;
+/** How long after the first try the alarm gives up and tells the owner. */
+export const AGREEMENT_FINISH_GIVE_UP_MS = 7 * 24 * 60 * 60 * 1000;
 /** Event recorded each time a completed agreement's signed PDF is rendered (not in the audit trail). */
 const FINISH_ATTEMPT = "finish_attempt";
+/** Event recorded once when the alarm stops trying (not in the audit trail). */
+const FINISH_GAVE_UP = "finish_gave_up";
 
 /**
  * A completed agreement whose signed PDF, emails or "when signed" action haven't all happened:
@@ -2310,16 +2329,18 @@ export function agreementsPendingAt(
   now: number = Date.now(),
   retryMs = 0,
 ): number | null {
-  // A completed agreement still missing its signed PDF, emails or action is due now (#897).
-  if (unfinishedAgreements(db).length > 0) return now + retryMs;
+  // A completed agreement still missing its signed PDF, emails or action (#897): due now, or when
+  // its backoff ends.
+  const finishAt = nextFinishAt(db);
+  if (finishAt !== null && finishAt <= now) return now + retryMs;
   const timeZone = loadReportBusinessInfo(db).timezone;
   const open = db
     .select()
     .from(agreements)
     .where(and(eq(agreements.status, "sent"), isNull(agreements.deletedAt)))
     .all();
-  if (open.length === 0) return null;
-  let next: number | null = null;
+  let next: number | null = finishAt;
+  if (open.length === 0) return next;
   const consider = (t: number | null) => {
     if (t !== null && (next === null || t < next)) next = t;
   };
@@ -2348,8 +2369,8 @@ export function agreementsPendingAt(
 }
 
 /** Completed agreements whose finishing (signed PDF, emails, "when signed" action) is pending. */
-function unfinishedAgreements(db: DatabaseClient): AgreementRow[] {
-  const rows = db
+function pendingFinishRows(db: DatabaseClient): AgreementRow[] {
+  return db
     .select()
     .from(agreements)
     .where(
@@ -2364,13 +2385,26 @@ function unfinishedAgreements(db: DatabaseClient): AgreementRow[] {
       ),
     )
     .all();
-  if (rows.length === 0) return rows;
-  const failures = db
-    .select({ agreementSourceId: agreementEvents.agreementSourceId })
+}
+
+/**
+ * When the alarm should next try to finish each pending agreement (epoch ms), or null once it has
+ * given up (AGREEMENT_FINISH_GIVE_UP_MS after the first render). Once the PDF is stored, what's
+ * left (emails, the "when signed" action) is cheap and is always due.
+ */
+function finishDueTimes(db: DatabaseClient, rows: AgreementRow[]): Map<string, number | null> {
+  const out = new Map<string, number | null>();
+  if (rows.length === 0) return out;
+  const events = db
+    .select({
+      agreementSourceId: agreementEvents.agreementSourceId,
+      action: agreementEvents.action,
+      createdAt: agreementEvents.createdAt,
+    })
     .from(agreementEvents)
     .where(
       and(
-        eq(agreementEvents.action, FINISH_ATTEMPT),
+        inArray(agreementEvents.action, [FINISH_ATTEMPT, FINISH_GAVE_UP]),
         inJsonArray(
           agreementEvents.agreementSourceId,
           rows.map((r) => r.sourceId),
@@ -2378,16 +2412,66 @@ function unfinishedAgreements(db: DatabaseClient): AgreementRow[] {
       ),
     )
     .all();
-  const counts = new Map<string, number>();
-  for (const f of failures) {
-    counts.set(f.agreementSourceId, (counts.get(f.agreementSourceId) ?? 0) + 1);
+  for (const r of rows) {
+    if (r.signedPdfKey && r.signedPdfHash) {
+      out.set(r.sourceId, 0);
+      continue;
+    }
+    const mine = events.filter((e) => e.agreementSourceId === r.sourceId);
+    if (mine.some((e) => e.action === FINISH_GAVE_UP)) {
+      out.set(r.sourceId, null);
+      continue;
+    }
+    const tries = mine
+      .filter((e) => e.action === FINISH_ATTEMPT)
+      .map((e) => Date.parse(e.createdAt))
+      .filter(Number.isFinite)
+      .sort((a, b) => a - b);
+    if (tries.length < MAX_AGREEMENT_FINISH_ATTEMPTS) {
+      out.set(r.sourceId, 0);
+      continue;
+    }
+    const wait = Math.min(
+      AGREEMENTS_RETRY_MS * 2 ** (tries.length - MAX_AGREEMENT_FINISH_ATTEMPTS + 1),
+      AGREEMENT_FINISH_MAX_BACKOFF_MS,
+    );
+    out.set(r.sourceId, tries.at(-1)! + wait);
   }
-  // Once the PDF is stored, what's left (emails, the "when signed" action) is cheap and keeps retrying.
-  return rows.filter(
-    (r) =>
-      Boolean(r.signedPdfKey && r.signedPdfHash) ||
-      (counts.get(r.sourceId) ?? 0) < MAX_AGREEMENT_FINISH_ATTEMPTS,
-  );
+  return out;
+}
+
+/** Whether the alarm has run out of time for this agreement (and should tell the owner). */
+function finishExpired(db: DatabaseClient, sourceId: string, now: number): boolean {
+  const first = db
+    .select({ createdAt: agreementEvents.createdAt })
+    .from(agreementEvents)
+    .where(
+      and(
+        eq(agreementEvents.agreementSourceId, sourceId),
+        eq(agreementEvents.action, FINISH_ATTEMPT),
+      ),
+    )
+    .orderBy(asc(agreementEvents.id))
+    .get();
+  return Boolean(first && now - Date.parse(first.createdAt) >= AGREEMENT_FINISH_GIVE_UP_MS);
+}
+
+/** Pending agreements the alarm should try to finish at `now`. */
+function unfinishedAgreements(db: DatabaseClient, now: number = Date.now()): AgreementRow[] {
+  const rows = pendingFinishRows(db);
+  const due = finishDueTimes(db, rows);
+  return rows.filter((r) => {
+    const at = due.get(r.sourceId);
+    return at !== null && at !== undefined && at <= now;
+  });
+}
+
+/** The earliest time a pending agreement is next due to be finished, or null. */
+function nextFinishAt(db: DatabaseClient): number | null {
+  let next: number | null = null;
+  for (const at of finishDueTimes(db, pendingFinishRows(db)).values())
+    if (at !== null && (next === null || at < next)) next = at;
+  return next;
 }
 
 /**
@@ -2399,10 +2483,28 @@ export async function runAgreementsStep(
   now: Date = new Date(),
 ): Promise<number | null> {
   try {
-    for (const row of unfinishedAgreements(deps.db))
+    for (const row of unfinishedAgreements(deps.db, now.getTime())) {
+      if (
+        !(row.signedPdfKey && row.signedPdfHash) &&
+        finishExpired(deps.db, row.sourceId, now.getTime())
+      ) {
+        // A week of failed tries: stop, and tell the owner so they can download or resend it.
+        addEvent(deps.db, {
+          agreementSourceId: row.sourceId,
+          action: FINISH_GAVE_UP,
+          actor: "System",
+        });
+        deps.recordEvent("agreements.finish_failed", "agreements", {
+          sourceId: row.sourceId,
+          agreementNumber: row.agreementNumber,
+          clientSourceId: row.clientSourceId,
+        });
+        continue;
+      }
       await finishAgreement(deps, row.sourceId).catch((err) =>
         console.warn(`[${APP_NAME}] Finishing a signed agreement failed; will retry`, err),
       );
+    }
   } catch (err) {
     console.error(`[${APP_NAME}] Finishing signed agreements failed`, err);
   }

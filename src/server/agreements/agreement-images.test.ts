@@ -145,6 +145,44 @@ describe("images in agreements", () => {
     expect([...images.keys()]).toEqual(["img-logo", "img-other"]);
   });
 
+  it("won't send an agreement whose images the signed PDF can't all hold", async () => {
+    await storeImage("img-third", png);
+    // Three 9 MB phone photos: more than the signed PDF holds. Sending says so, rather than the
+    // signed copy leaving one out.
+    t.db
+      .update(files)
+      .set({ byteLength: 9 * 1024 * 1024 })
+      .run();
+    t.setCookie(owner);
+    const html = ["img-logo", "img-other", "img-third"]
+      .map((id) => `<img data-file-id="${id}" alt="${id}">`)
+      .join("");
+    const created = await t.request("POST", "/api/agreements", {
+      title: "Website agreement",
+      bodyHtml: `<p>Acme Inc. builds the site.</p>${html}`,
+      signers: [{ name: "Sam Client", email: "sam@example.com" }],
+    });
+    expect(created.status, JSON.stringify(created.json)).toBe(201);
+    const sent = await t.request("POST", `/api/agreements/${created.json.data.sourceId}/send`, {});
+    expect(sent.status).toBe(400);
+    expect(sent.json.error).toMatch(/27 MB.*25 MB.*smaller images/);
+    expect(sends).toHaveLength(0);
+    // Two of them fit.
+    t.db
+      .update(files)
+      .set({ byteLength: 12 * 1024 * 1024 })
+      .run();
+    const two = await t.request("POST", "/api/agreements", {
+      title: "Website agreement",
+      bodyHtml:
+        '<p>Acme Inc.</p><img data-file-id="img-logo" alt="a"><img data-file-id="img-other" alt="b">',
+      signers: [{ name: "Sam Client", email: "sam@example.com" }],
+    });
+    expect(
+      (await t.request("POST", `/api/agreements/${two.json.data.sourceId}/send`, {})).status,
+    ).toBe(200);
+  });
+
   it("draws the image in the PDF", async () => {
     const { id } = await sentAgreement();
     const res = await t.app.request(`https://books.example.com/api/agreements/${id}/pdf`, {

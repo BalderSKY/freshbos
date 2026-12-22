@@ -1,5 +1,6 @@
 import { invalidDateMessage, isRealIsoDay } from "../../shared/iso-date";
 import { z } from "zod";
+import { MAX_LINE_DESCRIPTION_LENGTH } from "../../shared/text-limits";
 
 /**
  * Input validation for the generic resource API (create/update). It checks the shape of
@@ -57,21 +58,34 @@ export const MAX_DOCUMENT_NUMBER_LENGTH = 100;
 export const MAX_SHORT_TEXT_LENGTH = 500;
 /** A line's name (an item, or a project and service from billed time). */
 export const MAX_LINE_NAME_LENGTH = 1_000;
-/** Notes, terms, descriptions (grouped time billing lists every entry's note in one line). */
+/** Notes, terms and descriptions. */
 export const MAX_LONG_TEXT_LENGTH = 100_000;
+/** A line's description: far longer, for grouped time billing (src/shared/text-limits.ts). */
+export { MAX_LINE_DESCRIPTION_LENGTH };
 export const MAX_RESOURCE_LINES = 5_000;
 export const MAX_TOTAL_OCCURRENCES = 1_000;
 
 const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/;
 
+/**
+ * A text field as the write will store it: the writers turn whatever is sent into text with
+ * String(), so a list or number is measured the same way (["x…"] is stored as x…). Objects that the
+ * writers read fields from (an invoice's `email` settings) count as their own text only when they
+ * are lists.
+ */
+const asStoredText = (v: unknown): string | undefined => {
+  if (v === undefined || v === null) return undefined;
+  if (typeof v === "string") return v;
+  if (typeof v === "number" || typeof v === "boolean" || typeof v === "bigint") return String(v);
+  if (Array.isArray(v)) return String(v);
+  return undefined;
+};
+
 const maxText = (max: number) =>
-  z.preprocess(
-    (v) => (typeof v === "string" ? v : undefined),
-    z.string().max(max, `must be at most ${max} characters`).optional(),
-  );
+  z.preprocess(asStoredText, z.string().max(max, `must be at most ${max} characters`).optional());
 
 const documentNumber = z.preprocess(
-  (v) => (typeof v === "string" ? v : undefined),
+  asStoredText,
   z
     .string()
     .trim()
@@ -92,6 +106,17 @@ const totalOccurrencesField = z.preprocess(
 
 const SHORT_TEXT_FIELDS = [
   "vendor",
+  "vendor_name",
+  "vendorName",
+  "tname",
+  "categoryName",
+  "category_name",
+  "sourceName",
+  "source",
+  "sku",
+  "code",
+  "taxNumber",
+  "tax_number",
   "name",
   "fname",
   "lname",
@@ -181,7 +206,12 @@ const MONEY_FIELDS = [
 const lineSchema = z
   .object({
     name: maxText(MAX_LINE_NAME_LENGTH),
-    description: maxText(MAX_LONG_TEXT_LENGTH),
+    description: maxText(MAX_LINE_DESCRIPTION_LENGTH),
+    category: maxText(MAX_SHORT_TEXT_LENGTH),
+    sku: maxText(MAX_SHORT_TEXT_LENGTH),
+    notes: maxText(MAX_LONG_TEXT_LENGTH),
+    note: maxText(MAX_LONG_TEXT_LENGTH),
+    memo: maxText(MAX_LONG_TEXT_LENGTH),
     taxName1: maxText(MAX_SHORT_TEXT_LENGTH),
     taxName2: maxText(MAX_SHORT_TEXT_LENGTH),
     tax_name1: maxText(MAX_SHORT_TEXT_LENGTH),
@@ -235,8 +265,29 @@ export function hasDuplicateTax(row: Record<string, unknown>): boolean {
   return a !== "" && a === b;
 }
 
+/** Other names the writers accept for a document's lines (recurring templates, journal entries). */
+const LINE_ALIASES = ["linesJson", "lines_json", "details", "entries"] as const;
+
+/** The lines sent under another name (a list, or a JSON string of one), if any. */
+function linesFromAlias(body: Record<string, unknown>): unknown[] | undefined {
+  for (const key of LINE_ALIASES) {
+    let sent = body[key];
+    if (typeof sent === "string") {
+      try {
+        sent = JSON.parse(sent);
+      } catch {
+        continue;
+      }
+    }
+    if (Array.isArray(sent)) return sent;
+  }
+  return undefined;
+}
+
 /** Throws an Error (mapped to HTTP 400 by the routes) describing every invalid field. */
-export function validateResourceBody(body: Record<string, unknown>): void {
+export function validateResourceBody(input: Record<string, unknown>): void {
+  const aliasLines = input.lines === undefined ? linesFromAlias(input) : undefined;
+  const body = aliasLines ? { ...input, lines: aliasLines } : input;
   const result = bodySchema.safeParse(body);
   if (!result.success) {
     const problems = result.error.issues.map((i) => `${i.path.join(".") || "body"}: ${i.message}`);

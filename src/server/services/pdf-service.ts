@@ -2365,9 +2365,13 @@ class PdfDocumentBuilder {
     opts: { fontSize: number; color: [number, number, number]; lineHeight: number },
   ) {
     let drawn = 0;
+    const startPages = this.pages.length;
     for (const line of lines) {
       if (drawn >= MAX_PDF_WRAP_LINES) break;
-      if (this.currentY - opts.lineHeight < 64 && this.pages.length >= MAX_PDF_PAGES) break;
+      // One paragraph (a note, terms, a description) fills at most MAX_PDF_PAGES pages; the
+      // document's other parts (line items, totals) are never cut.
+      if (this.currentY - opts.lineHeight < 64 && this.pages.length - startPages >= MAX_PDF_PAGES)
+        break;
       this.ensureSpace(opts.lineHeight);
       if (line)
         this.drawText(line, x, this.currentY, {

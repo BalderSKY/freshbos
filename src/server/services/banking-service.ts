@@ -349,7 +349,6 @@ export function clearMerchantModelCache(db: object): void {
 
 const MAX_MERCHANT_TEXT = 300;
 const MAX_DATE_TEXT = 120;
-const OFX_SECTION_MAX_CHARS = 65_536;
 
 export function normalizeMerchantKey(raw: string | null | undefined): string {
   if (!raw) return "";
@@ -1267,39 +1266,39 @@ function statementDate(raw: string, line: number, dayFirst = false): string {
 /** OFX transaction types that are money in, used only when a file's amounts carry no sign. */
 const OFX_MONEY_IN_TYPES = new Set(["CREDIT", "DEP", "DIRECTDEP", "INT", "DIV"]);
 
-function ofxHeaderSection(content: string): string {
-  const head = content.slice(0, OFX_SECTION_MAX_CHARS);
-  const firstTrn = head.toLowerCase().indexOf("<stmttrn>");
-  return firstTrn >= 0 ? head.slice(0, firstTrn) : head;
+/** Where `needle` (ASCII) first appears in `hay` at or after `from`, ignoring case; -1 if nowhere. */
+function indexOfIgnoreCase(hay: string, needle: string, from = 0): number {
+  // A literal pattern scans once, and offsets are in `hay` itself: lowercasing first would move
+  // them wherever a letter changes length (Turkish "İ" lowercases to two characters).
+  // OFX tag names are letters and digits, and "<", "/" and ">" mean nothing in a pattern.
+  const re = new RegExp(needle, "gi");
+  re.lastIndex = from;
+  return re.exec(hay)?.index ?? -1;
 }
 
-function ofxTrailerSection(content: string): string {
-  const tail =
-    content.length > OFX_SECTION_MAX_CHARS ? content.slice(-OFX_SECTION_MAX_CHARS) : content;
-  const lower = tail.toLowerCase();
-  const lastEnd = Math.max(lower.lastIndexOf("</stmttrn>"), lower.lastIndexOf("</banktranlist>"));
-  return lastEnd >= 0 ? tail.slice(lastEnd) : "";
-}
-
+/**
+ * The first `<TAG>` value in `block`, as the pattern this replaces read it: up to the first
+ * `</TAG>` after it (XML style), else to the end of its line or the next tag (SGML style). Linear:
+ * one scan for the opening tag and one for the closing one.
+ */
 function extractOfxTag(block: string, tag: string): string | null {
-  const lower = block.toLowerCase();
-  const open = `<${tag.toLowerCase()}>`;
-  const start = lower.indexOf(open);
+  const open = `<${tag}>`;
+  const start = indexOfIgnoreCase(block, open);
   if (start < 0) return null;
   const valueStart = start + open.length;
-  // Closed XML style <TAG>val</TAG>
-  const close = `</${tag.toLowerCase()}>`;
-  const closeIdx = lower.indexOf(close, valueStart);
+  const closeIdx = indexOfIgnoreCase(block, `</${tag}>`, valueStart);
   if (closeIdx >= 0) return block.slice(valueStart, closeIdx).trim();
-  // SGML style <TAG>val\n or <TAG>val<NEXT>
-  let end = valueStart;
-  while (end < block.length) {
-    const ch = block.charCodeAt(end);
-    if (ch === 60 || ch === 13 || ch === 10) break;
-    end += 1;
+  // SGML style: the first opening tag with a value (each scan stops at the next tag or line end).
+  for (let at = start; at >= 0; at = indexOfIgnoreCase(block, open, at + open.length)) {
+    let end = at + open.length;
+    while (end < block.length) {
+      const ch = block.charCodeAt(end);
+      if (ch === 60 || ch === 13 || ch === 10) break;
+      end += 1;
+    }
+    if (end > at + open.length) return block.slice(at + open.length, end).trim();
   }
-  const value = block.slice(valueStart, end).trim();
-  return value || null;
+  return null;
 }
 
 /** The account a statement goes into: the chosen connection, else one named after the bank and account. */
@@ -1384,12 +1383,8 @@ function parseStatement(
     /<STMTTRN>/i.test(content) ||
     /OFXHEADER:/i.test(content);
 
-  const ofxHeader = isOfx ? ofxHeaderSection(content) : "";
-  const ofxTrailer = isOfx ? ofxTrailerSection(content) : "";
-  const accountId = isOfx ? extractOfxTag(ofxHeader, "ACCTID") : null;
-  const bankId = isOfx
-    ? extractOfxTag(ofxHeader, "BANKID") || extractOfxTag(ofxHeader, "ORG")
-    : null;
+  const accountId = isOfx ? extractOfxTag(content, "ACCTID") : null;
+  const bankId = isOfx ? extractOfxTag(content, "BANKID") || extractOfxTag(content, "ORG") : null;
   const bankConnectionSourceId = statementConnectionSourceId(payload, bankId, accountId);
 
   // Duplicates are looked up within this account only: OFX FITIDs (and our CSV row IDs) are unique
@@ -1461,8 +1456,8 @@ function parseStatement(
     getBankingDefaults(db).baseCurrency;
 
   if (isOfx) {
-    const currencyCode = (extractOfxTag(ofxHeader, "CURDEF") || defaultCurrency).toUpperCase();
-    const balStr = extractOfxTag(ofxTrailer, "BALAMT") || extractOfxTag(ofxHeader, "BALAMT");
+    const currencyCode = (extractOfxTag(content, "CURDEF") || defaultCurrency).toUpperCase();
+    const balStr = extractOfxTag(content, "BALAMT");
     const parts = content
       .split(/<STMTTRN>/i)
       .slice(1)

@@ -121,6 +121,18 @@ describe("expense duplicate checks", () => {
       vendor: `Acme Supply Store number ${String.fromCharCode(97 + (i % 26))}${i}`,
     }));
 
+  it("bounds the pairs looked at among thousands of identical expenses", () => {
+    const same = Array.from({ length: 16_000 }, (_, i) => ({
+      sourceId: `e${i}`,
+      date: "2026-01-05",
+      amountMinor: 1000,
+      currency: "USD",
+      vendor: "Acme Inc.",
+    }));
+    const groups = quick(() => findDuplicateGroups(same), 4000);
+    expect(groups).toHaveLength(1);
+  });
+
   it("bounds the pairs scored among thousands of look-alike expenses", () => {
     const groups = quick(() => findDuplicateGroups(lookalikes(4_000)), 4000);
     expect(groups.length).toBeGreaterThan(0);
@@ -197,6 +209,29 @@ describe("error reports", () => {
     expect(frame.filename).toBe("https://books.example.com/login");
     expect(frame.abs_path).toBe("https://books.example.com/view/invoice/:id");
     expect(JSON.stringify(event)).not.toContain("abc123");
+  });
+
+  it("keeps the names of the app's scripts in stack frames", () => {
+    const event = scrubEvent({
+      exception: {
+        values: [
+          {
+            value: "boom",
+            stacktrace: {
+              frames: [
+                { filename: "https://books.example.com/assets/index-DkJ3kd9s.js?v=2", lineno: 1 },
+                { filename: "/assets/vendor-react-B7x9Qp2LmNoP.mjs", lineno: 2 },
+              ],
+            },
+          },
+        ],
+      },
+    });
+    const frames = event.exception.values[0].stacktrace.frames;
+    expect(frames[0].filename).toBe("https://books.example.com/assets/index-DkJ3kd9s.js");
+    expect(frames[1].filename).toBe("/assets/vendor-react-B7x9Qp2LmNoP.mjs");
+    // A token in an app route is still replaced, even next to a script name.
+    expect(scrubUrl("/view/invoice/AbC123dEf456GhI789.js")).toBe("/view/invoice/:id");
   });
 
   it("replaces share and signing tokens however they look", () => {

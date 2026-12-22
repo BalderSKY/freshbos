@@ -19,8 +19,11 @@ import type { ApportionPart } from "./repositories/cash-allocation";
 import { splitDocumentNumber } from "./repositories/document-numbers";
 import { runReport } from "./repositories/reports";
 import { getResource, stripCredentialKeys } from "./repositories/resources";
+import { timeInvoiceLines } from "../shared/time-invoice-lines";
 import {
   MAX_DOCUMENT_NUMBER_LENGTH,
+  MAX_LINE_DESCRIPTION_LENGTH,
+  MAX_LINE_NAME_LENGTH,
   MAX_LONG_TEXT_LENGTH,
   MAX_RESOURCE_LINES,
   MAX_SHORT_TEXT_LENGTH,
@@ -32,7 +35,8 @@ import {
   normalizeMerchantKey,
   parseStatementRaw,
 } from "./services/banking-service";
-import { wrapPdfWords } from "./services/pdf-service";
+import { generateInvoicePdfBuffer, wrapPdfWords } from "./services/pdf-service";
+import { readablePdf } from "./pdf-test-text";
 import { keepParagraphDirection, spokenLine, splitThaiWords } from "./services/pdf-shaper";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "./test-utils";
 import { payloadData } from "./webhooks/webhooks";
@@ -81,7 +85,9 @@ describe("length limits on the resource API", () => {
     );
     expect(invalid({ notes: "x".repeat(MAX_LONG_TEXT_LENGTH + 1) })).toMatch(/notes/);
     expect(
-      invalid({ lines: [{ name: "Work", description: "x".repeat(MAX_LONG_TEXT_LENGTH + 1) }] }),
+      invalid({
+        lines: [{ name: "Work", description: "x".repeat(MAX_LINE_DESCRIPTION_LENGTH + 1) }],
+      }),
     ).toMatch(/lines\.0\.description/);
     expect(
       invalid({ lines: Array.from({ length: MAX_RESOURCE_LINES + 1 }, () => ({ qty: 1 })) }),
@@ -106,6 +112,93 @@ describe("length limits on the resource API", () => {
       }),
     ).toBeNull();
     expect(invalid({ totalOccurrences: 1_000, vendor: "Acme Inc." })).toBeNull();
+  });
+
+  it("measures a list or number the way the write stores it", () => {
+    const long = "x".repeat(400_000);
+    expect(invalid({ vendor: [long] })).toMatch(/vendor/);
+    expect(invalid({ notes: [long] })).toMatch(/notes/);
+    expect(invalid({ organization: [long] })).toMatch(/organization/);
+    expect(invalid({ invoiceNumber: [long] })).toMatch(/invoiceNumber/);
+    expect(invalid({ creditNumber: ["CN", long] })).toMatch(/creditNumber/);
+    expect(invalid({ lines: [{ name: [long] }] })).toMatch(/lines\.0\.name/);
+    expect(
+      invalid({ lines: [{ description: ["x".repeat(MAX_LINE_DESCRIPTION_LENGTH + 1)] }] }),
+    ).toMatch(/lines\.0\.description/);
+    // The other names the writers accept.
+    for (const key of ["vendor_name", "tname", "category_name", "sourceName", "sku"])
+      expect(invalid({ [key]: long }), key).toMatch(new RegExp(key));
+    // A short number is fine.
+    expect(invalid({ invoiceNumber: 1001, name: 42 })).toBeNull();
+  });
+
+  it("checks lines sent under another name", () => {
+    const many = Array.from({ length: MAX_RESOURCE_LINES + 1 }, () => ({
+      name: "Hosting",
+      qty: 1,
+    }));
+    expect(invalid({ linesJson: many })).toMatch(/lines/);
+    expect(invalid({ linesJson: JSON.stringify(many) })).toMatch(/lines/);
+    expect(invalid({ entries: many })).toMatch(/lines/);
+    expect(invalid({ linesJson: [{ name: "x".repeat(MAX_LINE_NAME_LENGTH + 1) }] })).toMatch(
+      /lines\.0\.name/,
+    );
+  });
+
+  it("refuses oversized text by every route a write takes", async () => {
+    const t = await setupApp();
+    const long = "x".repeat(400_000);
+    const post = (path: string, body: unknown) => t.request("POST", `/api/resources/${path}`, body);
+    expect((await post("expenses", { vendor: [long], amount: "1.00" })).status).toBe(400);
+    expect((await post("expenses", { expense: { vendor: [long], amount: "1.00" } })).status).toBe(
+      400,
+    );
+    expect((await post("billVendors", { vendor_name: long })).status).toBe(400);
+    const expense = (await post("expenses", { vendor: "Acme Inc.", amount: "1.00" })).json.data;
+    expect(
+      (await t.request("PUT", `/api/resources/expenses/${expense.sourceId}`, { notes: [long] }))
+        .status,
+    ).toBe(400);
+    const client = (await post("clients", { organization: "Acme Inc." })).json.data;
+    const lines = Array.from({ length: 9_000 }, () => ({ name: "Hosting", qty: 1, unitCost: 1 }));
+    const template = await post("recurringProfiles", {
+      clientSourceId: client.sourceId,
+      frequency: "m",
+      nextDate: "2099-01-01",
+      linesJson: lines,
+    });
+    expect(template.status).toBe(400);
+    expect(
+      t.db
+        .select()
+        .from(schema.expenses)
+        .all()
+        .every((e) => String(e.vendor ?? "").length < 1000 && String(e.notes ?? "").length < 1000),
+    ).toBe(true);
+  });
+
+  it("lets a grouped time line list thousands of entries", () => {
+    // About 1,200 entries with 100-character notes: past the 100,000 a note may hold.
+    expect(
+      invalid({ lines: [{ name: "Design", description: `${"x".repeat(99)}\n`.repeat(1_500) }] }),
+    ).toBeNull();
+    const entries = Array.from({ length: 12_000 }, (_, i) => ({
+      sourceId: `te-${i}`,
+      projectSourceId: "p1",
+      projectTitle: "Website",
+      groupKey: "svc",
+      serviceName: "Design",
+      rate: 100,
+      rateSource: "project",
+      hours: 0.5,
+      date: "2026-01-05",
+      note: "n".repeat(100),
+    }));
+    const [line] = timeInvoiceLines("grouped", entries, "USD");
+    expect(line.description.length).toBeLessThanOrEqual(MAX_LINE_DESCRIPTION_LENGTH);
+    expect(line.description).toMatch(/…and \d+ more entries$/);
+    expect(line.qty).toBe(6_000);
+    expect(invalid({ lines: [line] })).toBeNull();
   });
 
   it("refuses a recurring schedule that starts decades ago", async () => {
@@ -195,6 +288,46 @@ describe("merchant names and bank statements", () => {
     // Many opening tags with no closing one, after the transactions.
     const hostile = `${ofx}${"<ACCTID><BANKID><CURDEF><BALAMT><ORG>".repeat(60_000)}`;
     quick(() => parseStatementRaw(db, { content: hostile, format: "ofx" }), 3000);
+    sqlite.close();
+  });
+
+  it("reads a Turkish bank's OFX, whose letters change length when lowercased", () => {
+    const sqlite = new Database(":memory:");
+    migrateDatabase(sqlite);
+    const db = drizzle(sqlite, { schema }) as unknown as DatabaseClient;
+    const ofx = [
+      "OFXHEADER:100",
+      "<OFX><SIGNONMSGSRSV1><SONRS><FI><ORG>TÜRKİYE İŞ BANKASI</FI></SONRS></SIGNONMSGSRSV1>",
+      "<BANKMSGSRSV1><STMTRS><CURDEF>TRY<BANKACCTFROM><ACCTID>987654321</BANKACCTFROM>",
+      "<BANKTRANLIST><STMTTRN><TRNTYPE>DEBIT<DTPOSTED>20260105<TRNAMT>-10.00<FITID>t1<NAME>İSTANBUL ÇARŞI</STMTTRN>",
+      "</BANKTRANLIST><LEDGERBAL><BALAMT>250.00</LEDGERBAL></STMTRS></BANKMSGSRSV1></OFX>",
+    ].join("\n");
+    const parsed = parseStatementRaw(db, { content: ofx, format: "ofx" });
+    expect(parsed).toMatchObject({
+      currencyCode: "TRY",
+      accountId: "987654321",
+      bankId: "TÜRKİYE İŞ BANKASI",
+      ledgerBalance: 250,
+    });
+    expect(parsed.transactions[0].description).toBe("İSTANBUL ÇARŞI");
+    sqlite.close();
+  });
+
+  it("takes an OFX's balance from the same account as its id", () => {
+    const sqlite = new Database(":memory:");
+    migrateDatabase(sqlite);
+    const db = drizzle(sqlite, { schema }) as unknown as DatabaseClient;
+    const account = (id: string, balance: string, fit: string) =>
+      [
+        `<STMTTRNRS><STMTRS><CURDEF>USD<BANKACCTFROM><BANKID>123<ACCTID>${id}</BANKACCTFROM>`,
+        `<BANKTRANLIST><STMTTRN><TRNTYPE>DEBIT<DTPOSTED>20260105<TRNAMT>-1.00<FITID>${fit}<NAME>Acme Inc.</STMTTRN></BANKTRANLIST>`,
+        `<LEDGERBAL><BALAMT>${balance}<DTASOF>20260131</LEDGERBAL></STMTRS></STMTTRNRS>`,
+      ].join("\n");
+    const ofx = `OFXHEADER:100\n<OFX><BANKMSGSRSV1>${account("1111", "250.00", "a")}${account("2222", "9999.00", "b")}</BANKMSGSRSV1></OFX>`;
+    expect(parseStatementRaw(db, { content: ofx, format: "ofx" })).toMatchObject({
+      accountId: "1111",
+      ledgerBalance: 250,
+    });
     sqlite.close();
   });
 
@@ -344,6 +477,38 @@ describe("PDF layout of long text", () => {
     expect(wrapPdfWords("Design work for the new website", 500, 10, false)).toEqual([
       "Design work for the new website",
     ]);
+  });
+
+  it("still prints the notes after hundreds of pages of line items", async () => {
+    const t = await setupApp();
+    t.db
+      .insert(schema.clients)
+      .values({ sourceId: "c1", organization: "Acme Inc.", currencyCode: "USD", rawJson: {} })
+      .run();
+    const lines = Array.from({ length: MAX_RESOURCE_LINES }, (_, i) => ({
+      name: `Item ${i}`,
+      qty: 1,
+      unit_cost: "1.00",
+      amount: "1.00",
+    }));
+    t.db
+      .insert(schema.invoices)
+      .values({
+        sourceId: "i1",
+        invoiceNumber: "0001",
+        clientSourceId: "c1",
+        currencyCode: "USD",
+        amount: "5000.00",
+        status: "sent",
+        createDate: "2026-03-05",
+        // Longer than a page, so it has to flow onto a new one.
+        notes: `${"Thanks for your business.\n".repeat(80)}End of notes`,
+        rawJson: { lines },
+      })
+      .run();
+    const pdf = readablePdf(generateInvoicePdfBuffer(t.db, "i1")!);
+    expect(pdf).toContain("Item 4999");
+    expect(pdf).toContain("End of notes");
   });
 
   it("splits Thai and keeps right-to-left lines in linear time", () => {

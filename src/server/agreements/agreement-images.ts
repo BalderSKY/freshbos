@@ -131,11 +131,13 @@ export async function loadAgreementPdfImages(
       }
       const found = await readAgreementImage(db, storage, html, id, agreementSourceId);
       if (!found) continue;
-      if (usedBytes + found.bytes.length > MAX_AGREEMENT_IMAGES_TOTAL_BYTES) continue;
+      // Counted by stored size, as sending checks it (agreementImagesBytes), so an agreement that
+      // could be sent never has an image left out. Only one sent before that check can (the PDF
+      // then says "Image not shown" with its alt text).
+      const cost = Math.max(meta?.byteLength ?? 0, found.bytes.length);
+      if (usedBytes + cost > MAX_AGREEMENT_IMAGES_TOTAL_BYTES) continue;
       const img = await pdfImageFrom(found.bytes);
       if (!img) continue;
-      const cost = Math.max(meta?.byteLength ?? 0, found.bytes.length, img.data.length);
-      if (usedBytes + cost > MAX_AGREEMENT_IMAGES_TOTAL_BYTES) continue;
       usedBytes += cost;
       out.set(id, img);
     } catch {
@@ -143,6 +145,24 @@ export async function loadAgreementPdfImages(
     }
   }
   return out;
+}
+
+/**
+ * The total stored size of the images the text shows, in bytes. Sending refuses an agreement whose
+ * images add up to more than MAX_AGREEMENT_IMAGES_TOTAL_BYTES, so its signed PDF never leaves one
+ * out.
+ */
+export function agreementImagesBytes(db: DatabaseClient, html: string | null | undefined): number {
+  let total = 0;
+  for (const id of new Set(agreementImageIds(html))) {
+    const row = db
+      .select({ byteLength: files.byteLength })
+      .from(files)
+      .where(eq(files.sourceId, id))
+      .get();
+    total += Number(row?.byteLength ?? 0);
+  }
+  return total;
 }
 
 /**

@@ -43,11 +43,24 @@ export function scrubUrl(url: string): string {
   const segments = (match?.[2] ?? "").split("/");
   const path = segments
     .map((seg, idx) =>
-      isTokenPathSegment(segments, idx) || looksLikeId(seg) ? ":id" : scrubText(seg),
+      isTokenPathSegment(segments, idx)
+        ? ":id"
+        : STATIC_ASSET_RE.test(seg)
+          ? seg
+          : looksLikeId(seg)
+            ? ":id"
+            : scrubText(seg),
     )
     .join("/");
   return origin + path;
 }
+
+/**
+ * A built script, style sheet, source map or font ("index-DkJ3kd9s.js"): its hashed name is what
+ * a stack frame needs, and the app never puts a token in one. Uploaded files are served by id
+ * (/api/files/<id>/content), never under such a name.
+ */
+const STATIC_ASSET_RE = /^[\w.-]+\.(?:m?js|cjs|jsx|tsx?|css|map|wasm|woff2?|ttf|otf)$/i;
 
 function isTokenPathSegment(segments: readonly string[], index: number): boolean {
   const seg = segments[index];

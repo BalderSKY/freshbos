@@ -11,19 +11,22 @@ written.
 These apply to invoices, estimates, credits, bills, expenses, clients, items and every other record,
 whether saved in the app, through the API, a connected app or MCP.
 
-| What                                                                                 | Limit                                 |
-| ------------------------------------------------------------------------------------ | ------------------------------------- |
-| Names, vendors, organizations, emails, phone numbers, titles, references, PO numbers | 500 characters                        |
-| Tax names                                                                            | 500 characters                        |
-| Invoice, estimate, credit and bill numbers                                           | 100 characters, no control characters |
-| A line's name                                                                        | 1,000 characters                      |
-| Notes, terms, memos, descriptions (a line's too)                                     | 100,000 characters                    |
-| Lines on one invoice, estimate, credit or bill                                       | 5,000                                 |
-| Invoices a recurring invoice template makes ("How many")                             | 1,000 (or 0 for no end)               |
-| How far back a retainer or recurring expense may start                               | 10 years                              |
+| What                                                                                                   | Limit                                 |
+| ------------------------------------------------------------------------------------------------------ | ------------------------------------- |
+| Names, vendors, organizations, categories, SKUs, emails, phone numbers, titles, references, PO numbers | 500 characters                        |
+| Tax names                                                                                              | 500 characters                        |
+| Invoice, estimate, credit and bill numbers                                                             | 100 characters, no control characters |
+| A line's name                                                                                          | 1,000 characters                      |
+| Notes, terms, memos, descriptions                                                                      | 100,000 characters                    |
+| A line's description                                                                                   | 1,000,000 characters                  |
+| Lines on one invoice, estimate, credit, bill, recurring template or journal entry                      | 5,000                                 |
+| Invoices a recurring invoice template makes ("How many")                                               | 1,000 (or 0 for no end)               |
+| How far back a retainer or recurring expense may start                                                 | 10 years                              |
 
-For comparison: a grouped time line lists each entry's date, hours and note on its own row, so
-100,000 characters is a few thousand time entries in one line. Rich text in proposals and agreements
+A value that isn't text (a number, or a list) counts by the text it would be saved as. A line's
+description is much longer because a grouped time line lists each entry's date, hours and note on
+its own row: 1,000,000 characters is about 8,000 entries with 100-character notes. Past that, a
+grouped line ends with "…and N more entries" (its hours and amount still count every entry). Rich text in proposals and agreements
 keeps its own limit of 100,000 characters per section, and nests at most 32 tags deep.
 
 Records imported from FreshBooks keep what FreshBooks had. The limits apply when such a record is
@@ -45,10 +48,18 @@ pairs of each amount.
 
 ## PDFs
 
-A very long note or description in a PDF wraps at 500 characters a line, and a document stops at
-200 pages. Agreement PDFs load at most 25 MB of images. A drawn signature can be at most 1,200 ×
-1,200 pixels (the signature pad draws 600 × 160). If an agreement's signed PDF can't be made five
-times, the background job stops retrying it (the signature and the agreement's status are kept).
+In a PDF, a very long note, terms or description wraps at 500 characters a line, and stops after
+5,000 lines or 200 pages, whichever comes first. Line items are never left out: an invoice with
+5,000 lines prints in about 360 pages.
+
+An agreement's images can add up to 25 MB, the most its signed PDF holds: sending an agreement with
+more says so, and asks for smaller images. A drawn signature can be at most 1,200 × 1,200 pixels
+(the signature pad draws 600 × 160).
+
+If an agreement's signed PDF can't be made or stored, the background job tries again five times at
+its usual pace (every five minutes), then waits longer between tries, up to six hours. After a week
+of failed tries it stops and tells you in Notifications; downloading the PDF from the agreement tries
+again, and once it works the signed copy is emailed to everyone.
 
 ## Background jobs
 
