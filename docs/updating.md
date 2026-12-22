@@ -68,9 +68,11 @@ Each migration runs in its own transaction, so a migration that throws undoes it
 3. Roll the Worker back to the version before the update (dashboard → **Deployments**). The older version starts on the restored database. A different version (the rollback, or a later fixed release) ignores the marker.
 4. Please [open an issue](https://github.com/wesbos/freshbos/issues) with the error, without any of your data.
 
-When an update's migrations have all run, its restore point is marked completed. If start-up fails later with the database up to date (no migrations pending), it isn't a failed update: `/recovery` shows the error but offers no restore point, since restoring wouldn't fix it. If it started after a deploy, roll the Worker back to the previous version (dashboard → **Deployments**) and [open an issue](https://github.com/wesbos/freshbos/issues) with the error. Earlier restore points are still in **Settings → Backups** once the site starts again.
+When an update's migrations have all run, its restore point is marked completed. If start-up fails later with the database up to date (no migrations pending), it isn't a failed update: `/recovery` shows the error and a **Try again** button, but offers no restore point, since restoring wouldn't fix it. If it started after a deploy, roll the Worker back to the previous version (dashboard → **Deployments**) and [open an issue](https://github.com/wesbos/freshbos/issues) with the error. Earlier restore points are still in **Settings → Backups** once the site starts again.
 
 Without an R2 bucket there's no marker: the restore happens when the database next restarts, so roll the Worker back straight after. **Try the update again instead** (shown after a restore) removes that business's marker and restarts it.
+
+**On the Workers Free plan**, Cloudflare stops the database once the day's [reads or writes](https://developers.cloudflare.com/durable-objects/platform/pricing/) are used up, which a large FreshBooks import can do. Freshbos then says so, with the time the limit resets (00:00 UTC). Nothing needs restoring, and no code is needed: open it again after that time, or sooner if you move to the Workers Paid plan.
 
 ## Moving from Wrangler to the cf CLI (one time)
 

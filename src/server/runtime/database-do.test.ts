@@ -3,7 +3,7 @@
  * point before pending migrations, recovery mode when a migration throws, and the hold a restore
  * from /recovery leaves so this version doesn't migrate the restored data again.
  */
-import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { createDatabase, WORKER_SCHEMA_DDL } from "../../db/client";
 import { MIGRATIONS, migrateDatabase } from "../../db/migrations";
 import { APP_COMMIT, APP_VERSION } from "../../shared/version";
@@ -131,7 +131,7 @@ function oldDatabase(behind = 1): Database {
   const database = createDatabase(":memory:");
   database.sqlite.exec(WORKER_SCHEMA_DDL);
   migrateDatabase(database.sqlite);
-  for (const m of MIGRATIONS.slice(-behind))
+  for (const m of MIGRATIONS.slice(MIGRATIONS.length - behind))
     database.sqlite.prepare("DELETE FROM schema_migrations WHERE id = ?").run(m.id);
   return database;
 }
@@ -463,6 +463,89 @@ describe("a completed update", () => {
       meta,
     );
     expect(status.body).toMatchObject({ updateFailed: true, restorePoint: { id: point!.id } });
+  });
+});
+
+// #1178: a FreshBooks import used up the day's writes, and the site blamed an update.
+describe("start-up at Cloudflare's free daily limit", () => {
+  const code = "a-setup-token-123";
+  /** The database's storage, refusing statements that match `refuse` while `limit.reached`. */
+  function limited(database: Database, refuse: RegExp, error: string) {
+    const limit = { reached: true };
+    const { sql } = fakeStorage(database);
+    const exec = (query: string, ...bindings: unknown[]) => {
+      if (limit.reached && refuse.test(query.trim())) throw new Error(error);
+      return sql.exec(query, ...bindings);
+    };
+    return { limit, overrides: { sql: { databaseSize: 0, exec } } };
+  }
+  const writes = /^(insert|update|delete|create|alter|replace)/i;
+  const written = "Exceeded allowed rows written in Durable Objects free tier.";
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-21T21:51:00Z") });
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(console, "log").mockImplementation(() => {});
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it.each([
+    ["writes", writes, written],
+    ["reads", /^select/i, "Exceeded allowed rows read in Durable Objects free tier."],
+  ])("%s refused: says so, needs no code, and starts again by itself", async (_, refuse, error) => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const database = oldDatabase(0);
+    const { limit, overrides } = limited(database, refuse, error);
+    const { object } = await start(database, { SETUP_TOKEN: undefined }, overrides);
+
+    const health = await object.call("system.health", undefined, meta);
+    expect(health).toMatchObject({ status: 503, details: { recovery: true, dailyLimit: true } });
+    const said = health.ok ? "" : health.error;
+    expect(said).toContain("00:00 UTC");
+    expect(said).not.toMatch(/update/i);
+    expect((await object.recoveryRequest(null, meta)).body).toMatchObject({
+      recovery: true,
+      dailyLimit: true,
+      codeKind: null,
+    });
+    expect(JSON.stringify(warn.mock.calls)).not.toContain("one-time code");
+
+    // A minute later the limit still applies; after the reset, the next visit starts it.
+    vi.setSystemTime(new Date("2026-12-21T21:52:30Z"));
+    expect((await object.call("system.health", undefined, meta)).status).toBe(503);
+    vi.setSystemTime(new Date("2026-12-22T00:01:00Z"));
+    limit.reached = false;
+    expect((await object.call("system.health", undefined, meta)).ok).toBe(true);
+    expect((await object.recoveryRequest(null, meta)).body.recovery).toBe(false);
+  });
+
+  it("tries at most once a minute", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const database = oldDatabase(0);
+    const { limit, overrides } = limited(database, writes, written);
+    const { object } = await start(database, {}, overrides);
+    limit.reached = false;
+    vi.setSystemTime(new Date("2026-12-21T21:51:30Z"));
+    expect((await object.call("system.health", undefined, meta)).status).toBe(503);
+    vi.setSystemTime(new Date("2026-12-21T21:52:00Z"));
+    expect((await object.call("system.health", undefined, meta)).ok).toBe(true);
+  });
+
+  it("finishes an update the limit interrupted, and offers no restore meanwhile", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const database = oldDatabase();
+    const { limit, overrides } = limited(database, writes, written);
+    const { object, storage } = await start(database, {}, overrides);
+    const restore = await object.recoveryRequest({ action: "restore", code }, meta);
+    expect(restore).toMatchObject({ status: 503, body: { dailyLimit: true } });
+    expect(storage.onNextSessionRestoreBookmark).not.toHaveBeenCalled();
+
+    limit.reached = false;
+    vi.setSystemTime(new Date("2026-12-22T00:01:00Z"));
+    expect((await object.call("system.health", undefined, meta)).ok).toBe(true);
+    expect(listRestorePoints(database.sqlite)).toMatchObject([
+      { kind: "update", completedAt: expect.any(String) },
+    ]);
   });
 });
 

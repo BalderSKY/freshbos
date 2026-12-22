@@ -75,7 +75,7 @@ import {
   holdApplies,
   holdBusinessForDoName,
   r2HoldStore,
-  RECOVERY_MESSAGE,
+  recoveryMessage,
   recoveryOpResult,
 } from "../backups/recovery";
 import type {
@@ -214,6 +214,19 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
         setupToken: this.config.runtimeEnv.setupToken,
       });
     }
+  }
+
+  /**
+   * Recovery mode's state, or null. At Cloudflare's free daily limit nothing is broken, so a request
+   * a minute or more after the last try starts the object again (#1178).
+   */
+  private async inRecovery(): Promise<RecoveryState | null> {
+    if (this.recovery?.dailyLimit && Date.now() - Date.parse(this.recovery.at) >= 60_000)
+      await this.ctx.blockConcurrencyWhile(() => {
+        this.recovery = null;
+        return this.start();
+      });
+    return this.recovery;
   }
 
   private startServices(): void {
@@ -485,7 +498,7 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
 
   /** Durable Object alarm: one step of the in-app FreshBooks import, one AI batch, any due recurring invoices and expenses, reminders and late fees, and queued notification emails, then the next alarm. */
   async alarm(): Promise<void> {
-    if (this.recovery) return;
+    if (await this.inRecovery()) return;
     tagErrors({ op: "alarm" });
     // Background work may change the books (recurring invoices, late fees, an import step).
     booksChanged(this.db);
@@ -734,7 +747,8 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
 
   /** Workers RPC: run one registered op. Never throws; errors come back as `{ ok: false, status }`. */
   async call(op: string, input: unknown, meta: RequestMeta): Promise<OpResult> {
-    if (this.recovery) return recoveryOpResult();
+    const recovery = await this.inRecovery();
+    if (recovery) return recoveryOpResult(recovery);
     const misrouted = await this.checkRoute(meta.doName);
     if (misrouted) return misrouted;
     tagErrors({ op, route: `${meta.method} ${routeOf(meta.url)}` });
@@ -791,11 +805,12 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
         headers: [["content-type", "application/json; charset=utf-8"]],
         body: JSON.stringify({ ok: false, error: misrouted.ok ? "" : misrouted.error }),
       };
-    if (this.recovery)
+    const recovery = await this.inRecovery();
+    if (recovery)
       return {
         status: 503,
         headers: [["content-type", "application/json; charset=utf-8"]],
-        body: JSON.stringify({ ok: false, recovery: true, error: RECOVERY_MESSAGE }),
+        body: JSON.stringify({ ok: false, recovery: true, error: recoveryMessage(recovery) }),
       };
     return forwardAuthRequest(this.services, request);
   }
@@ -805,7 +820,8 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
    * emailed in by a team member becomes an expense draft to review, or an upload.
    */
   async receiveReceiptEmail(email: InboundReceiptEmail): Promise<IngestResult> {
-    if (this.recovery) return { ok: false, reason: RECOVERY_MESSAGE };
+    const recovery = await this.inRecovery();
+    if (recovery) return { ok: false, reason: recoveryMessage(recovery) };
     return ingestReceiptEmail(this.services, email);
   }
 
@@ -814,7 +830,7 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
    * browser's push subscription) or their password changed (null: all of theirs).
    */
   async stopPush(userSourceId: string, endpoint: string | null): Promise<void> {
-    if (this.recovery) return;
+    if (await this.inRecovery()) return;
     stopPush(this.db, userSourceId, endpoint);
   }
 
@@ -823,7 +839,7 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
     input: RecoveryInput | null,
     meta: Pick<RequestMeta, "clientIp">,
   ): Promise<RecoveryResponse> {
-    return handleRecovery(this.recovery, input, {
+    return handleRecovery(await this.inRecovery(), input, {
       sqlite: this.sqlite,
       clientIp: meta.clientIp,
       setupToken: this.config.runtimeEnv.setupToken,

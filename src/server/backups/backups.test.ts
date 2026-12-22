@@ -1047,6 +1047,28 @@ describe("recovery mode", () => {
     expect(pitr.onNextSessionRestoreBookmark).not.toHaveBeenCalled();
   });
 
+  it("blames an update only when one failed, and can start again (#1178)", async () => {
+    const failed = await inRecovery();
+    const update = await failed.t.request("GET", "/api/auth/session");
+    expect(update.json).toMatchObject({ updateFailed: true });
+    expect(update.json.error).toContain("after an update");
+
+    const { t } = await inRecovery(undefined, { updating: false });
+    const session = await t.request("GET", "/api/auth/session");
+    expect(session.json).toMatchObject({ recovery: true, updateFailed: false });
+    expect(session.json.error).not.toMatch(/update/i);
+    expect((await t.request("GET", "/api/recovery")).json).toMatchObject({ updateFailed: false });
+    const retry = await t.request(
+      "POST",
+      "/api/recovery",
+      { action: "retry", code: "a-setup-token-123" },
+      ip(),
+    );
+    expect(retry.status).toBe(200);
+    expect(retry.json.message).not.toMatch(/update/i);
+    expect(t.backend.restarts).toBe(1);
+  });
+
   it("uses a one-time code from the log without SETUP_TOKEN", async () => {
     const { t } = await inRecovery({});
     const code = t.backend.recovery!.code!;
