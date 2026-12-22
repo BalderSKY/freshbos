@@ -1362,7 +1362,10 @@ function ReportDetailView() {
   };
 
   return (
-    <div style={{ position: "relative", paddingBottom: 64 }}>
+    <div
+      className={isSheetExpanded ? "report-page-wide" : undefined}
+      style={{ position: "relative", paddingBottom: 64 }}
+    >
       {/* Print only the report sheet (no app chrome, sidebar or toolbars). */}
       <style media="print">{reportPrintCss(isWideReport || (data?.columns.length ?? 0) > 5)}</style>
       {/* Top Header */}
