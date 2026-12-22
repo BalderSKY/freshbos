@@ -398,6 +398,27 @@ describe("saving a card at Checkout", () => {
     expect(again.get("metadata[save_card]")).toBeNull();
   });
 
+  it("doesn't hand a limited link the Checkout the full link opened, or the other way round", async () => {
+    const s = await setup();
+    const stripe = fakeStripe();
+    const invoiceId = s.sentInvoice(80);
+    const full = getOrCreatePublicToken(s.t.sqlite, "invoice", invoiceId);
+    const limited = getOrCreatePublicToken(s.t.sqlite, "invoice_limited", invoiceId);
+    const pay = async (token: string) =>
+      String((await s.t.request("POST", `/api/public/invoices/${token}/pay`, {})).json.url);
+    const fromFull = await pay(full);
+    // The limited link gets its own session, whose return links carry the limited token.
+    const fromLimited = await pay(limited);
+    expect(fromLimited).not.toBe(fromFull);
+    const sessions = stripe.posts("/v1/checkout/sessions");
+    expect(sessions).toHaveLength(2);
+    expect(sessions[1]!.params.get("cancel_url")).toContain(limited);
+    expect(sessions[1]!.params.get("cancel_url")).not.toContain(full);
+    // Paying from the same kind of link again reuses that one.
+    expect(await pay(limited)).toBe(fromLimited);
+    expect(await pay(full)).not.toBe(fromLimited);
+  });
+
   it("doesn't hand a share link the holder's open portal Checkout that saves a card", async () => {
     const s = await setup();
     const stripe = fakeStripe();

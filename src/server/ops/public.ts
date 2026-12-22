@@ -896,6 +896,8 @@ async function startInvoiceCheckout(
   const profile = getBusinessProfile(db);
   const currency = (inv.currencyCode || profile.currency).toUpperCase();
   const encoded = encodeURIComponent(input.token);
+  // A limited member's link (no payment records): its Checkout is kept apart from the full link's.
+  const limitedLink = isLimitedInvoiceToken(ctx.sqlite, input.token);
   // Auto-bill clients: Stripe saves the card for the next recurring invoice. A share link carries no
   // sign-in, so whoever pays through it may not be the account holder: the card is saved only when
   // the client has none yet. Replacing one is the holder's, through their client account.
@@ -962,8 +964,12 @@ async function startInvoiceCheckout(
         // A holder's portal Checkout that saves their card is theirs alone: paying it through the
         // share link would make whoever pays the client's AutoPay card. Expired below instead.
         const holdersCardCheckout = stored?.portal === true && priorSavesCard;
+        // Its return links carry the token that made it: a limited link never gets a session the
+        // full link (or the portal) made, nor the other way round.
+        const sameKindOfLink = (stored?.limited === true) === limitedLink;
         if (
           !holdersCardCheckout &&
+          sameKindOfLink &&
           priorSavesCard === saveCard &&
           priorSplitMatches &&
           open.url &&
@@ -1015,6 +1021,7 @@ async function startInvoiceCheckout(
             amount_minor: amountMinor,
             tip_minor: tipMinor,
             ...(saveCard ? { save_card: true } : {}),
+            ...(limitedLink ? { limited: true } : {}),
           }),
         },
       })
