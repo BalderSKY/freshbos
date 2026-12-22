@@ -5775,20 +5775,11 @@ main.content:focus {
   }
 }
 
-/* Reports: two columns of report cards, one on a phone. */
+/* Reports: as many report cards across as fit: three on a desktop, one on a phone. */
 .report-list-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 360px));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));
   gap: 14px;
-}
-/* Reports on a phone: the report list first when nothing is favorited. */
-@media (max-width: 640px) {
-  .report-list-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .report-favs[data-empty] {
-    display: none;
-  }
 }
 
 /* The shared date field (#504): a YYYY-MM-DD text box with a calendar button inside its right edge. */
