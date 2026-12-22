@@ -46,6 +46,7 @@ import {
   EmptyState,
   Loading,
   PageHeader,
+  rowKeys,
   StatusBadge,
   useMenuDismiss,
 } from "../components/ui";
@@ -2061,12 +2062,12 @@ export function ProjectDetailPage() {
                   {projInvoices.map((inv) => (
                     <tr
                       key={inv.sourceId}
-                      onClick={() =>
+                      {...rowKeys(() =>
                         navigate({
                           to: "/invoices/$invoiceId",
                           params: (pp) => ({ ...pp, invoiceId: inv.sourceId }),
-                        })
-                      }
+                        }),
+                      )}
                     >
                       <td className="cell-main">
                         {inv.invoiceNumber ?? inv.sourceId}
@@ -2120,12 +2121,12 @@ export function ProjectDetailPage() {
                   {projEstimates.map((est) => (
                     <tr
                       key={est.sourceId}
-                      onClick={() =>
+                      {...rowKeys(() =>
                         navigate({
                           to: "/estimates/$estimateId",
                           params: (pp) => ({ ...pp, estimateId: est.sourceId }),
-                        })
-                      }
+                        }),
+                      )}
                     >
                       <td>{est.estimateNumber ?? est.sourceId}</td>
                       <td>{formatDate(est.createDate)}</td>

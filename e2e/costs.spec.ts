@@ -356,6 +356,80 @@ test("Save Expense stops on a refused amount and focuses it", async ({ page, con
   await expect(page).not.toHaveURL(/\/expenses\/new$/);
 });
 
+// What a scan answers: amounts as they are stored, with two decimals for JPY too.
+const SCANNED_JPY = { date: "2026-03-05", total: "1100.00", tax: "100.00", currency: "JPY" };
+
+test("a scanned receipt in JPY fills whole yen and can be saved", async ({ page }) => {
+  const vendor = uniq("Kyoto Stationery");
+  await page.route("**/api/expenses/scan-receipt", (route) =>
+    route.fulfill({
+      json:
+        route.request().method() === "GET"
+          ? { available: true, reason: null }
+          : { scanned: true, fields: { ...SCANNED_JPY, vendor, taxName: "CT" }, category: null },
+    }),
+  );
+  await page.goto("/expenses?receipt=1");
+  const receipt = page.getByRole("dialog");
+  await receipt
+    .locator('input[type="file"]')
+    .last()
+    .setInputFiles({ name: "receipt.png", mimeType: "image/png", buffer: receiptPng() });
+  await expect(receipt.getByText("Filled in from the receipt.")).toBeVisible();
+  await expect(receipt.getByLabel("Amount", { exact: true })).toHaveValue("¥1,100");
+  await receipt.getByRole("button", { name: "Create Expense" }).click();
+  await expect(receipt).toBeHidden();
+  const { data: expenses } = await api(page, "GET", "/api/resources/expenses");
+  expect(expenses.find((e: any) => e.vendor === vendor)?.amount).toBe("1100.00");
+});
+
+test("a scanned bill in JPY fills its tax in whole yen and can be saved", async ({ page }) => {
+  const billNumber = uniq("K");
+  const fields = { ...SCANNED_JPY, vendor: uniq("Nara Paper"), billNumber, dueDate: "2026-04-05" };
+  await page.route("**/api/bills/scan", (route) =>
+    route.fulfill({ json: { scanned: true, fields } }),
+  );
+  await page.goto("/bills/new");
+  await page
+    .locator('input[type="file"]')
+    .first()
+    .setInputFiles({ name: "bill.png", mimeType: "image/png", buffer: receiptPng() });
+  await expect(page.getByText("Filled in from the bill.")).toBeVisible();
+  await expect(page.getByLabel("Tax amount", { exact: true })).toHaveValue("¥100");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page).not.toHaveURL(/\/bills\/new$/);
+  const { data: bills } = await api(page, "GET", "/api/resources/bills");
+  expect(bills.find((b: any) => b.billNumber === billNumber)?.amount).toBe("1100.00");
+});
+
+test("an emailed receipt in JPY opens with whole yen", async ({ page }) => {
+  await page.route("**/api/expenses/drafts", (route) =>
+    route.fulfill({
+      json: {
+        data: [
+          {
+            sourceId: "draft-jpy",
+            fields: {
+              vendor: "Osaka Rail",
+              date: "2026-03-05",
+              amount: "1100.00",
+              currencyCode: "JPY",
+            },
+          },
+        ],
+      },
+    }),
+  );
+  await page.goto("/expenses");
+  await page
+    .getByRole("button", { name: /^Review/ })
+    .first()
+    .click();
+  await expect(page.getByRole("dialog").getByLabel("Amount", { exact: true })).toHaveValue(
+    "¥1,100",
+  );
+});
+
 test("JPY expense with 10% included tax rounds to whole yen and saves after switching currency", async ({
   page,
 }) => {

@@ -283,6 +283,7 @@ export function RecentReceiptCard({
         onClick={onClick}
         role={onClick ? "button" : undefined}
         tabIndex={onClick ? 0 : undefined}
+        onKeyDown={onClick ? (e) => activateOnKey(e, onClick) : undefined}
       >
         <div className="ui-receipt-inner">
           <div

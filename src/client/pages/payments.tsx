@@ -64,7 +64,7 @@ import type {
 } from "../components/kit";
 import type { PaymentListRow } from "../../shared/payment-list";
 import { paymentGatewayInfo, paymentNote } from "../../shared/payment-list";
-import { Dropdown, EmptyState, Loading, PageHeader, StatusBadge } from "../components/ui";
+import { Dropdown, EmptyState, Loading, PageHeader, rowKeys, StatusBadge } from "../components/ui";
 import { DatePicker, FileButton } from "../components/inputs";
 import { creditLabel } from "../lib/credits";
 import { useClientsByIds, usePickedClient } from "../lib/client-picker";
@@ -3339,7 +3339,7 @@ export function OnlinePaymentsPage() {
                   const cur = tx.currencyCode ?? undefined;
                   const sourceSub = [tx.cardType, tx.gateway].filter(Boolean).join(" · ");
                   return (
-                    <tr key={tx.sourceId} onClick={() => setSelectedTx(tx)}>
+                    <tr key={tx.sourceId} {...rowKeys(() => setSelectedTx(tx))}>
                       <td style={{ fontWeight: 500 }}>{formatDateShort(tx.transactionDate)}</td>
                       <td>
                         <div className="cell-main">{clientName}</div>

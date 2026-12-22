@@ -26,7 +26,7 @@ import { useBusinessProfile } from "../../lib/business";
 import { formatDayLabel } from "../../lib/format";
 import { useSession } from "../../lib/session";
 import { readStorage, writeStorage } from "../../lib/storage";
-import { businessStorageKey } from "../../lib/tab-business";
+import { businessStorageKey, tabBusiness } from "../../lib/tab-business";
 import { isFlatRateProject } from "../../../shared/time-rates";
 import { timerMinuteSeconds } from "../../../shared/time-entry-times";
 import type { ServerTimerState, TimerPreset, TimerResponse } from "../../../shared/timer";
@@ -727,8 +727,10 @@ export function FloatingTimer({ popout = false }: { popout?: boolean } = {}) {
   };
 
   const popOut = () => {
+    const business = tabBusiness();
+    // The window is reused and keeps the tab it was first opened from: name this tab's business.
     const w = window.open(
-      "/timer",
+      business ? `/timer?business=${encodeURIComponent(business)}` : "/timer",
       "freshbos-timer",
       "popup=yes,width=380,height=560,resizable=yes,scrollbars=yes",
     );
@@ -886,7 +888,7 @@ export function FloatingTimer({ popout = false }: { popout?: boolean } = {}) {
               border: 0,
               color: "#fff",
               cursor: "pointer",
-              padding: 2,
+              padding: 5,
             }}
             title="Pop out the timer into its own window"
             aria-label="Pop out timer"
@@ -901,7 +903,7 @@ export function FloatingTimer({ popout = false }: { popout?: boolean } = {}) {
               border: 0,
               color: "#fff",
               cursor: "pointer",
-              padding: 2,
+              padding: 5,
             }}
             title="Minimize"
             onClick={() => setState((prev) => ({ ...prev, minimized: true }))}
@@ -915,7 +917,7 @@ export function FloatingTimer({ popout = false }: { popout?: boolean } = {}) {
               border: 0,
               color: "#fff",
               cursor: "pointer",
-              padding: 2,
+              padding: 5,
             }}
             title="Close timer (tracked time is kept)"
             onClick={() => {

@@ -503,7 +503,7 @@ export function AgreementsPage() {
               <DataTable<Template>
                 rows={templates.data ?? []}
                 rowKey={(r) => r.sourceId}
-                onRowClick={(r) => (canCreate ? setEditing(r) : undefined)}
+                onRowClick={canCreate ? (r) => setEditing(r) : undefined}
                 emptyMessage="No templates yet. A template is agreement text you reuse, with merge fields such as {{client.name}}."
                 columns={[
                   { key: "name", header: "Template", render: (r) => r.name },

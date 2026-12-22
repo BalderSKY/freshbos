@@ -22,6 +22,7 @@ import {
   refundOutcomeUnknown,
   rememberRefundRequest,
 } from "../lib/refund-request";
+import { stopForRefusedAmount } from "../lib/refused-amount";
 
 type RefundInfo = {
   currencyCode: string;
@@ -203,6 +204,9 @@ export function RefundPaymentModal({
     if (!(value > 0)) return toast("Enter an amount greater than zero", "error");
     if (value > refundable)
       return toast(`You can refund up to ${money(refundable, currency)}`, "error");
+    // Stop before remembering or sending: if an earlier attempt is still pending, keep its id.
+    const refused = stopForRefusedAmount();
+    if (refused) return toast(refused, "error");
     inFlight.current = true;
     setSaving(true);
     rememberRefundRequest(payment.sourceId, requestId);
