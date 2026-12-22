@@ -174,8 +174,9 @@ export const restore = defineOp({
   input: RestoreInput,
   run: async ({ sqlite, services }, input) => {
     const result = runRestore(sqlite, input);
-    if (input.step === "commit") await forgetRestoredCaches(services);
-    return result;
+    if (input.step !== "commit") return result;
+    const { membersWithoutPassword } = await forgetRestoredCaches(services);
+    return { ...result, membersWithoutPassword };
   },
 });
 
@@ -185,9 +186,11 @@ export const restore = defineOp({
  * access tokens) to the directory, signing them out. Both restore paths call it: this op and
  * Settings → Backups (src/server/ops/backups.ts).
  */
-export async function forgetRestoredCaches(services: AppServices): Promise<void> {
+export async function forgetRestoredCaches(
+  services: AppServices,
+): Promise<{ membersWithoutPassword: number }> {
   clearMerchantModelCache(services.db);
-  await services.identity.afterRestore();
+  return services.identity.afterRestore();
 }
 
 /** One step of a restore (also Settings → Backups, src/server/ops/backups.ts). */
