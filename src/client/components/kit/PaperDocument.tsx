@@ -2274,7 +2274,7 @@ export function PaperDocumentEditor({
                 <input
                   type="text"
                   className="input"
-                  placeholder="Assigned automatically"
+                  placeholder="Automatic"
                   style={{
                     height: 32,
                     padding: "4px 8px",
