@@ -285,7 +285,7 @@ export default defineConfig(({ mode, command }) => ({
   test: {
     // Unit tests only. They must not need a running server, network access or
     // an existing database: use in-memory SQLite and neutral fixtures.
-    include: ["src/**/*.test.ts", "src/**/*.test.tsx"],
+    include: ["src/**/*.test.ts", "src/**/*.test.tsx", "website/**/*.test.ts"],
     exclude: ["node_modules", "dist", "data", ".cloudflare", ".wrangler"],
     environment: "node",
     // Durable Object SQLite's 100-parameter limit, enforced on better-sqlite3 (src/test-setup.ts).

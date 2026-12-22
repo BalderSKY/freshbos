@@ -16,6 +16,9 @@ import {
   DEMO_WRITES_PER_MINUTE,
 } from "./limits";
 
+// Each test seeds a whole demo business: slow CI runners need more than the default 5 seconds.
+vi.setConfig({ testTimeout: 30_000 });
+
 const DEMO: DemoConfig = {
   ttlMs: 4 * 3_600_000,
   maxActive: 3,
