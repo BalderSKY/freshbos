@@ -63,7 +63,7 @@ The client emails go out in the client's language. Edit them in **Settings → E
 
 **Good to know.**
 
-- Only one card or bank account is kept per client. Paying online again replaces it.
+- Only one card or bank account is kept per client. To replace it, the client's account holder adds a new one in their client account, or pays an invoice there. Paying through an invoice's share link saves a card only when the client has none, so whoever a link was forwarded to can't replace it.
 - **Remove** also removes it from the client's Stripe customer. A card you delete in Stripe is forgotten by Freshbos too, and so is a bank account whose debit mandate the client revokes.
 - When issue dates were missed, only the most recent invoice is charged, the same rule as email.
 - **Generate Invoice Now** charges the card too, like a scheduled invoice.

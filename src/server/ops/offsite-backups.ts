@@ -716,6 +716,7 @@ export const restore = defineOp({
         ok: true as const,
         tables: result.tables,
         rows: result.rows,
+        ...(result.warning ? { warning: result.warning } : {}),
         migrated: result.migrated,
         restorePointId: result.restorePointId,
         queuedFiles: files.length,

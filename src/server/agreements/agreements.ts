@@ -1880,11 +1880,19 @@ function storedSignature(v: unknown): StoredSignature | null {
 }
 
 /** The agreement as a PDF (signed or not yet): text, signatures so far, audit trail. */
+/**
+ * The agreement as a PDF: its text, each signature and the audit trail. `forSigner` is the PDF one
+ * signer downloads from their link before the agreement is completed: like the signing page, it
+ * shows the other signers' names and when they signed, not their emails or signatures, and no audit
+ * trail (emails, IP addresses, browsers). The completed PDF goes to every signer whole.
+ */
 export async function renderAgreementPdf(
   deps: Pick<AgreementDeps, "db" | "storage">,
   row: AgreementRow,
+  opts: { forSigner?: string } = {},
 ) {
   const { db } = deps;
+  const redact = opts.forSigner !== undefined;
   const signers = loadSigners(db, row.sourceId);
   const client = row.clientSourceId
     ? db.select().from(clients).where(eq(clients.sourceId, row.clientSourceId)).get()
@@ -1896,7 +1904,11 @@ export async function renderAgreementPdf(
       : renderAgreement(db, row);
   const pdfSigners: AgreementPdfSignature[] = [];
   for (const s of signers) {
-    pdfSigners.push(await pdfSignature(s, storedSignature(s.signatureJson)));
+    pdfSigners.push(
+      redact && s.sourceId !== opts.forSigner
+        ? await pdfSignature({ name: s.name, email: null, signedAt: s.signedAt }, null)
+        : await pdfSignature(s, storedSignature(s.signatureJson)),
+    );
   }
   const input: Parameters<typeof generateAgreementPdfBuffer>[1] = {
     sourceId: row.sourceId,
@@ -1912,13 +1924,13 @@ export async function renderAgreementPdf(
       ? await pdfSignature(
           {
             name: String(cs.name ?? ""),
-            email: typeof cs.email === "string" ? cs.email : null,
+            email: !redact && typeof cs.email === "string" ? cs.email : null,
             signedAt: String(cs.signedAt ?? ""),
           },
-          storedSignature(cs.signature),
+          redact ? null : storedSignature(cs.signature),
         )
       : null,
-    events: auditTrail(db, row),
+    events: redact ? [] : auditTrail(db, row),
     images: await loadAgreementPdfImages(db, deps.storage, rendered.html, row.sourceId),
   };
   const logo = await loadDocumentLogo(db, deps.storage).catch(() => null);

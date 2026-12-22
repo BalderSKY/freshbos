@@ -285,6 +285,45 @@ describe("agreements", () => {
     );
   });
 
+  it("gives a signer's link a PDF without the other signers' emails, signatures or audit trail before completion", async () => {
+    const a = await draft({ signingOrder: true, requiresCountersign: true });
+    const sent = await as(owner).request("POST", `/api/agreements/${a.sourceId}/send`, {});
+    const hash = sent.json.data.contentHash as string;
+    const sam = tokenFor("sam@example.com");
+    t.setCookie("");
+    await t.request("POST", `/api/public/agreements/${sam}/viewed`, {});
+    const signed = await sign(
+      sam,
+      { type: "drawn", text: "Sam Client", image: PNG },
+      { contentHash: hash },
+    );
+    expect(signed.status, JSON.stringify(signed.json)).toBe(200);
+    const pat = tokenFor("pat@example.com");
+    const pdfOf = async (token: string) => {
+      const res = await t.app.request(
+        `https://books.example.com/api/public/agreements/${token}/pdf`,
+      );
+      expect(res.status).toBe(200);
+      return new Uint8Array(await res.arrayBuffer());
+    };
+    const patText = readablePdf(await pdfOf(pat));
+    expect(patText).toContain("Sam Client");
+    expect(patText).not.toContain("sam@example.com");
+    expect(patText).not.toContain("Signed by Sam Client");
+    expect(patText).not.toContain("Opened by Sam Client");
+    // Sam's drawn signature isn't in Pat's copy; it's in the owner's.
+    const ownerPdf = await t.app.request(
+      `https://books.example.com/api/agreements/${a.sourceId}/pdf`,
+      { headers: { Cookie: owner } },
+    );
+    const full = readablePdf(new Uint8Array(await ownerPdf.arrayBuffer()));
+    expect(full).toContain("sam@example.com");
+    expect(full).toContain("Signed by Sam Client");
+    expect(full.match(/\/Subtype\s*\/Image/g)?.length ?? 0).toBeGreaterThan(
+      patText.match(/\/Subtype\s*\/Image/g)?.length ?? 0,
+    );
+  });
+
   it("refuses to sign text that changed after it was sent, and a stored PDF that changed", async () => {
     const a = await draft({ signers: [{ name: "Sam Client", email: "sam@example.com" }] });
     const sent = (await as(owner).request("POST", `/api/agreements/${a.sourceId}/send`, {})).json
@@ -1057,6 +1096,26 @@ describe("agreement QA fixes (R5)", () => {
     expect(
       await drawnSignatureHasInk(await pngDataUrl(1200, 320, (x, y) => Math.abs(x - y) < 3)),
     ).toBe(true);
+  });
+
+  it("refuses a drawn signature with a second, larger header", async () => {
+    // A pad-sized IHDR first, then the real 2000×2000 one: the size check and the decoder must agree.
+    const huge = await pngDataUrl(2000, 2000, (x, y) => Math.abs(x - y) < 3);
+    const bytes = Uint8Array.from(atob(huge.split(",")[1]!), (c) => c.charCodeAt(0));
+    const small = new Uint8Array(25);
+    const view = new DataView(small.buffer);
+    view.setUint32(0, 13);
+    small.set([0x49, 0x48, 0x44, 0x52], 4);
+    view.setUint32(8, 600);
+    view.setUint32(12, 160);
+    small.set([8, 0, 0, 0, 0], 16);
+    const spliced = new Uint8Array(bytes.length + small.length);
+    spliced.set(bytes.subarray(0, 8));
+    spliced.set(small, 8);
+    spliced.set(bytes.subarray(8), 8 + small.length);
+    let binary = "";
+    for (const b of spliced) binary += String.fromCharCode(b);
+    expect(await drawnSignatureHasInk(`data:image/png;base64,${btoa(binary)}`)).toBe(false);
   });
 
   it("refuses a blank or tiny drawn signature", async () => {
