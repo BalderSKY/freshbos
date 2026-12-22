@@ -2537,7 +2537,7 @@ export function TeamMembersPage() {
         onQuickAdd={canInvite ? () => setModalState({ mode: "create" }) : undefined}
         quickAddTitle="Invite Team Member"
         onRowClick={(m) => setModalState({ mode: "edit", member: m })}
-        searchPlaceholder="Search by name, @username, email, or role"
+        searchPlaceholder="Search members"
         headerRightExtra={
           <button type="button" className="btn ghost sm" onClick={() => setRolesModalOpen(true)}>
             View Roles
