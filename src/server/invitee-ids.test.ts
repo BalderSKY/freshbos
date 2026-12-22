@@ -179,6 +179,78 @@ describe("invited addresses on an install with several businesses", { timeout: 6
     expect(janeList.map((b) => b.businessId)).not.toContain(globexId);
   });
 
+  it("makes no login for an id another business keeps for another address", async () => {
+    const { acme, globex, acmeId, globexId } = await install();
+    const fromAcme = await invite(acme, "lee@example.com");
+    const fromGlobex = await invite(globex, "lee@example.com");
+    const leeId = fromGlobex.data.userSourceId;
+    expect(fromAcme.data.userSourceId).toBe(leeId);
+    // A restore of Globex's backup pairs that id with an address of Sam's own.
+    globex.sqlite
+      .prepare("UPDATE users SET email = ? WHERE source_id = ?")
+      .run("sam.other@example.com", leeId);
+    const resent = await globex.request(
+      "POST",
+      `/api/team-members/${fromGlobex.data.sourceId}/invite`,
+      {},
+    );
+    expect(resent.status, JSON.stringify(resent.json)).toBe(200);
+    globex.setCookie("");
+    const set = await globex.request(
+      "POST",
+      "/api/auth/reset-password",
+      { token: tokenOf(resent.json.inviteUrl), password: "Sams-known-password-1" },
+      { ...ip(), "x-freshbos-business": globexId },
+    );
+    expect(set.status).toBe(400);
+    // The directory refuses it too, whatever route asks.
+    expect(() =>
+      globex.world.directory.service.setPassword(
+        globexId,
+        leeId,
+        { name: "Sam Other", email: "sam.other@example.com", roleLabel: null },
+        "Sams-known-password-1",
+        { revokeSessions: false },
+      ),
+    ).toThrow(/kept for another address/);
+    // Acme's invitation is still Lee's: no seat for Sam's password there.
+    acme.setCookie("");
+    const steal = await acme.request(
+      "POST",
+      "/api/auth/login",
+      { identifier: "lee@example.com", password: "Sams-known-password-1" },
+      { ...ip(), ...ORIGIN },
+    );
+    expect(steal.status).not.toBe(200);
+    // And Lee's own link from Acme still sets up Lee's login.
+    const own = await acme.request(
+      "POST",
+      "/api/auth/reset-password",
+      { token: tokenOf(fromAcme.inviteUrl), password: PASSWORD },
+      { ...ip(), "x-freshbos-business": acmeId },
+    );
+    expect(own.status, JSON.stringify(own.json)).toBe(200);
+  });
+
+  it("settles only the invitations made for a login's own address", async () => {
+    const { acme, globex, acmeId, globexId } = await install();
+    await invite(acme, "lee@example.com");
+    const leeId = (await invite(globex, "lee@example.com")).data.userSourceId;
+    // However a login came to exist for the id under another address, setting its password doesn't
+    // turn Acme's invitation for Lee into an invitation for it.
+    const directory = globex.world.directory;
+    const other = { name: "Sam Other", email: "sam.other@example.com", roleLabel: null };
+    directory.service.ensureMember(globexId, leeId, other);
+    directory.service.setPassword(globexId, leeId, other, "Sams-known-password-1", {
+      revokeSessions: false,
+    });
+    expect(
+      directory.sqlite
+        .prepare("SELECT 1 AS x FROM business_memberships WHERE user_id = ? AND business_id = ?")
+        .get(leeId, acmeId),
+    ).toBeUndefined();
+  });
+
   it("makes no login in a restore for an id another business keeps for an invited address", async () => {
     const { acme, globexId } = await install();
     const lee = await invite(acme, "new.admin@example.com");

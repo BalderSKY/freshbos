@@ -497,6 +497,27 @@ export class DirectoryService {
     );
   }
 
+  /**
+   * Whether a business other than `businessId` keeps `userId` for an address other than `email`:
+   * then no login may be made for that id with `email` (a backup can pair the id with any address,
+   * and the login would take over the other business's invitation).
+   */
+  keptForAnotherAddress(businessId: string, userId: string, email: string): boolean {
+    return Boolean(
+      this.sqlite
+        .prepare(
+          "SELECT 1 AS x FROM invitee_ids WHERE user_id = ? AND business_id != ? AND email != ? LIMIT 1",
+        )
+        .get(userId, businessId, email.trim().toLowerCase()),
+    );
+  }
+
+  /** Refuses to make a new login for an id another business keeps for another address. */
+  private assertLoginMayBeMade(businessId: string, userId: string, email: string): void {
+    if (this.loginEmailOf(userId) === null && this.keptForAnotherAddress(businessId, userId, email))
+      throw new Error("This id is kept for another address: no login is made for it.");
+  }
+
   /** The business no longer invites `userId` (the invite was deleted, or its address changed). */
   dropInviteeId(businessId: string, userId: string): void {
     this.sqlite
@@ -510,14 +531,19 @@ export class DirectoryService {
    * would be for an address with a login, and the kept ids go.
    */
   private settleInviteeIds(businessId: string, userId: string): void {
+    // Only the businesses that invited the login's own address: a business that kept this id for
+    // another address invited someone else, and that person's seat isn't this login's.
+    const email = this.loginEmailOf(userId);
+    if (email === null) return;
     const rows = this.sqlite
-      .prepare("SELECT business_id, role_label FROM invitee_ids WHERE user_id = ?")
-      .all(userId) as Array<{ business_id: string; role_label: string | null }>;
-    if (!rows.length) return;
+      .prepare("SELECT business_id, role_label FROM invitee_ids WHERE user_id = ? AND email = ?")
+      .all(userId, email) as Array<{ business_id: string; role_label: string | null }>;
     for (const row of rows)
       if (row.business_id !== businessId)
         this.inviteMember(row.business_id, userId, row.role_label);
-    this.sqlite.prepare("DELETE FROM invitee_ids WHERE user_id = ?").run(userId);
+    this.sqlite
+      .prepare("DELETE FROM invitee_ids WHERE user_id = ? AND (email = ? OR business_id = ?)")
+      .run(userId, email, businessId);
   }
 
   /** Ids other businesses than `businessId` keep for addresses they invited. */
@@ -1227,6 +1253,7 @@ export class DirectoryService {
   ): void {
     // Setting a password never accepts an invitation (a reset link opened in a business the person
     // is only invited to): only an invite link for a new login (`join`) or acceptInvitation does.
+    this.assertLoginMayBeMade(businessId, userId, profile.email);
     this.ensureLogin(businessId, userId, profile);
     if (opts.join) this.addMembers(businessId, [userId], profile.roleLabel ?? null);
     else this.addMemberUnlessInvited(businessId, userId, profile.roleLabel ?? null);
@@ -3074,6 +3101,8 @@ export class DirectoryService {
   ): { ok: true; token: string; signed: string } | { ok: false; error: string } {
     const normalizedEmail = profile.email.trim().toLowerCase();
     return this.sqlite.transaction(() => {
+      if (this.keptForAnotherAddress(businessId, userId, normalizedEmail))
+        return { ok: false as const, error: "This account can't be set up here." };
       if (this.findUserByEmail(normalizedEmail)) {
         return {
           ok: false as const,
@@ -3203,6 +3232,7 @@ export const DIRECTORY_METHODS = [
   "confirmEmailedInvite",
   "loginEmailOf",
   "hasEstablishedLogin",
+  "keptForAnotherAddress",
   "listBusinessesOf",
   "inviteMember",
   "setMembershipRole",

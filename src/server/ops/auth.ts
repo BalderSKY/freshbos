@@ -671,6 +671,13 @@ export const resetPassword = defineOp({
     if (INACTIVE_STATUSES.has(found.status)) throw new OpError(403, "This account is disabled.");
     // Imported from FreshBooks and never invited: a reset link doesn't stand in for the invite.
     if (isNotYetInvited(db, found.userSourceId)) throw new OpError(400, INVALID_LINK);
+    // A new login for an id another business keeps for another address would take that business's
+    // invitation (a backup can pair the id with any address): the link doesn't make one.
+    if (
+      !(await identity.hasCredential(found.userSourceId)) &&
+      (await identity.keptForAnotherAddress(found.userSourceId, found.email))
+    )
+      throw new OpError(400, INVALID_LINK);
     const consumed = await identity.consumeUserToken(input.token);
     if (!consumed || consumed.userSourceId !== found.userSourceId)
       throw new OpError(400, INVALID_LINK);

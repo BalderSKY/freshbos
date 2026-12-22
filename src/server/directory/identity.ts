@@ -509,6 +509,10 @@ export function createIdentity(deps: Deps) {
       dir.startEmailChange(userId, newEmail, sentBy),
     confirmEmailChange: (token: string) => dir.confirmEmailChange(token),
     loginEmailOf: (userId: string) => dir.loginEmailOf(userId),
+    /** Whether another business keeps `userId` for an address other than `email` (see the directory). */
+    async keptForAnotherAddress(userId: string, email: string) {
+      return dir.keptForAnotherAddress(await businessId(), userId, email);
+    },
     async hasEstablishedLogin(userId: string) {
       return dir.hasEstablishedLogin(await businessId(), userId);
     },
