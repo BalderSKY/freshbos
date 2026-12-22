@@ -178,6 +178,9 @@ export async function decodePngRgb(
     const type = String.fromCharCode(bytes[i + 4], bytes[i + 5], bytes[i + 6], bytes[i + 7]);
     const data = bytes.subarray(i + 8, i + 8 + len);
     if (type === "IHDR") {
+      // Only one header, first: a size check reads the first (pngDimensions), so a later one
+      // claiming more pixels must not be the one decoded.
+      if (i !== 8 || width) return null;
       width = u32(data, 0);
       height = u32(data, 4);
       depth = data[8];
