@@ -22,22 +22,25 @@ async function expectNamedFields(line: Locator, names: string[], suffix = "") {
     await expect(label).toHaveAttribute("aria-hidden", "true");
     const field = line.getByLabel(`${name}${suffix}`, { exact: true });
     await expect(field, `${name}${suffix} is one field`).toHaveCount(1);
-    const above = (await label.boundingBox())!;
-    const box = (await field.boundingBox())!;
-    const gap = box.y - (above.y + above.height);
-    expect(gap, `${name}${suffix}: the name is above its field`).toBeGreaterThanOrEqual(0);
-    expect(gap, `${name}${suffix}: the name is next to its field`).toBeLessThan(12);
-    expect(above.x, `${name}${suffix}: same column`).toBeLessThan(box.x + box.width);
-    expect(above.x + above.width, `${name}${suffix}: same column`).toBeGreaterThan(box.x);
+    // Measured again if the form is still redrawing as its lists load.
+    await expect(async () => {
+      const above = (await label.boundingBox())!;
+      const box = (await field.boundingBox())!;
+      const gap = box.y - (above.y + above.height);
+      expect(gap, `${name}${suffix}: the name is above its field`).toBeGreaterThanOrEqual(0);
+      expect(gap, `${name}${suffix}: the name is next to its field`).toBeLessThan(12);
+      expect(above.x, `${name}${suffix}: same column`).toBeLessThan(box.x + box.width);
+      expect(above.x + above.width, `${name}${suffix}: same column`).toBeGreaterThan(box.x);
+    }).toPass({ timeout: 10_000 });
   }
 }
 
-/** Answers the page's totals with this amount; everything else in the answer stays the server's. */
-async function setTotals(page: Page, url: string, cents: number) {
+/** Answers the page's totals with this amount (in tenths of a cent); everything else in the answer stays the server's. */
+async function setTotals(page: Page, url: string, mills: number) {
   await page.route(url, async (route) => {
     const response = await route.fetch();
     const json = await response.json();
-    json.data.totals = { overdue: { USD: cents }, outstanding: { USD: cents } };
+    json.data.totals = { overdue: { USD: mills }, outstanding: { USD: mills } };
     await route.fulfill({ response, json });
   });
 }
@@ -111,11 +114,11 @@ for (const width of [320, 390]) {
     ] as const)
       test(`the handwritten note on ${path} is clear of the amounts`, async ({ page }) => {
         const note = page.getByText(text);
-        for (const [cents, shown] of [
+        for (const [mills, shown] of [
           [0, "$0.00"],
-          [98765432, "$987,654.32"],
+          [987654320, "$987,654.32"],
         ] as const) {
-          await setTotals(page, totals, cents);
+          await setTotals(page, totals, mills);
           await page.goto(path);
           await expectNoteClear(note, shown);
           await expectNoSideScroll(page);
