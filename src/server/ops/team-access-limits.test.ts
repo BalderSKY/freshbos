@@ -198,6 +198,43 @@ describe("handing a member's account to someone else", () => {
     expect(fixed.status, JSON.stringify(fixed.json)).toBe(200);
   });
 
+  it("an email given as anything but text is refused, not checked one way and written another", async () => {
+    const kim = await invite(owner, { firstName: "Kim", email: "kim@example.com", role: "admin" });
+    for (const email of [["ada.x@example.com"], { 0: "ada.x@example.com" }]) {
+      const res = await call(ada, "PUT", `/api/team-members/${kim.data.sourceId}`, { email });
+      expect(res.status, JSON.stringify(email)).toBe(400);
+    }
+    const firstName = await call(owner, "PUT", `/api/team-members/${kim.data.sourceId}`, {
+      firstName: ["Kim"],
+    });
+    expect(firstName.status).toBe(400);
+    expect((await member("kim@example.com")).email).toBe("kim@example.com");
+  });
+
+  it("re-inviting a deleted member the import added sends a link that works", async () => {
+    const imp = await invite(owner, {
+      firstName: "Robin",
+      email: "robin@example.com",
+      role: "employee",
+    });
+    // As the FreshBooks import leaves them: not invited yet.
+    t.sqlite
+      .prepare(
+        "UPDATE users SET raw_json = json_set(raw_json, '$.importedUninvited', json('true')) WHERE source_id = ?",
+      )
+      .run(imp.data.userSourceId);
+    expect((await call(owner, "DELETE", `/api/team-members/${imp.data.sourceId}`)).status).toBe(
+      200,
+    );
+    const again = await invite(owner, {
+      firstName: "Robin",
+      email: "robin@example.com",
+      role: "employee",
+    });
+    expect(again.data.userSourceId).toBe(imp.data.userSourceId);
+    expect((await accept(again.inviteUrl!)).status).toBe(200);
+  });
+
   it("a limited admin can't send a reset link to a member who sees more", async () => {
     const lee = await invite(owner, {
       firstName: "Lee",
@@ -288,6 +325,20 @@ describe("client share links", () => {
       body: string;
     }>;
     expect(mine.find((e) => e.sourceId === "se-ro-1")!.body).toContain("est-secret-token");
+  });
+
+  it("a read-only token's search can't find a link's token by its first letters", async () => {
+    const found = (res: { json: { data: Array<{ sourceId: string }> } }) =>
+      res.json.data.some((e) => e.sourceId === "se-ro-1");
+    for (const path of ["/api/emails?q=est-secret", "/api/resources/sentEmails?q=est-secret"]) {
+      const res = await bearer(token, "GET", path);
+      expect(res.status, path).toBe(200);
+      expect(found(res), path).toBe(false);
+    }
+    // The owner, signed in, still finds it.
+    expect(found(await call(owner, "GET", "/api/emails?q=est-secret"))).toBe(true);
+    // A search for what the caller does see still works.
+    expect(found(await bearer(token, "GET", "/api/emails?q=view it"))).toBe(true);
   });
 
   it("read-only Invoices access (an Accountant) gets no invoice share link", async () => {

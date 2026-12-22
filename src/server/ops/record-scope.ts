@@ -231,6 +231,16 @@ export function mayHoldClientLink(ctx: OpContext, kind: "invoice" | "estimate"):
  * in are removed (redactDocumentLinks) unless they may hold that link (mayHoldClientLink). Owners
  * see it as stored, except through a read-only token or app.
  */
+/**
+ * Whether this caller reads sent emails with links removed (visibleSentEmail). A search by such a
+ * caller matches the email as they read it, so it can't find a link's token by its first letters.
+ */
+export function redactsSentEmails(ctx: OpContext): boolean {
+  return (
+    Boolean(ctx.session) && (ctx.session!.member.role !== "owner" || ctx.session!.readOnly === true)
+  );
+}
+
 export function visibleSentEmail<T>(ctx: OpContext, row: T): T {
   if (!ctx.session || !isRecord(row)) return row;
   if (ctx.session.member.role === "owner" && ctx.session.readOnly !== true) return row;

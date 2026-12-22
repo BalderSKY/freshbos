@@ -29,7 +29,7 @@ import {
   rateLimit,
 } from "../services/auth-store";
 import { assertDocumentNotDeleted, assertInvoiceNotArchived } from "../repositories/resources";
-import { listSentEmails, sendEmail } from "../services/email-service";
+import { listSentEmails, matchesSentEmailQuery, sendEmail } from "../services/email-service";
 import { findEstimate, findInvoice, statementCurrencyProblem } from "../services/pdf-service";
 import { getTeamMemberByUserId } from "../services/auth-service";
 import { moduleForEvent } from "../notifications/event-modules";
@@ -43,6 +43,7 @@ import {
   clientFilterOf,
   filterVisible,
   scopeOf,
+  redactsSentEmails,
   visibleSentEmail,
 } from "./record-scope";
 import { isUnscoped } from "../services/record-scope";
@@ -87,7 +88,18 @@ export const listEmails = defineOp({
     const keep = <R extends { clientSourceId: string | null }>(rows: R[]): R[] => {
       // Invite, reset and sign-in emails: owners only (canSeeSentEmail).
       const seen = rows.filter((row) => canSeeSentEmail(ctx, row));
-      const shown = allow ? seen.filter((r) => allow(r.clientSourceId ?? null)) : seen;
+      const visible = allow ? seen.filter((r) => allow(r.clientSourceId ?? null)) : seen;
+      // A search matches the email as this caller reads it (links removed: redactsSentEmails).
+      const q = filters.q?.trim().toLowerCase() || undefined;
+      const shown =
+        q && redactsSentEmails(ctx)
+          ? visible.filter((r) =>
+              matchesSentEmailQuery(
+                visibleSentEmail(ctx, r) as unknown as Parameters<typeof matchesSentEmailQuery>[0],
+                q,
+              ),
+            )
+          : visible;
       // Members who see only the clients they work with see only those clients' emails.
       return filterVisible(ctx, "sentEmails", shown);
     };

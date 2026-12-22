@@ -119,6 +119,25 @@ describe("a FreshBooks id that a record created in Freshbos already has", () => 
   });
 });
 
+describe("a FreshBooks project id that a project created in Freshbos already has", () => {
+  it("its time and expenses aren't filed under the local project", async () => {
+    const { app, data, run, count } = await setup();
+    const time = data.timeEntries.find((e) => e.project_id)!;
+    const projectId = String(time.project_id);
+    app.sqlite
+      .prepare(
+        "INSERT INTO projects (source_id, title, raw_json) VALUES (?, 'Local project', '{}')",
+      )
+      .run(projectId);
+    const entry = { ...clone(time), client_id: null };
+    expect(run("r1", "timeEntries", [entry]).conflicts).toEqual([String(time.id)]);
+    const expense = { ...clone(data.expenses[0]!), projectid: Number(projectId), clientid: 0 };
+    expect(run("r1", "expenses", [expense]).conflicts).toEqual([String(expense.expenseid)]);
+    expect(count("time_entries", "project_source_id = ?", projectId)).toBe(0);
+    expect(count("expenses", "project_source_id = ?", projectId)).toBe(0);
+  });
+});
+
 describe("contacts of a client imported earlier", () => {
   it("a removed contact doesn't come back, and a contact kept out of the portal stays out", async () => {
     const { app, data, run, contactsOf } = await setup();

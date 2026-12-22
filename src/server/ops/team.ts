@@ -134,6 +134,46 @@ async function confirmOwnerRoleAction(
 }
 
 /** 400 for a role that isn't one (instead of quietly making the member an employee). */
+/** Member fields the team routes take as text: anything else (an array, an object) is refused. */
+const TEXT_FIELDS = [
+  "email",
+  "firstName",
+  "first_name",
+  "lastName",
+  "last_name",
+  "username",
+  "role",
+  "type",
+  "jobTitle",
+  "job_title",
+  "phone",
+  "address",
+  "timezone",
+  "language",
+  "status",
+] as const;
+
+/**
+ * Text fields are text: a value the checks would read one way and the write (String()) another,
+ * such as `["ada@example.com"]`, never gets through.
+ */
+function assertTextFields(body: Record<string, unknown>): void {
+  for (const field of TEXT_FIELDS) {
+    const value = body[field];
+    if (value !== undefined && value !== null && typeof value !== "string")
+      throw new OpError(400, `${field} must be text`);
+  }
+}
+
+/** The email a team change would write (updateTeamMemberRecord's cleanString), or null for none. */
+function emailWritten(body: Record<string, unknown>): string | null {
+  if (body.email === undefined) return null;
+  return String(body.email ?? "")
+    .trim()
+    .slice(0, 254)
+    .toLowerCase();
+}
+
 function assertValidRole(value: unknown): void {
   if (value === undefined || value === null || value === "") return;
   if (!parseRoleName(value)) {
@@ -420,6 +460,7 @@ export const create = defineOp({
       "canInviteTeamMembers",
       "You do not have permission to invite team members",
     );
+    assertTextFields(body);
     assertValidRole(body.role ?? body.type);
     const role = normalizeRoleName(body.role ?? body.type);
     if (role === "owner" && auth.member.role !== "owner")
@@ -530,6 +571,8 @@ export const create = defineOp({
             clientAccessCap: clientLimit,
           }),
         );
+    // Invited now (a deleted member the FreshBooks import added included): they may accept.
+    markInvited(ctx.db, created.userSourceId);
     syncProjectRates(ctx, deleted ?? null, created, fields);
     const invite =
       existingLogin && !deleted
@@ -705,6 +748,7 @@ export const update = defineOp({
     );
     const { password, code, ...cleanBody } = body;
     body = cleanBody;
+    assertTextFields(body);
     assertValidRole(body.role);
     const member = findMember(ctx, sourceId);
     // An update that sets the deleted state is a delete: same permission, guards and result as DELETE.
@@ -720,7 +764,7 @@ export const update = defineOp({
     // Access it waits for), as an archived or suspended one comes back Invited.
     if (member.status === "Invited" && next.status === "Active")
       body = { ...body, status: "Invited" };
-    const newEmail = typeof body.email === "string" ? body.email.trim().toLowerCase() : null;
+    const newEmail = emailWritten(body);
     const emailChange = newEmail !== null && newEmail !== member.email.toLowerCase();
     // Bringing back a deleted member, or sending a member's links to another address, can hand
     // their account to the editor: only someone who already has everything the member has may.
@@ -818,6 +862,8 @@ export const updatePermissions = defineOp({
     );
     const { password, code, ...cleanBody } = body;
     body = cleanBody;
+    if (body.role !== undefined && body.role !== null && typeof body.role !== "string")
+      throw new OpError(400, "role must be text");
     assertValidRole(body.role);
     const member = findMember(ctx, sourceId);
     const isObject = (v: unknown): v is Record<string, unknown> =>

@@ -43,8 +43,10 @@ To see which FreshBooks features Freshbos has, and which are still missing, see
   running the import adds no one with more than they have themselves (role,
   modules, permissions and clients, as with their invites), and none at all
   without Invite Team Members. A role or status you change here stays when you
-  import again. This needs the `user:teams:read` scope, like every Read scope
-  (see below).
+  import again. People imported before Freshbos marked them this way are
+  marked when you update (an invite already emailed to them still works), and
+  an imported Owner who never signed in becomes an Admin. This needs the
+  `user:teams:read` scope, like every Read scope (see below).
 - FreshBooks reports (invoice details, manual journal entries, payments collected, profit and loss,
   tax summary, trial balance), kept for reference
 - Your business details and logo, used only to fill settings that are still

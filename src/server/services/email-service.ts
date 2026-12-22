@@ -738,7 +738,7 @@ const SEARCHED_COLUMNS = [
 ];
 
 /** The search of GET /api/emails: any of the email's addresses, subject, body, document or status. */
-function matchesSentEmailQuery(
+export function matchesSentEmailQuery(
   row: typeof sentEmails.$inferSelect,
   q: string | undefined,
 ): boolean {

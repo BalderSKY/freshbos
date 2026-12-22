@@ -169,18 +169,20 @@ export function importLockDate(sqlite: SqliteDatabase): string | null {
 }
 
 /**
- * The clients and invoices a FreshBooks record points to (its client, the invoice it pays or is
- * billed on), wherever the importers read them from.
+ * The clients, invoices and projects a FreshBooks record points to (its client, the invoice it pays
+ * or is billed on, the project its time or expense is for), wherever the importers read them from.
  */
 function referencedParents(
   endpointId: string,
   raw: JsonRecord,
-): { clients: unknown[]; invoices: unknown[] } {
+): { clients: unknown[]; invoices: unknown[]; projects: unknown[] } {
   const clients: unknown[] = [];
   const invoices: unknown[] = [];
+  const projects: unknown[] = [];
   const add = (from: JsonRecord) => {
     if (endpointId !== "clients") clients.push(from.clientid, from.customerid, from.client_id);
     if (endpointId !== "invoices") invoices.push(from.invoiceid, from.invoice_id);
+    if (endpointId !== "projects") projects.push(from.projectid, from.project_id);
   };
   add(raw);
   if (isRecord(raw.entry)) add(raw.entry);
@@ -190,32 +192,35 @@ function referencedParents(
     const po = isRecord(resp.payment_options) ? resp.payment_options : resp;
     invoices.push(raw.parentSourceId ?? po.entity_id);
   }
-  return { clients, invoices };
+  return { clients, invoices, projects };
 }
 
 /**
- * Whether a record points to a client or invoice created in Freshbos (a row no import wrote) that
- * happens to have the id FreshBooks uses for its own: importing it would file another client's
- * documents, contacts, payments or time under that one.
+ * Whether a record points to a client, invoice or project created in Freshbos (a row no import
+ * wrote) that happens to have the id FreshBooks uses for its own: importing it would file another
+ * client's documents, contacts, payments, time or expenses under that one.
  */
 function localReferenceCheck(
   sqlite: SqliteDatabase,
   endpointId: string,
 ): (raw: JsonRecord) => boolean {
-  const localOnly = (table: string, endpoint: string) =>
+  const localOnly = (table: string) =>
     sqlite.prepare(
       `SELECT 1 FROM "${table}" t WHERE t.source_id = ? AND NOT EXISTS (
-         SELECT 1 FROM source_records s WHERE s.endpoint_id = '${endpoint}' AND s.source_id = t.source_id
+         SELECT 1 FROM source_records s WHERE s.endpoint_id = '${table}' AND s.source_id = t.source_id
        ) LIMIT 1`,
     );
-  const localClient = localOnly("clients", "clients");
-  const localInvoice = localOnly("invoices", "invoices");
+  const local = {
+    clients: localOnly("clients"),
+    invoices: localOnly("invoices"),
+    projects: localOnly("projects"),
+  };
   return (raw) => {
-    const { clients, invoices } = referencedParents(endpointId, raw);
+    const refs = referencedParents(endpointId, raw);
     const ids = (values: unknown[]) =>
       new Set(values.map(refOrNull).filter((id): id is string => id !== null));
-    for (const id of ids(clients)) if (localClient.get(id)) return true;
-    for (const id of ids(invoices)) if (localInvoice.get(id)) return true;
+    for (const kind of ["clients", "invoices", "projects"] as const)
+      for (const id of ids(refs[kind])) if (local[kind].get(id)) return true;
     return false;
   };
 }
