@@ -225,23 +225,22 @@ export function RecentDocumentCard({
   );
 }
 
+import { expenseCategoryColor } from "../../../shared/expense-categories";
 import { ExpenseCategoryIcon } from "../expense-category-icon";
 // ---------- 3. RecentReceiptCard (Expenses with sawtooth bottom) ----------
 export interface RecentReceiptCardProps {
   category: string;
+  isCogs?: boolean;
+  parentCategory?: string | null;
   merchant: string;
   date: string;
   amountFormatted: string;
   taxFormatted?: string | null;
   hasReceipt?: boolean;
-  accentColor?: string;
-  index?: number;
   showRemove?: boolean;
   onRemove?: () => void;
   onClick?: () => void;
 }
-
-const RECEIPT_COLORS = ["#84cc16", "var(--blue)", "#f59e0b", "#ec4899"];
 
 export function CategoryIcon({
   category,
@@ -266,19 +265,17 @@ export function CategoryIcon({
 
 export function RecentReceiptCard({
   category,
+  isCogs,
+  parentCategory,
   merchant,
   date,
   amountFormatted,
   taxFormatted,
   hasReceipt,
-  accentColor,
-  index = 0,
   showRemove,
   onRemove,
   onClick,
 }: RecentReceiptCardProps) {
-  const barColor = accentColor ?? RECEIPT_COLORS[index % RECEIPT_COLORS.length];
-
   return (
     <div className="ui-receipt-card-wrap ui-recent-card--receipt">
       <div
@@ -289,7 +286,10 @@ export function RecentReceiptCard({
         onKeyDown={onClick ? (e) => activateOnKey(e, onClick) : undefined}
       >
         <div className="ui-receipt-inner">
-          <div className="ui-portrait-topbar" style={{ background: barColor }} />
+          <div
+            className="ui-portrait-topbar"
+            style={{ background: expenseCategoryColor(category, { isCogs, parentCategory }) }}
+          />
           <div className="ui-doc-card-body">
             <div
               style={{
@@ -300,7 +300,7 @@ export function RecentReceiptCard({
                 color: "var(--text-muted)",
               }}
             >
-              <CategoryIcon category={category} />
+              <CategoryIcon category={category} isCogs={isCogs} parentCategory={parentCategory} />
               <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                 {category || "Uncategorized Expenses"}
               </span>

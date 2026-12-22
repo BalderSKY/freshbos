@@ -1,4 +1,4 @@
-import { api, create, expect, test, uniq } from "./helpers";
+import { api, create, expect, test, today, uniq } from "./helpers";
 
 /** A 1×1 PNG receipt, unique per call (Freshbos flags the same receipt file twice as a duplicate). */
 function receiptPng(): Buffer {
@@ -142,6 +142,56 @@ test("grouped expense category menu shows Operating Expenses, COGS, and indented
   const { data: expenses } = await api(page, "GET", "/api/resources/expenses");
   const saved = expenses.find((e: any) => e.vendor === vendor);
   expect(saved).toMatchObject({ categorySourceId: sub.sourceId });
+});
+
+test("an open expense's heading shows its category's icon, and follows one chosen in the form", async ({
+  page,
+}) => {
+  const { data: categories } = await api(page, "GET", "/api/resources/expenseCategories");
+  const meals = categories.find((c: any) => c.category === "Meals & Entertainment");
+  const expense = await create(page, "expenses", {
+    vendor: uniq("Heading Icon Vendor"),
+    amount: "12.00",
+    date: "2026-03-05",
+    categorySourceId: meals.sourceId,
+  });
+  // The expense's own answer fills the form again, so choose only after it has arrived.
+  const loaded = page.waitForResponse((r) => r.url().endsWith(`/api/expenses/${expense.sourceId}`));
+  await page.goto(`/expenses/${expense.sourceId}`);
+  await loaded;
+  const drawer = page.getByRole("dialog");
+  const icon = drawer.locator(".cat-opt-icon").first();
+  await expect(icon).toHaveClass(/lucide-utensils/);
+  await drawer.getByRole("button", { name: /^Category/ }).click();
+  await page.getByRole("combobox", { name: "Search categories" }).fill("Travel");
+  await page.getByRole("option", { name: "Travel", exact: true }).first().click();
+  await expect(icon).toHaveClass(/lucide-plane/);
+});
+
+test("an expense in a subcategory of our own has its parent's icon on its card and in the list", async ({
+  page,
+}) => {
+  const { data: categories } = await api(page, "GET", "/api/resources/expenseCategories");
+  const travel = categories.find((c: any) => c.category === "Travel");
+  const name = uniq("Rail Pass");
+  const sub = await create(page, "expenseCategories", {
+    title: name,
+    category: name,
+    parentSourceId: travel.sourceId,
+  });
+  const vendor = uniq("Subcategory Vendor");
+  // The cards are the four newest expenses by date: tomorrow's stays among them.
+  await create(page, "expenses", {
+    vendor,
+    amount: "18.00",
+    date: today(1),
+    categorySourceId: sub.sourceId,
+  });
+  await page.goto("/expenses");
+  const card = page.locator(".ui-receipt-card", { hasText: vendor });
+  await expect(card.locator(".cat-opt-icon")).toHaveClass(/lucide-plane/);
+  const row = page.getByRole("row", { name: new RegExp(vendor) });
+  await expect(row.locator(".cat-opt-icon")).toHaveClass(/lucide-plane/);
 });
 
 test("bill with lines and tax, then paid", async ({ page }) => {

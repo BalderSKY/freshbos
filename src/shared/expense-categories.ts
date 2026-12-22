@@ -297,6 +297,15 @@ export function expenseCategoryVisual(
   return DEFAULT_FALLBACK_VISUAL;
 }
 
+/** The CSS color of an expense category's icon, for the icon and anything drawn to match it. */
+export function expenseCategoryColor(
+  categoryName: string | null | undefined,
+  opts?: { isCogs?: boolean; parentCategory?: string | null },
+): string {
+  const visual = expenseCategoryVisual(categoryName, opts);
+  return visual.isCogsDarkNeutral ? "var(--cat-cogs-icon)" : visual.color;
+}
+
 // ---------------------------------------------------------------------------
 // Grouped category menu builder (Operating Expenses / Cost of Goods Sold)
 // ---------------------------------------------------------------------------
