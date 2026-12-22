@@ -1098,6 +1098,26 @@ describe("agreement QA fixes (R5)", () => {
     ).toBe(true);
   });
 
+  it("refuses a drawn signature with a second, larger header", async () => {
+    // A pad-sized IHDR first, then the real 2000×2000 one: the size check and the decoder must agree.
+    const huge = await pngDataUrl(2000, 2000, (x, y) => Math.abs(x - y) < 3);
+    const bytes = Uint8Array.from(atob(huge.split(",")[1]!), (c) => c.charCodeAt(0));
+    const small = new Uint8Array(25);
+    const view = new DataView(small.buffer);
+    view.setUint32(0, 13);
+    small.set([0x49, 0x48, 0x44, 0x52], 4);
+    view.setUint32(8, 600);
+    view.setUint32(12, 160);
+    small.set([8, 0, 0, 0, 0], 16);
+    const spliced = new Uint8Array(bytes.length + small.length);
+    spliced.set(bytes.subarray(0, 8));
+    spliced.set(small, 8);
+    spliced.set(bytes.subarray(8), 8 + small.length);
+    let binary = "";
+    for (const b of spliced) binary += String.fromCharCode(b);
+    expect(await drawnSignatureHasInk(`data:image/png;base64,${btoa(binary)}`)).toBe(false);
+  });
+
   it("refuses a blank or tiny drawn signature", async () => {
     expect(await drawnSignatureHasInk(PNG)).toBe(true);
     expect(await drawnSignatureHasInk(BLANK_PNG)).toBe(false);
