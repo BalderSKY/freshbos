@@ -671,6 +671,13 @@ export const sendPasswordReset = defineOp({
     if (isNotYetInvited(ctx.db, member.userSourceId))
       throw new OpError(400, "This member hasn't been invited yet. Send them an invite instead.");
     if (!canSendAccountEmail(ctx)) throw new EmailNotConfiguredError(ctx.db);
+    // Someone who hasn't accepted yet gets their invitation again, not a reset: the same answer
+    // whether or not their address already has a login elsewhere.
+    if (member.status === "Invited")
+      throw new OpError(
+        400,
+        "This person hasn't accepted their invitation yet. Resend the invitation instead.",
+      );
     // A login shared with other businesses is the person's own (#831): the link goes only through
     // mail no business reads (src/server/services/account-mail.ts), never through mail the sender
     // here might. Otherwise they reset it themselves, from the sign-in page.
@@ -721,6 +728,10 @@ async function refusePersonalChanges(
 ): Promise<void> {
   const changed = PERSONAL_FIELDS.filter((field) => {
     if (body[field] === undefined) return false;
+    // Until they accept, an invited person goes by the name typed in the invite (#753), whether or
+    // not their address has a login elsewhere: the business may correct it, and the answer never
+    // tells it whether the address has one.
+    if (field !== "email" && member.status === "Invited") return false;
     const next = String(body[field] ?? "").trim();
     const current = String(member[field] ?? "").trim();
     return field === "email" ? next.toLowerCase() !== current.toLowerCase() : next !== current;
