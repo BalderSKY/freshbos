@@ -292,8 +292,11 @@ function linesFromAlias(body: Record<string, unknown>): unknown[] | undefined {
 export function assertLinesRowFits(lines: unknown[]): void {
   const bytes = utf8ByteLength(JSON.stringify(lines));
   if (bytes > MAX_LINES_ROW_BYTES)
-    throw new Error(
-      `Invalid input: lines: the lines are too large to save (${bytes} bytes; the limit is ${MAX_LINES_ROW_BYTES} bytes). Shorten a line description.`,
+    throw Object.assign(
+      new Error(
+        `Invalid input: lines: the lines are too large to save (${bytes} bytes; the limit is ${MAX_LINES_ROW_BYTES} bytes). Shorten a line description.`,
+      ),
+      { status: 400 },
     );
 }
 
