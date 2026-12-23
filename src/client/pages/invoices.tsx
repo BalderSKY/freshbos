@@ -3150,20 +3150,21 @@ export function InvoiceDetailPage() {
 
           {historyOpen && (
             <div id="invoice-history-body" style={{ padding: "16px 24px 24px" }}>
-              <form
-                onSubmit={handleAddComment}
-                // On a phone the button wraps under the box, so the hint fits.
-                style={{ display: "flex", flexWrap: "wrap", gap: 10, marginBottom: 20 }}
-              >
-                <input
-                  className="input"
+              <form onSubmit={handleAddComment} style={{ marginBottom: 20 }}>
+                <textarea
+                  className="textarea"
                   aria-label="Comment"
+                  rows={3}
                   placeholder="Write a comment..."
                   value={commentText}
                   onChange={(e) => setCommentText(e.target.value)}
-                  style={{ flex: "1 1 220px" }}
                 />
-                <button type="submit" className="btn primary">
+                <button
+                  type="submit"
+                  className="btn primary sm"
+                  style={{ marginTop: 8 }}
+                  disabled={!commentText.trim() || createAuditLog.isPending}
+                >
                   Add Comment
                 </button>
               </form>
@@ -3187,7 +3188,7 @@ export function InvoiceDetailPage() {
                   >
                     <span style={{ color: "var(--text-muted)" }}>{ev.date}</span>
                     <span style={{ fontWeight: 600, color: "var(--text)" }}>{ev.actor}</span>
-                    <span style={{ color: "var(--text)" }}>{ev.text}</span>
+                    <span style={{ color: "var(--text)", whiteSpace: "pre-wrap" }}>{ev.text}</span>
                   </div>
                 ))}
               </div>
