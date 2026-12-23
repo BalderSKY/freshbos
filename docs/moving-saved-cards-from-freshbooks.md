@@ -135,24 +135,24 @@ Freshbos matches each Stripe customer to a client:
 2. **Otherwise by email.** The customer's email must match a client's email, or one of
    a client's contacts. Case doesn't matter.
 
-Then it picks the card for each customer: the customer's default card. If there's no
-default, it takes the newest card that hasn't expired.
+Each card or bank account a customer has gets its own row, the customer's Stripe
+default first (marked **Stripe default**), so a client can get every card they had.
 
-The list shows every customer with its card, the client it matched and what will
+The list shows every card with its customer, the client it matched and what will
 happen:
 
-| Status                                                    | What it means                                                                                                                                                                                                |
-| --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **Ready to link**                                         | Selected for you.                                                                                                                                                                                            |
-| **Several clients have this email**                       | Choose the client from the menu. The row is ticked, unless that client already has a saved card (see **Replaces** below).                                                                                    |
-| **No client with this email**                             | Pick the client in the **Client** column (search by name). The row is ticked, unless that client already has a saved card (see **Replaces** below). Or add the email to the client and click **Look again**. |
-| **Card expired**                                          | Not selected. Stripe would decline it. You can still tick it.                                                                                                                                                |
-| **Replaces the client's …**                               | The client already has a saved card in Freshbos, whether it was matched or you picked it. Not selected. Tick the row to replace the saved card.                                                              |
-| **Already linked** / **Already saved for another client** | Nothing to do.                                                                                                                                                                                               |
+| Status                                                    | What it means                                                                                                                          |
+| --------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| **Ready to link**                                         | Selected for you.                                                                                                                      |
+| **Several clients have this email**                       | Choose the client from the menu. The row is ticked.                                                                                    |
+| **No client with this email**                             | Pick the client in the **Client** column (search by name). The row is ticked. Or add the email to the client and click **Look again**. |
+| **Card expired**                                          | Not selected. Stripe would decline it. You can still tick it.                                                                          |
+| **Already linked** / **Already saved for another client** | Nothing to do.                                                                                                                         |
 
-**Several Stripe customers for one client** (for example, the same email used twice):
-only the newest customer is selected, because a Freshbos client has one saved payment
-method.
+**Make default.** A linked card is added next to the client's other saved cards. It
+becomes the client's default when you tick **Make default** on its row, or when the
+client has none yet; the row shows the client's current default. **Several Stripe
+customers for one client** (for example, the same email used twice) all link to it.
 
 **Currency.** Freshbos charges a client in their invoice's currency. If the Stripe
 customer has a currency that differs from the client's, the list says so. Card
@@ -160,12 +160,13 @@ charges still work in any currency your Stripe account accepts, and Settings →
 Payments warns you about clients in currencies it can't take.
 
 Click **Link N saved cards**. Freshbos checks each card with Stripe again, then saves
-it as the client's saved payment method: brand, last 4 digits and expiry, plus Stripe's
-customer and card IDs. The client's page then shows it, like "Visa ending 4242".
+it as one of the client's saved payment methods: brand, last 4 digits and expiry, plus
+Stripe's customer and card IDs. The client's page then lists it, like "Visa ending 4242".
 
-Linking never charges anything and changes nothing in Stripe. If a linked card replaces
-one the client already had, the old card stays in Stripe. You can run the tool again at
-any time, for example after a second copy. Cards that are already linked are skipped.
+Linking never charges anything and changes nothing in Stripe, and it never removes a card
+the client already had. You can run the tool again at any time, for example after a second
+copy. Cards that are already linked are skipped. Then pick, on each recurring template with
+AutoPay, which card it charges (the client's default unless you choose another).
 
 ## 4. Move recurring billing over
 

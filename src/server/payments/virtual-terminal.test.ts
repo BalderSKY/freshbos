@@ -7,7 +7,7 @@ import { createTypedResource } from "../repositories/resources";
 import { configureEmailBinding } from "../services/email-service";
 import { writeSettingsSection } from "../settings-store";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
-import { getSavedCard, storeSavedCard } from "./saved-cards";
+import { getSavedCard, listSavedCards, storeSavedCard } from "./saved-cards";
 
 const WEBHOOK_SECRET = "whsec_test";
 let apps: Array<ReturnType<typeof createTestApp>> = [];
@@ -311,7 +311,7 @@ describe("Charge card (virtual terminal)", () => {
     });
   });
 
-  it("replaces the client's saved card and detaches the old one in Stripe, like the client's own update", async () => {
+  it("adds the card it saves next to the client's saved card, as the default (#1252)", async () => {
     const s = await setup();
     const stripe = fakeStripe();
     storeSavedCard(s.t.db, s.client.sourceId, {
@@ -337,22 +337,20 @@ describe("Charge card (virtual terminal)", () => {
       paymentMethodId: "pm_vt",
       last4: "4444",
     });
-    // The old card no longer sits on the Stripe customer.
-    expect(stripe.posts("/v1/payment_methods/pm_old/detach")).toHaveLength(1);
-    const saved = s.t.db
-      .select()
-      .from(schema.appEvents)
-      .all()
-      .filter((e) => e.type === "clients.card_saved");
-    expect(saved.at(-1)?.payloadJson).toMatchObject({ replaced: "Visa ending 0341" });
+    // The old card stays saved, and on the Stripe customer.
+    expect(listSavedCards(s.t.db, s.client.sourceId).map((m) => m.paymentMethodId)).toEqual([
+      "pm_vt",
+      "pm_old",
+    ]);
+    expect(stripe.posts("/v1/payment_methods/pm_old/detach")).toHaveLength(0);
 
-    // The webhook for the same payment detaches nothing more.
+    // The webhook for the same payment detaches nothing.
     await s.webhook({
       id: "evt_vt_replace",
       type: "payment_intent.succeeded",
       data: { object: { ...stripe.intents.get(started.json.data.paymentIntentId) } },
     });
-    expect(stripe.calls.filter((c) => c.path.endsWith("/detach"))).toHaveLength(1);
+    expect(stripe.calls.filter((c) => c.path.endsWith("/detach"))).toHaveLength(0);
   });
 
   it("refuses more than is due, and needs the publishable key", async () => {

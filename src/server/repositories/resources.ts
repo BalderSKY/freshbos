@@ -767,6 +767,8 @@ function templateSavedMethodId(
   body: Record<string, unknown>,
   clientSourceId: string | null,
   current: string | null,
+  /** The template's method before it moved to another client: sent again with the form, it's dropped. */
+  previousClients: string | null = null,
 ): string | null {
   const key = ["savedPaymentMethodId", "saved_payment_method_id"].find(
     (k) => body[k] !== undefined,
@@ -778,6 +780,7 @@ function templateSavedMethodId(
   // The same one again: kept even when it was removed since (AutoPay uses the default meanwhile,
   // and the template says so).
   if (id === current) return id;
+  if (id === previousClients) return null;
   const owned = clientSourceId
     ? db
         .select({ id: clientPaymentMethods.id })
@@ -12997,6 +13000,7 @@ function updateTypedResourceImpl(
         clientSourceId === existing.clientSourceId
           ? ((existing.savedPaymentMethodId as string | null | undefined) ?? null)
           : null,
+        (existing.savedPaymentMethodId as string | null | undefined) ?? null,
       );
       const totalOccurrences =
         body.totalOccurrences !== undefined

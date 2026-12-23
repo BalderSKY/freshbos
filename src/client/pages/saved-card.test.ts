@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vite-plus/test";
-import { autoPayDeclinedText, failureReason, pendingChargeText } from "./saved-card";
+import {
+  autoPayDeclinedText,
+  failureReason,
+  pendingChargeText,
+  savedMethodText,
+  templateMethodChoice,
+} from "./saved-card";
+import type { SavedMethod } from "./saved-card";
 
 describe("AutoPay banner", () => {
   // Was a bug: "…pay with the invoice's link.. It won't be retried automatically".
@@ -45,5 +52,38 @@ describe("pending charge notice", () => {
     expect(pendingChargeText({ method: "bank" }, "The saved bank account")).toMatch(
       /^AutoPay: The saved bank account is being debited\./,
     );
+  });
+});
+
+describe("saved cards on a recurring template (#1252)", () => {
+  const card = (id: string, isDefault: boolean, last4: string): SavedMethod => ({
+    id,
+    isDefault,
+    kind: "card",
+    brand: "visa",
+    label: `Visa ending ${last4}`,
+    last4,
+    expMonth: 4,
+    expYear: 2031,
+    savedAt: "2026-01-01T00:00:00Z",
+  });
+  const methods = [card("cpm_a", true, "4242"), card("cpm_b", false, "1881")];
+
+  it("charges the chosen card, else the default", () => {
+    expect(templateMethodChoice(methods, "cpm_b")).toEqual({ method: methods[1], removed: false });
+    expect(templateMethodChoice(methods, "")).toEqual({ method: methods[0], removed: false });
+    expect(templateMethodChoice(methods, null)).toEqual({ method: methods[0], removed: false });
+  });
+
+  it("falls back to the default when the chosen card was removed, and says so", () => {
+    expect(templateMethodChoice(methods, "cpm_gone")).toEqual({
+      method: methods[0],
+      removed: true,
+    });
+    expect(templateMethodChoice([], "cpm_gone")).toEqual({ method: null, removed: true });
+  });
+
+  it("names a card with its expiry", () => {
+    expect(savedMethodText(methods[0]!)).toBe("Visa ending 4242 (expires 04/31)");
   });
 });

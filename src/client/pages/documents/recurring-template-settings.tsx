@@ -134,8 +134,14 @@ export function RecurringTemplateSettings({
               Charge the client's {savedMethodWords(savedKind)} automatically
             </label>
             {onlinePaymentsEnabled && value.autoBill && clientSourceId ? (
-              // The card AutoPay charges, and Request card details when there's none yet.
-              <SavedCardBar clientSourceId={clientSourceId} forAutoPay />
+              // The cards on file, which one this template charges (#1252), and Request card
+              // details when there's none yet.
+              <SavedCardBar
+                clientSourceId={clientSourceId}
+                forAutoPay
+                chosenMethodId={value.savedPaymentMethodId}
+                onChooseMethod={canAutoBill ? (id) => set("savedPaymentMethodId", id) : undefined}
+              />
             ) : null}
             {!onlinePaymentsEnabled ? (
               <div className="muted" style={{ fontSize: 12 }}>

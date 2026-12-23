@@ -172,12 +172,20 @@ describe("Link saved cards from Stripe", () => {
       candidates: [{ sourceId: "101", name: "Acme Inc." }],
       method: { paymentMethodId: "pm_acme", label: "Visa ending 4242" },
     });
-    expect(rows.cus_globex).toMatchObject({
-      status: "ready",
+    // One row per card (#1252): both of Globex's cards, the expired one as "expired".
+    const globex = res.json.data.filter((r: any) => r.customerId === "cus_globex");
+    expect(globex.map((r: any) => [r.method.paymentMethodId, r.status])).toEqual([
+      ["pm_old", "expired"],
+      ["pm_new", "ready"],
+    ]);
+    expect(globex[1]).toMatchObject({
       matchedBy: "email",
       candidates: [{ sourceId: "102" }],
-      method: { paymentMethodId: "pm_new", expired: false },
+      method: { expired: false },
+      stripeDefault: false,
+      otherMethods: 0,
     });
+    expect(rows.cus_meta.stripeDefault).toBe(true);
     expect(rows.cus_shared.status).toBe("ambiguous");
     expect(rows.cus_shared.candidates.map((c: any) => c.sourceId).sort()).toEqual(["103", "104"]);
     expect(rows.cus_nobody.status).toBe("no_client");
@@ -210,17 +218,33 @@ describe("Link saved cards from Stripe", () => {
     expect(res.json.data[0].candidates.map((c: any) => c.sourceId)).toEqual(["101", "102"]);
   });
 
-  it("picks the newest card that hasn't expired when there's no default", async () => {
+  it("lists every card of a customer, the Stripe default first (#1252)", async () => {
     const t = await setup();
-    fakeStripe([{ id: "cus_globex", email: "billing@globex.example.com", metadata: {} }], {
-      cus_globex: [card("pm_expired", "0002", [1, 2020]), card("pm_valid", "0001", [12, 2030])],
-    });
+    fakeStripe(
+      [
+        {
+          id: "cus_globex",
+          email: "billing@globex.example.com",
+          metadata: {},
+          invoice_settings: { default_payment_method: card("pm_default", "0003") },
+        },
+      ],
+      {
+        cus_globex: [
+          card("pm_expired", "0002", [1, 2020]),
+          card("pm_valid", "0001", [12, 2030]),
+          card("pm_default", "0003"),
+        ],
+      },
+    );
     const res = await preview(t);
-    expect(res.json.data[0]).toMatchObject({
-      status: "ready",
-      method: { paymentMethodId: "pm_valid", expired: false },
-      otherMethods: 1,
-    });
+    expect(
+      res.json.data.map((r: any) => [r.method.paymentMethodId, r.status, r.stripeDefault]),
+    ).toEqual([
+      ["pm_default", "ready", true],
+      ["pm_expired", "expired", false],
+      ["pm_valid", "ready", false],
+    ]);
   });
 
   it("pages through a large account a page at a time", async () => {
@@ -244,15 +268,18 @@ describe("Link saved cards from Stripe", () => {
     } while (cursor);
     expect(pages).toBe(3);
     expect(seen).toEqual(customers.map((c) => c.id));
-    // One customers call per page; defaults need no card lists. Untagged customers' payments are
-    // read once each (whose they are).
+    // One customers call per page, and one card list per customer (#1252: every card is listed).
+    // Untagged customers' payments are read once each (whose they are).
     const pageCalls = stripe.calls.filter((c) => c.path === "/v1/customers");
     expect(pageCalls).toHaveLength(3);
     expect(pageCalls.every((c) => c.query.get("limit") === String(PAGE_SIZE))).toBe(true);
     expect(stripe.calls.filter((c) => c.path === "/v1/payment_intents")).toHaveLength(
       customers.length,
     );
-    expect(stripe.calls).toHaveLength(3 + customers.length);
+    expect(
+      stripe.calls.filter((c) => /^\/v1\/customers\/[^/]+\/payment_methods$/.test(c.path)),
+    ).toHaveLength(customers.length);
+    expect(stripe.calls).toHaveLength(3 + customers.length * 2);
   });
 
   it("links the chosen cards so AutoPay can charge them, and never charges", async () => {
@@ -296,7 +323,7 @@ describe("Link saved cards from Stripe", () => {
     expect(again.json.data.find((r: any) => r.customerId === "cus_meta").status).toBe("linked");
   });
 
-  it("keeps a client's existing card unless the owner chose to replace it", async () => {
+  it("adds a card next to the client's existing one; the default changes only when asked (#1252)", async () => {
     const t = await setup();
     storeSavedCard(t.db, "101", {
       customerId: "cus_old",
@@ -306,31 +333,58 @@ describe("Link saved cards from Stripe", () => {
       expMonth: 1,
       expYear: 2032,
     });
-    const stripe = fakeStripe([
-      {
-        id: "cus_meta",
-        email: "ap@acme.example.com",
-        metadata: {},
-        invoice_settings: { default_payment_method: card("pm_acme", "4242") },
-      },
-    ]);
+    const stripe = fakeStripe(
+      [
+        {
+          id: "cus_meta",
+          email: "ap@acme.example.com",
+          metadata: {},
+          invoice_settings: { default_payment_method: card("pm_acme", "4242") },
+        },
+      ],
+      { cus_meta: [card("pm_acme", "4242"), card("pm_second", "1881")] },
+    );
     const p = await preview(t);
     expect(p.json.data[0]).toMatchObject({
       status: "ready",
       currentMethod: "Amex ending 0005",
     });
-    const link = { customerId: "cus_meta", paymentMethodId: "pm_acme", clientSourceId: "101" };
-    const kept = await t.request("POST", "/api/settings/stripe-saved-cards/apply", {
-      links: [link],
-    });
-    expect(kept.json.data[0]).toMatchObject({ status: "skipped" });
-    expect(getSavedCard(t.db, "101")?.paymentMethodId).toBe("pm_old");
-    const replaced = await t.request("POST", "/api/settings/stripe-saved-cards/apply", {
-      links: [{ ...link, replace: true }],
-    });
-    expect(replaced.json.data[0]).toMatchObject({ status: "linked" });
-    expect(getSavedCard(t.db, "101")?.paymentMethodId).toBe("pm_acme");
-    // The replaced card stays in Stripe (no detach).
+    const apply = (links: Record<string, unknown>[]) =>
+      t.request("POST", "/api/settings/stripe-saved-cards/apply", { links });
+    const base = { customerId: "cus_meta", clientSourceId: "101" };
+    // Both of the customer's cards in one batch: both are added, the old default stays.
+    const added = await apply([
+      { ...base, paymentMethodId: "pm_acme" },
+      { ...base, paymentMethodId: "pm_second" },
+    ]);
+    expect(added.json.data).toMatchObject([
+      { status: "linked", paymentMethodId: "pm_acme" },
+      { status: "linked", paymentMethodId: "pm_second" },
+    ]);
+    const methods = () =>
+      t.db
+        .select()
+        .from(schema.clientPaymentMethods)
+        .all()
+        .filter((m) => m.clientSourceId === "101")
+        .sort((a, b) => a.paymentMethodId.localeCompare(b.paymentMethodId))
+        .map((m) => [m.paymentMethodId, m.isDefault]);
+    expect(methods()).toEqual([
+      ["pm_acme", false],
+      ["pm_old", true],
+      ["pm_second", false],
+    ]);
+    // makeDefault (or its older name, replace) makes the linked card the default; nothing is removed.
+    const made = await apply([{ ...base, paymentMethodId: "pm_second", makeDefault: true }]);
+    expect(made.json.data[0]).toMatchObject({ status: "linked" });
+    expect(getSavedCard(t.db, "101")?.paymentMethodId).toBe("pm_second");
+    await apply([{ ...base, paymentMethodId: "pm_acme", replace: true }]);
+    expect(methods()).toEqual([
+      ["pm_acme", true],
+      ["pm_old", false],
+      ["pm_second", false],
+    ]);
+    // Nothing is detached in Stripe.
     expect(stripe.writes()).toHaveLength(0);
   });
 

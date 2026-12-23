@@ -1126,17 +1126,29 @@ function InvoiceTable({
   );
 }
 
+type PortalSavedMethod = {
+  id: string;
+  isDefault: boolean;
+  expired?: boolean;
+  kind?: "card" | "bank";
+  brand: string;
+  bankName?: string | null;
+  last4: string;
+  expMonth: number | null;
+  expYear: number | null;
+  label?: string;
+};
+
 type SavedCardPayload = {
-  data: {
-    kind?: "card" | "bank";
-    brand: string;
-    last4: string;
-    expMonth: number | null;
-    expYear: number | null;
-  } | null;
+  /** The default saved method (older field; `methods` lists them all). */
+  data: PortalSavedMethod | null;
+  /** Every saved card and bank account, the default first (#1252). */
+  methods?: PortalSavedMethod[];
   autoBill: boolean;
-  /** The account holder can add or update a payment method (Stripe is set up). */
+  /** The account holder can add a payment method (Stripe is set up). */
   canAdd?: boolean;
+  /** The signed-in person may remove saved methods and pick the default (the account holder). */
+  canManage?: boolean;
   /** A bank account they added is waiting for Stripe to verify it. */
   verifying?: boolean;
 };
@@ -1154,9 +1166,10 @@ function readCardParam(): "add" | "saved" | "cancelled" | null {
 }
 
 /**
- * The card or bank account saved for automatic payments (FreshBooks: "Manage Payments" → "Update
- * Credit Card"): the account holder can add one without paying anything, replace it, or remove it.
- * Hidden when there is none and none can be added.
+ * The cards and bank accounts saved for automatic payments (FreshBooks: "Manage Payments" → "Update
+ * Credit Card"; several since #1252): the account holder can add one without paying anything, pick
+ * the default (what AutoPay charges unless the business chose another card for a recurring invoice)
+ * or remove one. Hidden when there is none and none can be added.
  */
 function SavedCardSection({
   t,
@@ -1166,20 +1179,23 @@ function SavedCardSection({
 }: {
   t: Translate;
   locale?: string;
-  /** Only the account holder removes the card; an invited team member just sees it. */
+  /** Only the account holder manages the saved methods; an invited team member just sees them. */
   canRemove: boolean;
   business: string;
 }) {
   const [card, setCard] = useState<SavedCardPayload | null>(null);
-  const [state, setState] = useState<"idle" | "removing" | "opening">("idle");
+  // What's running: opening Stripe, or removing / making default one method (its id).
+  const [state, setState] = useState<
+    { kind: "idle" } | { kind: "opening" } | { kind: "removing" | "defaulting"; id: string }
+  >({ kind: "idle" });
   // Set the moment a click starts, so a second click in the same tick (before React re-renders the
   // disabled button) does nothing.
   const busy = useRef(false);
   // What was removed: a bank account is named as one (#363).
   const [removed, setRemoved] = useState<false | "card" | "bank">(false);
   const [error, setError] = useState<string | null>(null);
+  const [makeDefault, setMakeDefault] = useState(true);
   const [param] = useState(() => readCardParam());
-  const bank = card?.data?.kind === "bank";
   const [setupStatus, setSetupStatus] = useState<CardSetupStatus["status"] | null>(null);
 
   const load = () =>
@@ -1207,23 +1223,29 @@ function SavedCardSection({
     }
   }, []);
 
-  if (!card || (!card.data && !card.canAdd)) {
+  const methods: PortalSavedMethod[] = card ? (card.methods ?? (card.data ? [card.data] : [])) : [];
+  if (!card || (!methods.length && !card.canAdd)) {
     return removed ? (
       <div className="card pad" role="status" style={{ marginTop: 16 }}>
         {t(removed === "bank" ? "bankRemoved" : "cardRemoved")}
       </div>
     ) : null;
   }
+  // The server says who manages them; older answers without it: the account holder.
+  const canManage = card.canManage ?? canRemove;
+  const idle = state.kind === "idle";
 
-  const addOrUpdate = async () => {
+  const add = async () => {
     if (busy.current) return;
     busy.current = true;
     setError(null);
-    setState("opening");
+    setState({ kind: "opening" });
     try {
       // One id per click: if the request is retried, Stripe hands back the same page.
       const res = await publicPost<{ url?: string }>("/api/portal/card-setup", {
         requestId: crypto.randomUUID(),
+        // The first one is the default anyway.
+        makeDefault: methods.length ? makeDefault : true,
       });
       if (res.ok && res.data.url) {
         window.location.assign(res.data.url);
@@ -1234,22 +1256,22 @@ function SavedCardSection({
     }
     busy.current = false;
     setError(t("addPaymentMethodError"));
-    setState("idle");
+    setState({ kind: "idle" });
   };
 
-  const remove = async () => {
+  const remove = async (m: PortalSavedMethod) => {
     if (busy.current) return;
+    const bank = m.kind === "bank";
     if (!window.confirm(t(bank ? "removeBankConfirm" : "removeCardConfirm"))) return;
     busy.current = true;
     setError(null);
-    setState("removing");
+    setState({ kind: "removing", id: m.id });
     try {
-      const res = await fetch(withPageBusiness("/api/portal/saved-card"), {
-        method: "DELETE",
-        headers: { Accept: "application/json" },
-      });
+      const res = await fetch(
+        withPageBusiness(`/api/portal/saved-cards/${encodeURIComponent(m.id)}`),
+        { method: "DELETE", headers: { Accept: "application/json" } },
+      );
       if (res.ok) {
-        // Show "Add a payment method" again straight away, under the notice.
         setRemoved(bank ? "bank" : "card");
         setSetupStatus(null);
         await load();
@@ -1260,47 +1282,73 @@ function SavedCardSection({
       setError(t(bank ? "removeBankError" : "removeCardError"));
     } finally {
       busy.current = false;
-      setState("idle");
+      setState({ kind: "idle" });
     }
   };
 
-  let name = "";
-  let expires = "";
-  if (card.data) {
-    const { brand, last4, expMonth, expYear } = card.data;
-    const brandName =
-      card.data.kind === "bank"
-        ? t("bankAccount")
-        : brand && brand !== "card"
-          ? brand.charAt(0).toUpperCase() + brand.slice(1)
-          : "";
-    name = !last4
-      ? brandName
-      : card.data.kind === "bank"
-        ? t("bankAccountEnding", { last4 })
-        : t("cardEnding", { brand: brandName || "Card", last4 });
-    if (expMonth && expYear) {
-      const date = new Date(Date.UTC(expYear, expMonth - 1, 1));
-      expires = t("cardExpires", {
-        date: new Intl.DateTimeFormat(locale || undefined, {
-          month: "2-digit",
-          year: "numeric",
-          timeZone: "UTC",
-        }).format(date),
-      });
+  const setDefault = async (m: PortalSavedMethod) => {
+    if (busy.current) return;
+    busy.current = true;
+    setError(null);
+    setState({ kind: "defaulting", id: m.id });
+    try {
+      const res = await publicPost(
+        `/api/portal/saved-cards/${encodeURIComponent(m.id)}/default`,
+        {},
+      );
+      if (res.ok) {
+        setRemoved(false);
+        setSetupStatus(null);
+        await load();
+        return;
+      }
+      setError(t("setDefaultPaymentMethodError"));
+    } catch {
+      setError(t("setDefaultPaymentMethodError"));
+    } finally {
+      busy.current = false;
+      setState({ kind: "idle" });
     }
-  }
+  };
+
+  const expiresText = (m: PortalSavedMethod) => {
+    if (m.kind === "bank" || !m.expMonth || !m.expYear) return "";
+    const date = new Date(Date.UTC(m.expYear, m.expMonth - 1, 1));
+    return t("cardExpires", {
+      date: new Intl.DateTimeFormat(locale || undefined, {
+        month: "2-digit",
+        year: "numeric",
+        timeZone: "UTC",
+      }).format(date),
+    });
+  };
+
+  const only = methods.length === 1 ? methods[0] : null;
+  const onlyBank = only?.kind === "bank";
   const verifying = setupStatus === "verifying" || (setupStatus !== "saved" && card.verifying);
-  const notice =
-    removed && !card.data
-      ? t(removed === "bank" ? "bankRemoved" : "cardRemoved")
-      : setupStatus === "saved"
-        ? t("paymentMethodSaved")
-        : verifying
-          ? t("paymentMethodVerifying")
-          : param === "add" && card.canAdd
-            ? t("paymentMethodRequested", { business })
-            : null;
+  const notice = removed
+    ? t(removed === "bank" ? "bankRemoved" : "cardRemoved")
+    : setupStatus === "saved"
+      ? t("paymentMethodSaved")
+      : verifying
+        ? t("paymentMethodVerifying")
+        : param === "add" && card.canAdd
+          ? t("paymentMethodRequested", { business })
+          : null;
+  const title = !methods.length
+    ? t("addPaymentMethod")
+    : only
+      ? t(onlyBank ? "savedBankAccount" : "savedCard")
+      : t("savedPaymentMethods");
+  const explanation = !methods.length
+    ? t("addPaymentMethodIntro")
+    : only
+      ? card.autoBill
+        ? t(onlyBank ? "savedBankAutoBill" : "savedCardAutoBill")
+        : t(onlyBank ? "savedBankNoAutoBill" : "savedCardNoAutoBill")
+      : card.autoBill
+        ? t("savedMethodsAutoBill", { business })
+        : t("savedMethodsNoAutoBill");
 
   return (
     <div
@@ -1312,48 +1360,104 @@ function SavedCardSection({
       }}
     >
       <div className="label" style={{ fontWeight: 600, marginBottom: 4 }}>
-        {card.data ? t(bank ? "savedBankAccount" : "savedCard") : t("addPaymentMethod")}
+        {title}
       </div>
       {notice ? (
         <p role="status" style={{ margin: "0 0 8px" }}>
           {notice}
         </p>
       ) : null}
-      <div style={{ display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap" }}>
-        {card.data ? (
-          <span>
-            <strong>{name}</strong>
-            {expires ? <span className="muted"> · {expires}</span> : null}
-          </span>
-        ) : null}
-        {card.canAdd ? (
+      {methods.length ? (
+        <ul style={{ listStyle: "none", padding: 0, margin: "0 0 8px" }}>
+          {methods.map((m) => {
+            const bank = m.kind === "bank";
+            const expires = expiresText(m);
+            return (
+              <li
+                key={m.id}
+                data-testid="portal-saved-method"
+                style={{
+                  display: "flex",
+                  gap: 12,
+                  alignItems: "center",
+                  flexWrap: "wrap",
+                  padding: "6px 0",
+                }}
+              >
+                <span>
+                  <strong>
+                    {savedMethodName(t, { ...m, kind: m.kind ?? "card" }) || t("savedCard")}
+                  </strong>
+                  {bank && m.bankName ? <span className="muted"> · {m.bankName}</span> : null}
+                  {expires ? <span className="muted"> · {expires}</span> : null}
+                  {m.expired ? (
+                    <span style={{ color: "var(--danger-text)" }}>
+                      {" "}
+                      · {t("paymentMethodExpired")}
+                    </span>
+                  ) : null}
+                </span>
+                {m.isDefault && methods.length > 1 ? (
+                  <span className="badge" data-testid="portal-saved-method-default">
+                    {t("defaultPaymentMethod")}
+                  </span>
+                ) : null}
+                {canManage && !m.isDefault ? (
+                  <button
+                    type="button"
+                    className="btn"
+                    disabled={!idle}
+                    onClick={() => void setDefault(m)}
+                  >
+                    {t("makeDefaultPaymentMethod")}
+                  </button>
+                ) : null}
+                {canManage ? (
+                  <button
+                    type="button"
+                    className="btn"
+                    disabled={!idle}
+                    onClick={() => void remove(m)}
+                  >
+                    {state.kind === "removing" && state.id === m.id
+                      ? t("removingCard")
+                      : t(bank ? "removeBankAccount" : "removeCard")}
+                  </button>
+                ) : null}
+              </li>
+            );
+          })}
+        </ul>
+      ) : null}
+      {card.canAdd ? (
+        <div style={{ display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap" }}>
           <button
             type="button"
-            className={card.data ? "btn" : "btn primary"}
-            disabled={state !== "idle"}
-            onClick={addOrUpdate}
+            className={methods.length ? "btn" : "btn primary"}
+            disabled={!idle}
+            onClick={add}
           >
-            {state === "opening"
+            {state.kind === "opening"
               ? t("openingPaymentPage")
-              : card.data
-                ? t("updatePaymentMethod")
+              : methods.length
+                ? t("addAnotherPaymentMethod")
                 : t("addPaymentMethod")}
           </button>
-        ) : null}
-        {card.data && canRemove ? (
-          <button type="button" className="btn" disabled={state !== "idle"} onClick={remove}>
-            {state === "removing"
-              ? t("removingCard")
-              : t(bank ? "removeBankAccount" : "removeCard")}
-          </button>
-        ) : null}
-      </div>
+          {methods.length ? (
+            <label style={{ display: "inline-flex", gap: 6, alignItems: "center" }}>
+              <input
+                type="checkbox"
+                checked={makeDefault}
+                disabled={!idle}
+                onChange={(e) => setMakeDefault(e.target.checked)}
+              />
+              {t("makeThisMyDefault")}
+            </label>
+          ) : null}
+        </div>
+      ) : null}
       <p className="muted" style={{ margin: "8px 0 0" }}>
-        {card.data
-          ? card.autoBill
-            ? t(bank ? "savedBankAutoBill" : "savedCardAutoBill")
-            : t(bank ? "savedBankNoAutoBill" : "savedCardNoAutoBill")
-          : t("addPaymentMethodIntro")}
+        {explanation}
       </p>
       {error ? (
         <div role="alert" style={{ color: "var(--danger-text)", marginTop: 8 }}>
