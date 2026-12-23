@@ -583,6 +583,8 @@ test("the timer says which day it logged to when the calendar shows another day"
     page.getByText(`Logged 00:01:00 on ${dayLabel(today())}`, { exact: true }),
   ).toBeVisible();
 
+  // Minimize the timer, as a person would: the open panel can sit over the entry's row.
+  await timer.getByTitle("Minimize").click();
   for (let i = 0; i < 4; i++) await page.getByRole("button", { name: "Previous period" }).click();
   await page
     .getByRole("row")
