@@ -6,6 +6,7 @@ import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import * as schema from "../../db/schema";
 import { refundMethodOf } from "../ops/payment-refunds";
+import { runReport } from "../repositories/reports";
 import { writeSettingsSection } from "../settings-store";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
 
@@ -105,7 +106,7 @@ async function setup() {
 /** The `checkout.session.completed` event for an invoice Checkout. */
 function invoicePaid(
   invoiceSourceId: string,
-  opts: { methods?: string[]; paymentIntent?: string } = {},
+  opts: { methods?: string[]; paymentIntent?: string; tip?: number } = {},
 ) {
   return {
     id: `evt_${invoiceSourceId}`,
@@ -114,7 +115,7 @@ function invoicePaid(
       object: {
         id: `cs_${invoiceSourceId}`,
         payment_status: "paid",
-        amount_total: 100000,
+        amount_total: 100000 + (opts.tip ?? 0) * 100,
         currency: "usd",
         payment_intent: opts.paymentIntent ?? `pi_${invoiceSourceId}`,
         ...(opts.methods ? { payment_method_types: opts.methods } : {}),
@@ -122,6 +123,7 @@ function invoicePaid(
           freshbos_kind: "invoice",
           freshbos_business: "primary",
           invoice_source_id: invoiceSourceId,
+          ...(opts.tip ? { tip_amount: opts.tip.toFixed(2) } : {}),
         },
       },
     },
@@ -149,6 +151,29 @@ describe("Checkout bank debits are recorded as bank payments (#1224)", () => {
     const inv = await s.invoice();
     await s.webhook(invoicePaid(inv.sourceId, { methods: ["us_bank_account"] }));
     expect(s.paymentsOf(inv.sourceId)[0].type).toBe("ACH");
+  });
+
+  it.each([
+    ["us_bank_account", "ACH"],
+    ["acss_debit", "Bank Transfer"],
+    ["card", "Credit Card"],
+  ])("records the tip on a %s payment as %s too", async (method, type) => {
+    const s = await setup();
+    fakeStripe({ chargeType: method, types: [method] });
+    const inv = await s.invoice();
+    await s.webhook(invoicePaid(inv.sourceId, { methods: [method], tip: 10 }));
+    expect(s.paymentsOf(inv.sourceId)[0].type).toBe(type);
+    expect(s.t.db.select().from(schema.otherIncomes).all()).toMatchObject([
+      { categoryName: "Tips", paymentType: type },
+    ]);
+    const report = runReport(s.t.db, "payments-collected", {
+      start: "2000-01-01",
+      end: "2099-12-31",
+      paymentMethod: type,
+    });
+    const amounts = report.rows.filter((row) => row.kind === "line").map((row) => row.cells[5]);
+    expect(amounts).toHaveLength(2);
+    expect(amounts).toEqual(expect.arrayContaining([1000, 10]));
   });
 
   it("reads the PaymentIntent's method when the charge isn't there yet", async () => {

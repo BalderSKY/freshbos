@@ -429,6 +429,7 @@ describe("Client Access leftovers", () => {
       tipMinor: 500,
       currency: "USD",
       date: "2026-12-04",
+      type: "Credit Card",
       gateway: "Stripe",
       transactionId: "ch_test",
     });
