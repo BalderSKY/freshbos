@@ -614,6 +614,87 @@ test("an entry logged in one tab shows in another open tab", async ({ page, cont
   await expect(page.getByRole("row").filter({ hasText: note })).toBeVisible();
 });
 
+// Two tabs share one timer through localStorage (#1245): a tab that receives the timer from
+// another must never write that copy back. If it did, a slow tab could put an older note over the
+// one being typed, and letters would vanish.
+test("a second tab never writes back the timer it received from another tab", async ({
+  page,
+  context,
+}) => {
+  const note = uniq("Two tabs");
+  await page.goto("/timer");
+  await page.getByRole("button", { name: "Start", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Pause" })).toBeVisible();
+
+  const other = await context.newPage();
+  // Record every timer write the second tab makes (before the app loads).
+  await other.addInitScript(() => {
+    const w = window as unknown as { __timerWrites: string[] };
+    w.__timerWrites = [];
+    const setItem = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key: string, value: string) {
+      if (key.startsWith("freshbos:timer:v2")) w.__timerWrites.push(value);
+      return setItem.call(this, key, value);
+    };
+  });
+  await other.goto("/timer");
+  await expect(other.getByRole("button", { name: "Pause" })).toBeVisible();
+
+  // Type in the first tab, a letter at a time, as a person does.
+  await page.getByLabel("Note").pressSequentially(note);
+  await expect(page.getByLabel("Note")).toHaveValue(note);
+  // The second tab shows it...
+  await expect(other.getByLabel("Note")).toHaveValue(note);
+  // ...and wrote none of the copies it received back to storage.
+  await other.evaluate(() => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 50))));
+  const echoed = await other.evaluate(
+    () => (window as unknown as { __timerWrites: string[] }).__timerWrites,
+  );
+  expect(echoed).toEqual([]);
+  await other.close();
+});
+
+test("an older copy of the timer from another tab doesn't undo newer typing", async ({ page }) => {
+  const note = uniq("Newer note");
+  await page.goto("/timer");
+  await page.getByRole("button", { name: "Start", exact: true }).click();
+  await page.getByLabel("Note").fill(note);
+  await expect(page.getByLabel("Note")).toHaveValue(note);
+
+  // Another tab's write of an older note lands late (a slow pop-out): its revision is older.
+  const kept = await page.evaluate(() => {
+    const key = Object.keys(localStorage).find((k) => k.startsWith("freshbos:timer:v2"))!;
+    const current = localStorage.getItem(key)!;
+    const parsed = JSON.parse(current) as { note: string; rev: number };
+    const stale = JSON.stringify({ ...parsed, note: parsed.note.slice(0, 3), rev: 0, tabId: "z" });
+    localStorage.setItem(key, stale);
+    window.dispatchEvent(new StorageEvent("storage", { key, oldValue: current, newValue: stale }));
+    return { key };
+  });
+
+  // The tab keeps the newer note, and puts it back in storage for every other tab.
+  await expect(page.getByLabel("Note")).toHaveValue(note);
+  await expect
+    .poll(() =>
+      page.evaluate((key) => JSON.parse(localStorage.getItem(key) ?? "{}").note, kept.key),
+    )
+    .toBe(note);
+
+  // A newer copy from another tab is still taken, as before (#275).
+  const newer = `${note} and more`;
+  await page.evaluate(
+    ({ key, newer }) => {
+      const current = localStorage.getItem(key)!;
+      const parsed = JSON.parse(current) as { rev: number };
+      const next = JSON.stringify({ ...parsed, note: newer, rev: parsed.rev + 1, tabId: "z" });
+      localStorage.setItem(key, next);
+      window.dispatchEvent(new StorageEvent("storage", { key, oldValue: current, newValue: next }));
+    },
+    { key: kept.key, newer },
+  );
+  await expect(page.getByLabel("Note")).toHaveValue(newer);
+});
+
 // Billable follows the client and project in the timer until set by hand; then it stays as set.
 test("Billable set by hand in the timer stays when the client or project changes", async ({
   page,
