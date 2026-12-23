@@ -253,13 +253,12 @@ export function DocumentComments({
                   <div style={{ marginTop: 8 }}>
                     <textarea
                       aria-label={`Reply to ${c.author}`}
-                      className="input"
-                      rows={2}
+                      className="textarea"
+                      rows={3}
                       autoFocus
                       placeholder="Write a reply…"
                       value={replyText}
                       onChange={(e) => setReplyText(e.target.value)}
-                      style={{ width: "100%", resize: "vertical" }}
                     />
                     {replyText.length > MAX_LENGTH ? (
                       <div role="alert" style={{ color: "var(--red)", fontSize: 13 }}>
