@@ -1,3 +1,5 @@
+import { MAX_LINE_DESCRIPTION_LENGTH } from "./text-limits";
+
 /**
  * Lays hourly time out as invoice lines for generate_invoice, in the three formats FreshBooks'
  * Generate Invoice offers (https://support.freshbooks.com/hc/en-us/articles/227602308):
@@ -176,14 +178,14 @@ export function timeInvoiceLines(
         : "";
     const description =
       format === "grouped"
-        ? [
+        ? groupedDescription([
             ...g.entries.map((te) =>
               [te.date ? formatDay(te.date) : "", `${fmtHours(te.hours)} h`, te.note]
                 .filter(Boolean)
                 .join(" · "),
             ),
             ...(rateBreakdown ? [`Rates: ${rateBreakdown}`] : []),
-          ].join("\n")
+          ])
         : `${n} time ${n === 1 ? "entry" : "entries"}${
             from
               ? from === to
@@ -204,4 +206,26 @@ export function timeInvoiceLines(
       hours,
     };
   });
+}
+
+/**
+ * A grouped line's description: one row per entry. Past MAX_LINE_DESCRIPTION_LENGTH (thousands of
+ * entries with long notes) the rest are summed up in a last row instead, so the line can still be
+ * saved; the hours and amount still count every entry.
+ */
+function groupedDescription(rows: string[]): string {
+  const out: string[] = [];
+  let length = 0;
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i];
+    // Room for the joining newline and the summary row.
+    if (length + row.length + 1 > MAX_LINE_DESCRIPTION_LENGTH - 100) {
+      const left = rows.length - i;
+      out.push(`…and ${left} more ${left === 1 ? "entry" : "entries"}`);
+      break;
+    }
+    out.push(row);
+    length += row.length + 1;
+  }
+  return out.join("\n");
 }

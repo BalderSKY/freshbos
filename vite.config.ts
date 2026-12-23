@@ -8,6 +8,7 @@ import { execSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite-plus";
+import { devServerDeniedFiles } from "./src/dev-server-files";
 import { routeConfig } from "./src/routes/route-config";
 
 /**
@@ -118,6 +119,9 @@ export default defineConfig(({ mode, command }) => ({
   // contains .claude/worktrees/...) must still watch its own files.
   server: {
     watch: { ignored: [`${fileURLToPath(new URL("./.claude", import.meta.url))}/**`] },
+    // The tunnel below makes the dev server public: keep the CLI's database, FreshBooks token and
+    // backups out of what Vite serves (src/dev-server-files.ts).
+    fs: { deny: devServerDeniedFiles(fileURLToPath(new URL(".", import.meta.url))) },
     // Let an https tunnel reach the dev server (docs/importing-from-freshbooks.md, PayPal webhooks):
     // Vite answers other Host headers with 403. Quick tunnels use *.trycloudflare.com; a named tunnel
     // or another host can be added with __VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS.
@@ -281,7 +285,7 @@ export default defineConfig(({ mode, command }) => ({
   test: {
     // Unit tests only. They must not need a running server, network access or
     // an existing database: use in-memory SQLite and neutral fixtures.
-    include: ["src/**/*.test.ts", "src/**/*.test.tsx"],
+    include: ["src/**/*.test.ts", "src/**/*.test.tsx", "website/**/*.test.ts"],
     exclude: ["node_modules", "dist", "data", ".cloudflare", ".wrangler"],
     environment: "node",
     // Durable Object SQLite's 100-parameter limit, enforced on better-sqlite3 (src/test-setup.ts).

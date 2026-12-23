@@ -5,6 +5,7 @@
  * Scoped like expenses: a template belongs to the member who set it up (staff_source_id), and
  * members who only see their own expenses (employees) only see and change their own templates.
  */
+import { assertDemoTemplateRoom } from "../demo/limits";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { expenseCategories, projects, recurringExpenses } from "../../db/schema";
@@ -14,7 +15,12 @@ import { businessToday, loadReportBusinessInfo } from "../repositories/business-
 import { actorOf, isoDateField, PathId, stringOrNull } from "./domain-shared";
 import { hasDuplicateTax } from "../repositories/validation";
 import { ExpenseWriteSchema } from "./domain-expenses";
-import { assertClientRefsVisible, clientFilterOf, ownExpensesSql } from "./record-scope";
+import {
+  assertClientRefsVisible,
+  assertExpenseProjectAssigned,
+  clientFilterOf,
+  ownExpensesSql,
+} from "./record-scope";
 import { defineOp, OpError } from "./types";
 import type { OpContext } from "./types";
 import { moneyAmountProblem } from "../../shared/money";
@@ -81,9 +87,11 @@ export const UpdateRecurringExpenseInput = z.object({
 type Template = z.infer<typeof RecurringExpenseTemplateSchema>;
 
 /** Checks the expense a template will create, so problems show now rather than on the run date. */
-function checkTemplate(ctx: OpContext, template: Template): void {
+function checkTemplate(ctx: OpContext, template: Template, currentProject?: string | null): void {
   // Each expense it makes carries the template's client and project.
   assertClientRefsVisible(ctx, template as Record<string, unknown>);
+  // A member on assigned projects only puts expenses on those, as with a single expense.
+  assertExpenseProjectAssigned(ctx, template as Record<string, unknown>, currentProject);
   const amount = Number(template.amount);
   if (template.amount === undefined || template.amount === "" || !Number.isFinite(amount))
     throw new OpError(400, "Enter the expense amount");
@@ -230,8 +238,27 @@ export const get = defineOp({
   run: (ctx, { sourceId }) => ({ data: findTemplate(ctx, sourceId) }),
 });
 
-function checkDates(next: string | null, end: string | null | undefined) {
+/** Maximum years in the past a new or updated recurring expense schedule may start. */
+const MAX_PAST_START_YEARS = 10;
+
+function earliestAllowedStart(ctx: OpContext): string {
+  const today = businessToday(loadReportBusinessInfo(ctx.db));
+  const year = Number(today.slice(0, 4)) - MAX_PAST_START_YEARS;
+  return `${String(year).padStart(4, "0")}${today.slice(4)}`;
+}
+
+function checkDates(
+  next: string | null,
+  end: string | null | undefined,
+  opts?: { ctx: OpContext; checkLookback: boolean },
+) {
   if (next && end && end < next) throw new OpError(400, "End date cannot be before the next date");
+  if (opts?.checkLookback && next && next < earliestAllowedStart(opts.ctx)) {
+    throw new OpError(
+      400,
+      `Next date cannot be more than ${MAX_PAST_START_YEARS} years in the past`,
+    );
+  }
 }
 
 export const create = defineOp({
@@ -239,7 +266,8 @@ export const create = defineOp({
   input: CreateRecurringExpenseInput,
   run: (ctx, input) => {
     checkTemplate(ctx, input.template);
-    checkDates(input.nextDate, input.endDate);
+    checkDates(input.nextDate, input.endDate, { ctx, checkLookback: true });
+    assertDemoTemplateRoom(ctx.db, recurringExpenses);
     const now = new Date().toISOString();
     const sourceId = `rexp-${crypto.randomUUID()}`;
     ctx.db
@@ -276,7 +304,13 @@ export const update = defineOp({
   input: UpdateRecurringExpenseInput,
   run: (ctx, { sourceId, body }) => {
     const current = findTemplate(ctx, sourceId);
-    if (body.template) checkTemplate(ctx, body.template);
+    const was = (current.template ?? {}) as Record<string, unknown>;
+    if (body.template)
+      checkTemplate(
+        ctx,
+        body.template,
+        stringOrNull(was.projectSourceId ?? was.project_source_id)?.trim() || null,
+      );
     const set: Partial<typeof recurringExpenses.$inferInsert> = {
       updatedAt: new Date().toISOString(),
     };
@@ -321,7 +355,12 @@ export const update = defineOp({
     const next = set.nextDate ?? current.nextDate;
     // A legacy schedule with inverted dates can still be paused without editing it.
     const pauseOnly = body.status === "paused" && Object.keys(body).length === 1;
-    if (!pauseOnly) checkDates(next, body.endDate === undefined ? current.endDate : body.endDate);
+    if (!pauseOnly) {
+      checkDates(next, body.endDate === undefined ? current.endDate : body.endDate, {
+        ctx,
+        checkLookback: body.nextDate !== undefined && body.nextDate !== current.nextDate,
+      });
+    }
     // A completed template that's given more to do (a new date, more expenses, a later end) runs again.
     const total = set.totalOccurrences ?? current.totalOccurrences;
     const reopened =

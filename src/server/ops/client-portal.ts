@@ -31,11 +31,13 @@ import {
   clients,
   creditNotes,
   estimates,
+  files,
   invoices,
   payments,
   sentEmails,
 } from "../../db/schema";
 import { defaultClientEmail, localeTranslator } from "../../shared/document-i18n";
+import { emailSafeName } from "../services/email-text";
 import {
   appendSignature,
   fillEmailTemplate,
@@ -379,7 +381,13 @@ export const requestLink = defineOp({
     const linkText =
       links.length === 1
         ? links[0].url
-        : links.map((l) => `${clientDisplayName(l.client)}:\n${l.url}`).join("\n\n");
+        : // A client's name can be what a buyer typed at a checkout link: one line, no links, or
+          // just the link's number.
+          links
+            .map(
+              (l, i) => `${emailSafeName(clientDisplayName(l.client)) ?? `${i + 1}.`}:\n${l.url}`,
+            )
+            .join("\n\n");
     // In the (first) client's language, like the documents they're sent.
     const t = localeTranslator(clientDocumentLocale(ctx.db, links[0].client.sourceId));
     const body = [
@@ -485,8 +493,22 @@ function sessionPayload(
   ctx: OpContext,
   who: { client: ClientRow; role: PortalRole; access: PortalAccess; email: string } | null,
 ) {
-  if (!who)
-    return { ok: true as const, authenticated: false as const, business: publicBusiness(ctx) };
+  if (!who) {
+    // Anyone can ask, with no token: only what the sign-in page shows, never the business's
+    // address, phone, email or tax numbers.
+    const b = publicBusiness(ctx);
+    return {
+      ok: true as const,
+      authenticated: false as const,
+      business: {
+        name: b.name,
+        logoUrl: b.logoUrl,
+        accentColor: b.accentColor,
+        locale: b.locale,
+        dateFormat: b.dateFormat,
+      },
+    };
+  }
   return {
     ok: true as const,
     authenticated: true as const,
@@ -575,7 +597,13 @@ export const portalDocuments = defineOp({
         formatCurrencyMinor(Math.max(0, invoiceOutstandingMinor(inv)), inv.currencyCode),
       );
       addTo(outstanding, currencyCode, outstandingMinor);
-      const token = getOrCreatePublicToken(sqlite, "invoice", inv.sourceId);
+      // A member limited to invoices and estimates gets the invoice's limited link, whose page
+      // leaves out the payment records.
+      const token = getOrCreatePublicToken(
+        sqlite,
+        full ? "invoice" : "invoice_limited",
+        inv.sourceId,
+      );
       // A currency the Stripe account can't charge isn't payable here (#461); its page says why.
       const currencyUnsupported =
         onlinePayment && isInvoicePayable(inv) && !stripeCanCharge(db, stripeConfig, currencyCode);
@@ -624,16 +652,24 @@ export const portalDocuments = defineOp({
           !isDeleted(est) &&
           !isDraftStatus(est.status, est.uiStatus, est.displayStatus, est.v3Status),
       )
-      .map((est) => ({
-        token: getOrCreatePublicToken(sqlite, "estimate", est.sourceId),
-        estimateNumber: est.estimateNumber ?? "",
-        status: est.uiStatus ?? est.v3Status ?? est.displayStatus ?? est.status ?? "",
-        isProposal: Boolean(est.isProposal),
-        createDate: est.createDate ?? "",
-        amount: fromThousandths(toThousandths(est.amount)),
-        currencyCode: est.currencyCode || fallbackCurrency,
-        url: `/view/estimate/${getOrCreatePublicToken(sqlite, "estimate", est.sourceId)}`,
-      }));
+      .map((est) => {
+        // A limited member's estimate link leads only to limited invoice links (no payment records).
+        const estToken = getOrCreatePublicToken(
+          sqlite,
+          full ? "estimate" : "estimate_limited",
+          est.sourceId,
+        );
+        return {
+          token: estToken,
+          estimateNumber: est.estimateNumber ?? "",
+          status: est.uiStatus ?? est.v3Status ?? est.displayStatus ?? est.status ?? "",
+          isProposal: Boolean(est.isProposal),
+          createDate: est.createDate ?? "",
+          amount: fromThousandths(toThousandths(est.amount)),
+          currencyCode: est.currencyCode || fallbackCurrency,
+          url: `/view/estimate/${estToken}`,
+        };
+      });
 
     // Payments on this client's visible invoices, plus payments recorded against the client directly.
     const invoiceNumbers = new Map(invoiceRows.map((inv) => [inv.sourceId, inv.invoiceNumber]));
@@ -937,10 +973,17 @@ export const portalProjectFileUploadFinish = defineOp({
       uploadedByClient: client.sourceId,
       uploadedByEmail: session.email,
     });
+    // The name as stored (displayFilename: one line, at most 120 characters), as the one-call
+    // upload passes it, not the raw name the browser sent.
+    const stored = ctx.db
+      .select({ originalFilename: files.originalFilename })
+      .from(files)
+      .where(eq(files.sourceId, fileSourceId))
+      .get();
     clientFileAdded(
       ctx,
       { client, session, project },
-      { sourceId: fileSourceId, filename: input.filename },
+      { sourceId: fileSourceId, filename: stored?.originalFilename || "" },
       forPost,
     );
     ctx.setStatus(201);

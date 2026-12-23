@@ -8,6 +8,7 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { apiGet, apiSend, errorMessage } from "../lib/api";
+import { writeQueryData } from "../lib/query-cache";
 import { useCanRequest } from "../lib/can";
 import { useToast } from "./toast";
 
@@ -34,7 +35,7 @@ export function RetainerSetupNotice() {
   const dismiss = useMutation({
     mutationFn: (clientSourceIds: string[]) =>
       apiSend<{ data: SetupClient[] }>(DISMISS_PATH, "POST", { clientSourceIds }),
-    onSuccess: (res) => qc.setQueryData(QUERY_KEY, { data: res.data }),
+    onSuccess: (res) => writeQueryData(qc, QUERY_KEY, { data: res.data }),
     onError: (err) => toast(errorMessage(err, "Couldn't update the list"), "error"),
   });
 

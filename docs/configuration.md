@@ -139,9 +139,11 @@ the merge fields it takes (`{{client_first_name}}`, `{{amount_paid}}`…).
   client's language. Text you write is sent as written.
 - The signature and reply-to fall back to the ones at the top of Settings →
   Email (and the reply-to to the From address).
-- Share links and sign-in links are put into the email when it's sent but left
-  out of the copy kept in Sent Emails, so nobody can open a client's documents
-  from the log.
+- Sign-in links (team invites, password resets, client portal sign-in) are put
+  into the email when it's sent but left out of the copy kept in Sent Emails.
+  Share links to invoices, estimates and agreements are kept in the copy, so you
+  can see what the client got, but a team member who can't open that kind of
+  document sees "[link removed]" in their place.
 
 Which notification emails go out (to you and to clients) is set in Settings →
 Notifications. Credit and credit refund emails are sent when you tick "Email the
@@ -280,9 +282,12 @@ file before any invoice, for AutoPay (and Retry payment) to charge:
   both: use `{{saved_method}}` ("Visa ending 4242") for the method on file; a line
   with it is left out on a first request. Each new link replaces the one before, so at most one request is
   emailed per client a minute: clicking again sooner doesn't send another.
-- A card saved any other way (paying an invoice online while AutoPay is on, or
-  **Charge Card** with **Save this card**) also replaces the saved one, and the
-  old one is removed from Stripe.
+- Paying online while AutoPay is on saves the card too, with limits on who can
+  change it: in the client account only the account holder's payment saves (and
+  replaces) the method, and a payment through an invoice's share link saves one
+  only when the client has none yet. A card saved with **Charge Card** and **Save
+  this card** also replaces the saved one. A replaced method is removed from
+  Stripe.
 - Checkout offers what you turned on in the Stripe dashboard for the client's
   currency: cards, and bank accounts (ACH, Canadian PAD, SEPA Direct Debit) under a
   mandate the client accepts on Stripe's page. Without bank debits turned on it's

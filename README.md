@@ -124,12 +124,15 @@ Owners see a banner when a new release is out, and your copy gets a weekly **Upd
 - [Configuration](docs/configuration.md): environment variables, email, Stripe, PayPal
 - [Error tracking with Sentry](docs/configuration.md#error-tracking-sentry): optional, off unless you set your own `SENTRY_DSN`
 - [Off-site backups](docs/offsite-backups.md): automatic, encrypted copies in Google Drive, R2 (another account), Backblaze B2 or AWS S3
+- [Running a public demo](docs/demo.md): a separate Worker where every visitor gets a throwaway business
 - [Updating](docs/updating.md)
+- [Size limits](docs/limits.md): the longest text and most lines a record can hold
 - [Importing from FreshBooks](docs/importing-from-freshbooks.md) and [FreshBooks feature parity](docs/freshbooks-parity.md)
 - [Multiple businesses](docs/multiple-businesses.md): creating, switching, inviting existing logins
 - [Connecting AI assistants (MCP)](docs/mcp.md)
 - [Agreements](docs/agreements.md) · [Recurring invoices](docs/recurring-invoices.md) · [Recurring expenses](docs/recurring-expenses.md) · [Receipts](docs/receipts.md) · [AI categorization](docs/ai-categorization.md)
 - [API architecture](docs/api-architecture.md) and [Contributing](CONTRIBUTING.md)
+- [The project website](docs/website.md) (`website/`): deploying it and changing the demo link
 
 Built with TanStack Start, Vite, Drizzle and SQLite on Cloudflare Workers.
 

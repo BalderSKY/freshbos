@@ -9,8 +9,14 @@ import {
   stringOrNull,
 } from "./context";
 import type { ImportContext, JsonRecord } from "./context";
-import { importManualJournalEntry, importTeamMember } from "./journal-and-team";
+import {
+  importedMemberAccess,
+  importManualJournalEntry,
+  importTeamMember,
+  mayImportTeam,
+} from "./journal-and-team";
 import { normalizeDocumentLanguage } from "../shared/document-i18n";
+import { NOT_INVITED_KEY } from "../shared/roles";
 import { spreadDiscountMinor } from "../shared/document-math";
 import { IMPORT_ADJUSTMENT_KEY } from "../shared/late-payments";
 import { recordRecurringHistory } from "../server/recurring/mrr-history";
@@ -293,6 +299,24 @@ function importUser(ctx: ImportContext, raw: JsonRecord) {
   const u = isRecord(raw.response) ? raw.response : raw;
   const userSourceId = stringOrNull(u.identity_id ?? u.id ?? raw.id) ?? ctx.identity.userSourceId;
   const profile = isRecord(u.profile) ? u.profile : {};
+  // The FreshBooks login comes in as a team member like any other imported person: Invited, not
+  // invited yet, never Owner, within what the member running the import may give
+  // (importedMemberAccess). Its FreshBooks role is kept with the FreshBooks data only. A login
+  // already here keeps everything Freshbos decided about it.
+  const isNew = !ctx.sqlite
+    .prepare("SELECT 1 FROM users WHERE source_id = ? LIMIT 1")
+    .get(userSourceId);
+  const fromFreshBooks = withoutAccountKeys(stripCredentialKeys(raw));
+  const rawJson = isNew
+    ? {
+        ...fromFreshBooks,
+        ...importedMemberAccess(ctx, importedRoleOf(ctx, u)),
+        status: "Invited",
+        hasPassword: false,
+        // Kept out of the team list when the member running the import may not add anyone.
+        ...(mayImportTeam(ctx) ? {} : { status: "Deleted", vis_state: 2, deleted: true }),
+      }
+    : fromFreshBooks;
 
   // raw_json is merged (json_patch), never replaced: local-only keys that other
   // parts of the app keep on the user row must survive a re-import.
@@ -324,7 +348,7 @@ function importUser(ctx: ImportContext, raw: JsonRecord) {
       language: stringOrNull(u.language),
       timezone: stringOrNull(u.timezone ?? profile.timezone),
       setupComplete: booleanToInteger(u.setup_complete ?? profile.setup_complete),
-      rawJson: JSON.stringify(stripCredentialKeys(raw)),
+      rawJson: JSON.stringify(rawJson),
     });
 
   if (isRecord(u.permissions)) {
@@ -395,6 +419,47 @@ function importUser(ctx: ImportContext, raw: JsonRecord) {
   for (const bm of memberships) {
     importBusinessMembership(ctx, bm, userSourceId);
   }
+}
+
+/** The FreshBooks role of the login in the business being imported (business_memberships). */
+function importedRoleOf(ctx: ImportContext, u: JsonRecord): unknown {
+  const memberships = (Array.isArray(u.business_memberships) ? u.business_memberships : []).filter(
+    isRecord,
+  );
+  const here = memberships.find((bm) => {
+    const biz = isRecord(bm.business) ? bm.business : bm;
+    return stringOrNull(biz.id) === ctx.identity.businessSourceId;
+  });
+  return here?.role;
+}
+
+/**
+ * Keys Freshbos keeps on a member's user row (team role, status, access, password state). FreshBooks'
+ * copy never sets them: a re-import doesn't undo what was decided here.
+ */
+const ACCOUNT_KEYS = [
+  "role",
+  "status",
+  "vis_state",
+  "visibilityState",
+  "deleted",
+  "hasPassword",
+  "clientAccess",
+  "clientAccessPending",
+  "clientAccessCap",
+  "customPermissions",
+  "permissions",
+  "username",
+  "restoreAsInvited",
+  "lastLoginAt",
+  "joinedAt",
+  NOT_INVITED_KEY,
+];
+
+function withoutAccountKeys(value: JsonRecord): JsonRecord {
+  const out = { ...value };
+  for (const key of ACCOUNT_KEYS) delete out[key];
+  return out;
 }
 
 /** Never copy anything that looks like a credential into the database. */
@@ -532,27 +597,40 @@ function importBusinessMembership(
       "SELECT id FROM memberships WHERE user_source_id = ? AND business_source_id = ? LIMIT 1",
     )
     .get(userSourceId, businessSourceId) as { id: number } | undefined;
-  const params = [
-    accountSourceId,
-    stringOrNull(raw.role),
-    booleanToInteger(raw.active ?? true),
-    JSON.stringify(raw),
-  ] as const;
   if (existing) {
+    // The member's role, status and access here are Freshbos's: a re-import leaves them alone.
     ctx.sqlite
       .prepare(
-        "UPDATE memberships SET account_source_id = ?, role = ?, active = ?, raw_json = ? WHERE id = ?",
+        "UPDATE memberships SET account_source_id = COALESCE(account_source_id, ?) WHERE id = ?",
       )
-      .run(...params, existing.id);
-  } else {
-    ctx.sqlite
-      .prepare(
-        `INSERT INTO memberships (
-          user_source_id, business_source_id, account_source_id, role, active, raw_json
-        ) VALUES (?, ?, ?, ?, ?, ?)`,
-      )
-      .run(userSourceId, businessSourceId, ...params);
+      .run(accountSourceId, existing.id);
+    return;
   }
+  if (!mayImportTeam(ctx)) return;
+  // A new member: Invited and not invited yet, never Owner, within the importer's own limits
+  // (importedMemberAccess). FreshBooks' own role stays in `freshbooksRole`.
+  const access = importedMemberAccess(ctx, raw.role);
+  const active = raw.active !== false;
+  ctx.sqlite
+    .prepare(
+      `INSERT INTO memberships (
+        user_source_id, business_source_id, account_source_id, role, active, raw_json
+      ) VALUES (?, ?, ?, ?, ?, ?)`,
+    )
+    .run(
+      userSourceId,
+      businessSourceId,
+      accountSourceId,
+      access.role,
+      active ? 1 : 0,
+      JSON.stringify({
+        ...withoutAccountKeys(stripCredentialKeys(raw)),
+        freshbooksRole: stringOrNull(raw.role),
+        ...access,
+        status: active ? "Invited" : "Archived",
+        visibilityState: active ? 0 : 1,
+      }),
+    );
 }
 
 function importClient(ctx: ImportContext, raw: JsonRecord) {
@@ -681,6 +759,26 @@ function importClient(ctx: ImportContext, raw: JsonRecord) {
   }
 }
 
+/**
+ * Whether an invoice's or estimate's contacts are added to its client. Overwriting (refresh) takes
+ * FreshBooks' copy, as for the client itself. Otherwise a client imported in an earlier run is
+ * left as it is, contacts included: a contact removed or changed here doesn't come back with the
+ * next new invoice.
+ */
+function takesDocumentContacts(ctx: ImportContext, clientSourceId: string): boolean {
+  if (ctx.overwrites || !ctx.runId) return true;
+  const client = ctx.sqlite
+    .prepare(
+      "SELECT export_id AS runId FROM source_records WHERE endpoint_id = 'clients' AND source_id = ? LIMIT 1",
+    )
+    .get(clientSourceId) as { runId: string | null } | undefined;
+  return client?.runId === ctx.runId;
+}
+
+/**
+ * Adds or updates one of a client's contacts. A contact's email here is kept unless the import
+ * overwrites, and a contact kept out of the client portal here (portalRestricted) stays out.
+ */
 function upsertClientContact(
   ctx: ImportContext,
   clientSourceId: string,
@@ -697,13 +795,20 @@ function upsertClientContact(
       ON CONFLICT(client_source_id, source_id) DO UPDATE SET
         first_name = COALESCE(excluded.first_name, client_contacts.first_name),
         last_name = COALESCE(excluded.last_name, client_contacts.last_name),
-        email = COALESCE(excluded.email, client_contacts.email),
+        email = CASE WHEN @overwrites = 1
+          THEN COALESCE(excluded.email, client_contacts.email)
+          ELSE COALESCE(client_contacts.email, excluded.email) END,
         phone = COALESCE(excluded.phone, client_contacts.phone),
         mobile_phone = COALESCE(excluded.mobile_phone, client_contacts.mobile_phone),
         is_primary = MAX(excluded.is_primary, client_contacts.is_primary),
-        raw_json = excluded.raw_json`,
+        raw_json = CASE
+          WHEN json_valid(client_contacts.raw_json)
+            AND json_extract(client_contacts.raw_json, '$.portalRestricted') = 1
+          THEN json_set(excluded.raw_json, '$.portalRestricted', json('true'))
+          ELSE excluded.raw_json END`,
     )
     .run({
+      overwrites: ctx.overwrites ? 1 : 0,
       clientSourceId,
       sourceId: contactSourceId,
       firstName: stringOrNull(rawContact.fname ?? rawContact.first_name),
@@ -975,7 +1080,7 @@ function importInvoice(ctx: ImportContext, raw: JsonRecord) {
     });
   }
 
-  if (clientSourceId && Array.isArray(raw.contacts)) {
+  if (clientSourceId && Array.isArray(raw.contacts) && takesDocumentContacts(ctx, clientSourceId)) {
     for (const ct of raw.contacts) {
       if (!isRecord(ct)) continue;
       const contactSourceId =
@@ -1294,7 +1399,7 @@ function importEstimate(ctx: ImportContext, raw: JsonRecord) {
     });
   }
 
-  if (clientSourceId && Array.isArray(raw.contacts)) {
+  if (clientSourceId && Array.isArray(raw.contacts) && takesDocumentContacts(ctx, clientSourceId)) {
     for (const ct of raw.contacts) {
       if (!isRecord(ct)) continue;
       const contactSourceId =

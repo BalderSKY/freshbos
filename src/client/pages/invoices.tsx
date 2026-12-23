@@ -3152,15 +3152,16 @@ export function InvoiceDetailPage() {
             <div id="invoice-history-body" style={{ padding: "16px 24px 24px" }}>
               <form
                 onSubmit={handleAddComment}
-                style={{ display: "flex", gap: 10, marginBottom: 20 }}
+                // On a phone the button wraps under the box, so the hint fits.
+                style={{ display: "flex", flexWrap: "wrap", gap: 10, marginBottom: 20 }}
               >
                 <input
                   className="input"
                   aria-label="Comment"
-                  placeholder="Write a comment or note on this invoice..."
+                  placeholder="Write a comment..."
                   value={commentText}
                   onChange={(e) => setCommentText(e.target.value)}
-                  style={{ flex: 1 }}
+                  style={{ flex: "1 1 220px" }}
                 />
                 <button type="submit" className="btn primary">
                   Add Comment
@@ -3920,7 +3921,7 @@ export function RecurringTemplatesPage() {
         onRowClick={(r) => {
           editTemplate(r);
         }}
-        searchPlaceholder="Search recurring templates"
+        searchPlaceholder="Search templates"
         filterPredicate={(r, q) => {
           const raw = (r.rawJson ?? {}) as Raw;
           const cName = names.get(r.clientSourceId ?? "") ?? (raw.organization as string) ?? "";

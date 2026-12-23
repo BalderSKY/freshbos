@@ -319,10 +319,51 @@ export async function getSavedCardFromPaymentIntent(
   const { ok, status, json } = await stripeCall(
     config,
     "GET",
-    `/v1/payment_intents/${encodeURIComponent(paymentIntentId)}?expand[]=payment_method&expand[]=latest_charge`,
+    `/v1/payment_intents/${encodeURIComponent(paymentIntentId)}?expand[]=payment_method&expand[]=latest_charge&expand[]=customer`,
   );
   if (!ok) throw stripeError(status, json);
-  return savedMethodFromPaymentIntent(json);
+  const saved = savedMethodFromPaymentIntent(json);
+  // Checkout made this customer (customer_creation), and Stripe can't tag it then: it's tagged now,
+  // so another business sharing the Stripe account never lists or links it (stripe-card-link.ts).
+  if (saved && config.business && json.customer && typeof json.customer === "object")
+    if (businessTagOfStripeObject(json.customer) === null)
+      await tagStripeCustomer(config, saved.customerId).catch((err) =>
+        console.warn("Couldn't tag the Stripe customer with its business:", err),
+      );
+  return saved;
+}
+
+/** Names this business on a Stripe customer it made (`freshbos_business`). */
+export async function tagStripeCustomer(config: StripeConfig, customerId: string): Promise<void> {
+  if (!config.business) return;
+  const params = new URLSearchParams();
+  params.set(`metadata[${BUSINESS_METADATA_KEY}]`, config.business);
+  const { ok, status, json } = await stripeCall(
+    config,
+    "POST",
+    `/v1/customers/${encodeURIComponent(customerId)}`,
+    params,
+  );
+  if (!ok) throw stripeError(status, json);
+}
+
+/**
+ * Whether any of a customer's recent payments names another business sharing the Stripe account:
+ * the customer is then that business's, though it carries no tag of its own (an older one).
+ */
+export async function customerPaidAnotherBusiness(
+  config: StripeConfig,
+  customerId: string,
+  business: string,
+): Promise<boolean> {
+  const { ok, status, json } = await stripeCall(
+    config,
+    "GET",
+    `/v1/payment_intents?customer=${encodeURIComponent(customerId)}&limit=100`,
+  );
+  if (!ok) throw stripeError(status, json);
+  const data = Array.isArray(json.data) ? (json.data as Array<Record<string, any>>) : [];
+  return data.some((pi) => stripeObjectOfOtherBusiness(pi, business));
 }
 
 /** The savable payment method of a PaymentIntent with `payment_method` (and `latest_charge`) expanded. */
@@ -745,6 +786,42 @@ export async function getStripeCustomerPaymentMethod(
   if (status === 404) return null;
   if (!ok) throw stripeError(status, json);
   return json;
+}
+
+/** A Stripe customer, or null when Stripe has no such customer (or it was deleted). */
+export async function getStripeCustomer(
+  config: StripeConfig,
+  customerId: string,
+): Promise<Record<string, any> | null> {
+  const { ok, status, json } = await stripeCall(
+    config,
+    "GET",
+    `/v1/customers/${encodeURIComponent(customerId)}`,
+  );
+  if (status === 404) return null;
+  if (!ok) throw stripeError(status, json);
+  return json.deleted ? null : json;
+}
+
+/**
+ * The business named in a Stripe object's `freshbos_business` metadata, or null when it has none
+ * (older objects, and customers copied from another account, carry no tag).
+ */
+export function businessTagOfStripeObject(object: unknown): string | null {
+  if (!object || typeof object !== "object") return null;
+  const metadata = (object as { metadata?: unknown }).metadata;
+  if (!metadata || typeof metadata !== "object") return null;
+  const tag = (metadata as Record<string, unknown>)[BUSINESS_METADATA_KEY];
+  return typeof tag === "string" && tag ? tag : null;
+}
+
+/**
+ * Whether a Stripe object was made by another business on this install that shares the Stripe
+ * account: it names a business, and not this one (#826). Untagged objects aren't anyone else's.
+ */
+export function stripeObjectOfOtherBusiness(object: unknown, business: string): boolean {
+  const tag = businessTagOfStripeObject(object);
+  return tag !== null && tag !== business;
 }
 
 /** Removes a saved card from its Stripe customer. A card that's already gone counts as removed. */

@@ -68,6 +68,7 @@ import { FileButton } from "../components/inputs";
 import { CameraCaptureButton } from "../components/camera-capture";
 import { useToast } from "../components/toast";
 import { useCanRequest } from "../lib/can";
+import { useMediaQuery } from "../lib/use-media-query";
 import { exportCsv, parseCsv, readFileText } from "../lib/csv";
 import { defaultCurrency, formatDate, money, moneyWithCode } from "../lib/format";
 import { validateExpenseListSearch } from "../lib/expense-search";
@@ -4790,6 +4791,7 @@ function billsListUrl(
 }
 
 export function BillsPage() {
+  const onPhone = useMediaQuery("(max-width: 640px)");
   const navigate = useNavigate();
   const toast = useToast();
   const vendorsQuery = useResourceList<GenericRow>("billVendors");
@@ -5131,18 +5133,21 @@ export function BillsPage() {
           display: "flex",
           alignItems: "center",
           justifyContent: "space-around",
+          flexWrap: onPhone ? "wrap" : undefined,
+          rowGap: 14,
           position: "relative",
         }}
       >
         <div
           style={{
-            position: "absolute",
             left: 36,
             top: 16,
             color: "var(--accent)",
             fontFamily: "cursive, sans-serif",
             fontSize: 14,
             transform: "rotate(-4deg)",
+            // On a phone the note has a row of its own, clear of the amounts.
+            ...(onPhone ? { width: "100%", textAlign: "center" } : { position: "absolute" }),
           }}
         >
           Manage your unpaid Bills here ⤵
@@ -5171,7 +5176,9 @@ export function BillsPage() {
           <div style={{ fontSize: 13, color: "var(--text-muted)", marginTop: 2 }}>overdue</div>
         </button>
 
-        <div style={{ width: 1, height: 48, background: "var(--surface-muted)" }} />
+        {onPhone ? null : (
+          <div style={{ width: 1, height: 48, background: "var(--surface-muted)" }} />
+        )}
 
         <button
           type="button"
@@ -5705,6 +5712,7 @@ function BillSummary({ bill, vendorName }: { bill: GenericRow; vendorName: strin
 // ─── 3. VENDORS PAGE (/vendors) ─────────────────────────────
 
 export function VendorsPage() {
+  const onPhone = useMediaQuery("(max-width: 640px)");
   const navigate = useNavigate();
   const toast = useToast();
   // Archived and deleted vendors too, for View Archived Vendors and the deleted view (#342).
@@ -6064,18 +6072,21 @@ export function VendorsPage() {
           display: "flex",
           alignItems: "center",
           justifyContent: "space-around",
+          flexWrap: onPhone ? "wrap" : undefined,
+          rowGap: 14,
           position: "relative",
         }}
       >
         <div
           style={{
-            position: "absolute",
             left: 36,
             top: 14,
             color: "var(--accent)",
             fontFamily: "cursive, sans-serif",
             fontSize: 14,
             transform: "rotate(-4deg)",
+            // On a phone the note has a row of its own, clear of the amounts.
+            ...(onPhone ? { width: "100%", textAlign: "center" } : { position: "absolute" }),
           }}
         >
           Keep track of your Vendors here ⤵
@@ -6086,7 +6097,9 @@ export function VendorsPage() {
           </div>
           <div style={{ fontSize: 13, color: "var(--text-muted)" }}>overdue</div>
         </div>
-        <div style={{ width: 1, height: 48, background: "var(--surface-muted)" }} />
+        {onPhone ? null : (
+          <div style={{ width: 1, height: 48, background: "var(--surface-muted)" }} />
+        )}
         <div style={{ textAlign: "center" }}>
           <div style={{ fontSize: 34, fontWeight: 700, color: "var(--accent)" }}>
             {formatCurrencyTotals(vendorTotals.outstanding, baseCurrency)}

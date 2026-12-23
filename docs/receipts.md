@@ -30,7 +30,7 @@ The whole receipt image or PDF is sent to the provider. Changing the provider tu
 
 To use another model, set `receiptModel` with `PUT /api/settings/ai` (for example `{ "receiptModel": "gpt-5.5" }`); an empty string goes back to the default.
 
-PDF, JPEG, PNG, GIF and WebP receipts up to 8 MB are read. HEIC photos (iPhone) are stored but not read: export them as JPEG first.
+PDF, JPEG, PNG, GIF and WebP receipts up to 8 MB are read. HEIC photos (iPhone) are stored but not read: export them as JPEG first. Each team member can start up to 120 scans an hour, since each one is a paid call to your AI provider ([limits](limits.md)).
 
 The category comes from your own rules first (the merchant you used last time), then from AI categorization when it is set up and at least as sure as your threshold.
 

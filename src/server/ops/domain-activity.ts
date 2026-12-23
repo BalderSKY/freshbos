@@ -2,7 +2,7 @@
 import { quoteWording, usesQuotes } from "../../shared/document-i18n";
 import { formatBusinessDate } from "../../shared/field-date-format";
 import { statementPeriodProblem } from "../../shared/client-statement";
-import { and, desc, eq, gte, lt, notLike } from "drizzle-orm";
+import { and, desc, eq, gte, lt, notInArray, notLike } from "drizzle-orm";
 import { AUTOMATIC_AUDIT_PREFIX } from "../audit/record-changes";
 import { z } from "zod";
 import {
@@ -29,7 +29,7 @@ import {
   rateLimit,
 } from "../services/auth-store";
 import { assertDocumentNotDeleted, assertInvoiceNotArchived } from "../repositories/resources";
-import { listSentEmails, sendEmail } from "../services/email-service";
+import { listSentEmails, matchesSentEmailQuery, sendEmail } from "../services/email-service";
 import { findEstimate, findInvoice, statementCurrencyProblem } from "../services/pdf-service";
 import { getTeamMemberByUserId } from "../services/auth-service";
 import { moduleForEvent } from "../notifications/event-modules";
@@ -43,6 +43,7 @@ import {
   clientFilterOf,
   filterVisible,
   scopeOf,
+  redactsSentEmails,
   visibleSentEmail,
 } from "./record-scope";
 import { isUnscoped } from "../services/record-scope";
@@ -87,7 +88,18 @@ export const listEmails = defineOp({
     const keep = <R extends { clientSourceId: string | null }>(rows: R[]): R[] => {
       // Invite, reset and sign-in emails: owners only (canSeeSentEmail).
       const seen = rows.filter((row) => canSeeSentEmail(ctx, row));
-      const shown = allow ? seen.filter((r) => allow(r.clientSourceId ?? null)) : seen;
+      const visible = allow ? seen.filter((r) => allow(r.clientSourceId ?? null)) : seen;
+      // A search matches the email as this caller reads it (links removed: redactsSentEmails).
+      const q = filters.q?.trim().toLowerCase() || undefined;
+      const shown =
+        q && redactsSentEmails(ctx)
+          ? visible.filter((r) =>
+              matchesSentEmailQuery(
+                visibleSentEmail(ctx, r) as unknown as Parameters<typeof matchesSentEmailQuery>[0],
+                q,
+              ),
+            )
+          : visible;
       // Members who see only the clients they work with see only those clients' emails.
       return filterVisible(ctx, "sentEmails", shown);
     };
@@ -234,6 +246,19 @@ function resolveEmailedDocument(
 }
 
 /**
+ * The hourly limit on emails a member sends (60 an hour), shared by every route that emails on a
+ * member's behalf: POST /api/emails/send, send_by_email, reminders, Generate Now on a recurring
+ * template, agreement emails and payment thank-yous. Nothing to count without a member.
+ */
+export function assertEmailHourlyLimit(ctx: OpContext): void {
+  const userSourceId = ctx.session?.userSourceId;
+  if (!userSourceId) return;
+  if (!rateLimit(ctx.sqlite, `email-send:${userSourceId}`, 60, 60 * 60 * 1000)) {
+    throw new OpError(429, "Too many emails sent. Try again later.");
+  }
+}
+
+/**
  * The checks every email a member sends gets, whichever route sends it (POST /api/emails/send, or
  * the send_by_email action on an invoice, estimate or credit note): the hourly limit, the
  * document's module and Create Invoices, and Client Access on the client and the document.
@@ -250,9 +275,7 @@ export function assertMaySendEmail(
   },
 ) {
   const auth = sessionOf(ctx);
-  if (!rateLimit(ctx.sqlite, `email-send:${auth.userSourceId}`, 60, 60 * 60 * 1000)) {
-    throw new OpError(429, "Too many emails sent. Try again later.");
-  }
+  assertEmailHourlyLimit(ctx);
   // Invite, reset and sign-in emails are sent by the app only (and shown to owners only).
   if (isAccountEmailType(payload.entityType))
     throw new OpError(400, "This email type is sent by the app and can't be sent here");
@@ -392,6 +415,12 @@ const QUIET_EVENTS = new Set([
   "paypal.order_reconciled",
 ]);
 
+/**
+ * Events left out of the bell's query itself: outsiders can cause them (an email to the receipts
+ * address from someone not on the team), so they mustn't use up the events one bell reads.
+ */
+const UNSCANNED_EVENTS = ["receipts.email.rejected"];
+
 /** The app page of a record named by a generic event (`projects.update` with its `sourceId`). */
 const RECORD_PAGES: Record<string, { entityType: string; path: string }> = {
   invoices: { entityType: "invoice", path: "/invoices" },
@@ -493,6 +522,8 @@ function scanNotifications(
     const conditions = [
       // The audit trail of automatic changes (src/server/audit/record-changes.ts) is not news.
       notLike(appEvents.type, `${AUTOMATIC_AUDIT_PREFIX}%`),
+      // Never shown, so not counted against MAX_EVENTS_SCANNED either.
+      notInArray(appEvents.type, UNSCANNED_EVENTS),
       gte(appEvents.receivedAt, cutoff),
     ];
     if (before !== null) conditions.push(lt(appEvents.id, before));
@@ -879,8 +910,30 @@ function buildNotification(
       }
       linkUrl = entitySourceId ? `/invoices/${entitySourceId}` : "/payments";
     } else if (ev.type === LOCKED_SKIP_EVENT) {
-      ({ title, message } = lockedSkipsNotification(p));
-      linkUrl = "/settings/accounting";
+      // Each template's line names its client: Client Access leaves out the hidden ones.
+      const limited = clientFilterOf(ctx);
+      ({ title, message } = lockedSkipsNotification(p, (skip) => {
+        if (!limited) return true;
+        const client =
+          skip.kind === "recurring_invoice"
+            ? db
+                .select({ c: recurringProfiles.clientSourceId })
+                .from(recurringProfiles)
+                .where(eq(recurringProfiles.sourceId, String(skip.sourceId)))
+                .get()?.c
+            : skip.kind === "retainer"
+              ? db
+                  .select({ c: retainers.clientSourceId })
+                  .from(retainers)
+                  .where(eq(retainers.sourceId, String(skip.sourceId)))
+                  .get()?.c
+              : null;
+        // A template that's gone can't be checked: left out for a limited member.
+        if (skip.kind !== "recurring_expense" && client === undefined) return false;
+        return limited(client ?? null);
+      }));
+      // Nothing left to show: not a notification.
+      linkUrl = message ? "/settings/accounting" : "/";
     } else if (ev.type === "invoice.autobill_retrying") {
       entityType = "invoice";
       entitySourceId = stringOrNull(p.invoiceSourceId);
@@ -1124,11 +1177,15 @@ function buildNotification(
         "agreements.sent": `${label} was sent for signature`,
         "agreements.completion_resent": `Signed copy of ${label} resent to ${by}`,
         "agreements.completion_resend_failed": `Resending signed copy of ${label} to ${by} failed`,
+        "agreements.finish_failed": `The signed copy of ${label} couldn't be made`,
         "agreements.invoice_sent": `Invoice sent because ${label} was signed`,
         "agreements.recurring_activated": `Recurring template started because ${label} was signed`,
       };
       title = agreementTitles[ev.type] ?? title;
       if (ev.type === "agreements.declined" && p.reason) message = String(p.reason).slice(0, 300);
+      if (ev.type === "agreements.finish_failed")
+        message =
+          "Everyone signed, but the signed PDF couldn't be made or stored for a week, so it wasn't emailed. Downloading it from the agreement tries again and, once it works, emails it to everyone.";
       linkUrl = `/agreements/${entitySourceId}`;
     } else if (ev.type === "document.comment_added") {
       // "[Client] commented on invoice 0042 ($500.00) - [preview]", as FreshBooks words it (#353).
@@ -1303,7 +1360,14 @@ function buildNotification(
         entityType = "project";
         entitySourceId = projectId;
         linkUrl = `/projects/${projectId}`;
-      } else linkUrl = "/time-tracking";
+      } else {
+        // Logged straight to a client: the client decides who sees it (Client Access).
+        if (entry?.clientSourceId) {
+          entityType = "client";
+          entitySourceId = entry.clientSourceId;
+        }
+        linkUrl = "/time-tracking";
+      }
     } else if (ev.type.startsWith("auth.") && typeof p.userSourceId === "string") {
       // "Jane Doe reset their password" (#762): who, and Team Members, never a bare "/".
       const who = memberNameOf(p.userSourceId);
@@ -1419,6 +1483,18 @@ function notificationVisible(
 ): boolean {
   // The client an event names (a statement email, a recurring error, a payment) decides it first.
   if (item.clientSourceId && !canSeeClient(ctx, item.clientSourceId)) return false;
+  // A statement is about its client: members who see only the clients they work with (employees)
+  // see it only for those, as they'd see the client itself.
+  if (item.entityType === "statement" || item.entityType === "client_statement") {
+    const client = item.clientSourceId ?? item.entitySourceId;
+    if (!client) return false;
+    try {
+      assertClientRefsVisible(ctx, { clientSourceId: client });
+      return true;
+    } catch {
+      return false;
+    }
+  }
   const limited = Boolean(clientFilterOf(ctx));
   let id = item.entitySourceId;
   if (item.entityType === "recurring_template") {
