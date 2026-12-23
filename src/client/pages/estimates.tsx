@@ -1484,7 +1484,10 @@ export function EstimateDetailPage() {
       ) : null}
       {/* Beside the paper on a wide window, below it otherwise (#1203; styles.css). */}
       <div className="doc-side">
-        <LinkedAgreements filter={{ estimateSourceId: est.sourceId }} />
+        <LinkedAgreements
+          filter={{ estimateSourceId: est.sourceId }}
+          style={{ marginBottom: 24 }}
+        />
         <DocumentAttachments kind="estimate" sourceId={est.sourceId} />
         <DocumentComments kind="estimate" sourceId={est.sourceId} />
 

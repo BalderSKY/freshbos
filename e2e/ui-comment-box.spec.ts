@@ -29,6 +29,12 @@ for (const kind of ["invoice", "estimate"] as const) {
             clientSourceId: client.sourceId,
             lines: [{ name: "Design", qty: 1, unitCost: 40 }],
           });
+    await api(page, "POST", "/api/agreements", {
+      title: "Services",
+      bodyHtml: "<p>Terms</p>",
+      clientSourceId: client.sourceId,
+      [`${kind}SourceId`]: doc.sourceId,
+    });
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(`/${kind}s/${doc.sourceId}`);
 
@@ -51,7 +57,9 @@ for (const kind of ["invoice", "estimate"] as const) {
     // innerText has the line break only when the page shows it.
     expect(await posted.innerText()).toBe("Called the client.\nSent a new copy.");
 
-    const gaps = await page.locator(".doc-side").evaluate((side) => {
+    const column = page.locator(".doc-side");
+    await expect(column.getByRole("heading", { name: "Agreements" })).toBeVisible();
+    const gaps = await column.evaluate((side) => {
       const cards = [...side.children].map((card) => card.getBoundingClientRect());
       return cards.slice(1).map((card, i) => Math.round(card.top - cards[i].bottom));
     });

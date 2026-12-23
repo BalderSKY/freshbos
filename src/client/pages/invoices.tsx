@@ -2926,6 +2926,7 @@ export function InvoiceDetailPage() {
       <div className="doc-side">
         <LinkedAgreements
           filter={{ invoiceSourceId: inv.sourceId }}
+          style={{ marginBottom: 24 }}
           note={(r) =>
             r.onSignedSendInvoice && r.status === "completed"
               ? "this invoice was sent when it was signed"
