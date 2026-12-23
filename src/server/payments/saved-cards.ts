@@ -6,7 +6,11 @@
  *   Checkout while one of their recurring templates has auto-bill on (src/server/ops/public.ts asks
  *   Checkout to save it; the webhook in src/server/ops/stripe.ts stores it). It stays in Stripe:
  *   Freshbos keeps Stripe's customer and payment method IDs, the brand or bank, last 4 and expiry,
- *   and for a bank account the mandate it's debited under. One per client.
+ *   and for a bank account the mandate it's debited under. A client can have several (#1252), one of
+ *   them the default; a newly added one becomes the default unless whoever added it said otherwise.
+ * - A recurring template can name the saved method AutoPay charges (recurring_profiles.
+ *   saved_payment_method_id); with none named, or when the named one was removed, it charges the
+ *   client's default (savedMethodForTemplate). Retry payment charges the same way.
  * - Bank accounts: ACH (us_bank_account), Canadian pre-authorized debit (acss_debit) and SEPA Direct
  *   Debit (sepa_debit), whichever the owner turned on in their Stripe dashboard. A bank debit settles
  *   days later: the charge is "processing" until payment_intent.succeeded or payment_failed arrives,
@@ -22,7 +26,7 @@
  *   (Retry payment). See ./autobill-retries.ts.
  */
 import { stripeCurrencyProblem } from "./stripe-currencies";
-import { and, eq, isNull } from "drizzle-orm";
+import { and, desc, eq, isNull } from "drizzle-orm";
 import type { DatabaseClient } from "../../db/client";
 import {
   autobillRetries,
@@ -30,6 +34,7 @@ import {
   clients,
   invoices,
   recurringProfiles,
+  recurringRuns,
 } from "../../db/schema";
 import {
   cardAmountProblem,
@@ -48,18 +53,145 @@ import type { SavedCardDetails, StripeConfig } from "../stripe";
 type RecordEvent = (type: string, source: string, payload: Record<string, unknown>) => void;
 export type SavedCardRow = typeof clientPaymentMethods.$inferSelect;
 
+/**
+ * The client's default saved method: what AutoPay, Charge Card and the portal's "Pay with saved
+ * card" use unless another is chosen. Null when the client has none.
+ */
 export function getSavedCard(
   db: DatabaseClient,
   clientSourceId: string | null | undefined,
 ): SavedCardRow | null {
   if (!clientSourceId) return null;
+  const rows = listSavedCards(db, clientSourceId);
+  return rows.find((r) => r.isDefault) ?? rows[0] ?? null;
+}
+
+/** All of the client's saved cards and bank accounts: the default first, then the newest. */
+export function listSavedCards(
+  db: DatabaseClient,
+  clientSourceId: string | null | undefined,
+): SavedCardRow[] {
+  if (!clientSourceId) return [];
+  return db
+    .select()
+    .from(clientPaymentMethods)
+    .where(eq(clientPaymentMethods.clientSourceId, clientSourceId))
+    .orderBy(
+      desc(clientPaymentMethods.isDefault),
+      desc(clientPaymentMethods.createdAt),
+      desc(clientPaymentMethods.id),
+    )
+    .all();
+}
+
+/** One of the client's saved methods by its id (never another client's). */
+export function getSavedCardById(
+  db: DatabaseClient,
+  clientSourceId: string | null | undefined,
+  id: string | null | undefined,
+): SavedCardRow | null {
+  if (!clientSourceId || !id) return null;
   return (
     db
       .select()
       .from(clientPaymentMethods)
-      .where(eq(clientPaymentMethods.clientSourceId, clientSourceId))
+      .where(
+        and(
+          eq(clientPaymentMethods.clientSourceId, clientSourceId),
+          eq(clientPaymentMethods.id, id),
+        ),
+      )
       .get() ?? null
   );
+}
+
+/**
+ * The method AutoPay charges for a recurring template: the one it names, or the client's default
+ * when it names none or the one it named was removed (`fellBack`).
+ */
+export function savedMethodForTemplate(
+  db: DatabaseClient,
+  clientSourceId: string | null | undefined,
+  savedPaymentMethodId: string | null | undefined,
+): { card: SavedCardRow | null; fellBack: boolean } {
+  const chosen = getSavedCardById(db, clientSourceId, savedPaymentMethodId);
+  if (chosen) return { card: chosen, fellBack: false };
+  return { card: getSavedCard(db, clientSourceId), fellBack: Boolean(savedPaymentMethodId) };
+}
+
+/** The template an invoice was issued from (recurring.ts keeps it in raw_json), or null. */
+function templateOfInvoice(
+  db: DatabaseClient,
+  inv: { sourceId: string; rawJson: unknown },
+): string | null {
+  const raw = isRecord(inv.rawJson) ? inv.rawJson : {};
+  const id = raw.recurring_profile_source_id;
+  if (typeof id === "string" && id) return id;
+  if (typeof id === "number") return String(id);
+  const run = db
+    .select({ profile: recurringRuns.profileSourceId })
+    .from(recurringRuns)
+    .where(eq(recurringRuns.invoiceSourceId, inv.sourceId))
+    .get();
+  return run?.profile ?? null;
+}
+
+/** The saved method AutoPay (and Retry payment) charges for an invoice. */
+export function savedMethodForInvoice(
+  db: DatabaseClient,
+  inv: { sourceId: string; clientSourceId: string | null; rawJson: unknown },
+  recurringProfileSourceId?: string | null,
+): { card: SavedCardRow | null; fellBack: boolean } {
+  const profileId = recurringProfileSourceId ?? templateOfInvoice(db, inv);
+  const profile = profileId
+    ? db
+        .select({ savedPaymentMethodId: recurringProfiles.savedPaymentMethodId })
+        .from(recurringProfiles)
+        .where(eq(recurringProfiles.sourceId, profileId))
+        .get()
+    : undefined;
+  return savedMethodForTemplate(db, inv.clientSourceId, profile?.savedPaymentMethodId ?? null);
+}
+
+/** A new id for a saved method. */
+export function newSavedMethodId(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(10));
+  return `cpm_${[...bytes].map((b) => b.toString(16).padStart(2, "0")).join("")}`;
+}
+
+/** Makes one of the client's saved methods the default (the others stop being it). */
+export function setDefaultSavedCard(
+  db: DatabaseClient,
+  clientSourceId: string,
+  id: string,
+): boolean {
+  return inTransaction(db, () => {
+    if (!getSavedCardById(db, clientSourceId, id)) return false;
+    db.update(clientPaymentMethods)
+      .set({ isDefault: false })
+      .where(
+        and(
+          eq(clientPaymentMethods.clientSourceId, clientSourceId),
+          eq(clientPaymentMethods.isDefault, true),
+        ),
+      )
+      .run();
+    db.update(clientPaymentMethods)
+      .set({ isDefault: true })
+      .where(eq(clientPaymentMethods.id, id))
+      .run();
+    return true;
+  });
+}
+
+/** A client with saved methods but no default (it was removed): the newest becomes the default. */
+function ensureDefault(db: DatabaseClient, clientSourceId: string): void {
+  const rows = listSavedCards(db, clientSourceId);
+  if (!rows.length || rows.some((r) => r.isDefault)) return;
+  db.update(clientPaymentMethods)
+    .set({ isDefault: true })
+    .where(eq(clientPaymentMethods.id, rows[0]!.id))
+    .run();
 }
 
 /**
@@ -75,38 +207,69 @@ export function padPayerType(
   return client && !(client.organization ?? "").trim() ? "personal" : "business";
 }
 
+/** The same card or account saved again (a new Stripe payment method for it): same kind, brand, last 4 and expiry. */
+function sameMethod(row: SavedCardRow, card: SavedCardDetails): boolean {
+  return (
+    (row.methodType ?? "card") === (card.methodType ?? "card") &&
+    (row.brand ?? null) === (card.brand ?? null) &&
+    (row.last4 ?? null) === (card.last4 ?? null) &&
+    (row.expMonth ?? null) === (card.expMonth ?? null) &&
+    (row.expYear ?? null) === (card.expYear ?? null) &&
+    (row.bankName ?? null) === (card.bankName ?? null)
+  );
+}
+
 /**
- * Saves (or replaces) the client's card. Returns the method it replaced, when it was a different one:
- * pass it to detachReplacedMethod once the transaction is done.
+ * Saves a card or bank account on the client, next to the ones they have (#1252). It becomes the
+ * default when `makeDefault` (the default: a method the client or staff just added is the one to
+ * use, as when it replaced the old one) or when the client has no default. The same Stripe method
+ * saved again is updated in place; the same card saved again as a new Stripe method (same brand,
+ * last 4 and expiry) replaces that row, keeping its id so templates that named it still charge it.
+ * Returns the method it replaced, when any: pass it to detachReplacedMethod once the transaction is
+ * done.
  */
 export function storeSavedCard(
   db: DatabaseClient,
   clientSourceId: string,
   card: SavedCardDetails,
+  opts: { makeDefault?: boolean } = {},
 ): SavedCardRow | null {
-  const previous = getSavedCard(db, clientSourceId);
-  const now = new Date().toISOString();
-  const values = {
-    provider: "stripe",
-    customerId: card.customerId,
-    paymentMethodId: card.paymentMethodId,
-    methodType: card.methodType ?? "card",
-    brand: card.brand,
-    last4: card.last4,
-    expMonth: card.expMonth,
-    expYear: card.expYear,
-    bankName: card.bankName ?? null,
-    mandateId: card.mandateId ?? null,
-    updatedAt: now,
-  };
-  db.insert(clientPaymentMethods)
-    .values({ clientSourceId, createdAt: now, ...values })
-    .onConflictDoUpdate({
-      target: clientPaymentMethods.clientSourceId,
-      set: { ...values, createdAt: now },
-    })
-    .run();
-  return previous && previous.paymentMethodId !== card.paymentMethodId ? previous : null;
+  return inTransaction(db, () => {
+    const rows = listSavedCards(db, clientSourceId);
+    const now = new Date().toISOString();
+    const values = {
+      provider: "stripe",
+      customerId: card.customerId,
+      paymentMethodId: card.paymentMethodId,
+      methodType: card.methodType ?? "card",
+      brand: card.brand,
+      last4: card.last4,
+      expMonth: card.expMonth,
+      expYear: card.expYear,
+      bankName: card.bankName ?? null,
+      mandateId: card.mandateId ?? null,
+      updatedAt: now,
+    };
+    const same = rows.find((r) => r.paymentMethodId === card.paymentMethodId);
+    const duplicate = same ? null : (rows.find((r) => sameMethod(r, card)) ?? null);
+    const existing = same ?? duplicate;
+    const makeDefault = opts.makeDefault !== false || !rows.some((r) => r.isDefault);
+    let id: string;
+    if (existing) {
+      id = existing.id;
+      db.update(clientPaymentMethods)
+        .set(duplicate ? { ...values, createdAt: now } : values)
+        .where(eq(clientPaymentMethods.id, id))
+        .run();
+    } else {
+      id = newSavedMethodId();
+      db.insert(clientPaymentMethods)
+        .values({ id, clientSourceId, isDefault: false, createdAt: now, ...values })
+        .run();
+    }
+    if (makeDefault) setDefaultSavedCard(db, clientSourceId, id);
+    return duplicate;
+  });
 }
 
 /**
@@ -132,17 +295,25 @@ export async function detachReplacedMethod(
   }
 }
 
-export function deleteSavedCard(db: DatabaseClient, clientSourceId: string): void {
-  db.delete(clientPaymentMethods)
-    .where(eq(clientPaymentMethods.clientSourceId, clientSourceId))
-    .run();
+/**
+ * Removes one saved method. When it was the default, the client's newest other method becomes the
+ * default. Templates that named it charge the default from then on (savedMethodForTemplate).
+ */
+export function deleteSavedCard(
+  db: DatabaseClient,
+  row: Pick<SavedCardRow, "id" | "clientSourceId">,
+): void {
+  inTransaction(db, () => {
+    db.delete(clientPaymentMethods).where(eq(clientPaymentMethods.id, row.id)).run();
+    ensureDefault(db, row.clientSourceId);
+  });
 }
 
 /**
  * Forgets a saved bank account Stripe refused to debit because it has no mandate (`mandate_missing`,
  * #658), as a revoked mandate is forgotten: it can't be debited until the client authorizes it again
  * by adding it from their client account, so recurring invoices stop trying it (and emailing about it)
- * and go out with their pay link. Only when that account is still the client's saved method.
+ * and go out with their pay link. Only when that account is still one of the client's saved methods.
  */
 export function forgetMethodWithoutMandate(
   db: DatabaseClient,
@@ -151,9 +322,11 @@ export function forgetMethodWithoutMandate(
   recordEvent: RecordEvent | undefined,
   actor: string,
 ): SavedCardRow | null {
-  const saved = getSavedCard(db, clientSourceId);
-  if (!saved || saved.paymentMethodId !== paymentMethodId) return null;
-  deleteSavedCard(db, saved.clientSourceId);
+  const saved = listSavedCards(db, clientSourceId).find(
+    (r) => r.paymentMethodId === paymentMethodId,
+  );
+  if (!saved) return null;
+  deleteSavedCard(db, saved);
   recordEvent?.("clients.card_removed", actor, {
     clientSourceId: saved.clientSourceId,
     card: cardLabel(saved),
@@ -162,11 +335,14 @@ export function forgetMethodWithoutMandate(
   return saved;
 }
 
-/** Forgets a card that was removed in Stripe (payment_method.detached). */
+/** Forgets a card that was removed in Stripe (payment_method.detached), on every client that had it. */
 export function forgetPaymentMethod(db: DatabaseClient, paymentMethodId: string): void {
-  db.delete(clientPaymentMethods)
+  const rows = db
+    .select()
+    .from(clientPaymentMethods)
     .where(eq(clientPaymentMethods.paymentMethodId, paymentMethodId))
-    .run();
+    .all();
+  for (const row of rows) deleteSavedCard(db, row);
 }
 
 /**
@@ -198,16 +374,18 @@ export function forgetMandate(
           .get()
       : undefined) ??
     null;
-  if (row)
-    db.delete(clientPaymentMethods)
-      .where(eq(clientPaymentMethods.clientSourceId, row.clientSourceId))
-      .run();
+  if (row) deleteSavedCard(db, row);
   return row;
 }
 
 export function savedCardDto(row: SavedCardRow) {
   const bank = isBankMethodType(row.methodType);
   return {
+    /** Freshbos's id for this saved method (what a recurring template names). */
+    id: row.id,
+    /** The client's default method: AutoPay charges it unless a template names another. */
+    isDefault: Boolean(row.isDefault),
+    expired: isSavedCardExpired(row),
     /** "card" or "bank". */
     kind: bank ? ("bank" as const) : ("card" as const),
     methodType: row.methodType ?? "card",
@@ -294,6 +472,8 @@ export type AutoBillState = {
   stripeHasIt?: boolean;
   /** The charge request as sent, when its answer was lost: asked again with its key later. */
   replay?: { key: string; body: string } | null;
+  /** The template named a saved method that was removed, so the client's default was charged (#1252). */
+  usedDefault?: boolean;
   at: string;
 };
 
@@ -690,7 +870,8 @@ export async function autoBillInvoice(
     notify("Stripe isn't set up in Settings → Payments, so no card was charged.", null);
     return { status: "skipped", reason: "stripe-off" };
   }
-  const card = getSavedCard(db, inv.clientSourceId);
+  // The card the invoice's template names, else the client's default (#1252).
+  const { card, fellBack } = savedMethodForInvoice(db, inv, opts.recurringProfileSourceId);
   if (!card) {
     notify(
       "This client has no saved card or bank account yet. When they pay this invoice online, it's saved for next time, or use Request card details on the client's page to ask for one now.",
@@ -747,6 +928,7 @@ export async function autoBillInvoice(
     customerId: card.customerId,
     stripeHasIt: false,
     replay: null,
+    usedDefault: fellBack,
   });
   const charge = () =>
     chargeSavedCardPatiently(stripe, {

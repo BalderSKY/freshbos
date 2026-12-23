@@ -12,8 +12,10 @@
  * - Bank accounts (ACH, Canadian PAD, SEPA Direct Debit) are offered by Checkout when the owner
  *   turned them on in Stripe for the client's currency; the client accepts the mandate on Stripe's
  *   page, and its id is kept with the account. Otherwise it's cards only.
- * - The method is recorded once, as the client's saved method for AutoPay (it replaces the one
- *   before, which is detached in Stripe), from whichever comes first: `checkout.session.completed`,
+ * - The method is recorded once, as one of the client's saved methods for AutoPay (#1252): it
+ *   becomes their default unless the client unticked "Make this my default" (the setup's
+ *   make_default), and the same card saved again replaces its old copy, which is detached in
+ *   Stripe. It's recorded from whichever comes first: `checkout.session.completed`,
  *   `setup_intent.succeeded` (a bank account verified by micro-deposits days later), the client's
  *   return to their account page, or the alarm (runCardSetupReconcileStep) when a webhook was missed.
  *   The `setup:<SetupIntent id>` marker makes it once-only.
@@ -102,6 +104,8 @@ type StartCardSetupInput = {
   startedBy: string;
   /** The browser's id for this click: a retry of it gets the same Checkout from Stripe. */
   requestId?: string | null;
+  /** The method saved becomes the client's default (default true). */
+  makeDefault?: boolean;
   now?: number;
 };
 
@@ -177,7 +181,11 @@ async function startCardSetupOnce(
   const { db } = deps;
   const { client } = input;
   const reused = await reusableOpenSetup(deps, stripe, client.sourceId, input.now ?? Date.now());
-  if (reused) return reused;
+  if (reused) {
+    // The latest click says whether the method becomes the default.
+    updateSetup(db, { sessionId: reused.id }, { makeDefault: input.makeDefault !== false });
+    return reused;
+  }
   let customerId = stripeCustomerFor(db, client.sourceId);
   if (!customerId) {
     const name =
@@ -215,6 +223,7 @@ async function startCardSetupOnce(
       status: "open",
       setupIntentId: null,
       checkAt: now + CARD_SETUP_FIRST_CHECK_MS,
+      makeDefault: input.makeDefault !== false,
       createdAt: iso,
       updatedAt: iso,
     })
@@ -273,7 +282,10 @@ export async function recordCardSetupIntent(
   if (opts.sessionId) updateSetup(db, { sessionId: opts.sessionId }, { setupIntentId });
   // The setup's own row names the client (moved when two clients were merged); else the metadata.
   const row = db
-    .select({ clientSourceId: stripeCardSetups.clientSourceId })
+    .select({
+      clientSourceId: stripeCardSetups.clientSourceId,
+      makeDefault: stripeCardSetups.makeDefault,
+    })
     .from(stripeCardSetups)
     .where(eq(stripeCardSetups.setupIntentId, setupIntentId))
     .get();
@@ -345,11 +357,14 @@ export async function recordCardSetupIntent(
     // The client was deleted since: nothing to save it on.
     if (!client || (client.visibilityState ?? 0) === 1)
       return { result: "ignored" as const, replaced: null };
-    const replaced = storeSavedCard(db, clientSourceId, method);
+    const replaced = storeSavedCard(db, clientSourceId, method, {
+      makeDefault: row?.makeDefault !== false,
+    });
     recordEvent("clients.card_saved", opts.actor, {
       clientSourceId,
       card: cardLabel(method),
       withoutPayment: true,
+      ...(row?.makeDefault === false ? { madeDefault: false } : {}),
       ...(replaced ? { replaced: cardLabel(replaced) } : {}),
     });
     return { result: "saved" as const, replaced };

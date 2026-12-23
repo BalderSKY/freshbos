@@ -69,7 +69,7 @@ import {
   sendEmail,
 } from "../services/email-service";
 import { formatMoney, getBusinessProfile, readSettings } from "../settings-store";
-import { cardLabel, getSavedCard } from "../payments/saved-cards";
+import { cardLabel, listSavedCards } from "../payments/saved-cards";
 import { chargeExtrasFor } from "../payments/refunds";
 import { fromThousandths, toThousandths } from "../../shared/money";
 import { isBankMethodType } from "../stripe";
@@ -2334,20 +2334,17 @@ function clientFailedPaymentEmail(
   const { language, locale, quotes } = clientDocumentLocale(db, client?.sourceId);
   const t = documentTranslator(language, { quotes });
   // "Visa ending 4242" in the client's words, while the method charged is still the saved one.
-  const saved = getSavedCard(db, client?.sourceId);
-  const method =
-    saved && cardLabel(saved) === f.card
-      ? isBankMethodType(saved.methodType)
-        ? saved.last4
-          ? t("bankAccountEnding", { last4: saved.last4 })
-          : t("bankAccount")
-        : t("cardEnding", {
-            brand: saved.brand
-              ? saved.brand.charAt(0).toUpperCase() + saved.brand.slice(1)
-              : "Card",
-            last4: saved.last4 ?? "",
-          })
-      : f.card || t(f.bank ? "bankAccount" : "savedCard");
+  const saved = listSavedCards(db, client?.sourceId).find((m) => cardLabel(m) === f.card);
+  const method = saved
+    ? isBankMethodType(saved.methodType)
+      ? saved.last4
+        ? t("bankAccountEnding", { last4: saved.last4 })
+        : t("bankAccount")
+      : t("cardEnding", {
+          brand: saved.brand ? saved.brand.charAt(0).toUpperCase() + saved.brand.slice(1) : "Card",
+          last4: saved.last4 ?? "",
+        })
+    : f.card || t(f.bank ? "bankAccount" : "savedCard");
   const retryDate = retrying ? clientDate(ctx, f.retryAt ?? null, locale) : "";
   const email = composeClientEmail(ctx, "payment_failed", {
     client,

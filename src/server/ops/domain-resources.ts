@@ -1015,6 +1015,14 @@ function assertRecurringAutoBillAllowed(
   )
     throw new OpError(403, billingError);
 
+  // Which saved card AutoPay charges (#1252).
+  const nextMethod = firstDefined(flat, ["savedPaymentMethodId", "saved_payment_method_id"]);
+  if (
+    nextMethod !== undefined &&
+    stringOrNull(nextMethod) !== stringOrNull(existing.savedPaymentMethodId)
+  )
+    throw new OpError(403, billingError);
+
   const nextCurrency = firstDefined(flat, ["currencyCode", "currency_code"]);
   if (
     nextCurrency !== undefined &&

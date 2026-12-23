@@ -2144,6 +2144,65 @@ export const MIGRATIONS: Migration[] = [
       markImportedMembers(db);
     },
   },
+  {
+    id: 66,
+    name: "several_saved_payment_methods",
+    // Several saved cards and bank accounts per client (#1252): client_payment_methods gets its own
+    // id (it was keyed by client) and an is_default flag, at most one per client. Every existing row
+    // stays as its client's default. Recurring templates can name the method AutoPay charges
+    // (saved_payment_method_id; null = the default), and a card setup says whether the method it
+    // saves becomes the default. Safe to re-run.
+    up(db) {
+      const columns = (table: string) =>
+        new Set(
+          (db.prepare(`PRAGMA table_info("${table}")`).all() as Array<{ name: string }>).map(
+            (row) => row.name,
+          ),
+        );
+      if (!columns("client_payment_methods").has("id")) {
+        db.exec(`
+          CREATE TABLE client_payment_methods_new (
+            id TEXT PRIMARY KEY DEFAULT ('cpm_' || lower(hex(randomblob(10)))),
+            client_source_id TEXT NOT NULL,
+            is_default INTEGER NOT NULL DEFAULT 0,
+            provider TEXT NOT NULL,
+            customer_id TEXT NOT NULL,
+            payment_method_id TEXT NOT NULL,
+            brand TEXT,
+            last4 TEXT,
+            exp_month INTEGER,
+            exp_year INTEGER,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            method_type TEXT NOT NULL DEFAULT 'card',
+            bank_name TEXT,
+            mandate_id TEXT
+          );
+          INSERT INTO client_payment_methods_new (
+            id, client_source_id, is_default, provider, customer_id, payment_method_id, brand, last4,
+            exp_month, exp_year, created_at, updated_at, method_type, bank_name, mandate_id
+          )
+          SELECT 'cpm_' || lower(hex(randomblob(10))), client_source_id, 1, provider, customer_id,
+            payment_method_id, brand, last4, exp_month, exp_year, created_at, updated_at,
+            COALESCE(method_type, 'card'), bank_name, mandate_id
+          FROM client_payment_methods;
+          DROP TABLE client_payment_methods;
+          ALTER TABLE client_payment_methods_new RENAME TO client_payment_methods;
+        `);
+      }
+      db.exec(`
+        CREATE INDEX IF NOT EXISTS client_payment_methods_pm_idx ON client_payment_methods (payment_method_id);
+        CREATE UNIQUE INDEX IF NOT EXISTS client_payment_methods_client_pm_unique
+          ON client_payment_methods (client_source_id, payment_method_id);
+        CREATE UNIQUE INDEX IF NOT EXISTS client_payment_methods_default_unique
+          ON client_payment_methods (client_source_id) WHERE is_default = 1;
+      `);
+      if (!columns("recurring_profiles").has("saved_payment_method_id"))
+        db.exec(`ALTER TABLE recurring_profiles ADD COLUMN saved_payment_method_id TEXT`);
+      if (!columns("stripe_card_setups").has("make_default"))
+        db.exec(`ALTER TABLE stripe_card_setups ADD COLUMN make_default INTEGER`);
+    },
+  },
 ];
 
 /** Migration 60's partial index (also in ./schema.ts). */

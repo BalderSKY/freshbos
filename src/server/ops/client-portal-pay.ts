@@ -35,9 +35,12 @@ import {
   clientUsesAutoBill,
   deleteSavedCard,
   getSavedCard,
+  getSavedCardById,
+  listSavedCards,
   padPayerType,
   paymentTypeFor,
   savedCardDto,
+  setDefaultSavedCard,
   storeSavedCard,
 } from "../payments/saved-cards";
 import type { SavedCardRow } from "../payments/saved-cards";
@@ -582,68 +585,122 @@ export function recordPortalInvoicesPayment(
 // Saved card
 // ---------------------------------------------------------------------------
 
-/** GET /api/portal/saved-card: the card saved for the signed-in client (brand, last 4, expiry). */
+/**
+ * GET /api/portal/saved-card: the signed-in client's saved cards and bank accounts (brand, last 4,
+ * expiry). `data` is the default one (as before #1252), `methods` all of them, the default first.
+ */
 export const portalSavedCard = defineOp({
   access: "public",
   run: (ctx) => {
     publicRateLimit(ctx, "portal-card", 60);
     const { client, role } = requireFullPortalAccess(ctx);
-    const card = getSavedCard(ctx.db, client.sourceId);
+    const methods = listSavedCards(ctx.db, client.sourceId);
+    const card = methods.find((m) => m.isDefault) ?? methods[0] ?? null;
     return {
       ok: true as const,
       data: card ? savedCardDto(card) : null,
+      methods: methods.map(savedCardDto),
       autoBill: clientUsesAutoBill(ctx.db, client.sourceId),
-      // The account holder can add or update a payment method without paying (card-setup.ts).
-      // Not when the Stripe account can't charge the client's currency (a KWD client): a saved card
-      // could never pay their invoices.
+      // The account holder can add a payment method without paying (card-setup.ts), remove one or
+      // pick the default. Not when the Stripe account can't charge the client's currency (a KWD
+      // client): a saved card could never pay their invoices.
       canAdd:
         role === "holder" &&
         onlinePaymentProviders(
           ctx,
           (client.currencyCode || getBusinessProfile(ctx.db).currency || "USD").toUpperCase(),
         ).stripe,
+      /** Only the account holder manages the saved methods (removes one, picks the default). */
+      canManage: role === "holder",
       verifying: hasVerifyingSetup(ctx.db, client.sourceId),
     };
   },
 });
 
-/** DELETE /api/portal/saved-card: the client removes their saved card (detached in Stripe too). */
+/** The holder's own saved method, for a change only the account holder may make. */
+function holderMethod(ctx: OpContext, methodId: string | null, what: string) {
+  const auth = requireFullPortalAccess(ctx);
+  // The client's automatic payments are for the client, not a team member they invited.
+  if (auth.role !== "holder")
+    throw new OpError(403, `Only the account holder can ${what}.`, {
+      code: "not_account_holder",
+    });
+  const card = methodId
+    ? getSavedCardById(ctx.db, auth.client.sourceId, methodId)
+    : getSavedCard(ctx.db, auth.client.sourceId);
+  if (!card) throw new OpError(404, "No saved card");
+  return { ...auth, card };
+}
+
+async function portalRemove(ctx: OpContext, methodId: string | null) {
+  const { client, session, card } = holderMethod(ctx, methodId, "remove a saved card");
+  const stripe = getStripeConfig(ctx);
+  if (stripe) {
+    try {
+      await detachStripePaymentMethod(stripe, card.paymentMethodId);
+    } catch (err) {
+      ctx.services.recordEvent("stripe.card_remove_failed", "client-portal", {
+        clientSourceId: client.sourceId,
+        message: (err instanceof Error ? err.message : String(err)).slice(0, 500),
+      });
+      throw new OpError(502, "The card couldn't be removed. Please try again later.", {
+        code: "card_remove_failed",
+      });
+    }
+  }
+  // Read again: it may have been removed while Stripe answered.
+  const current = getSavedCardById(ctx.db, client.sourceId, card.id);
+  if (current) deleteSavedCard(ctx.db, current);
+  ctx.services.recordEvent("clients.card_removed", "client-portal", {
+    clientSourceId: client.sourceId,
+    card: cardLabel(card),
+    removedBy: session.email,
+    stripeDetached: Boolean(stripe),
+  });
+  return {
+    ok: true as const,
+    methods: listSavedCards(ctx.db, client.sourceId).map(savedCardDto),
+  };
+}
+
+/** DELETE /api/portal/saved-card: the client removes their default saved card (detached in Stripe too). */
 export const portalRemoveSavedCard = defineOp({
   access: "public",
   run: async (ctx) => {
     publicRateLimit(ctx, "portal-card-remove", 10);
-    const { client, session, role } = requireFullPortalAccess(ctx);
-    // Turning off the client's automatic payments is for the client, not a team member they invited.
-    if (role !== "holder")
-      throw new OpError(403, "Only the account holder can remove the saved card.", {
-        code: "not_account_holder",
-      });
-    const card = getSavedCard(ctx.db, client.sourceId);
-    if (!card) throw new OpError(404, "No saved card");
-    const stripe = getStripeConfig(ctx);
-    if (stripe) {
-      try {
-        await detachStripePaymentMethod(stripe, card.paymentMethodId);
-      } catch (err) {
-        ctx.services.recordEvent("stripe.card_remove_failed", "client-portal", {
-          clientSourceId: client.sourceId,
-          message: (err instanceof Error ? err.message : String(err)).slice(0, 500),
-        });
-        throw new OpError(502, "The card couldn't be removed. Please try again later.", {
-          code: "card_remove_failed",
-        });
-      }
-    }
-    // Only this card: a new one saved while Stripe answered stays.
-    const current = getSavedCard(ctx.db, client.sourceId);
-    if (current?.paymentMethodId === card.paymentMethodId) deleteSavedCard(ctx.db, client.sourceId);
-    ctx.services.recordEvent("clients.card_removed", "client-portal", {
+    return portalRemove(ctx, null);
+  },
+});
+
+export const PortalSavedMethodInput = z.object({ methodId: z.string().min(1).max(100) });
+
+/** DELETE /api/portal/saved-cards/:methodId: the client removes one of their saved methods. */
+export const portalRemoveSavedMethod = defineOp({
+  access: "public",
+  input: PortalSavedMethodInput,
+  run: async (ctx, { methodId }) => {
+    publicRateLimit(ctx, "portal-card-remove", 10);
+    return portalRemove(ctx, methodId);
+  },
+});
+
+/** POST /api/portal/saved-cards/:methodId/default: the client picks the card AutoPay charges by default. */
+export const portalSetDefaultSavedMethod = defineOp({
+  access: "public",
+  input: PortalSavedMethodInput,
+  run: (ctx, { methodId }) => {
+    publicRateLimit(ctx, "portal-card-default", 20);
+    const { client, session, card } = holderMethod(ctx, methodId, "change the default card");
+    setDefaultSavedCard(ctx.db, client.sourceId, card.id);
+    ctx.services.recordEvent("clients.card_default_set", "client-portal", {
       clientSourceId: client.sourceId,
       card: cardLabel(card),
-      removedBy: session.email,
-      stripeDetached: Boolean(stripe),
+      changedBy: session.email,
     });
-    return { ok: true as const };
+    return {
+      ok: true as const,
+      methods: listSavedCards(ctx.db, client.sourceId).map(savedCardDto),
+    };
   },
 });
 
@@ -651,4 +708,6 @@ export const clientPortalPayOps = {
   "portal.checkout": portalCheckout,
   "portal.savedCard": portalSavedCard,
   "portal.removeSavedCard": portalRemoveSavedCard,
+  "portal.removeSavedMethod": portalRemoveSavedMethod,
+  "portal.setDefaultSavedMethod": portalSetDefaultSavedMethod,
 } as const;

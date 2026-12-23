@@ -15,8 +15,8 @@
  * - Contacts move (an address the kept client already has is not added twice). The duplicate's own
  *   email becomes a contact, so the people who used it still get documents and can still sign in.
  * - Client portal access moves: the client's invited team, open sessions and sign-in links.
- * - The saved card moves when the kept client has none. When both have one, the kept client's card
- *   stays and the duplicate's is removed (and detached in Stripe afterwards).
+ * - Saved cards and bank accounts move: the kept client has both clients' (#1252). Its default
+ *   stays the default, or the duplicate's becomes it when it had none.
  * - The duplicate's draft invoices and estimates take the kept client's name, address, tax number
  *   and email, as if they had been written for it. Sent documents keep what they were issued with.
  * - The duplicate is deleted (it stays in Deleted, marked as merged, and can't be merged again),
@@ -35,14 +35,12 @@ import {
   remapClientAccess,
 } from "../../shared/client-access";
 import { isRecord } from "../app-helpers";
-import { cardLabel, getSavedCard } from "../payments/saved-cards";
+import { getSavedCard } from "../payments/saved-cards";
 import { inTransaction, recomputeClientBalances } from "../repositories/resources";
 import { moveClientPortalRows } from "../services/client-portal-store";
 import { readSettings, writeSettingsSection } from "../settings-store";
-import { detachStripePaymentMethod } from "../stripe";
 import { clientDisplayName } from "./client-portal";
 import { sessionOf } from "./domain-shared";
-import { getStripeConfig } from "./public-shared";
 import { assertVisible } from "./record-scope";
 import { POSSIBLE_DUPLICATES } from "./stripe";
 import { defineOp, OpError } from "./types";
@@ -229,10 +227,7 @@ function moveContacts(ctx: OpContext, keep: ClientRow, dup: ClientRow): number {
 const isDraft = (...values: Array<string | null | undefined>) =>
   values.some((v) => lc(v) === "draft");
 
-type Merged = {
-  counts: Counts;
-  droppedCard: { paymentMethodId: string; label: string } | null;
-};
+type Merged = { counts: Counts };
 
 /** Moves everything of `dup` onto `keep` and deletes `dup`. Runs inside one transaction. */
 export function mergeClientRecords(ctx: OpContext, keep: ClientRow, dup: ClientRow): Merged {
@@ -296,25 +291,25 @@ export function mergeClientRecords(ctx: OpContext, keep: ClientRow, dup: ClientR
   sqlite.prepare("DELETE FROM client_portal_members WHERE client_source_id = ?").run(dup.sourceId);
   moveClientPortalRows(sqlite, dup.sourceId, keep.sourceId);
 
-  // Saved card: one per client.
-  let droppedCard: Merged["droppedCard"] = null;
-  const dupCard = getSavedCard(ctx.db, dup.sourceId);
-  if (dupCard) {
-    if (getSavedCard(ctx.db, keep.sourceId)) {
-      droppedCard = { paymentMethodId: dupCard.paymentMethodId, label: cardLabel(dupCard) };
-      sqlite
-        .prepare("DELETE FROM client_payment_methods WHERE client_source_id = ?")
-        .run(dup.sourceId);
-      counts.savedCard = 0;
-    } else {
-      sqlite
-        .prepare(
-          "UPDATE client_payment_methods SET client_source_id = ? WHERE client_source_id = ?",
-        )
-        .run(keep.sourceId, dup.sourceId);
-      counts.savedCard = 1;
-    }
-  }
+  // Saved cards and bank accounts (#1252): all of the duplicate's move to the kept client. The kept
+  // client's default stays the default (the duplicate's becomes it when the kept client had none).
+  // The same Stripe method on both is kept once. Templates that named one keep naming it.
+  const keepHasDefault = Boolean(getSavedCard(ctx.db, keep.sourceId));
+  sqlite
+    .prepare(
+      `DELETE FROM client_payment_methods WHERE client_source_id = ? AND payment_method_id IN
+        (SELECT payment_method_id FROM client_payment_methods WHERE client_source_id = ?)`,
+    )
+    .run(dup.sourceId, keep.sourceId);
+  if (keepHasDefault)
+    sqlite
+      .prepare("UPDATE client_payment_methods SET is_default = 0 WHERE client_source_id = ?")
+      .run(dup.sourceId);
+  counts.savedCard = changes(
+    sqlite
+      .prepare("UPDATE client_payment_methods SET client_source_id = ? WHERE client_source_id = ?")
+      .run(keep.sourceId, dup.sourceId),
+  );
   // Cards being saved without a payment (card-setup.ts) are recorded on the client that's kept.
   sqlite
     .prepare("UPDATE stripe_card_setups SET client_source_id = ? WHERE client_source_id = ?")
@@ -339,7 +334,7 @@ export function mergeClientRecords(ctx: OpContext, keep: ClientRow, dup: ClientR
 
   recomputeClientBalances(ctx.db, keep.sourceId);
   recomputeClientBalances(ctx.db, dup.sourceId);
-  return { counts, droppedCard };
+  return { counts };
 }
 
 export const mergeClients = defineOp({
@@ -365,29 +360,9 @@ export const mergeClients = defineOp({
         mergedClientSourceId: dup.sourceId,
         mergedClientName: clientDisplayName(dup),
         moved: merged.counts,
-        removedCard: merged.droppedCard?.label ?? null,
       });
       return { ...merged, keepName: clientDisplayName(keep), dupName: clientDisplayName(dup) };
     });
-
-    // Detach the card that was dropped (the kept client's card stays). After the commit, best
-    // effort: the merge has happened either way.
-    let cardDetached: boolean | null = null;
-    if (result.droppedCard) {
-      const stripe = getStripeConfig(ctx);
-      cardDetached = false;
-      if (stripe) {
-        try {
-          await detachStripePaymentMethod(stripe, result.droppedCard.paymentMethodId);
-          cardDetached = true;
-        } catch (err) {
-          ctx.services.recordEvent("stripe.card_remove_failed", "domain-api", {
-            clientSourceId: duplicateSourceId,
-            message: (err instanceof Error ? err.message : String(err)).slice(0, 500),
-          });
-        }
-      }
-    }
 
     return {
       ok: true as const,
@@ -397,8 +372,10 @@ export const mergeClients = defineOp({
         mergedSourceId: duplicateSourceId,
         mergedName: result.dupName,
         moved: result.counts,
-        removedCard: result.droppedCard?.label ?? null,
-        cardDetached,
+        // Both clients' saved cards are kept since #1252: nothing is removed or detached. Kept
+        // (always null) for older callers.
+        removedCard: null,
+        cardDetached: null,
       },
     };
   },

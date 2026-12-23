@@ -197,8 +197,11 @@ export const portalPaySaved = defineOp({
         formatCurrencyMinor(amountMinor, currency),
         input.requestId,
         actor,
-        // After the invoice is claimed, so nothing can start a charge while the Checkout closes.
-        (claimed) => closeCheckoutFor(ctx, stripe, claimed),
+        {
+          savedMethodId: card.id,
+          // After the invoice is claimed, so nothing can start a charge while the Checkout closes.
+          closeOthers: (claimed) => closeCheckoutFor(ctx, stripe, claimed),
+        },
       );
       const { status, card: method, amount } = res.data;
       // Only what the page needs: never Stripe's ids or its own decline text (the page translates).

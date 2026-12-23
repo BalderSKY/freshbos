@@ -78,6 +78,8 @@ export const domainOps = {
 
   "clients.savedCard": savedCards.get,
   "clients.removeSavedCard": savedCards.remove,
+  "clients.removeSavedMethod": savedCards.removeMethodOp,
+  "clients.setDefaultSavedMethod": savedCards.setDefault,
   "invoices.autoPay": savedCards.autoPay,
   "invoices.retryAutoPay": savedCards.retryAutoPay,
   "invoices.chargeInfo": virtualTerminal.info,
