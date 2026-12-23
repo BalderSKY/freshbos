@@ -34,6 +34,7 @@ import { ClientPicker } from "../client-picker";
 import { noServiceLabel } from "../../pages/ops/project-services";
 import { NoteField } from "../form-bits";
 import { useToast } from "../toast";
+import { acceptsIncoming, newTabId, readTimerStamp, stampTimer } from "./timer-tab-sync";
 
 export type { TimerPreset } from "../../../shared/timer";
 
@@ -104,9 +105,14 @@ function loadTimerState(userId?: string): StoredTimerState {
 function parseTimerState(raw: string | null, userId?: string): StoredTimerState {
   if (!raw) return DEFAULT_STATE;
   try {
-    const parsed = JSON.parse(raw) as Partial<StoredTimerState> & { serviceName?: string };
+    const parsed = JSON.parse(raw) as Partial<StoredTimerState> & {
+      serviceName?: string;
+      rev?: unknown;
+      tabId?: unknown;
+    };
     if (parsed.ownerUserId && userId && parsed.ownerUserId !== userId) return DEFAULT_STATE;
-    const { serviceName: _legacyServiceName, ...rest } = parsed;
+    // rev and tabId stamp the stored copy (#1245); they aren't part of the timer.
+    const { serviceName: _legacyServiceName, rev: _rev, tabId: _tabId, ...rest } = parsed;
     return { ...DEFAULT_STATE, ...rest };
   } catch {
     return DEFAULT_STATE;
@@ -253,8 +259,22 @@ export function FloatingTimer({ popout = false }: { popout?: boolean } = {}) {
   const qc = useQueryClient();
   const session = useSession();
   const userId = session.state?.user?.id;
-  const [state, setState] = useState<StoredTimerState>(() => loadTimerState(userId));
+  // Read once: whether this business already has a stored timer, and its stamp (#1245).
+  const [initial] = useState(() => {
+    const raw = readStorage(storageKey());
+    return { raw, state: loadTimerState(userId) };
+  });
+  const [state, setState] = useState<StoredTimerState>(initial.state);
   const stateRef = useRef(state);
+  /** This tab's id and the highest revision it has written or seen (see timer-tab-sync.ts). */
+  const tabIdRef = useRef<string | null>(null);
+  tabIdRef.current ??= newTabId();
+  const revRef = useRef(readTimerStamp(initial.raw)?.rev ?? 0);
+  /**
+   * The state that storage already holds: loaded on open or received from another tab. It is never
+   * written back, so a tab can't put an older copy over another tab's newer edits (#1245).
+   */
+  const inStorageRef = useRef<StoredTimerState | null>(initial.raw !== null ? initial.state : null);
   useEffect(() => {
     stateRef.current = state;
   }, [state]);
@@ -375,10 +395,15 @@ export function FloatingTimer({ popout = false }: { popout?: boolean } = {}) {
       ) {
         return;
       }
+      const localRaw = readStorage(storageKey());
       const local = loadTimerState(userId);
       const localActive = isActiveTimer(local);
       // Unsynced local timer (offline edit, pre-#695 localStorage, or test seed): push it up.
       if (localActive && local.syncedToServer !== true) {
+        // Another open tab wrote it and is syncing it: pushing its copy from here could land on
+        // the server after that tab's newer one (#1245).
+        const writer = readTimerStamp(localRaw)?.tabId;
+        if (writer && writer !== tabIdRef.current) return;
         const toPush: StoredTimerState = {
           ...local,
           ownerUserId: userId,
@@ -501,9 +526,16 @@ export function FloatingTimer({ popout = false }: { popout?: boolean } = {}) {
     if (movedClient) updateLocal((prev) => ({ ...prev, clientSourceId: movedClient }));
   }, [movedClient, updateLocal]);
 
-  // Persist state changes to localStorage mirror.
+  // Persist this tab's own changes to the localStorage mirror, stamped with the next revision.
+  // A state that came from storage (on open, or from another tab) is not written back (#1245).
   useEffect(() => {
-    writeStorage(storageKey(), JSON.stringify(state));
+    if (state === inStorageRef.current) return;
+    inStorageRef.current = state;
+    revRef.current += 1;
+    writeStorage(
+      storageKey(),
+      stampTimer(state, { rev: revRef.current, tabId: tabIdRef.current! }),
+    );
   }, [state]);
 
   // Pull from server on mount, window focus, tab visibility restore, and periodically while visible.
@@ -548,12 +580,28 @@ export function FloatingTimer({ popout = false }: { popout?: boolean } = {}) {
   useEffect(() => {
     const onStorage = (e: StorageEvent) => {
       if (e.key !== storageKey()) return;
+      const incoming = readTimerStamp(e.newValue);
+      if (!acceptsIncoming(incoming, { rev: revRef.current, tabId: tabIdRef.current! })) {
+        // An older copy landed after this tab's newer change: keep the change and store it again,
+        // with a higher revision, so every tab ends up with it (#1245).
+        revRef.current += 1;
+        inStorageRef.current = stateRef.current;
+        writeStorage(
+          storageKey(),
+          stampTimer(stateRef.current, { rev: revRef.current, tabId: tabIdRef.current! }),
+        );
+        return;
+      }
+      if (incoming) revRef.current = Math.max(revRef.current, incoming.rev);
+      // A server sync this tab started no longer applies: its result mustn't change the new state.
+      localSeqRef.current += 1;
       if (syncDebounceRef.current !== null) {
         window.clearTimeout(syncDebounceRef.current);
         syncDebounceRef.current = null;
       }
       pendingSyncRef.current = null;
       const next = loadTimerState(userId);
+      inStorageRef.current = next;
       stateRef.current = next;
       setState(next);
       // The other tab logged its time (or reset it): show the entry in this tab's lists too.
