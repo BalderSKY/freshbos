@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { assertDemoTemplateRoom } from "../demo/limits";
 import { documentStyleForUpdate } from "../../shared/document-style";
 import { invalidDateMessage, isRealIsoDate, isRealIsoDay } from "../../shared/iso-date";
 import { lineTimeEntryIds } from "../../shared/line-time-entries";
@@ -9903,6 +9904,7 @@ function createTypedResourceImpl(
     case "invoiceProfiles":
     case "recurringProfiles": {
       // IDs are always generated server-side; client-supplied IDs are ignored.
+      assertDemoTemplateRoom(db, recurringProfiles);
       const sourceId = nextNumericSourceId(db, recurringProfiles);
       const clientSourceId = str(body.clientSourceId ?? body.customerid ?? body.clientid);
       const profileNumber =
@@ -9983,6 +9985,7 @@ function createTypedResourceImpl(
 
     case "retainers": {
       // IDs are always generated server-side; client-supplied IDs are ignored.
+      assertDemoTemplateRoom(db, retainers);
       const sourceId = nextNumericSourceId(db, retainers);
       const clientSourceId = str(body.clientSourceId ?? body.clientid ?? body.customerid);
       const title = str(body.title ?? body.name ?? body.description) ?? "Monthly Retainer";

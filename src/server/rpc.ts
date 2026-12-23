@@ -8,7 +8,7 @@
  */
 import { env, exports } from "cloudflare:workers";
 import type { ZodType } from "zod";
-import { MAX_UPLOAD_BYTES } from "./file-storage";
+import { businessBucketKey, MAX_UPLOAD_BYTES } from "./file-storage";
 import { LIST_PAGE_ROWS } from "./list-paging";
 import type { OpInput, OpName, OpOutput } from "./ops";
 import type { OpResult, RequestMeta } from "./ops/types";
@@ -23,6 +23,7 @@ import { BodyTooLargeError, readLimitedText } from "./request-body";
 import { businessTarget, personsBusiness } from "./business-routing";
 import type { BusinessTarget } from "./business-routing";
 import { BUSINESS_COOKIE, CLEAR_BUSINESS_COOKIE, NOT_MEMBER_HEADER } from "./business-id";
+import { demoEndedResult } from "./demo/lifecycle";
 import { PRIMARY_DO_NAME } from "./directory/identity";
 
 /** Default JSON body limit; uploads use `UPLOAD_BODY_LIMIT`. */
@@ -109,7 +110,7 @@ async function fallBack<K extends OpName>(
   const target = (await personsBusiness(request, exclude).catch(() => null)) ?? primaryTarget();
   const result = await callAt(request, target, op, input, method);
   const id = target.doName === PRIMARY_DO_NAME ? null : target.businessId;
-  return {
+  return ranIn(target, {
     ...result,
     headers: [
       ...result.headers,
@@ -121,12 +122,45 @@ async function fallBack<K extends OpName>(
       ],
       [BUSINESS_SWITCHED_HEADER, id ?? ""],
     ],
-  };
+  });
+}
+
+/**
+ * The business each op result was produced in (callOp may run an op somewhere other than the
+ * business the request names: fallBack). Whatever a route does next for that op (reading its
+ * files from R2, restarting its object) must happen in that same business, never one worked
+ * out from the request again.
+ */
+const resultBusiness = new WeakMap<object, BusinessTarget>();
+
+function ranIn<T extends object>(target: BusinessTarget, result: T): T {
+  resultBusiness.set(result, target);
+  return result;
+}
+
+/** The business an op result from callOp came from, or null for one that ran nowhere (404). */
+export function businessOfResult(result: object): BusinessTarget | null {
+  return resultBusiness.get(result) ?? null;
+}
+
+/**
+ * The R2 key of `key` in the business `result` (from callOp) ran in, as the object itself keys it
+ * (src/server/file-storage.ts businessBucketKey). Throws when the result ran in no business.
+ */
+export function resultBucketKey(result: object, key: string): string {
+  const target = businessOfResult(result);
+  if (!target) throw new Error("Unknown business");
+  return businessBucketKey(target.doName === PRIMARY_DO_NAME ? null : target.businessId, key);
 }
 
 /** The result, with the stale remembered business (`freshbos_business` cookie) cleared. */
 function withClearedCookie<T>(result: OpResult<T>): OpResult<T> {
   return { ...result, headers: [...result.headers, ["Set-Cookie", CLEAR_BUSINESS_COOKIE]] };
+}
+
+/** No such business. In the public demo that is one that has ended (docs/demo.md). */
+function unknownBusiness(): OpResult<never> {
+  return loadRuntimeConfig(env).runtimeEnv.demo ? demoEndedResult() : UNKNOWN_BUSINESS;
 }
 
 const UNKNOWN_BUSINESS: OpResult<never> = {
@@ -167,18 +201,19 @@ async function routedCall<K extends OpName>(
   const reachable = ALWAYS_REACHABLE.has(op);
   // Signing in, checking the session, signing out and the business list always work (#693, #748):
   // a tab or cookie naming a business that's gone moves to one the person belongs to.
-  if (!target) return reachable ? fallBack(request, null, op, input, method) : UNKNOWN_BUSINESS;
+  if (!target) return reachable ? fallBack(request, null, op, input, method) : unknownBusiness();
   if (target.staleCookie) return fallBack(request, null, op, input, method);
   const result = await callAt(request, target, op, input, method);
   // A business the person no longer belongs to: forget it and use one they do.
   const denied =
     (!result.ok && result.status === 403 && result.details?.business === "denied") ||
-    result.headers.some(([name]) => name === NOT_MEMBER_HEADER);
+    result.headers.some(([name]) => name === NOT_MEMBER_HEADER) ||
+    (!result.ok && result.status === 410 && result.details?.demo === "ended");
   if (denied && (target.source === "cookie" || reachable)) {
     await result.body?.cancel();
     return fallBack(request, target.businessId, op, input, method);
   }
-  return result;
+  return ranIn(target, result);
 }
 
 /**
@@ -187,19 +222,21 @@ async function routedCall<K extends OpName>(
  * activity log entry. Never throws: the restore happens whatever the follow-up does.
  */
 export async function restartWithRestore(
-  request: Request,
+  target: Pick<BusinessTarget, "doName"> | null,
   carry: RestoreCarry | null,
 ): Promise<void> {
-  const target = await requestStub(request);
+  // The object whose op scheduled the restore (businessOfResult), never one worked out again from
+  // the request: that may name another business than the one the op ran in.
   if (!target) return;
+  const stub = databaseStub(target.doName);
   try {
-    await target.stub.restart();
+    await stub.restart(carry?.doName ?? target.doName);
   } catch {
     // Expected: ctx.abort() ends the call.
   }
   if (!carry) return;
   try {
-    await target.stub.afterRestore(carry);
+    await stub.afterRestore(carry);
   } catch (err) {
     console.error("Recording the restore on the restarted database failed", err);
   }
@@ -529,9 +566,9 @@ export function apiHandlers(handlers: Partial<Record<Method, Handler>>) {
         return finalize(errorResponse(403, "Cross-origin request blocked"), request, policy);
       try {
         // Errors reported from this request carry the route pattern, never the full URL.
-        tagErrors({
+        tagErrors(() => ({
           route: `${request.method} ${routePattern(new URL(request.url).pathname, ctx.params)}`,
-        });
+        }));
         return finalize(await handler(ctx), request, policy);
       } catch (err) {
         if (err instanceof ApiError || err instanceof BodyTooLargeError)

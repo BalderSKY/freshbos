@@ -188,7 +188,15 @@ export function RecurringScheduleFields({
   const set = <K extends keyof ScheduleValues>(k: K, v: ScheduleValues[K]) =>
     onChange({ ...value, [k]: v });
   return (
-    <div className="form-grid">
+    // Expenses can have a date in either column. Stack when two 140px dates won't fit.
+    <div
+      className="form-grid phone-stack"
+      style={{
+        gridTemplateColumns: allowUntil
+          ? "repeat(auto-fit, minmax(max(140px, 40%), 1fr))"
+          : "minmax(140px, 1fr) minmax(0, 1fr)",
+      }}
+    >
       <Field label={noun === "invoice" ? "Next Issue Date" : "Next Expense Date"} required>
         <DatePicker value={value.nextDate} onChange={(v) => set("nextDate", v)} />
       </Field>
@@ -241,7 +249,8 @@ export function RecurringScheduleFields({
         />
       </Field>
       {value.howMany === "count" && (
-        <Field label={`${Noun}s Remaining`}>
+        // No line break in the label: it would push this field below How Many? in a narrow panel.
+        <Field label={`${Noun}s\u00a0Remaining`}>
           <DecimalInput
             className="input"
             maxDecimals={0}

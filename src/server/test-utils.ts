@@ -18,7 +18,7 @@ import { createSqliteFileStorage } from "./storage/sqlite-file-storage";
 import { startFetch } from "./start-test-harness";
 import type { StartBackend, TestWorld } from "./start-test-harness";
 import { createTestDirectory } from "./directory/test-directory";
-import { identityProfile, PRIMARY_DO_NAME } from "./directory/identity";
+import { identityProfile, PRIMARY_DO_NAME, recordMemberAuthEvent } from "./directory/identity";
 import type { TestDirectory } from "./directory/test-directory";
 import { SESSION_COOKIE_NAME } from "./services/auth-store";
 
@@ -132,6 +132,10 @@ export function createTestApp(
     businessDoName: doName,
     stopPushIn: async (name, userSourceId, endpoint) =>
       stopPush(world.backends.get(name)!.services.db, userSourceId, endpoint),
+    recordAuthEventIn: async (name, event) => {
+      const other = world.backends.get(name);
+      if (other) recordMemberAuthEvent(other.services, event);
+    },
   };
   configureEmailRuntime({ runtime: env.runtime, env: env.vars });
   // Process-wide, like the Durable Object's startup: an app without the key really has no encryption.
@@ -143,6 +147,18 @@ export function createTestApp(
   const vars: Record<string, string> = env.production ? {} : { ENVIRONMENT: "development" };
   if (env.appUrl) vars.APP_URL = env.appUrl;
   if (env.allowedOrigins.length) vars.ALLOWED_ORIGINS = env.allowedOrigins.join(",");
+  if (env.demo) {
+    const { ttlMs, maxActive, maxPerIpPerDay, turnstile } = env.demo;
+    Object.assign(vars, {
+      DEMO_MODE: "1",
+      DEMO_TTL_HOURS: String(ttlMs / 3_600_000),
+      DEMO_MAX_ACTIVE: String(maxActive),
+      DEMO_MAX_PER_IP_PER_DAY: String(maxPerIpPerDay),
+      ...(turnstile
+        ? { TURNSTILE_SITE_KEY: turnstile.siteKey, TURNSTILE_SECRET_KEY: turnstile.secretKey }
+        : {}),
+    });
+  }
   // The Worker reads the same secret (refuseWrongAdminToken) as the Durable Object.
   if (options.adminToken) vars.ADMIN_SEED_TOKEN = options.adminToken;
   const backend: StartBackend = {

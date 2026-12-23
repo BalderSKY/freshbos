@@ -7,6 +7,7 @@
  */
 import { businessLinkParam, nonPrimaryBusinessId } from "../business-context";
 import { oneAtATime } from "../payments/charge-lock";
+import { recordEstimateAcceptance } from "../repositories/estimate-acceptance";
 import { settleTypedCharge } from "../payments/virtual-terminal";
 import { and, asc, eq, sql } from "drizzle-orm";
 import { z } from "zod";
@@ -68,7 +69,12 @@ import {
 import { listDocumentAttachments } from "../repositories/files";
 import { invoiceLateFeeMinor, invoiceSchedule } from "../repositories/payment-schedule";
 import type { AttachmentDocumentKind } from "../repositories/files";
-import { getOrCreatePublicToken, resolvePublicToken } from "../services/auth-store";
+import {
+  getOrCreatePublicToken,
+  isLimitedEstimateToken,
+  isLimitedInvoiceToken,
+  resolvePublicToken,
+} from "../services/auth-store";
 import type { PublicEntityType } from "../services/auth-store";
 import {
   generateEstimatePdfBuffer,
@@ -79,6 +85,7 @@ import { clientDocumentLocale } from "../document-locale";
 import { loadDocumentLogo } from "../services/document-assets";
 import {
   loadProposalImages,
+  oneProposalPdfAtATime,
   readProposalImage,
   storedProposalSections,
 } from "../services/proposal-images";
@@ -128,7 +135,7 @@ import {
   settingsOf,
   totalsFor,
 } from "./public-shared";
-import { readDocumentAttachment } from "./document-attachments";
+import { locateDocumentAttachment, readDocumentAttachment } from "./document-attachments";
 import {
   CURRENCY_UNSUPPORTED,
   currencyUnsupportedMessage,
@@ -334,12 +341,10 @@ export const getInvoice = defineOp({
       .where(eq(invoiceLines.invoiceSourceId, inv.sourceId))
       .orderBy(asc(invoiceLines.position), asc(invoiceLines.id))
       .all();
-    // A portal member limited to invoices and estimates does not receive payment records here either.
-    let hidePayments = false;
-    if (ctx.request.cookie) {
-      const { portalAuth } = await import("./client-portal");
-      if (portalAuth(ctx)?.access === "documents") hidePayments = true;
-    }
+    // A portal member limited to invoices and estimates opens invoices by their limited link (the
+    // portal's list gives them no other): it has no payment records. Decided by the token, not a
+    // cookie, which this route never receives from the portal.
+    const hidePayments = isLimitedInvoiceToken(ctx.sqlite, token);
     const invPayments = hidePayments
       ? []
       : db
@@ -507,6 +512,21 @@ export const invoiceAttachment = defineOp({
     const inv = findInvoiceByToken(ctx, token);
     if (!inv) throw new OpError(404, "Invoice not found");
     return readDocumentAttachment(ctx, "invoice", inv.sourceId, fileSourceId);
+  },
+});
+
+/**
+ * Where that attachment is stored (no bytes), for the route to stream it from R2 in the Worker: a
+ * file of up to 10 MB is never read into the Durable Object. Same checks as `invoiceAttachment`.
+ */
+export const invoiceAttachmentLocate = defineOp({
+  access: "public",
+  input: AttachmentTokenInput,
+  run: (ctx, { token, fileSourceId }) => {
+    publicRateLimit(ctx, "attachment", 60);
+    const inv = findInvoiceByToken(ctx, token);
+    if (!inv) throw new OpError(404, "Invoice not found");
+    return locateDocumentAttachment(ctx, "invoice", inv.sourceId, fileSourceId);
   },
 });
 
@@ -877,8 +897,13 @@ async function startInvoiceCheckout(
   const profile = getBusinessProfile(db);
   const currency = (inv.currencyCode || profile.currency).toUpperCase();
   const encoded = encodeURIComponent(input.token);
-  // Auto-bill clients: Stripe saves the card for the next recurring invoice.
-  const saveCard = clientUsesAutoBill(db, inv.clientSourceId);
+  // A limited member's link (no payment records): its Checkout is kept apart from the full link's.
+  const limitedLink = isLimitedInvoiceToken(ctx.sqlite, input.token);
+  // Auto-bill clients: Stripe saves the card for the next recurring invoice. A share link carries no
+  // sign-in, so whoever pays through it may not be the account holder: the card is saved only when
+  // the client has none yet. Replacing one is the holder's, through their client account.
+  const saveCard =
+    clientUsesAutoBill(db, inv.clientSourceId) && !getSavedCard(db, inv.clientSourceId);
   const raw = isRecord(inv.rawJson) ? inv.rawJson : {};
   const prior = isRecord(raw.stripe_checkout) ? stringOrNull(raw.stripe_checkout.id) : null;
   // A Checkout made before auto-bill was turned on (or off) doesn't match: make a new one.
@@ -937,7 +962,15 @@ async function startInvoiceCheckout(
       }
       if (settled.state === "open") {
         const open = settled.session;
+        // A holder's portal Checkout that saves their card is theirs alone: paying it through the
+        // share link would make whoever pays the client's AutoPay card. Expired below instead.
+        const holdersCardCheckout = stored?.portal === true && priorSavesCard;
+        // Its return links carry the token that made it: a limited link never gets a session the
+        // full link (or the portal) made, nor the other way round.
+        const sameKindOfLink = (stored?.limited === true) === limitedLink;
         if (
+          !holdersCardCheckout &&
+          sameKindOfLink &&
           priorSavesCard === saveCard &&
           priorSplitMatches &&
           open.url &&
@@ -989,6 +1022,7 @@ async function startInvoiceCheckout(
             amount_minor: amountMinor,
             tip_minor: tipMinor,
             ...(saveCard ? { save_card: true } : {}),
+            ...(limitedLink ? { limited: true } : {}),
           }),
         },
       })
@@ -1027,7 +1061,7 @@ export const getEstimate = defineOp({
       .all();
     const raw = isRecord(est.rawJson) ? est.rawJson : {};
     const signature = isRecord(raw.signature) ? raw.signature : null;
-    const deposit = estimateDeposit(ctx, est);
+    const deposit = estimateDeposit(ctx, est, isLimitedEstimateToken(ctx.sqlite, token));
     return {
       ok: true as const,
       data: {
@@ -1093,6 +1127,14 @@ function invoiceFromEstimate(ctx: OpContext, estimateSourceId: string): InvoiceR
 }
 
 /**
+ * Whether staff moved the invoice made from this estimate to another client. That revoked the
+ * invoice's share link, so the estimate's link mustn't hand its first client a new one.
+ */
+function invoiceMovedAway(est: EstimateRow, inv: InvoiceRow | undefined): boolean {
+  return Boolean(inv) && (inv!.clientSourceId ?? null) !== (est.clientSourceId ?? null);
+}
+
+/**
  * Whether staff deleted an invoice made from this estimate. The client's link doesn't make another:
  * the business decides what's owed now, so the client is asked to contact it.
  */
@@ -1112,7 +1154,7 @@ function estimateInvoiceDeleted(ctx: OpContext, estimateSourceId: string): boole
 }
 
 /** An estimate's deposit for the portal: what it asks for, its status, and whether the client can pay it now. */
-function estimateDeposit(ctx: OpContext, est: EstimateRow) {
+function estimateDeposit(ctx: OpContext, est: EstimateRow, limited = false) {
   const { amountMinor } = requestedDepositMinor(
     est.rawJson,
     currencyMinor(est.amount, est.currencyCode),
@@ -1122,7 +1164,10 @@ function estimateDeposit(ctx: OpContext, est: EstimateRow) {
   );
   if (amountMinor <= 0) return null;
   const accepted = Boolean(est.accepted);
-  const inv = invoiceFromEstimate(ctx, est.sourceId);
+  const found = invoiceFromEstimate(ctx, est.sourceId);
+  // An invoice moved to another client is no longer this client's: shown as if staff deleted it.
+  const moved = invoiceMovedAway(est, found);
+  const inv = moved ? undefined : found;
   const currency = (
     est.currencyCode ||
     inv?.currencyCode ||
@@ -1142,7 +1187,7 @@ function estimateDeposit(ctx: OpContext, est: EstimateRow) {
       // A draft invoice isn't the client's to see yet.
       invoiceUrl: isInvoiceDraft(inv)
         ? null
-        : `${publicBase(ctx)}/view/invoice/${getOrCreatePublicToken(ctx.sqlite, "invoice", inv.sourceId)}`,
+        : `${publicBase(ctx)}/view/invoice/${getOrCreatePublicToken(ctx.sqlite, limited ? "invoice_limited" : "invoice", inv.sourceId)}`,
     };
   }
   const { dueMinor, status } = depositProgress(amountMinor, 0);
@@ -1152,7 +1197,7 @@ function estimateDeposit(ctx: OpContext, est: EstimateRow) {
     Math.ceil(dueMinor / step) * step,
     currencyMinor(est.amount, est.currencyCode),
   );
-  const invoiceDeleted = estimateInvoiceDeleted(ctx, est.sourceId);
+  const invoiceDeleted = moved || estimateInvoiceDeleted(ctx, est.sourceId);
   return {
     amount: formatCurrencyMinor(amountMinor, est.currencyCode),
     due: formatCurrencyMinor(offeredMinor, est.currencyCode),
@@ -1193,7 +1238,7 @@ export const estimateCheckout = defineOp({
     // Before the estimate is converted: a currency Stripe can't charge is refused up front (#461).
     assertStripeCurrency(ctx, stripe, found.currencyCode || getBusinessProfile(ctx.db).currency);
     // The deposit the share page shows the client: the charge must be exactly that.
-    const shown = estimateDeposit(ctx, found);
+    const shown = estimateDeposit(ctx, found, isLimitedEstimateToken(ctx.sqlite, input.token));
     const invoiceToken = await oneAtATime(ctx.db, `estimate:${found.sourceId}`, async () =>
       invoiceForEstimatePayment(ctx, input.token),
     );
@@ -1239,7 +1284,7 @@ async function invoiceForEstimatePayment(ctx: OpContext, token: string): Promise
   )
     throw new OpError(409, "This estimate doesn't ask for a deposit.");
   let inv = invoiceFromEstimate(ctx, est.sourceId);
-  if (!inv && estimateInvoiceDeleted(ctx, est.sourceId))
+  if (invoiceMovedAway(est, inv) || (!inv && estimateInvoiceDeleted(ctx, est.sourceId)))
     throw new OpError(
       409,
       "This estimate can't be paid online. Please contact the business to pay it.",
@@ -1260,11 +1305,16 @@ async function invoiceForEstimatePayment(ctx: OpContext, token: string): Promise
     await executeResourceAction(ctx.db, "invoices", converted.invoiceSourceId, "mark_sent");
     inv = invoiceFromEstimate(ctx, est.sourceId);
   }
-  if (!inv || !isInvoicePayable(inv))
+  if (!inv || invoiceMovedAway(est, inv) || !isInvoicePayable(inv))
     throw new OpError(409, "This estimate's invoice can't be paid online.", {
       code: "not_payable",
     });
-  return getOrCreatePublicToken(ctx.sqlite, "invoice", inv.sourceId);
+  // An estimate's limited link leads to the invoice's limited link (no payment records).
+  return getOrCreatePublicToken(
+    ctx.sqlite,
+    isLimitedEstimateToken(ctx.sqlite, token) ? "invoice_limited" : "invoice",
+    inv.sourceId,
+  );
 }
 
 export const estimatePdf = defineOp({
@@ -1274,13 +1324,13 @@ export const estimatePdf = defineOp({
     publicRateLimit(ctx, "pdf", 30);
     const est = findEstimateByToken(ctx, token);
     if (!est) throw new OpError(404, "Estimate not found");
-    const options = {
-      logo: await loadDocumentLogo(ctx.db, ctx.storage),
-      proposalImages: await loadProposalImages(ctx.db, ctx.storage, est.sourceId),
-    };
-    const bytes = await pdfWithFonts(() =>
-      generateEstimatePdfBuffer(ctx.db, est.sourceId, options),
-    );
+    const bytes = await oneProposalPdfAtATime(ctx.sqlite, async () => {
+      const options = {
+        logo: await loadDocumentLogo(ctx.db, ctx.storage),
+        proposalImages: await loadProposalImages(ctx.db, ctx.storage, est.sourceId),
+      };
+      return pdfWithFonts(() => generateEstimatePdfBuffer(ctx.db, est.sourceId, options));
+    });
     if (!bytes) throw new OpError(404, "Estimate not found");
     return {
       bytes: new Uint8Array(bytes),
@@ -1299,6 +1349,18 @@ export const estimateAttachment = defineOp({
     const est = findEstimateByToken(ctx, token);
     if (!est) throw new OpError(404, "Estimate not found");
     return readDocumentAttachment(ctx, "estimate", est.sourceId, fileSourceId);
+  },
+});
+
+/** Where that attachment is stored, for the route to stream it from R2. Same checks as `estimateAttachment`. */
+export const estimateAttachmentLocate = defineOp({
+  access: "public",
+  input: AttachmentTokenInput,
+  run: (ctx, { token, fileSourceId }) => {
+    publicRateLimit(ctx, "attachment", 60);
+    const est = findEstimateByToken(ctx, token);
+    if (!est) throw new OpError(404, "Estimate not found");
+    return locateDocumentAttachment(ctx, "estimate", est.sourceId, fileSourceId);
   },
 });
 
@@ -1384,42 +1446,12 @@ export const estimateAccept = defineOp({
     if (!signerName) throw new OpError(400, "Type your full name to accept");
     const comment = typeof input.comment === "string" ? input.comment.slice(0, 2000) : null;
 
-    const acceptedAt = new Date().toISOString();
-    const ip = ctx.request.clientIp;
-    const userAgent = (ctx.request.userAgent ?? "").slice(0, 300);
-    const existingLogs = Array.isArray(est.auditLogsJson) ? est.auditLogsJson : [];
-    const rawObj = isRecord(est.rawJson) ? est.rawJson : {};
-    ctx.db
-      .update(estimates)
-      .set({
-        accepted: true,
-        status: "accepted",
-        uiStatus: "accepted",
-        displayStatus: "accepted",
-        v3Status: "accepted",
-        auditLogsJson: [
-          ...existingLogs,
-          {
-            action: "accepted",
-            signatureName: signerName,
-            comment,
-            timestamp: acceptedAt,
-            via: "client-portal",
-          },
-        ],
-        updatedAt: acceptedAt.replace("T", " ").slice(0, 19),
-        rawJson: {
-          ...rawObj,
-          accepted: true,
-          status: "accepted",
-          ui_status: "accepted",
-          display_status: "accepted",
-          v3_status: "accepted",
-          signature: { name: signerName, comment, acceptedAt, ip, userAgent },
-        },
-      })
-      .where(eq(estimates.sourceId, est.sourceId))
-      .run();
+    const acceptedAt = recordEstimateAcceptance(ctx.db, est, {
+      name: signerName,
+      comment,
+      ip: ctx.request.clientIp,
+      userAgent: (ctx.request.userAgent ?? "").slice(0, 300),
+    });
 
     ctx.services.recordEvent("estimate.accepted", "public-portal", {
       estimateSourceId: est.sourceId,

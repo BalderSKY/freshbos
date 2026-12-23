@@ -1,4 +1,5 @@
 import { and, eq, inArray, sql } from "drizzle-orm";
+import { isDemoDatabase } from "../demo/outbox";
 import { giveNewBankAccountLedgerAccount } from "../banking/ledger-account";
 import { nonPrimaryBusinessId } from "../business-context";
 import type { DatabaseClient } from "../../db/client";
@@ -55,6 +56,7 @@ import { fieldDateFormat } from "../../shared/field-date-format";
 import { isRealIsoDate } from "../../shared/iso-date";
 import {
   detectDecimalComma,
+  DEMO_MAX_STATEMENT_ROWS,
   MAX_STATEMENT_DESCRIPTION,
   MAX_STATEMENT_ROWS,
   parseCsvStatement,
@@ -1445,6 +1447,7 @@ function parseStatement(
     }
   }
 
+  const maxRows = isDemoDatabase(db) ? DEMO_MAX_STATEMENT_ROWS : MAX_STATEMENT_ROWS;
   // For a file that doesn't name its currency.
   const defaultCurrency =
     payload.defaultCurrency ||
@@ -1462,7 +1465,7 @@ function parseStatement(
       .split(/<STMTTRN>/i)
       .slice(1)
       .map((part) => part.split(/<\/STMTTRN>|<\/BANKTRANLIST>/i)[0]);
-    if (parts.length > MAX_STATEMENT_ROWS) throw tooManyStatementRows();
+    if (parts.length > maxRows) throw tooManyStatementRows(maxRows);
     const amounts = parts.map((block) => extractOfxTag(block, "TRNAMT") ?? "");
     const decimalComma = detectDecimalComma([...amounts, balStr ?? ""]);
     const ledgerBalance = parseMoneyCell(balStr ?? "", decimalComma, currencyCode);
@@ -1549,7 +1552,7 @@ function parseStatement(
   const currencyCode = defaultCurrency.toUpperCase();
   const transactions: ParsedStatementTransaction[] = [];
   const csv = parseCsvStatement(content, payload.amountSign ?? "auto", currencyCode);
-  if (csv.rows.length > MAX_STATEMENT_ROWS) throw tooManyStatementRows();
+  if (csv.rows.length > maxRows) throw tooManyStatementRows(maxRows);
 
   const dayFirst = isDayFirst(
     db,

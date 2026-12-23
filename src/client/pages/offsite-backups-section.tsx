@@ -14,6 +14,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CloudUpload, RefreshCw, RotateCcw } from "lucide-react";
 import { APP_NAME, REPO_URL } from "../../shared/app-info";
 import { ApiError, apiGet, apiSend, errorMessage } from "../lib/api";
+import { writeQueryData } from "../lib/query-cache";
 import { DecimalInput } from "../components/decimal-input";
 import { Modal } from "../components/form-bits";
 import { useToast } from "../components/toast";
@@ -303,7 +304,11 @@ export function OffsiteBackupsSection({ twoFactorRequired }: { twoFactorRequired
   const backUpNow = async () => {
     setRunning(true);
     try {
-      queryClient.setQueryData(OFFSITE_KEY, await apiSend("/api/backups/offsite/run", "POST"));
+      await writeQueryData(
+        queryClient,
+        OFFSITE_KEY,
+        await apiSend("/api/backups/offsite/run", "POST"),
+      );
       toast("Backing up now. This page shows when it's done.", "success");
     } catch (err) {
       toast(errorMessage(err, "Couldn't start the backup."), "error");

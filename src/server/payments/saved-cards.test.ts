@@ -387,18 +387,74 @@ describe("saving a card at Checkout", () => {
     });
     expect(JSON.stringify(card.json)).not.toMatch(/pm_1|cus_1/);
 
-    // The next Checkout reuses the Stripe customer.
+    // With a card on file, a share link (whoever holds it) pays without replacing it.
     const next = s.sentInvoice(20);
     const nextToken = getOrCreatePublicToken(s.t.sqlite, "invoice", next);
     expect((await s.t.request("POST", `/api/public/invoices/${nextToken}/pay`, {})).status).toBe(
       200,
     );
-    const reuse = stripe.posts("/v1/checkout/sessions")[2].params;
-    expect(reuse.get("customer")).toBe("cus_1");
-    expect(reuse.get("customer_creation")).toBeNull();
+    const again = stripe.posts("/v1/checkout/sessions")[2].params;
+    expect(again.get("payment_intent_data[setup_future_usage]")).toBeNull();
+    expect(again.get("metadata[save_card]")).toBeNull();
   });
 
-  it("detaches the card a newly saved one replaces", async () => {
+  it("doesn't hand a limited link the Checkout the full link opened, or the other way round", async () => {
+    const s = await setup();
+    const stripe = fakeStripe();
+    const invoiceId = s.sentInvoice(80);
+    const full = getOrCreatePublicToken(s.t.sqlite, "invoice", invoiceId);
+    const limited = getOrCreatePublicToken(s.t.sqlite, "invoice_limited", invoiceId);
+    const pay = async (token: string) =>
+      String((await s.t.request("POST", `/api/public/invoices/${token}/pay`, {})).json.url);
+    const fromFull = await pay(full);
+    // The limited link gets its own session, whose return links carry the limited token.
+    const fromLimited = await pay(limited);
+    expect(fromLimited).not.toBe(fromFull);
+    const sessions = stripe.posts("/v1/checkout/sessions");
+    expect(sessions).toHaveLength(2);
+    expect(sessions[1]!.params.get("cancel_url")).toContain(limited);
+    expect(sessions[1]!.params.get("cancel_url")).not.toContain(full);
+    // Paying from the same kind of link again reuses that one.
+    expect(await pay(limited)).toBe(fromLimited);
+    expect(await pay(full)).not.toBe(fromLimited);
+  });
+
+  it("doesn't hand a share link the holder's open portal Checkout that saves a card", async () => {
+    const s = await setup();
+    const stripe = fakeStripe();
+    const invoiceId = s.sentInvoice(80);
+    await s.template({ autoBill: true, status: "paused" });
+    // The account holder started a portal Checkout for this invoice that saves their card.
+    const row = s.t.db
+      .select()
+      .from(schema.invoices)
+      .all()
+      .find((i) => i.sourceId === invoiceId)!;
+    s.t.db
+      .update(schema.invoices)
+      .set({
+        rawJson: {
+          ...(row.rawJson as Record<string, unknown>),
+          stripe_checkout: {
+            id: "cs_portal",
+            portal: true,
+            count: 1,
+            amount: "80.00",
+            save_card: true,
+          },
+        },
+      })
+      .where(eq(schema.invoices.sourceId, invoiceId))
+      .run();
+    const token = getOrCreatePublicToken(s.t.sqlite, "invoice", invoiceId);
+    const res = await s.t.request("POST", `/api/public/invoices/${token}/pay`, {});
+    expect(res.status).toBe(200);
+    expect(JSON.stringify(res.json)).not.toContain("cs_portal");
+    expect(stripe.posts("/v1/checkout/sessions/cs_portal/expire")).toHaveLength(1);
+    expect(stripe.posts("/v1/checkout/sessions")).toHaveLength(1);
+  });
+
+  it("keeps the saved card when a share-link Checkout saved another while it was open", async () => {
     const s = await setup();
     const stripe = fakeStripe();
     const invoiceId = s.sentInvoice(80);
@@ -411,16 +467,16 @@ describe("saving a card at Checkout", () => {
       expYear: 2031,
     });
     const completed = {
-      id: "evt_cs_replace",
+      id: "evt_cs_keep",
       type: "checkout.session.completed",
       data: {
         object: {
-          id: "cs_replace",
+          id: "cs_keep",
           payment_status: "paid",
           amount_total: 8000,
           currency: "usd",
-          payment_intent: "pi_checkout_replace",
-          customer: "cus_1",
+          payment_intent: "pi_checkout_keep",
+          customer: "cus_2",
           metadata: {
             freshbos_kind: "invoice",
             freshbos_business: "primary",
@@ -431,11 +487,9 @@ describe("saving a card at Checkout", () => {
       },
     };
     expect((await s.webhook(completed)).status).toBe(200);
-    expect(getSavedCard(s.t.db, s.client.sourceId)?.paymentMethodId).toBe("pm_1");
-    expect(stripe.posts("/v1/payment_methods/pm_old/detach")).toHaveLength(1);
-    // A replay saves and detaches nothing more.
-    await s.webhook(completed);
-    expect(stripe.calls.filter((c) => c.path.endsWith("/detach"))).toHaveLength(1);
+    expect(s.payments(invoiceId)).toHaveLength(1);
+    expect(getSavedCard(s.t.db, s.client.sourceId)?.paymentMethodId).toBe("pm_old");
+    expect(stripe.calls.filter((c) => c.path.endsWith("/detach"))).toHaveLength(0);
   });
 });
 

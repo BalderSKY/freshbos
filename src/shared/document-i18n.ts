@@ -480,7 +480,7 @@ const EN = {
     "Unfortunately, your payment of {amount} to {business} for invoice {number} was unsuccessful. We tried {method}.",
   paymentFailedReason: "Reason: {reason}",
   paymentFailedRetry:
-    "We'll try {method} again on {date}. To pay another way, or to use a different card or bank account, pay the invoice online.",
+    "We'll try {method} again on {date}. To pay another way, pay the invoice online.",
   paymentFailedDeclined:
     "Please pay the invoice online, with a different card or bank account if you need to.",
   paymentFailedView: "View and pay the invoice: {link}",
@@ -973,7 +973,7 @@ const FR: Dictionary = {
     "Malheureusement, votre paiement de {amount} à {business} pour la facture {number} n'a pas abouti. Nous avons essayé {method}.",
   paymentFailedReason: "Motif : {reason}",
   paymentFailedRetry:
-    "Nous essaierons à nouveau {method} le {date}. Pour payer autrement, ou avec une autre carte ou un autre compte bancaire, payez la facture en ligne.",
+    "Nous essaierons à nouveau {method} le {date}. Pour payer autrement, payez la facture en ligne.",
   paymentFailedDeclined:
     "Veuillez payer la facture en ligne, avec une autre carte ou un autre compte bancaire si nécessaire.",
   paymentFailedView: "Consulter et payer la facture : {link}",
@@ -1458,7 +1458,7 @@ const ES: Dictionary = {
     "Lamentablemente, su pago de {amount} a {business} por la factura {number} no se completó. Intentamos cobrar en {method}.",
   paymentFailedReason: "Motivo: {reason}",
   paymentFailedRetry:
-    "Volveremos a intentarlo con {method} el {date}. Para pagar de otra forma, o con otra tarjeta o cuenta bancaria, pague la factura en línea.",
+    "Volveremos a intentarlo con {method} el {date}. Para pagar de otra forma, pague la factura en línea.",
   paymentFailedDeclined:
     "Pague la factura en línea, con otra tarjeta o cuenta bancaria si es necesario.",
   paymentFailedView: "Ver y pagar la factura: {link}",
@@ -1957,7 +1957,7 @@ const DE: Dictionary = {
     "Leider ist Ihre Zahlung von {amount} an {business} für Rechnung {number} fehlgeschlagen. Wir haben {method} belastet.",
   paymentFailedReason: "Grund: {reason}",
   paymentFailedRetry:
-    "Wir versuchen es am {date} erneut mit {method}. Um anders zu bezahlen oder eine andere Karte oder ein anderes Bankkonto zu verwenden, bezahlen Sie die Rechnung online.",
+    "Wir versuchen es am {date} erneut mit {method}. Um anders zu bezahlen, bezahlen Sie die Rechnung online.",
   paymentFailedDeclined:
     "Bitte bezahlen Sie die Rechnung online, bei Bedarf mit einer anderen Karte oder einem anderen Bankkonto.",
   paymentFailedView: "Rechnung ansehen und bezahlen: {link}",
@@ -2445,7 +2445,7 @@ const IT: Dictionary = {
     "Purtroppo il suo pagamento di {amount} a {business} per la fattura {number} non è andato a buon fine. Abbiamo provato con {method}.",
   paymentFailedReason: "Motivo: {reason}",
   paymentFailedRetry:
-    "Riproveremo con {method} il {date}. Per pagare in altro modo, o con un'altra carta o un altro conto bancario, paghi la fattura online.",
+    "Riproveremo con {method} il {date}. Per pagare in altro modo, paghi la fattura online.",
   paymentFailedDeclined:
     "Paghi la fattura online, con un'altra carta o un altro conto bancario se necessario.",
   paymentFailedView: "Visualizza e paga la fattura: {link}",
@@ -2933,7 +2933,7 @@ const NL: Dictionary = {
     "Helaas is uw betaling van {amount} aan {business} voor factuur {number} niet gelukt. We hebben {method} geprobeerd.",
   paymentFailedReason: "Reden: {reason}",
   paymentFailedRetry:
-    "We proberen {method} opnieuw op {date}. Wilt u op een andere manier betalen, of met een andere kaart of bankrekening, betaal de factuur dan online.",
+    "We proberen {method} opnieuw op {date}. Wilt u op een andere manier betalen, betaal de factuur dan online.",
   paymentFailedDeclined: "Betaal de factuur online, zo nodig met een andere kaart of bankrekening.",
   paymentFailedView: "Factuur bekijken en betalen: {link}",
   receiptSubject: "{business} heeft uw betaling voor factuur {number} ontvangen",
@@ -3413,7 +3413,7 @@ const PT: Dictionary = {
     "Infelizmente, o seu pagamento de {amount} a {business} pela fatura {number} não foi concluído. Tentámos {method}.",
   paymentFailedReason: "Motivo: {reason}",
   paymentFailedRetry:
-    "Voltaremos a tentar {method} em {date}. Para pagar de outra forma, ou com outro cartão ou conta bancária, pague a fatura online.",
+    "Voltaremos a tentar {method} em {date}. Para pagar de outra forma, pague a fatura online.",
   paymentFailedDeclined: "Pague a fatura online, com outro cartão ou conta bancária se necessário.",
   paymentFailedView: "Ver e pagar a fatura: {link}",
   receiptSubject: "{business} recebeu o seu pagamento da fatura {number}",
@@ -3892,7 +3892,7 @@ const SV: Dictionary = {
     "Tyvärr gick din betalning på {amount} till {business} för faktura {number} inte igenom. Vi försökte med {method}.",
   paymentFailedReason: "Orsak: {reason}",
   paymentFailedRetry:
-    "Vi försöker med {method} igen den {date}. Om du vill betala på annat sätt, eller med ett annat kort eller bankkonto, betala fakturan online.",
+    "Vi försöker med {method} igen den {date}. Om du vill betala på annat sätt, betala fakturan online.",
   paymentFailedDeclined:
     "Betala fakturan online, med ett annat kort eller bankkonto om det behövs.",
   paymentFailedView: "Visa och betala fakturan: {link}",
@@ -4371,7 +4371,7 @@ const DA: Dictionary = {
     "Desværre gik din betaling på {amount} til {business} for faktura {number} ikke igennem. Vi forsøgte med {method}.",
   paymentFailedReason: "Årsag: {reason}",
   paymentFailedRetry:
-    "Vi forsøger med {method} igen den {date}. Vil du betale på en anden måde, eller med et andet kort eller en anden bankkonto, så betal fakturaen online.",
+    "Vi forsøger med {method} igen den {date}. Vil du betale på en anden måde, så betal fakturaen online.",
   paymentFailedDeclined:
     "Betal venligst fakturaen online, med et andet kort eller en anden bankkonto om nødvendigt.",
   paymentFailedView: "Se og betal fakturaen: {link}",
@@ -4847,7 +4847,7 @@ const NB: Dictionary = {
     "Dessverre gikk ikke betalingen din på {amount} til {business} for faktura {number} gjennom. Vi forsøkte med {method}.",
   paymentFailedReason: "Årsak: {reason}",
   paymentFailedRetry:
-    "Vi prøver {method} igjen den {date}. Vil du betale på en annen måte, eller med et annet kort eller en annen bankkonto, kan du betale fakturaen på nett.",
+    "Vi prøver {method} igjen den {date}. Vil du betale på en annen måte, kan du betale fakturaen på nett.",
   paymentFailedDeclined:
     "Betal fakturaen på nett, med et annet kort eller en annen bankkonto om nødvendig.",
   paymentFailedView: "Se og betal fakturaen: {link}",
@@ -5331,7 +5331,7 @@ const HR: Dictionary = {
     "Nažalost, vaše plaćanje od {amount} za {business} za račun {number} nije uspjelo. Pokušali smo s {method}.",
   paymentFailedReason: "Razlog: {reason}",
   paymentFailedRetry:
-    "Ponovno ćemo pokušati s {method} dana {date}. Ako želite platiti drugačije ili drugom karticom ili bankovnim računom, platite račun online.",
+    "Ponovno ćemo pokušati s {method} dana {date}. Ako želite platiti drugačije, platite račun online.",
   paymentFailedDeclined:
     "Platite račun online, prema potrebi drugom karticom ili bankovnim računom.",
   paymentFailedView: "Pregledajte i platite račun: {link}",
@@ -5807,7 +5807,7 @@ const ET: Dictionary = {
     "Kahjuks ei õnnestunud teie makse summas {amount} ettevõttele {business} arve {number} eest. Proovisime: {method}.",
   paymentFailedReason: "Põhjus: {reason}",
   paymentFailedRetry:
-    "Proovime uuesti ({method}) kuupäeval {date}. Kui soovite maksta muul viisil või teise kaardi või pangakontoga, tasuge arve veebis.",
+    "Proovime uuesti ({method}) kuupäeval {date}. Kui soovite maksta muul viisil, tasuge arve veebis.",
   paymentFailedDeclined: "Palun tasuge arve veebis, vajaduse korral teise kaardi või pangakontoga.",
   paymentFailedView: "Vaata ja tasu arve: {link}",
   receiptSubject: "{business} sai teie makse arve {number} eest",
@@ -6297,7 +6297,7 @@ const EL: Dictionary = {
     "Δυστυχώς, η πληρωμή σας ύψους {amount} προς {business} για το τιμολόγιο {number} δεν ολοκληρώθηκε. Δοκιμάσαμε: {method}.",
   paymentFailedReason: "Αιτία: {reason}",
   paymentFailedRetry:
-    "Θα δοκιμάσουμε ξανά ({method}) στις {date}. Για να πληρώσετε διαφορετικά ή με άλλη κάρτα ή τραπεζικό λογαριασμό, πληρώστε το τιμολόγιο online.",
+    "Θα δοκιμάσουμε ξανά ({method}) στις {date}. Για να πληρώσετε διαφορετικά, πληρώστε το τιμολόγιο online.",
   paymentFailedDeclined:
     "Πληρώστε το τιμολόγιο online, με άλλη κάρτα ή τραπεζικό λογαριασμό αν χρειάζεται.",
   paymentFailedView: "Δείτε και πληρώστε το τιμολόγιο: {link}",
@@ -6787,7 +6787,7 @@ const RO: Dictionary = {
     "Din păcate, plata dvs. de {amount} către {business} pentru factura {number} nu a reușit. Am încercat cu {method}.",
   paymentFailedReason: "Motiv: {reason}",
   paymentFailedRetry:
-    "Vom încerca din nou cu {method} la {date}. Pentru a plăti altfel sau cu alt card ori alt cont bancar, plătiți factura online.",
+    "Vom încerca din nou cu {method} la {date}. Pentru a plăti altfel, plătiți factura online.",
   paymentFailedDeclined:
     "Vă rugăm să plătiți factura online, cu alt card sau alt cont bancar dacă este nevoie.",
   paymentFailedView: "Vizualizați și plătiți factura: {link}",
@@ -7269,7 +7269,7 @@ const RU: Dictionary = {
     "К сожалению, ваш платёж на сумму {amount} для {business} по счёту {number} не прошёл. Мы пытались списать оплату: {method}.",
   paymentFailedReason: "Причина: {reason}",
   paymentFailedRetry:
-    "Мы попробуем снова ({method}) {date}. Чтобы оплатить иначе или другой картой либо банковским счётом, оплатите счёт онлайн.",
+    "Мы попробуем снова ({method}) {date}. Чтобы оплатить иначе, оплатите счёт онлайн.",
   paymentFailedDeclined:
     "Пожалуйста, оплатите счёт онлайн, при необходимости другой картой или банковским счётом.",
   paymentFailedView: "Просмотреть и оплатить счёт: {link}",
