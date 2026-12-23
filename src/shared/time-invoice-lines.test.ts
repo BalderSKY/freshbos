@@ -119,6 +119,16 @@ describe("timeInvoiceLines", () => {
       "2026-11-02 · 1 h · Sketches\n2026-11-02 · 1 h\nRates: 1 h × 120, 1 h × 100",
     );
   });
+
+  it("counts only omitted time entries when shortening groups with mixed rates", () => {
+    const entries = ["a", "b"].flatMap((groupKey) =>
+      [100, 100, 120].map((rate, i) =>
+        entry({ groupKey, sourceId: groupKey + i, rate, note: "日".repeat(90_000) }),
+      ),
+    );
+    const [first] = timeInvoiceLines("grouped", entries);
+    expect(first.description.split("\n").at(-1)).toBe("…and 1 more entry");
+  });
 });
 
 describe("blendedUnitCost", () => {

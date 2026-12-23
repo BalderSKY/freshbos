@@ -180,15 +180,16 @@ export function timeInvoiceLines(
         ? Array.from(byRate, ([rate, r]) => `${fmtHours(r.hours)} h × ${fmtRate(rate)}`).join(", ")
         : "";
     const modernTimeEntries = g.entries.map((te) => te.sourceId);
-    if (format === "grouped")
-      groupRows.push([
-        ...g.entries.map((te) =>
-          [te.date ? formatDay(te.date) : "", `${fmtHours(te.hours)} h`, te.note]
-            .filter(Boolean)
-            .join(" · "),
-        ),
-        ...(rateBreakdown ? [`Rates: ${rateBreakdown}`] : []),
-      ]);
+    if (format === "grouped") {
+      const rows = g.entries.map((te) =>
+        [te.date ? formatDay(te.date) : "", `${fmtHours(te.hours)} h`, te.note]
+          .filter(Boolean)
+          .join(" · "),
+      );
+      // Keep the breakdown with the last entry so it never counts as another omitted entry.
+      if (rateBreakdown) rows[rows.length - 1] += `\nRates: ${rateBreakdown}`;
+      groupRows.push(rows);
+    }
     const description =
       format === "grouped"
         ? "" // Filled in below, once every group's size is known.
