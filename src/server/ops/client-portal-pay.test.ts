@@ -1006,6 +1006,79 @@ describe("the saved card in the portal", () => {
     ).toBe("1881");
   });
 
+  it("lists every saved card; the holder picks the default and removes one (#1252)", async () => {
+    const s = await setup();
+    const stripe = fakeStripe();
+    storeSavedCard(s.t.db, "c-acme", card("4242", "pm_acme"));
+    storeSavedCard(
+      s.t.db,
+      "c-acme",
+      { ...card("1881", "pm_acme2"), brand: "mastercard" },
+      {
+        makeDefault: false,
+      },
+    );
+    storeSavedCard(s.t.db, "c-globex", card("5556", "pm_globex"));
+    const got = await s.call("GET", "/api/portal/saved-card", undefined, s.acme);
+    expect(got.json).toMatchObject({ canManage: true, data: { last4: "4242" } });
+    const methods = got.json.methods as Array<{ id: string; last4: string; isDefault: boolean }>;
+    expect(methods.map((m) => [m.last4, m.isDefault])).toEqual([
+      ["4242", true],
+      ["1881", false],
+    ]);
+    const globexId = (await s.call("GET", "/api/portal/saved-card", undefined, s.globex)).json
+      .methods[0].id as string;
+
+    // Another client's card is never theirs to touch.
+    expect(
+      (await s.call("POST", `/api/portal/saved-cards/${globexId}/default`, {}, s.acme)).status,
+    ).toBe(404);
+    expect(
+      (await s.call("DELETE", `/api/portal/saved-cards/${globexId}`, undefined, s.acme)).status,
+    ).toBe(404);
+
+    // An invited team member sees them but can't change them.
+    s.t.db
+      .insert(schema.clientPortalMembers)
+      .values({
+        sourceId: "m-lee",
+        clientSourceId: "c-acme",
+        email: "lee@acme.example.com",
+        createdAt: "2026-12-01T00:00:00.000Z",
+      })
+      .run();
+    const lee = `${CLIENT_PORTAL_COOKIE_NAME}=${encodeURIComponent(createClientPortalSession(s.t.sqlite, "c-acme", "lee@acme.example.com").token)}`;
+    expect((await s.call("GET", "/api/portal/saved-card", undefined, lee)).json.canManage).toBe(
+      false,
+    );
+    expect(
+      (await s.call("POST", `/api/portal/saved-cards/${methods[1]!.id}/default`, {}, lee)).status,
+    ).toBe(403);
+    expect(
+      (await s.call("DELETE", `/api/portal/saved-cards/${methods[1]!.id}`, undefined, lee)).status,
+    ).toBe(403);
+
+    const set = await s.call(
+      "POST",
+      `/api/portal/saved-cards/${methods[1]!.id}/default`,
+      {},
+      s.acme,
+    );
+    expect(set.status).toBe(200);
+    expect(set.json.methods[0]).toMatchObject({ last4: "1881", isDefault: true });
+
+    const removed = await s.call(
+      "DELETE",
+      `/api/portal/saved-cards/${methods[1]!.id}`,
+      undefined,
+      s.acme,
+    );
+    expect(removed.status).toBe(200);
+    expect(stripe.detached).toEqual(["pm_acme2"]);
+    expect(removed.json.methods).toMatchObject([{ last4: "4242", isDefault: true }]);
+    expect(stripe.detached).not.toContain("pm_globex");
+  });
+
   it("needs a client portal session", async () => {
     const s = await setup();
     const stripe = fakeStripe();

@@ -1107,6 +1107,11 @@ export const recurringProfiles = sqliteTable(
     sendEmail: integer("send_email", { mode: "boolean" }),
     includePdf: integer("include_pdf", { mode: "boolean" }),
     autoBill: integer("auto_bill", { mode: "boolean" }),
+    /**
+     * The client's saved method (client_payment_methods.id) AutoPay charges for this template; null,
+     * or one that was removed, means the client's default (#1252).
+     */
+    savedPaymentMethodId: text("saved_payment_method_id"),
     description: text("description"),
     notes: text("notes"),
     terms: text("terms"),
@@ -1322,11 +1327,20 @@ export const fileBlobs = sqliteTable(
   (table) => ({ pk: primaryKey({ columns: [table.key, table.chunk] }) }),
 );
 
-/** A client's saved card for auto-bill (src/server/payments/saved-cards.ts). The card itself stays in Stripe. */
+/**
+ * A client's saved cards and bank accounts for AutoPay and Charge Card (src/server/payments/saved-cards.ts).
+ * Several per client since migration 66 (#1252), one of them the default. The card itself stays in Stripe.
+ */
 export const clientPaymentMethods = sqliteTable(
   "client_payment_methods",
   {
-    clientSourceId: text("client_source_id").primaryKey(),
+    /** Freshbos's id for the saved method ("cpm_…"): what a recurring template names. */
+    id: text("id")
+      .primaryKey()
+      .default(sql`('cpm_' || lower(hex(randomblob(10))))`),
+    clientSourceId: text("client_source_id").notNull(),
+    /** The client's default method: AutoPay charges it unless the template names another. One per client. */
+    isDefault: integer("is_default", { mode: "boolean" }).notNull().default(false),
     provider: text("provider").notNull(),
     customerId: text("customer_id").notNull(),
     paymentMethodId: text("payment_method_id").notNull(),
@@ -1345,6 +1359,13 @@ export const clientPaymentMethods = sqliteTable(
   },
   (table) => ({
     paymentMethodIdx: index("client_payment_methods_pm_idx").on(table.paymentMethodId),
+    clientMethodUnique: uniqueIndex("client_payment_methods_client_pm_unique").on(
+      table.clientSourceId,
+      table.paymentMethodId,
+    ),
+    defaultUnique: uniqueIndex("client_payment_methods_default_unique")
+      .on(table.clientSourceId)
+      .where(sql`is_default = 1`),
   }),
 );
 
@@ -1363,6 +1384,8 @@ export const stripeCardSetups = sqliteTable(
     setupIntentId: text("setup_intent_id"),
     /** When the alarm next reads it from Stripe (epoch ms), if its webhook hasn't settled it. */
     checkAt: integer("check_at"),
+    /** The method it saves becomes the client's default (null: yes, as before #1252). */
+    makeDefault: integer("make_default", { mode: "boolean" }),
     createdAt: text("created_at").notNull(),
     updatedAt: text("updated_at").notNull(),
   },

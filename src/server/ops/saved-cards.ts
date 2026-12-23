@@ -1,7 +1,11 @@
 /**
- * GET / DELETE /api/clients/:sourceId/saved-card: the client's saved card or bank account for
- * auto-bill (see src/server/payments/saved-cards.ts). Removing it detaches it from the Stripe
- * customer too.
+ * GET / DELETE /api/clients/:sourceId/saved-card: the client's saved cards and bank accounts for
+ * AutoPay (see src/server/payments/saved-cards.ts). `data` is the default one (as before #1252) and
+ * `methods` lists them all, the default first. DELETE removes the default one; removing it detaches
+ * it from the Stripe customer too.
+ *
+ * DELETE /api/clients/:sourceId/saved-cards/:methodId removes one saved method, and
+ * POST /api/clients/:sourceId/saved-cards/:methodId/default makes it the default (owners and admins).
  *
  * GET / POST /api/invoices/:sourceId/autopay: an invoice's automatic payment (charging, retrying,
  * declined) and Retry payment (owners and admins), see src/server/payments/autobill-retries.ts. It also
@@ -20,8 +24,13 @@ import {
   clientUsesAutoBill,
   deleteSavedCard,
   getSavedCard,
+  getSavedCardById,
+  listSavedCards,
   savedCardDto,
+  savedMethodForInvoice,
+  setDefaultSavedCard,
 } from "../payments/saved-cards";
+import type { SavedCardRow } from "../payments/saved-cards";
 import { hasVerifyingSetup } from "../payments/card-setup";
 import { detachStripePaymentMethod } from "../stripe";
 import { lastCardRequestAt } from "./card-setup";
@@ -45,11 +54,15 @@ export const get = defineOp({
   input: SavedCardInput,
   run: (ctx, { sourceId }) => {
     requireClient(ctx, sourceId);
-    const card = getSavedCard(ctx.db, sourceId);
+    const methods = listSavedCards(ctx.db, sourceId);
+    const card = methods.find((m) => m.isDefault) ?? methods[0] ?? null;
     const client = ctx.db.select().from(clients).where(eq(clients.sourceId, sourceId)).get();
     return {
       ok: true as const,
+      /** The default saved method (kept for older callers; see `methods`). */
       data: card ? savedCardDto(card) : null,
+      /** Every saved card and bank account, the default first (#1252). */
+      methods: methods.map(savedCardDto),
       autoBill: {
         enabled: clientUsesAutoBill(ctx.db, sourceId),
         stripeReady: getStripeStatus(ctx).ready,
@@ -66,36 +79,82 @@ export const get = defineOp({
   },
 });
 
+function requireOwnerOrAdmin(ctx: OpContext, what: string) {
+  const role = sessionOf(ctx).member.role;
+  if (role !== "owner" && role !== "admin")
+    throw new OpError(403, `Only owners and admins can ${what}`);
+}
+
+/** Detaches the method in Stripe, then forgets it here (the default moves to the newest other one). */
+async function removeMethod(ctx: OpContext, sourceId: string, card: SavedCardRow) {
+  const stripe = getStripeConfig(ctx);
+  if (stripe) {
+    try {
+      await detachStripePaymentMethod(stripe, card.paymentMethodId);
+    } catch (err) {
+      throw new OpError(
+        502,
+        err instanceof Error ? err.message : "Stripe couldn't remove the card",
+      );
+    }
+  }
+  deleteSavedCard(ctx.db, card);
+  ctx.services.recordEvent("clients.card_removed", "domain-api", {
+    userSourceId: sessionOf(ctx).userSourceId,
+    clientSourceId: sourceId,
+    card: cardLabel(card),
+    stripeDetached: Boolean(stripe),
+  });
+  return { ok: true as const, methods: listSavedCards(ctx.db, sourceId).map(savedCardDto) };
+}
+
 export const remove = defineOp({
   access: "session",
   input: SavedCardInput,
   run: async (ctx, { sourceId }) => {
-    // Removing a card turns off automatic billing for the client: owners and admins only.
-    const role = sessionOf(ctx).member.role;
-    if (role !== "owner" && role !== "admin")
-      throw new OpError(403, "Only owners and admins can remove a saved card");
+    // Removing a card can turn off automatic billing for the client: owners and admins only.
+    requireOwnerOrAdmin(ctx, "remove a saved card");
     requireClient(ctx, sourceId);
     const card = getSavedCard(ctx.db, sourceId);
     if (!card) throw new OpError(404, "No saved card");
-    const stripe = getStripeConfig(ctx);
-    if (stripe) {
-      try {
-        await detachStripePaymentMethod(stripe, card.paymentMethodId);
-      } catch (err) {
-        throw new OpError(
-          502,
-          err instanceof Error ? err.message : "Stripe couldn't remove the card",
-        );
-      }
-    }
-    deleteSavedCard(ctx.db, sourceId);
-    ctx.services.recordEvent("clients.card_removed", "domain-api", {
+    return removeMethod(ctx, sourceId, card);
+  },
+});
+
+export const SavedMethodInput = SavedCardInput.extend({
+  methodId: z.string().min(1).max(100),
+});
+
+/** DELETE /api/clients/:sourceId/saved-cards/:methodId. */
+export const removeMethodOp = defineOp({
+  access: "session",
+  input: SavedMethodInput,
+  run: async (ctx, { sourceId, methodId }) => {
+    requireOwnerOrAdmin(ctx, "remove a saved card");
+    requireClient(ctx, sourceId);
+    const card = getSavedCardById(ctx.db, sourceId, methodId);
+    if (!card) throw new OpError(404, "No saved card");
+    return removeMethod(ctx, sourceId, card);
+  },
+});
+
+/** POST /api/clients/:sourceId/saved-cards/:methodId/default. */
+export const setDefault = defineOp({
+  access: "session",
+  input: SavedMethodInput,
+  run: (ctx, { sourceId, methodId }) => {
+    // Which card AutoPay charges is a billing change: owners and admins only.
+    requireOwnerOrAdmin(ctx, "change the default saved card");
+    requireClient(ctx, sourceId);
+    const card = getSavedCardById(ctx.db, sourceId, methodId);
+    if (!card) throw new OpError(404, "No saved card");
+    setDefaultSavedCard(ctx.db, sourceId, card.id);
+    ctx.services.recordEvent("clients.card_default_set", "domain-api", {
       userSourceId: sessionOf(ctx).userSourceId,
       clientSourceId: sourceId,
       card: cardLabel(card),
-      stripeDetached: Boolean(stripe),
     });
-    return { ok: true as const };
+    return { ok: true as const, methods: listSavedCards(ctx.db, sourceId).map(savedCardDto) };
   },
 });
 
@@ -126,6 +185,7 @@ function autoPayDto(ctx: OpContext, sourceId: string) {
       at: charge.at,
       canRetry: false,
       savedMethod: null,
+      usedDefault: false,
     };
   if (!state) return null;
   const scheduled = ctx.db
@@ -145,11 +205,14 @@ function autoPayDto(ctx: OpContext, sourceId: string) {
     retryAt: state.status === "retrying" ? (scheduled?.dueAt ?? state.retryAt ?? null) : null,
     at: state.at,
     canRetry: state.status === "failed" || state.status === "retrying",
-    // What Retry payment charges now: the client's saved card, which may have changed since.
+    // What Retry payment charges now: the template's saved card, else the client's default, which
+    // may have changed since.
     savedMethod: (() => {
-      const card = getSavedCard(ctx.db, inv.clientSourceId);
+      const { card } = savedMethodForInvoice(ctx.db, inv);
       return card ? cardLabel(card) : null;
     })(),
+    /** The template's chosen card was removed, so the client's default was charged (#1252). */
+    usedDefault: state.usedDefault === true,
   };
 }
 

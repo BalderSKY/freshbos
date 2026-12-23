@@ -32,17 +32,24 @@ type ChargeInfo = {
   canSaveCard: boolean;
   canEnterCard?: boolean;
   enterCardReason?: string | null;
-  savedMethod?: {
-    kind: "card" | "bank";
-    brand: string;
-    last4: string;
-    expMonth: number | null;
-    expYear: number | null;
-    label: string;
-    expired: boolean;
-  } | null;
+  savedMethod?: SavedMethodInfo | null;
+  /** Every saved card and bank account, the default first (#1252). */
+  savedMethods?: SavedMethodInfo[];
   pendingCharge?: { card: string; method: "card" | "bank" } | null;
   lastFailure?: { card: string; amount: string; message: string | null; at: string } | null;
+};
+
+type SavedMethodInfo = {
+  /** Freshbos's id for the saved method (older servers sent none). */
+  id?: string;
+  isDefault?: boolean;
+  kind: "card" | "bank";
+  brand: string;
+  last4: string;
+  expMonth: number | null;
+  expYear: number | null;
+  label: string;
+  expired: boolean;
 };
 
 type SavedChargeResponse = {
@@ -55,15 +62,27 @@ type SavedChargeResponse = {
 };
 
 /** "Visa ending 4242 · expires 12/2030": what the saved-method choice says. */
-export function savedMethodText(m: NonNullable<ChargeInfo["savedMethod"]>): string {
+export function savedMethodText(m: SavedMethodInfo): string {
   if (m.kind === "bank" || !m.expMonth || !m.expYear) return m.label;
   const exp = `${String(m.expMonth).padStart(2, "0")}/${m.expYear}`;
   return `${m.label} · ${m.expired ? "expired" : "expires"} ${exp}`;
 }
 
-/** The choice the modal opens with: the client's saved method when it can be charged. */
+/** The client's saved methods to choose from: the default first. */
+export function savedMethodsOf(info: ChargeInfo | undefined): SavedMethodInfo[] {
+  if (info?.savedMethods?.length) return info.savedMethods;
+  return info?.savedMethod ? [info.savedMethod] : [];
+}
+
+/** The saved method picked first: the default, else the first that hasn't expired (#1252). */
+export function defaultSavedMethod(info: ChargeInfo | undefined): SavedMethodInfo | null {
+  const methods = savedMethodsOf(info);
+  return methods.find((m) => !m.expired) ?? methods[0] ?? null;
+}
+
+/** The choice the modal opens with: a saved method when one can be charged. */
 export function defaultChargeChoice(info: ChargeInfo | undefined): "saved" | "new" {
-  const m = info?.savedMethod;
+  const m = defaultSavedMethod(info);
   return m && !m.expired && !info?.pendingCharge ? "saved" : "new";
 }
 
@@ -288,6 +307,7 @@ export function ChargeCardModal({
   const charging = useRef(false);
   const [ready, setReady] = useState(false);
   const [picked, setPicked] = useState<"saved" | "new" | null>(null);
+  const [pickedMethod, setPickedMethod] = useState<string | null>(null);
   const [needsClient, setNeedsClient] = useState<string | null>(null);
   // One per form: a retried request gets the same PaymentIntent back from Stripe. A new one after a
   // decline, so trying again asks Stripe again instead of getting the cached answer.
@@ -298,7 +318,10 @@ export function ChargeCardModal({
 
   const currency = info?.currencyCode ?? "USD";
   const choice = picked ?? defaultChargeChoice(info);
-  const saved = info?.savedMethod ?? null;
+  const savedMethods = savedMethodsOf(info);
+  const saved =
+    (pickedMethod ? savedMethods.find((m) => m.id === pickedMethod) : undefined) ??
+    defaultSavedMethod(info);
   const canEnterCard = info?.canEnterCard ?? Boolean(info?.publishableKey);
   const enteringCard = choice === "new" && canEnterCard;
   const value = amount.trim() ? Number(amount) : Number(info?.outstanding ?? 0);
@@ -415,6 +438,8 @@ export function ChargeCardModal({
         // dialog opened is refused, not charged instead (#829).
         amount: amount.trim() || info.outstanding,
         useSavedMethod: true,
+        // The card picked; the client's default when the server sends no ids (#1252).
+        ...(saved?.id ? { savedMethodId: saved.id } : {}),
         requestId,
       });
       const r = res.data;
@@ -673,19 +698,33 @@ export function ChargeCardModal({
               // Far enough apart that each radio has a 24px target (WCAG 2.5.8).
               style={{ display: "grid", gap: 12, margin: "10px 0", fontSize: 13.5 }}
             >
-              <label style={{ display: "flex", gap: 8, alignItems: "center" }}>
-                <input
-                  type="radio"
-                  name="charge-method"
-                  checked={choice === "saved"}
-                  disabled={saved.expired}
-                  onChange={() => pick("saved")}
-                />
-                <span>
-                  Charge the {saved.kind === "bank" ? "bank account" : "card"} on file:{" "}
-                  <strong>{savedMethodText(saved)}</strong>
-                </span>
-              </label>
+              {savedMethods.map((m, i) => (
+                <label
+                  key={m.id ?? i}
+                  style={{ display: "flex", gap: 8, alignItems: "center" }}
+                  data-testid="charge-saved-method"
+                >
+                  <input
+                    type="radio"
+                    name="charge-method"
+                    checked={choice === "saved" && saved === m}
+                    disabled={m.expired}
+                    onChange={() => {
+                      setPickedMethod(m.id ?? null);
+                      pick("saved");
+                    }}
+                  />
+                  <span>
+                    {savedMethods.length === 1
+                      ? `Charge the ${m.kind === "bank" ? "bank account" : "card"} on file: `
+                      : null}
+                    <strong>{savedMethodText(m)}</strong>
+                    {savedMethods.length > 1 && m.isDefault ? (
+                      <small className="muted"> (default)</small>
+                    ) : null}
+                  </span>
+                </label>
+              ))}
               <label style={{ display: "flex", gap: 8, alignItems: "center" }}>
                 <input
                   type="radio"

@@ -74,6 +74,8 @@ const PUBLIC_ROUTES: Record<string, string> = {
   "portal/projects/$projectSourceId/files/$fileSourceId": "client portal session (its own auth)",
   "portal/request-link": "signed-out portal sign-in link request (rate limited)",
   "portal/saved-card": "client portal session (its own auth)",
+  "portal/saved-cards/$methodId": "client portal session (its own auth)",
+  "portal/saved-cards/$methodId/default": "client portal session (its own auth)",
   "portal/pay-saved": "client portal session (its own auth); GET answers null without one",
   "portal/session": "client portal session (its own auth)",
   "portal/team": "client portal session (its own auth)",

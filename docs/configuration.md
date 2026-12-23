@@ -265,29 +265,31 @@ As in FreshBooks Advanced Payments, a client's card or bank account can be put o
 file before any invoice, for AutoPay (and Retry payment) to charge:
 
 - In their client account, the account holder clicks **Add a payment method** (or
-  **Update payment method**). That opens Stripe Checkout in setup mode: Stripe
-  collects the details and nothing is charged. The new method becomes the
-  client's method for AutoPay, and the one it replaces is removed from Stripe.
-  Clicking again while that Stripe page is still open (within 30 minutes) goes back
-  to the same page instead of starting another. Invited team members see the
-  method but can't change it.
+  **Add another payment method**). That opens Stripe Checkout in setup mode: Stripe
+  collects the details and nothing is charged. A client can keep several cards and
+  bank accounts; the new one becomes their **default** unless they untick **Make
+  this my default**. The same card added again (same brand, last 4 and expiry)
+  replaces its old copy, which is removed from Stripe. The account holder can also
+  pick another default or **Remove** a method there. Clicking again while that
+  Stripe page is still open (within 30 minutes) goes back to the same page instead
+  of starting another. Invited team members see the methods but can't change them.
 - Owners and admins click **Request card details** on the client's page, or on a
   recurring template with AutoPay on. The client is emailed a one-time link (7
   days) that signs them in to their client account at **Add a payment method**.
   The email is the **Payment details request** template in Settings → Email,
   translated into the client's language; the link is left out of the copy kept in
   Sent Emails. When the client already has a card or bank account on file the
-  button reads **Ask for new card details**, and the built-in text asks them to
+  button reads **Request another card**, and the built-in text asks them to
   update it rather than add one. A customised template is sent as written for
   both: use `{{saved_method}}` ("Visa ending 4242") for the method on file; a line
   with it is left out on a first request. Each new link replaces the one before, so at most one request is
   emailed per client a minute: clicking again sooner doesn't send another.
 - Paying online while AutoPay is on saves the card too, with limits on who can
-  change it: in the client account only the account holder's payment saves (and
-  replaces) the method, and a payment through an invoice's share link saves one
-  only when the client has none yet. A card saved with **Charge Card** and **Save
-  this card** also replaces the saved one. A replaced method is removed from
-  Stripe.
+  add one: in the client account only the account holder's payment saves the
+  method (as their new default), and a payment through an invoice's share link
+  saves one only when the client has none yet. A card saved with **Charge Card**
+  and **Save this card** is added as the default too. Older methods stay saved
+  until someone removes them.
 - Checkout offers what you turned on in the Stripe dashboard for the client's
   currency: cards, and bank accounts (ACH, Canadian PAD, SEPA Direct Debit) under a
   mandate the client accepts on Stripe's page. Without bank debits turned on it's
@@ -314,9 +316,9 @@ to Stripe: Freshbos makes the PaymentIntent and records the payment once Stripe 
 (the `payment_intent.succeeded` webhook, or the confirmation right after the charge). With a
 restricted key this uses the same permissions as above (PaymentIntents, Customers).
 
-When the client has a card or bank account on file (AutoPay, or saved with **Request card
-details**), Charge Card offers it first, with its brand, last 4 and expiry, and **Use a different
-card** below it. The saved method is charged off-session; this needs no publishable key. A card
+When the client has cards or bank accounts on file (AutoPay, or saved with **Request card
+details**), Charge Card lists each one with its brand, last 4 and expiry, the default picked
+first (or the first that hasn't expired), and **Use a different card** below them. The saved method is charged off-session; this needs no publishable key. A card
 is recorded as soon as Stripe accepts it. A bank debit is processing for a few business days:
 the invoice's pay link is off and it can't be charged again until the `payment_intent.succeeded`
 (or `payment_failed`) webhook settles it. When the client's bank wants them to confirm the payment

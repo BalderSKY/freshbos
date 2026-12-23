@@ -4,23 +4,24 @@
  * After Stripe copies a business's customers and their saved cards from another Stripe account (for
  * example the one FreshBooks Payments kept) into the account Freshbos uses (docs/moving-saved-cards-
  * from-freshbooks.md), this matches those Stripe customers to Freshbos clients and saves each one's
- * card as the client's saved payment method, so Charge card, AutoPay and the client portal's "Pay
- * with saved card" can use it. Nothing is charged, and nothing in Stripe is changed.
+ * cards as the client's saved payment methods, so Charge card, AutoPay and the client portal's "Pay
+ * with saved card" can use them. Nothing is charged, and nothing in Stripe is changed.
  *
  * - POST /api/settings/stripe-saved-cards/preview: one page of the Stripe account's customers (a
- *   dry run; nothing is saved), each with the card it would link and the client it matched: by a
+ *   dry run; nothing is saved), one row per card or bank account each customer has (#1252), with
+ *   the client it matched: by a
  *   client id in the customer's metadata first (the FreshBooks client id that imported clients keep
  *   as their id, or Freshbos's own `freshbos_client_source_id`), else by exact email. A customer
  *   whose email belongs to several clients is "ambiguous": the owner picks one. A customer that
  *   another business sharing the Stripe account made (its `freshbos_business` names that business)
  *   is left out, and Freshbos's own client id is trusted only on customers this business made. The browser asks
  *   for page after page (`nextCursor`), so a large account never runs past a Worker's subrequest
- *   limit in one call: PAGE_SIZE customers, plus one payment-method list per customer that has no
- *   default card.
+ *   limit in one call: PAGE_SIZE customers, plus one payment-method list per customer.
  * - POST /api/settings/stripe-saved-cards/apply: links up to APPLY_MAX chosen customers. Each is
- *   read from Stripe again first (the payment method must still be attached to that customer), and
- *   a client's existing saved card is only replaced when the owner said so. The replaced card stays
- *   in Stripe (unlike replacing a card from the client portal) so the link is easy to undo.
+ *   read from Stripe again first (the payment method must still be attached to that customer), then
+ *   added to the client's saved methods (#1252; before, it replaced the one they had). It becomes the
+ *   client's default when the owner ticks "Make default" (`makeDefault`; `replace`, its older name,
+ *   still works), or when the client has none. Nothing is detached in Stripe.
  *
  * Owners and admins only.
  */
@@ -81,9 +82,11 @@ export type LinkRow = {
   email: string | null;
   /** The Stripe customer's currency, when Stripe has one for it. */
   currency: string | null;
-  /** The card or bank account it would link (the customer's default, else the newest). */
+  /** The card or bank account this row links: each of the customer's has its own row (#1252). */
   method: LinkMethod | null;
-  /** How many other savable methods the customer has (only the one above is linked). */
+  /** The method is the Stripe customer's default. */
+  stripeDefault: boolean;
+  /** Always 0 since #1252 (every method has its own row); kept for older callers. */
   otherMethods: number;
   /** "metadata" (a client id in the customer's metadata) or "email". */
   matchedBy: "metadata" | "email" | null;
@@ -95,11 +98,11 @@ export type LinkRow = {
     | "no_client"
     | "no_method"
     | "expired"
-    /** The client's saved method is already this one. */
+    /** The client already has this saved method. */
     | "linked"
     /** This method is already some other client's saved method. */
     | "linked_elsewhere";
-  /** The matched client's current saved method, when it has a different one. */
+  /** The matched client's current default saved method, when it has a different one. */
   currentMethod: string | null;
   /**
    * The client this method is already saved on, whatever the match: the preview says "Already saved
@@ -170,9 +173,15 @@ function defaultMethodOf(customer: Record<string, any>): SavedCardDetails | null
   return null;
 }
 
-/** Picks the method to link from a customer's list: the newest card that hasn't expired, else the newest. */
-function pickMethod(methods: SavedCardDetails[]): SavedCardDetails | null {
-  return methods.find((m) => !isExpired(m)) ?? methods[0] ?? null;
+/** A customer's methods, each once: the Stripe default first, then as Stripe lists them (newest first). */
+function orderMethods(
+  stripeDefault: SavedCardDetails | null,
+  listed: SavedCardDetails[],
+): SavedCardDetails[] {
+  const out: SavedCardDetails[] = [];
+  for (const m of stripeDefault ? [stripeDefault, ...listed] : listed)
+    if (!out.some((o) => o.paymentMethodId === m.paymentMethodId)) out.push(m);
+  return out;
 }
 
 /**
@@ -344,63 +353,75 @@ export const preview = defineOp({
       const visibleClients = filterVisible(ctx, "clients", match.clients);
       // Omit Stripe customers matched exclusively to clients outside the caller's Client Access.
       if (match.clients.length > 0 && visibleClients.length === 0) continue;
-      let method = defaultMethodOf(customer);
-      let otherMethods = 0;
-      // No default card: list the customer's payment methods (the copy may not keep the default).
-      let listed: SavedCardDetails[] | null = null;
-      if (!method) {
-        try {
-          listed = (await listStripeCustomerPaymentMethods(stripe, customerId))
-            .map((pm) => savedMethodFromPaymentMethod(customerId, pm))
-            .filter((m): m is SavedCardDetails => Boolean(m));
-        } catch (err) {
-          throw stripeFailure(err);
-        }
-        method = pickMethod(listed);
-        otherMethods = Math.max(0, listed.length - 1);
+      // Every card and bank account the customer has, the Stripe default first (#1252).
+      const stripeDefault = defaultMethodOf(customer);
+      let listed: SavedCardDetails[];
+      try {
+        listed = (await listStripeCustomerPaymentMethods(stripe, customerId))
+          .map((pm) => savedMethodFromPaymentMethod(customerId, pm))
+          .filter((m): m is SavedCardDetails => Boolean(m));
+      } catch (err) {
+        throw stripeFailure(err);
       }
-      const linkMethod = method ? toLinkMethod(method) : null;
-      // Already some client's saved method, matched or not (a bank account saved by hand, #702).
-      const savedOnRow = linkMethod ? savedOnClientRow(ctx, linkMethod.paymentMethodId) : null;
-      // Omit rows whose saved method belongs to a client outside the caller's Client Access.
-      if (savedOnRow && filterVisible(ctx, "clients", [savedOnRow]).length === 0) continue;
-      const savedOn = savedOnRow ? linkClient(savedOnRow) : null;
+      const methods = orderMethods(stripeDefault, listed);
       const candidates = visibleClients.map(linkClient);
-      const matchedBy =
+      const matchedBy: LinkRow["matchedBy"] =
         candidates.length === 0
           ? null
           : match.by === "metadata" &&
               visibleClients.some((c) => c.sourceId === match.clients[0]?.sourceId)
             ? "metadata"
             : "email";
-      let status: LinkRow["status"];
-      let currentMethod: string | null = null;
-      if (!linkMethod) status = "no_method";
-      else if (savedOn)
-        status = candidates.some((c) => c.sourceId === savedOn.sourceId)
-          ? "linked"
-          : "linked_elsewhere";
-      else if (!candidates.length) status = "no_client";
-      else if (candidates.length > 1) status = "ambiguous";
-      else {
-        const current = getSavedCard(ctx.db, candidates[0].sourceId);
-        status = linkMethod.expired ? "expired" : "ready";
-        if (current && current.paymentMethodId !== linkMethod.paymentMethodId)
-          currentMethod = cardLabel(current);
-      }
-      rows.push({
+      const base = {
         customerId,
         name: typeof customer.name === "string" ? customer.name : null,
         email: typeof customer.email === "string" ? customer.email : null,
         currency: typeof customer.currency === "string" ? customer.currency.toUpperCase() : null,
-        method: linkMethod,
-        otherMethods,
+        otherMethods: 0,
         matchedBy,
         candidates,
-        status,
-        currentMethod,
-        savedOn,
-      });
+      };
+      if (!methods.length) {
+        rows.push({
+          ...base,
+          method: null,
+          stripeDefault: false,
+          status: "no_method",
+          currentMethod: null,
+          savedOn: null,
+        });
+        continue;
+      }
+      for (const method of methods) {
+        const linkMethod = toLinkMethod(method);
+        // Already some client's saved method, matched or not (a bank account saved by hand, #702).
+        const savedOnRow = savedOnClientRow(ctx, linkMethod.paymentMethodId);
+        // Omit rows whose saved method belongs to a client outside the caller's Client Access.
+        if (savedOnRow && filterVisible(ctx, "clients", [savedOnRow]).length === 0) continue;
+        const savedOn = savedOnRow ? linkClient(savedOnRow) : null;
+        let status: LinkRow["status"];
+        let currentMethod: string | null = null;
+        if (savedOn)
+          status = candidates.some((c) => c.sourceId === savedOn.sourceId)
+            ? "linked"
+            : "linked_elsewhere";
+        else if (!candidates.length) status = "no_client";
+        else if (candidates.length > 1) status = "ambiguous";
+        else {
+          const current = getSavedCard(ctx.db, candidates[0].sourceId);
+          status = linkMethod.expired ? "expired" : "ready";
+          if (current && current.paymentMethodId !== linkMethod.paymentMethodId)
+            currentMethod = cardLabel(current);
+        }
+        rows.push({
+          ...base,
+          method: linkMethod,
+          stripeDefault: stripeDefault?.paymentMethodId === method.paymentMethodId,
+          status,
+          currentMethod,
+          savedOn,
+        });
+      }
     }
     const last = idOf(customers.at(-1)) ?? idOf(page.data.at(-1));
     return {
@@ -418,7 +439,9 @@ export const ApplyInput = z.object({
         customerId: z.string().regex(/^cus_[A-Za-z0-9]+$/),
         paymentMethodId: z.string().regex(/^(pm|card|src)_[A-Za-z0-9]+$/),
         clientSourceId: z.string().min(1).max(200),
-        /** Replace the client's current saved method (off by default). */
+        /** Make it the client's default saved method (off by default; #1252). */
+        makeDefault: z.boolean().optional(),
+        /** The older name of makeDefault (it replaced the client's saved method before #1252). */
         replace: z.boolean().optional(),
       }),
     )
@@ -428,6 +451,7 @@ export const ApplyInput = z.object({
 
 export type ApplyResult = {
   customerId: string;
+  paymentMethodId: string;
   clientSourceId: string;
   status: "linked" | "skipped";
   reason?: string;
@@ -452,19 +476,15 @@ export const apply = defineOp({
       else if (!canSeeClient(ctx, link.clientSourceId)) throw new OpError(404, "Client not found");
     }
     const results: ApplyResult[] = [];
-    const seenClients = new Set<string>();
     for (const link of links) {
       const skip = (reason: string) =>
         results.push({
           customerId: link.customerId,
+          paymentMethodId: link.paymentMethodId,
           clientSourceId: link.clientSourceId,
           status: "skipped",
           reason,
         });
-      if (seenClients.has(link.clientSourceId)) {
-        skip("Another customer in this batch is already being linked to this client.");
-        continue;
-      }
       const client = ctx.db
         .select()
         .from(clients)
@@ -504,29 +524,28 @@ export const apply = defineOp({
         skip("Stripe has no card or bank account with that id on this customer");
         continue;
       }
+      const makeDefault = Boolean(link.makeDefault ?? link.replace);
       const outcome = inTransaction(ctx.db, () => {
-        const current = getSavedCard(ctx.db, link.clientSourceId);
-        if (current?.paymentMethodId === method.paymentMethodId) return "already" as const;
-        if (current && !link.replace) return "has_card" as const;
         const elsewhere = ctx.db
           .select({ clientSourceId: clientPaymentMethods.clientSourceId })
           .from(clientPaymentMethods)
           .where(eq(clientPaymentMethods.paymentMethodId, method.paymentMethodId))
-          .get();
-        if (elsewhere) return { elsewhere: elsewhere.clientSourceId };
-        const replaced = storeSavedCard(ctx.db, link.clientSourceId, method);
+          .all();
+        const mine = elsewhere.some((e) => e.clientSourceId === link.clientSourceId);
+        if (!mine && elsewhere[0]) return { elsewhere: elsewhere[0].clientSourceId };
+        // Added next to the client's other saved methods; the default only when asked (or the
+        // client has none). The same card already saved as another Stripe method is updated.
+        storeSavedCard(ctx.db, link.clientSourceId, method, { makeDefault });
         ctx.services.recordEvent("clients.card_saved", "domain-api", {
           userSourceId: actor,
           clientSourceId: link.clientSourceId,
           card: cardLabel(method),
           linkedFromStripe: link.customerId,
-          ...(replaced ? { replaced: cardLabel(replaced) } : {}),
+          ...(makeDefault ? { madeDefault: true } : {}),
         });
         return "linked" as const;
       });
-      seenClients.add(link.clientSourceId);
-      if (outcome === "has_card") skip("The client already has a saved card");
-      else if (typeof outcome === "object") {
+      if (typeof outcome === "object") {
         // Says which client, so the owner can find it (#702) — only when the caller may see it.
         const owner = ctx.db
           .select()
@@ -544,6 +563,7 @@ export const apply = defineOp({
       } else
         results.push({
           customerId: link.customerId,
+          paymentMethodId: link.paymentMethodId,
           clientSourceId: link.clientSourceId,
           status: "linked",
           method: cardLabel(method),

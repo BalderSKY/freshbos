@@ -32,6 +32,8 @@ import {
   claimSavedCharge,
   forgetMethodWithoutMandate,
   getSavedCard,
+  getSavedCardById,
+  listSavedCards,
   isSameSavedCharge,
   isSavedCardExpired,
   paypalCaptureUnknown,
@@ -86,6 +88,8 @@ export const ChargeInput = ChargeInfoInput.extend({
   saveCard: z.boolean().optional(),
   /** Charge the client's saved card or bank account instead of a card typed into Stripe's field. */
   useSavedMethod: z.boolean().optional(),
+  /** Which saved method (its id; #1252). Default: the client's default one. */
+  savedMethodId: z.string().min(1).max(100).optional().nullable(),
   /** Made once per Charge card form: a retried request gets the same PaymentIntent back. */
   requestId: z.string().regex(/^[A-Za-z0-9_-]{8,64}$/),
 });
@@ -132,7 +136,8 @@ export const info = defineOp({
       inv.currencyCode || settingsOf(ctx).business?.currency || "USD",
     );
     const key = getStripePublishableKey(ctx);
-    const saved = stripe ? getSavedCard(ctx.db, inv.clientSourceId) : null;
+    const savedMethods = stripe ? listSavedCards(ctx.db, inv.clientSourceId) : [];
+    const saved = savedMethods.find((m) => m.isDefault) ?? savedMethods[0] ?? null;
     const pending = savedChargePending(inv);
     const last = cardChargeStateOf(inv);
     return {
@@ -157,7 +162,9 @@ export const info = defineOp({
             ? "Add your Stripe publishable key in Settings → Payments to enter a new card."
             : null,
         /** The client's card or bank account on file (FreshBooks: saved under the client's details). */
-        savedMethod: saved ? { ...savedCardDto(saved), expired: isSavedCardExpired(saved) } : null,
+        savedMethod: saved ? savedCardDto(saved) : null,
+        /** Every saved card and bank account, the default first: Charge Card picks one (#1252). */
+        savedMethods: savedMethods.map(savedCardDto),
         /** A saved method is being charged for this invoice (AutoPay or Charge Card): wait for it. */
         pendingCharge: pending,
         /** A saved bank debit from Charge Card that failed after it was made. */
@@ -204,7 +211,9 @@ async function createCharge(ctx: OpContext, input: z.infer<typeof ChargeInput>) 
   if (currencyProblem) throw new OpError(409, currencyProblem, { code: "currency_unsupported" });
   if (input.useSavedMethod) {
     if (!stripe) throw new OpError(409, "Charging a card needs Stripe in Settings → Payments.");
-    return chargeSavedMethod(ctx, stripe, inv, amount, requestId, staffActor(sessionOf(ctx)));
+    return chargeSavedMethod(ctx, stripe, inv, amount, requestId, staffActor(sessionOf(ctx)), {
+      savedMethodId: input.savedMethodId ?? null,
+    });
   }
   const key = getStripePublishableKey(ctx);
   if (!stripe || !key)
@@ -489,14 +498,28 @@ export async function chargeSavedMethod(
   amount: string | number | null | undefined,
   requestId: string,
   actor: SavedChargeActor,
-  /** Closes whatever else could be paid for the invoice (default: closeOtherPayments). */
-  closeOthers: (inv: InvoiceRow) => Promise<void> = (inv) => closeOtherPayments(ctx, stripe, inv),
+  opts: {
+    /** The saved method to charge (its id); default: the client's default one. */
+    savedMethodId?: string | null;
+    /** Closes whatever else could be paid for the invoice (default: closeOtherPayments). */
+    closeOthers?: (inv: InvoiceRow) => Promise<void>;
+  } = {},
 ): Promise<{ ok: true; data: SavedChargeResult & { card: string; amount: string } }> {
+  const closeOthers =
+    opts.closeOthers ?? ((inv: InvoiceRow) => closeOtherPayments(ctx, stripe, inv));
   // Read fresh: the caller's row may be from before an await.
   const inv =
     ctx.db.select().from(invoices).where(eq(invoices.sourceId, invoice.sourceId)).get() ?? invoice;
   assertNotDraftForCharge(inv);
-  const found = getSavedCard(ctx.db, inv.clientSourceId);
+  const found = opts.savedMethodId
+    ? getSavedCardById(ctx.db, inv.clientSourceId, opts.savedMethodId)
+    : getSavedCard(ctx.db, inv.clientSourceId);
+  if (opts.savedMethodId && !found)
+    throw new OpError(
+      409,
+      "That saved card or bank account was removed. Choose another one and try again.",
+      { code: "saved_method_removed" },
+    );
   if (!found)
     throw new OpError(
       409,

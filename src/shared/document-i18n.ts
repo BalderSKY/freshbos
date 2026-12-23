@@ -267,6 +267,17 @@ const EN = {
   paymentMethodVerifying:
     "Your bank account is being verified. It shows here once your bank confirms it.",
   paymentMethodRequested: "{business} asked you to add a payment method for automatic payments.",
+  savedPaymentMethods: "Saved payment methods",
+  defaultPaymentMethod: "Default",
+  makeDefaultPaymentMethod: "Make default",
+  makeThisMyDefault: "Make this my default",
+  paymentMethodExpired: "Expired",
+  setDefaultPaymentMethodError: "Couldn't change the default. Please try again.",
+  savedMethodsAutoBill:
+    "Your recurring invoices are charged to your default payment method automatically, unless {business} chose another one for an invoice.",
+  savedMethodsNoAutoBill:
+    "These are kept for automatic payments. No recurring invoice charges them right now.",
+  addAnotherPaymentMethod: "Add another payment method",
   cardRequestSubject: "{business} asks for your payment details",
   cardRequestIntro:
     "{business} would like you to add a card or bank account for automatic payments of your invoices. You enter it on Stripe's secure payment page, and nothing is charged now.",
@@ -754,6 +765,17 @@ const FR: Dictionary = {
     "Votre compte bancaire est en cours de vérification. Il s'affichera ici dès que votre banque l'aura confirmé.",
   paymentMethodRequested:
     "{business} vous demande d'ajouter un moyen de paiement pour les paiements automatiques.",
+  savedPaymentMethods: "Moyens de paiement enregistrés",
+  defaultPaymentMethod: "Par défaut",
+  makeDefaultPaymentMethod: "Définir par défaut",
+  makeThisMyDefault: "En faire mon moyen par défaut",
+  paymentMethodExpired: "Expirée",
+  setDefaultPaymentMethodError: "Impossible de changer le moyen par défaut. Veuillez réessayer.",
+  savedMethodsAutoBill:
+    "Vos factures récurrentes sont débitées automatiquement sur votre moyen de paiement par défaut, sauf si {business} en a choisi un autre pour une facture.",
+  savedMethodsNoAutoBill:
+    "Ils sont conservés pour les paiements automatiques. Aucune facture récurrente ne les débite pour le moment.",
+  addAnotherPaymentMethod: "Ajouter un autre moyen de paiement",
   cardRequestSubject: "{business} vous demande vos informations de paiement",
   cardRequestIntro:
     "{business} souhaite que vous ajoutiez une carte ou un compte bancaire pour le paiement automatique de vos factures. Vous le saisissez sur la page de paiement sécurisée de Stripe, et rien n'est débité maintenant.",
@@ -1242,6 +1264,17 @@ const ES: Dictionary = {
     "Su cuenta bancaria se está verificando. Aparecerá aquí cuando su banco la confirme.",
   paymentMethodRequested:
     "{business} le pide que añada un método de pago para los pagos automáticos.",
+  savedPaymentMethods: "Métodos de pago guardados",
+  defaultPaymentMethod: "Predeterminado",
+  makeDefaultPaymentMethod: "Hacer predeterminado",
+  makeThisMyDefault: "Usar como mi método predeterminado",
+  paymentMethodExpired: "Caducada",
+  setDefaultPaymentMethodError: "No se pudo cambiar el método predeterminado. Inténtelo de nuevo.",
+  savedMethodsAutoBill:
+    "Sus facturas recurrentes se cargan automáticamente a su método de pago predeterminado, salvo que {business} haya elegido otro para una factura.",
+  savedMethodsNoAutoBill:
+    "Se guardan para pagos automáticos. Ninguna factura recurrente los usa ahora mismo.",
+  addAnotherPaymentMethod: "Añadir otro método de pago",
   cardRequestSubject: "{business} le solicita sus datos de pago",
   cardRequestIntro:
     "{business} quiere que añada una tarjeta o cuenta bancaria para el pago automático de sus facturas. Los introduce en la página de pago segura de Stripe y no se cobra nada ahora.",
@@ -1734,6 +1767,18 @@ const DE: Dictionary = {
     "Ihr Bankkonto wird überprüft. Es erscheint hier, sobald Ihre Bank es bestätigt.",
   paymentMethodRequested:
     "{business} bittet Sie, eine Zahlungsmethode für automatische Zahlungen hinzuzufügen.",
+  savedPaymentMethods: "Gespeicherte Zahlungsmethoden",
+  defaultPaymentMethod: "Standard",
+  makeDefaultPaymentMethod: "Als Standard festlegen",
+  makeThisMyDefault: "Als meine Standardmethode verwenden",
+  paymentMethodExpired: "Abgelaufen",
+  setDefaultPaymentMethodError:
+    "Die Standardmethode konnte nicht geändert werden. Bitte versuchen Sie es erneut.",
+  savedMethodsAutoBill:
+    "Ihre wiederkehrenden Rechnungen werden automatisch über Ihre Standard-Zahlungsmethode belastet, außer {business} hat für eine Rechnung eine andere gewählt.",
+  savedMethodsNoAutoBill:
+    "Sie werden für automatische Zahlungen gespeichert. Derzeit belastet sie keine wiederkehrende Rechnung.",
+  addAnotherPaymentMethod: "Weitere Zahlungsmethode hinzufügen",
   cardRequestSubject: "{business} bittet um Ihre Zahlungsdaten",
   cardRequestIntro:
     "{business} möchte, dass Sie eine Karte oder ein Bankkonto für die automatische Zahlung Ihrer Rechnungen hinzufügen. Sie geben die Daten auf der sicheren Zahlungsseite von Stripe ein, und jetzt wird nichts belastet.",
@@ -2229,6 +2274,17 @@ const IT: Dictionary = {
     "Il tuo conto bancario è in fase di verifica. Apparirà qui quando la tua banca lo avrà confermato.",
   paymentMethodRequested:
     "{business} ti chiede di aggiungere un metodo di pagamento per i pagamenti automatici.",
+  savedPaymentMethods: "Metodi di pagamento salvati",
+  defaultPaymentMethod: "Predefinito",
+  makeDefaultPaymentMethod: "Imposta come predefinito",
+  makeThisMyDefault: "Usa come mio metodo predefinito",
+  paymentMethodExpired: "Scaduta",
+  setDefaultPaymentMethodError: "Impossibile cambiare il metodo predefinito. Riprova.",
+  savedMethodsAutoBill:
+    "Le tue fatture ricorrenti vengono addebitate automaticamente sul tuo metodo di pagamento predefinito, a meno che {business} ne abbia scelto un altro per una fattura.",
+  savedMethodsNoAutoBill:
+    "Sono conservati per i pagamenti automatici. Nessuna fattura ricorrente li addebita al momento.",
+  addAnotherPaymentMethod: "Aggiungi un altro metodo di pagamento",
   cardRequestSubject: "{business} ti chiede i tuoi dati di pagamento",
   cardRequestIntro:
     "{business} vorrebbe che aggiungessi una carta o un conto bancario per il pagamento automatico delle tue fatture. Li inserisci nella pagina di pagamento sicura di Stripe e ora non viene addebitato nulla.",
@@ -2720,6 +2776,18 @@ const NL: Dictionary = {
     "Uw bankrekening wordt geverifieerd. Hij verschijnt hier zodra uw bank hem bevestigt.",
   paymentMethodRequested:
     "{business} vraagt u een betaalmethode toe te voegen voor automatische betalingen.",
+  savedPaymentMethods: "Opgeslagen betaalmethoden",
+  defaultPaymentMethod: "Standaard",
+  makeDefaultPaymentMethod: "Als standaard instellen",
+  makeThisMyDefault: "Maak dit mijn standaardmethode",
+  paymentMethodExpired: "Verlopen",
+  setDefaultPaymentMethodError:
+    "De standaardmethode kon niet worden gewijzigd. Probeer het opnieuw.",
+  savedMethodsAutoBill:
+    "Uw terugkerende facturen worden automatisch afgeschreven van uw standaardbetaalmethode, tenzij {business} voor een factuur een andere heeft gekozen.",
+  savedMethodsNoAutoBill:
+    "Ze worden bewaard voor automatische betalingen. Geen terugkerende factuur gebruikt ze op dit moment.",
+  addAnotherPaymentMethod: "Nog een betaalmethode toevoegen",
   cardRequestSubject: "{business} vraagt om uw betaalgegevens",
   cardRequestIntro:
     "{business} vraagt u een kaart of bankrekening toe te voegen voor automatische betaling van uw facturen. U voert die in op de beveiligde betaalpagina van Stripe, en er wordt nu niets afgeschreven.",
@@ -3201,6 +3269,17 @@ const PT: Dictionary = {
     "A sua conta bancária está a ser verificada. Aparece aqui assim que o seu banco a confirmar.",
   paymentMethodRequested:
     "{business} pediu-lhe que adicione um método de pagamento para pagamentos automáticos.",
+  savedPaymentMethods: "Métodos de pagamento guardados",
+  defaultPaymentMethod: "Predefinido",
+  makeDefaultPaymentMethod: "Tornar predefinido",
+  makeThisMyDefault: "Tornar este o meu método predefinido",
+  paymentMethodExpired: "Expirado",
+  setDefaultPaymentMethodError: "Não foi possível alterar o método predefinido. Tente novamente.",
+  savedMethodsAutoBill:
+    "As suas faturas recorrentes são cobradas automaticamente no seu método de pagamento predefinido, a menos que {business} tenha escolhido outro para uma fatura.",
+  savedMethodsNoAutoBill:
+    "São guardados para pagamentos automáticos. Nenhuma fatura recorrente os cobra neste momento.",
+  addAnotherPaymentMethod: "Adicionar outro método de pagamento",
   cardRequestSubject: "{business} pede os seus dados de pagamento",
   cardRequestIntro:
     "{business} gostaria que adicionasse um cartão ou conta bancária para o pagamento automático das suas faturas. Introduz os dados na página de pagamento segura da Stripe e nada é cobrado agora.",
@@ -3680,6 +3759,17 @@ const SV: Dictionary = {
     "Ditt bankkonto verifieras. Det visas här när din bank har bekräftat det.",
   paymentMethodRequested:
     "{business} ber dig lägga till en betalningsmetod för automatiska betalningar.",
+  savedPaymentMethods: "Sparade betalningsmetoder",
+  defaultPaymentMethod: "Standard",
+  makeDefaultPaymentMethod: "Gör till standard",
+  makeThisMyDefault: "Gör detta till min standard",
+  paymentMethodExpired: "Utgånget",
+  setDefaultPaymentMethodError: "Standardmetoden kunde inte ändras. Försök igen.",
+  savedMethodsAutoBill:
+    "Dina återkommande fakturor debiteras automatiskt från din standardbetalningsmetod, om inte {business} har valt en annan för en faktura.",
+  savedMethodsNoAutoBill:
+    "De sparas för automatiska betalningar. Ingen återkommande faktura debiterar dem just nu.",
+  addAnotherPaymentMethod: "Lägg till en annan betalningsmetod",
   cardRequestSubject: "{business} ber om dina betalningsuppgifter",
   cardRequestIntro:
     "{business} vill att du lägger till ett kort eller bankkonto för automatisk betalning av dina fakturor. Du anger det på Stripes säkra betalningssida, och inget debiteras nu.",
@@ -4159,6 +4249,17 @@ const DA: Dictionary = {
     "Din bankkonto bliver bekræftet. Den vises her, når din bank har bekræftet den.",
   paymentMethodRequested:
     "{business} beder dig tilføje en betalingsmetode til automatiske betalinger.",
+  savedPaymentMethods: "Gemte betalingsmetoder",
+  defaultPaymentMethod: "Standard",
+  makeDefaultPaymentMethod: "Gør til standard",
+  makeThisMyDefault: "Gør dette til min standard",
+  paymentMethodExpired: "Udløbet",
+  setDefaultPaymentMethodError: "Standardmetoden kunne ikke ændres. Prøv igen.",
+  savedMethodsAutoBill:
+    "Dine tilbagevendende fakturaer trækkes automatisk fra din standardbetalingsmetode, medmindre {business} har valgt en anden til en faktura.",
+  savedMethodsNoAutoBill:
+    "De gemmes til automatiske betalinger. Ingen tilbagevendende faktura trækker på dem lige nu.",
+  addAnotherPaymentMethod: "Tilføj en anden betalingsmetode",
   cardRequestSubject: "{business} beder om dine betalingsoplysninger",
   cardRequestIntro:
     "{business} vil gerne have, at du tilføjer et kort eller en bankkonto til automatisk betaling af dine fakturaer. Du indtaster det på Stripes sikre betalingsside, og der trækkes intet nu.",
@@ -4638,6 +4739,17 @@ const NB: Dictionary = {
     "Bankkontoen din blir bekreftet. Den vises her når banken din har bekreftet den.",
   paymentMethodRequested:
     "{business} ber deg legge til en betalingsmetode for automatiske betalinger.",
+  savedPaymentMethods: "Lagrede betalingsmetoder",
+  defaultPaymentMethod: "Standard",
+  makeDefaultPaymentMethod: "Gjør til standard",
+  makeThisMyDefault: "Gjør dette til min standard",
+  paymentMethodExpired: "Utløpt",
+  setDefaultPaymentMethodError: "Standardmetoden kunne ikke endres. Prøv igjen.",
+  savedMethodsAutoBill:
+    "De gjentakende fakturaene dine belastes automatisk standard betalingsmetode, med mindre {business} har valgt en annen for en faktura.",
+  savedMethodsNoAutoBill:
+    "De lagres for automatiske betalinger. Ingen gjentakende faktura belaster dem nå.",
+  addAnotherPaymentMethod: "Legg til en annen betalingsmetode",
   cardRequestSubject: "{business} ber om betalingsopplysningene dine",
   cardRequestIntro:
     "{business} ønsker at du legger til et kort eller en bankkonto for automatisk betaling av fakturaene dine. Du legger det inn på Stripes sikre betalingsside, og ingenting trekkes nå.",
@@ -5117,6 +5229,17 @@ const HR: Dictionary = {
   paymentMethodVerifying:
     "Vaš bankovni račun se provjerava. Prikazat će se ovdje kada ga vaša banka potvrdi.",
   paymentMethodRequested: "{business} vas moli da dodate način plaćanja za automatska plaćanja.",
+  savedPaymentMethods: "Spremljeni načini plaćanja",
+  defaultPaymentMethod: "Zadano",
+  makeDefaultPaymentMethod: "Postavi kao zadano",
+  makeThisMyDefault: "Neka ovo bude moj zadani način",
+  paymentMethodExpired: "Istekla",
+  setDefaultPaymentMethodError: "Zadani način nije moguće promijeniti. Pokušajte ponovno.",
+  savedMethodsAutoBill:
+    "Vaši ponavljajući računi automatski se naplaćuju zadanim načinom plaćanja, osim ako je {business} za neki račun odabrao drugi.",
+  savedMethodsNoAutoBill:
+    "Spremljeni su za automatska plaćanja. Trenutno ih ne naplaćuje nijedan ponavljajući račun.",
+  addAnotherPaymentMethod: "Dodaj drugi način plaćanja",
   cardRequestSubject: "{business} traži vaše podatke za plaćanje",
   cardRequestIntro:
     "{business} želi da dodate karticu ili bankovni račun za automatsko plaćanje vaših računa. Podatke unosite na Stripeovoj sigurnoj stranici za plaćanje i sada se ništa ne naplaćuje.",
@@ -5597,6 +5720,17 @@ const ET: Dictionary = {
   paymentMethodVerifying:
     "Sinu pangakontot kontrollitakse. See ilmub siia, kui pank on selle kinnitanud.",
   paymentMethodRequested: "{business} palub sul lisada makseviisi automaatsete maksete jaoks.",
+  savedPaymentMethods: "Salvestatud makseviisid",
+  defaultPaymentMethod: "Vaikimisi",
+  makeDefaultPaymentMethod: "Määra vaikimisi",
+  makeThisMyDefault: "Tee see minu vaikimisi makseviisiks",
+  paymentMethodExpired: "Aegunud",
+  setDefaultPaymentMethodError: "Vaikimisi makseviisi ei õnnestunud muuta. Proovi uuesti.",
+  savedMethodsAutoBill:
+    "Sinu korduvad arved võetakse automaatselt vaikimisi makseviisilt, kui {business} pole mõne arve jaoks valinud teist.",
+  savedMethodsNoAutoBill:
+    "Need on salvestatud automaatsete maksete jaoks. Praegu ei võta ükski korduv arve neilt raha.",
+  addAnotherPaymentMethod: "Lisa veel üks makseviis",
   cardRequestSubject: "{business} palub sinu makseandmeid",
   cardRequestIntro:
     "{business} soovib, et lisaksid kaardi või pangakonto oma arvete automaatseks tasumiseks. Sisestad selle Stripe'i turvalisel maksele lehel ja praegu midagi ei võeta.",
@@ -6075,6 +6209,17 @@ const EL: Dictionary = {
     "Ο τραπεζικός σας λογαριασμός επαληθεύεται. Θα εμφανιστεί εδώ μόλις τον επιβεβαιώσει η τράπεζά σας.",
   paymentMethodRequested:
     "Η {business} σάς ζητά να προσθέσετε έναν τρόπο πληρωμής για αυτόματες πληρωμές.",
+  savedPaymentMethods: "Αποθηκευμένοι τρόποι πληρωμής",
+  defaultPaymentMethod: "Προεπιλογή",
+  makeDefaultPaymentMethod: "Ορισμός ως προεπιλογή",
+  makeThisMyDefault: "Να γίνει ο προεπιλεγμένος μου τρόπος",
+  paymentMethodExpired: "Έληξε",
+  setDefaultPaymentMethodError: "Δεν ήταν δυνατή η αλλαγή της προεπιλογής. Δοκιμάστε ξανά.",
+  savedMethodsAutoBill:
+    "Τα επαναλαμβανόμενα τιμολόγιά σας χρεώνονται αυτόματα στον προεπιλεγμένο τρόπο πληρωμής σας, εκτός αν η {business} επέλεξε άλλον για κάποιο τιμολόγιο.",
+  savedMethodsNoAutoBill:
+    "Διατηρούνται για αυτόματες πληρωμές. Κανένα επαναλαμβανόμενο τιμολόγιο δεν τους χρεώνει αυτή τη στιγμή.",
+  addAnotherPaymentMethod: "Προσθήκη άλλου τρόπου πληρωμής",
   cardRequestSubject: "Η {business} ζητά τα στοιχεία πληρωμής σας",
   cardRequestIntro:
     "Η {business} θα ήθελε να προσθέσετε μια κάρτα ή έναν τραπεζικό λογαριασμό για την αυτόματη πληρωμή των τιμολογίων σας. Τα εισάγετε στην ασφαλή σελίδα πληρωμής της Stripe και δεν χρεώνεται τίποτα τώρα.",
@@ -6568,6 +6713,17 @@ const RO: Dictionary = {
     "Contul dvs. bancar este în curs de verificare. Va apărea aici după ce banca îl confirmă.",
   paymentMethodRequested:
     "{business} vă roagă să adăugați o metodă de plată pentru plățile automate.",
+  savedPaymentMethods: "Metode de plată salvate",
+  defaultPaymentMethod: "Implicit",
+  makeDefaultPaymentMethod: "Setează ca implicit",
+  makeThisMyDefault: "Folosește-o ca metodă implicită",
+  paymentMethodExpired: "Expirat",
+  setDefaultPaymentMethodError: "Metoda implicită nu a putut fi schimbată. Încercați din nou.",
+  savedMethodsAutoBill:
+    "Facturile recurente sunt debitate automat din metoda de plată implicită, cu excepția cazului în care {business} a ales alta pentru o factură.",
+  savedMethodsNoAutoBill:
+    "Sunt păstrate pentru plăți automate. Nicio factură recurentă nu le debitează acum.",
+  addAnotherPaymentMethod: "Adaugă altă metodă de plată",
   cardRequestSubject: "{business} vă solicită datele de plată",
   cardRequestIntro:
     "{business} dorește să adăugați un card sau un cont bancar pentru plata automată a facturilor dvs. Le introduceți pe pagina de plată securizată Stripe și acum nu se debitează nimic.",
@@ -7057,6 +7213,17 @@ const RU: Dictionary = {
     "Ваш банковский счёт проверяется. Он появится здесь, когда банк его подтвердит.",
   paymentMethodRequested:
     "{business} просит вас добавить способ оплаты для автоматических платежей.",
+  savedPaymentMethods: "Сохранённые способы оплаты",
+  defaultPaymentMethod: "По умолчанию",
+  makeDefaultPaymentMethod: "Сделать основным",
+  makeThisMyDefault: "Сделать этот способ основным",
+  paymentMethodExpired: "Истёк",
+  setDefaultPaymentMethodError: "Не удалось изменить основной способ. Попробуйте ещё раз.",
+  savedMethodsAutoBill:
+    "Ваши регулярные счета автоматически списываются с основного способа оплаты, если {business} не выбрал для счёта другой.",
+  savedMethodsNoAutoBill:
+    "Они сохранены для автоматических платежей. Сейчас ни один регулярный счёт их не использует.",
+  addAnotherPaymentMethod: "Добавить другой способ оплаты",
   cardRequestSubject: "{business} запрашивает ваши платёжные данные",
   cardRequestIntro:
     "{business} просит вас добавить карту или банковский счёт для автоматической оплаты ваших счетов. Вы вводите данные на защищённой странице оплаты Stripe, и сейчас ничего не списывается.",

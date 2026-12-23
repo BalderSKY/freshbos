@@ -291,6 +291,7 @@ const SPECS: Record<string, Spec> = {
       "discountValue",
       "discountTotal",
       "autoBill",
+      "savedPaymentMethodId",
       "status",
       "visibilityState",
       "notes",

@@ -47,6 +47,7 @@ import {
   businessSettings,
   checkoutLinks,
   clientContacts,
+  clientPaymentMethods,
   clients,
   creditNoteLines,
   creditNotes,
@@ -756,6 +757,46 @@ function partialPaymentsRaw(body: Record<string, unknown>): Record<string, unkno
  * null removes it) and `email` (its own To, Cc, subject and message; empty fields use the defaults).
  * See src/server/recurring/recurring.ts.
  */
+/**
+ * The saved card or bank account a recurring template's AutoPay charges (#1252): one of the
+ * template's client's saved methods, or null for the client's default. A template moved to another
+ * client without naming one goes back to that client's default.
+ */
+function templateSavedMethodId(
+  db: DatabaseClient,
+  body: Record<string, unknown>,
+  clientSourceId: string | null,
+  current: string | null,
+  /** The template's method before it moved to another client: sent again with the form, it's dropped. */
+  previousClients: string | null = null,
+): string | null {
+  const key = ["savedPaymentMethodId", "saved_payment_method_id"].find(
+    (k) => body[k] !== undefined,
+  );
+  // Not sent: unchanged (the caller passes null when the template moved to another client).
+  if (!key) return current;
+  const id = str(body[key]);
+  if (!id) return null;
+  // The same one again: kept even when it was removed since (AutoPay uses the default meanwhile,
+  // and the template says so).
+  if (id === current) return id;
+  if (id === previousClients) return null;
+  const owned = clientSourceId
+    ? db
+        .select({ id: clientPaymentMethods.id })
+        .from(clientPaymentMethods)
+        .where(
+          and(
+            eq(clientPaymentMethods.id, id),
+            eq(clientPaymentMethods.clientSourceId, clientSourceId),
+          ),
+        )
+        .get()
+    : undefined;
+  if (owned) return id;
+  throw httpError(400, "That saved card isn't one of this client's saved payment methods.");
+}
+
 function templateOptionsRaw(body: Record<string, unknown>): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   if ("unbilled" in body) {
@@ -9965,6 +10006,7 @@ function createTypedResourceImpl(
           sendEmail: Boolean(body.sendEmail ?? true),
           includePdf: Boolean(body.includePdf ?? true),
           autoBill: Boolean(body.autoBill ?? false),
+          savedPaymentMethodId: templateSavedMethodId(db, body, clientSourceId, null),
           description: str(body.description),
           notes: str(body.notes),
           terms: str(body.terms),
@@ -12951,6 +12993,15 @@ function updateTypedResourceImpl(
         body.autoBill !== undefined
           ? Boolean(body.autoBill)
           : (existing.autoBill as boolean | null);
+      const savedPaymentMethodId = templateSavedMethodId(
+        db,
+        body,
+        clientSourceId,
+        clientSourceId === existing.clientSourceId
+          ? ((existing.savedPaymentMethodId as string | null | undefined) ?? null)
+          : null,
+        (existing.savedPaymentMethodId as string | null | undefined) ?? null,
+      );
       const totalOccurrences =
         body.totalOccurrences !== undefined
           ? Math.min(MAX_TOTAL_OCCURRENCES, Math.max(0, Math.round(num(body.totalOccurrences))))
@@ -12995,6 +13046,7 @@ function updateTypedResourceImpl(
           sendEmail,
           includePdf,
           autoBill,
+          savedPaymentMethodId,
           totalOccurrences,
           description,
           notes,
