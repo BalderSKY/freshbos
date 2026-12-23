@@ -221,14 +221,13 @@ export function ClientComments({
                     <div style={{ marginTop: 8 }}>
                       <textarea
                         aria-label={`${t("commentReply")}: ${who}`}
-                        className="input"
-                        rows={2}
+                        className="textarea"
+                        rows={3}
                         autoFocus
                         placeholder={t("commentReplyPlaceholder")}
                         value={replyText}
                         maxLength={MAX_COMMENT_LENGTH + 100}
                         onChange={(e) => setReplyText(e.target.value)}
-                        style={{ width: "100%", resize: "vertical" }}
                       />
                       <div style={{ display: "flex", gap: 6, marginTop: 6 }}>
                         <button
@@ -275,13 +274,12 @@ export function ClientComments({
       )}
       <textarea
         aria-label={t("commentPlaceholder")}
-        className="input"
+        className="textarea"
         rows={3}
         placeholder={t("commentPlaceholder")}
         value={text}
         maxLength={MAX_COMMENT_LENGTH + 100}
         onChange={(e) => setText(e.target.value)}
-        style={{ width: "100%", resize: "vertical" }}
       />
       {tooLong ? (
         <div role="alert" style={{ color: "var(--danger-text)", fontSize: 13, marginTop: 6 }}>
