@@ -1,6 +1,10 @@
 import { invalidDateMessage, isRealIsoDay } from "../../shared/iso-date";
 import { z } from "zod";
-import { MAX_LINE_DESCRIPTION_LENGTH } from "../../shared/text-limits";
+import {
+  MAX_LINE_DESCRIPTION_LENGTH,
+  MAX_LINES_ROW_BYTES,
+  utf8ByteLength,
+} from "../../shared/text-limits";
 
 /**
  * Input validation for the generic resource API (create/update). It checks the shape of
@@ -61,7 +65,7 @@ export const MAX_LINE_NAME_LENGTH = 1_000;
 /** Notes, terms and descriptions. */
 export const MAX_LONG_TEXT_LENGTH = 100_000;
 /** A line's description: far longer, for grouped time billing (src/shared/text-limits.ts). */
-export { MAX_LINE_DESCRIPTION_LENGTH };
+export { MAX_LINE_DESCRIPTION_LENGTH, MAX_LINES_ROW_BYTES };
 export const MAX_RESOURCE_LINES = 5_000;
 export const MAX_TOTAL_OCCURRENCES = 1_000;
 
@@ -284,6 +288,15 @@ function linesFromAlias(body: Record<string, unknown>): unknown[] | undefined {
   return undefined;
 }
 
+/** Refuses lines whose stored JSON would push the document's lines row past its byte budget. */
+export function assertLinesRowFits(lines: unknown[]): void {
+  const bytes = utf8ByteLength(JSON.stringify(lines));
+  if (bytes > MAX_LINES_ROW_BYTES)
+    throw new Error(
+      `Invalid input: lines: the lines are too large to save (${bytes} bytes; the limit is ${MAX_LINES_ROW_BYTES} bytes). Shorten a line description.`,
+    );
+}
+
 /** Throws an Error (mapped to HTTP 400 by the routes) describing every invalid field. */
 export function validateResourceBody(input: Record<string, unknown>): void {
   const aliasLines = input.lines === undefined ? linesFromAlias(input) : undefined;
@@ -298,6 +311,7 @@ export function validateResourceBody(input: Record<string, unknown>): void {
       "Invalid input: the same tax can't be charged twice. Pick a different second tax.",
     );
   if (Array.isArray(body.lines)) {
+    assertLinesRowFits(body.lines);
     body.lines.forEach((line, i) => {
       if (line && typeof line === "object" && hasDuplicateTax(line as Record<string, unknown>))
         throw new Error(

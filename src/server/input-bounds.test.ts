@@ -18,12 +18,13 @@ import { apportionMinor } from "./repositories/cash-allocation";
 import type { ApportionPart } from "./repositories/cash-allocation";
 import { splitDocumentNumber } from "./repositories/document-numbers";
 import { runReport } from "./repositories/reports";
-import { getResource, stripCredentialKeys } from "./repositories/resources";
+import { createTypedResource, getResource, stripCredentialKeys } from "./repositories/resources";
 import { timeInvoiceLines } from "../shared/time-invoice-lines";
 import {
   MAX_DOCUMENT_NUMBER_LENGTH,
   MAX_LINE_DESCRIPTION_LENGTH,
   MAX_LINE_NAME_LENGTH,
+  MAX_LINES_ROW_BYTES,
   MAX_LONG_TEXT_LENGTH,
   MAX_RESOURCE_LINES,
   MAX_SHORT_TEXT_LENGTH,
@@ -175,6 +176,75 @@ describe("length limits on the resource API", () => {
         .all()
         .every((e) => String(e.vendor ?? "").length < 1000 && String(e.notes ?? "").length < 1000),
     ).toBe(true);
+  });
+
+  it("measures the lines row in bytes, not characters", () => {
+    // 1,000,000 CJK characters is under the per-line character limit but 3 MB of UTF-8.
+    expect(
+      invalid({ lines: [{ name: "Work", description: "日".repeat(MAX_LINE_DESCRIPTION_LENGTH) }] }),
+    ).toMatch(/lines: the lines are too large/);
+    // Two lines under the per-line limit together pass the row budget.
+    const big = "x".repeat(800_000);
+    expect(invalid({ lines: [{ description: big }, { description: big }] })).toMatch(
+      /lines: the lines are too large/,
+    );
+    // A single line at the character limit still fits.
+    expect(
+      invalid({ lines: [{ description: "x".repeat(MAX_LINE_DESCRIPTION_LENGTH) }] }),
+    ).toBeNull();
+  });
+
+  it("refuses a multi-byte line description past the row budget", async () => {
+    const t = await setupApp();
+    const client = (
+      await t.request("POST", "/api/resources/clients", { organization: "Acme Inc." })
+    ).json.data;
+    expect(() =>
+      createTypedResource(t.db, "invoices", {
+        clientSourceId: client.sourceId,
+        lines: [{ name: "Work", description: "日".repeat(MAX_LINE_DESCRIPTION_LENGTH) }],
+      }),
+    ).toThrow(/lines: the lines are too large/);
+  });
+
+  it("refuses a journal entry whose description would overflow every line", async () => {
+    const t = await setupApp();
+    const res = await t.request("POST", "/api/resources/manualJournalEntries", {
+      name: "Owner contribution",
+      userEnteredDate: "2026-03-05",
+      currencyCode: "USD",
+      description: "x".repeat(MAX_LONG_TEXT_LENGTH),
+      lines: Array.from({ length: 20 }, () => ({
+        accountSourceId: "default-1500",
+        debit: "1.00",
+        credit: 0,
+      })),
+    });
+    expect(res.status).toBe(400);
+    expect(res.json.error).toMatch(/lines: the lines are too large/);
+  });
+
+  it("shortens a grouped time line with multi-byte notes before the row budget", () => {
+    const entries = Array.from({ length: 12_000 }, (_, i) => ({
+      sourceId: `te-${i}`,
+      projectSourceId: "p1",
+      projectTitle: "Website",
+      groupKey: "svc",
+      serviceName: "Design",
+      rate: 100,
+      rateSource: "project",
+      hours: 0.5,
+      date: "2026-01-05",
+      note: "日".repeat(100),
+    }));
+    const [line] = timeInvoiceLines("grouped", entries, "USD");
+    expect(line.description).toMatch(/…and \d+ more entries$/);
+    expect(line.description.length).toBeLessThanOrEqual(MAX_LINE_DESCRIPTION_LENGTH);
+    expect(new TextEncoder().encode(JSON.stringify(line)).length).toBeLessThanOrEqual(
+      MAX_LINES_ROW_BYTES,
+    );
+    expect(invalid({ lines: [line] })).toBeNull();
+    expect(line.qty).toBe(6_000);
   });
 
   it("lets a grouped time line list thousands of entries", () => {

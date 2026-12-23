@@ -162,7 +162,12 @@ import {
   overpaymentInvoiceSourceId,
 } from "../../shared/credits";
 import { billLineCategory } from "../../shared/bill-category";
-import { isEntryStart, MAX_TOTAL_OCCURRENCES, validateResourceBody } from "./validation";
+import {
+  assertLinesRowFits,
+  isEntryStart,
+  MAX_TOTAL_OCCURRENCES,
+  validateResourceBody,
+} from "./validation";
 import {
   billPaymentMismatch,
   billPaymentProblem,
@@ -7686,6 +7691,7 @@ function writeManualJournalEntry(db: DatabaseClient, sourceId: string, body: Bod
     credit: round2(num(l.credit ?? l.creditAmount ?? l.credit_amount ?? 0), currency),
     description: str(l.description ?? l.note) ?? description,
   }));
+  assertLinesRowFits(parsedLines);
 
   const knownAccounts = new Set(
     db

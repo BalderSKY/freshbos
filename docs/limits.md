@@ -19,15 +19,19 @@ whether saved in the app, through the API, a connected app or MCP.
 | A line's name                                                                                          | 1,000 characters                      |
 | Notes, terms, memos, descriptions                                                                      | 100,000 characters                    |
 | A line's description                                                                                   | 1,000,000 characters                  |
+| All lines on one document, as saved (UTF-8 bytes)                                                      | 1,500,000 bytes (1.5 MB)              |
 | Lines on one invoice, estimate, credit, bill, recurring template or journal entry                      | 5,000                                 |
 | Invoices a recurring invoice template makes ("How many")                                               | 1,000 (or 0 for no end)               |
 | How far back a retainer or recurring expense may start                                                 | 10 years                              |
 
 A value that isn't text (a number, or a list) counts by the text it would be saved as. A line's
 description is much longer because a grouped time line lists each entry's date, hours and note on
-its own row: 1,000,000 characters is about 8,000 entries with 100-character notes. Past that, a
-grouped line ends with "…and N more entries" (its hours and amount still count every entry). Rich text in proposals and agreements
-keeps its own limit of 100,000 characters per section, and nests at most 32 tags deep.
+its own row: 1,000,000 characters is about 8,000 entries with 100-character notes. A document's
+lines are stored together in one row, so their saved JSON must also stay under 1,500,000 UTF-8
+bytes (1.5 MB; Durable Object SQLite caps a row at 2 MB). Multi-byte notes count by their bytes,
+and a grouped line past either limit ends with "…and N more entries" (its hours and amount still
+count every entry). Rich text in proposals and agreements keeps its own limit of 100,000
+characters per section, and nests at most 32 tags deep.
 
 Records imported from FreshBooks keep what FreshBooks had. The limits apply when such a record is
 saved again.
