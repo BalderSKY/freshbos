@@ -37,7 +37,7 @@ details.
 - A Cloudflare account. Durable Objects with SQLite storage are available on
   the free plan. Turn on R2 once in the dashboard first (see
   [New or free Cloudflare account](#new-or-free-cloudflare-account-turn-on-r2-first)).
-- Node.js 22.23+, 24.22+ or 26.12+ and `pnpm install`. The `cf` CLI is a pinned dev
+- Node.js 24.22+ or 26.12+ and `pnpm install`. The `cf` CLI is a pinned dev
   dependency, so use `pnpm exec cf`.
 
 ## New or free Cloudflare account: turn on R2 first
