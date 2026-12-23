@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import { lineAmountMinor } from "./money";
+import { MAX_LINES_ROW_BYTES, utf8ByteLength } from "./text-limits";
 import { blendedUnitCost, timeInvoiceLines } from "./time-invoice-lines";
 import type { TimeInvoiceEntry } from "./time-invoice-lines";
 
@@ -128,6 +129,15 @@ describe("timeInvoiceLines", () => {
     );
     const [first] = timeInvoiceLines("grouped", entries);
     expect(first.description.split("\n").at(-1)).toBe("…and 1 more entry");
+  });
+
+  it("keeps every note when the groups fit without omission summaries", () => {
+    const entries = Array.from({ length: 20 }, (_, i) =>
+      entry({ groupKey: String(i), sourceId: String(i), note: "x".repeat(74_750) }),
+    );
+    const full = entries.map((te) => timeInvoiceLines("grouped", [te])[0]);
+    expect(utf8ByteLength(JSON.stringify(full))).toBeLessThan(MAX_LINES_ROW_BYTES);
+    expect(timeInvoiceLines("grouped", entries)).toEqual(full);
   });
 });
 

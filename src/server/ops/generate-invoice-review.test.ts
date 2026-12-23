@@ -672,8 +672,8 @@ describe("Generate Invoice with more notes than one invoice can store", () => {
     const body = {
       clientSourceId: "c-big",
       format: "grouped",
-      // Expenses go on the same invoice, so they share its space.
-      extraLines: [{ name: "Hosting", description: "h".repeat(90_000), qty: 1, unitCost: 5 }],
+      // Keeping five entries per long group would leave too little room for this expense.
+      extraLines: [{ name: "Hosting", description: "日".repeat(90_000), qty: 1, unitCost: 5 }],
     };
     const preview = await generate({ ...body, preview: true });
     const [a, b, c] = preview.json.preview.lines;
@@ -686,6 +686,18 @@ describe("Generate Invoice with more notes than one invoice can store", () => {
     expect(made.status, JSON.stringify(made.json).slice(0, 300)).toBe(200);
     const saved = invoiceRow(t, made.json.invoiceSourceId)!;
     expect(Number(saved.amount)).toBe(1305);
+    const savedLines = t.db
+      .select({ description: schema.invoiceLines.description })
+      .from(schema.invoiceLines)
+      .where(eq(schema.invoiceLines.invoiceSourceId, saved.sourceId))
+      .orderBy(schema.invoiceLines.position)
+      .all();
+    expect(savedLines.map((l) => l.description)).toEqual([
+      a.description,
+      b.description,
+      c.description,
+      body.extraLines[0].description,
+    ]);
     expect(timeRow(t, "te-A-5")!.billed).toBe(true);
   });
 

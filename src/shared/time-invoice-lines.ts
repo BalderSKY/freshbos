@@ -214,21 +214,21 @@ export function timeInvoiceLines(
     };
   });
   if (format === "grouped") {
-    // The descriptions share what the lines row has left after everything else on it, with 100
-    // bytes a line for its summary row. Smallest group first: what it doesn't need goes to the
-    // longer ones.
-    let budget =
-      MAX_LINES_ROW_BYTES -
-      otherLinesBytes -
-      utf8ByteLength(JSON.stringify(lines)) -
-      100 * lines.length;
+    // The empty descriptions already include their two JSON quotes.
+    let budget = MAX_LINES_ROW_BYTES - otherLinesBytes - utf8ByteLength(JSON.stringify(lines));
+    const descriptionBytes = (text: string) => utf8ByteLength(JSON.stringify(text)) - 2;
+    // Smallest first, so unused space goes to longer groups. Reserve room for a summary
+    // only when a description actually needs shortening.
     groupRows
-      .map((rows, i) => ({ rows, i, bytes: utf8ByteLength(JSON.stringify(rows)) }))
+      .map((rows, i) => {
+        const description = groupedDescription(rows, MAX_LINES_ROW_BYTES - 100);
+        return { rows, i, description, bytes: descriptionBytes(description) };
+      })
       .sort((a, b) => a.bytes - b.bytes)
-      .forEach(({ rows, i }, done) => {
+      .forEach(({ rows, i, description, bytes }, done) => {
         const share = Math.floor(budget / (lines.length - done));
-        lines[i].description = groupedDescription(rows, share);
-        budget -= utf8ByteLength(JSON.stringify(lines[i].description));
+        lines[i].description = bytes <= share ? description : groupedDescription(rows, share - 100);
+        budget -= bytes <= share ? bytes : descriptionBytes(lines[i].description);
       });
   }
   return lines;
