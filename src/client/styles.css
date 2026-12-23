@@ -2266,6 +2266,70 @@ a {
   width: 100%;
   max-width: 100%;
 }
+/* The time entry forms (Time Tracking, a project's page) are one row, its columns in an inline style.
+   With the sidebar open that row needs about 1360px. Below it the fields take two rows, with Billable
+   and the buttons in two rows to their right, or in one row under them when the fields need the width. */
+.time-entry-boxes,
+.time-entry-actions {
+  display: contents;
+}
+@media (min-width: 641px) and (max-width: 1360px) {
+  .time-entry-fields {
+    display: flex !important;
+    flex-wrap: wrap;
+    align-items: flex-start !important;
+    gap: 0 10px !important;
+  }
+  /* The billed notice above the fields and the overnight note below them. */
+  .time-entry-fields > :not(.time-entry-boxes, .time-entry-actions) {
+    flex-basis: 100%;
+  }
+  .time-entry-fields > :first-child:not(.time-entry-boxes) {
+    margin-bottom: 10px;
+  }
+  .time-entry-fields > :last-child:not(.time-entry-actions) {
+    margin-top: 10px;
+  }
+  .time-entry-boxes {
+    display: grid;
+    flex: 9999 1 calc(var(--columns) * 148px - 10px);
+    grid-template-columns: repeat(var(--columns), minmax(0, 1fr));
+    gap: 10px;
+    min-width: 0;
+  }
+  .time-entry-boxes > * {
+    grid-column: span var(--span, 1);
+    min-width: 0;
+  }
+  .time-entry-boxes > .time-entry-note {
+    grid-column: 1 / span var(--span);
+  }
+  /* Beside the fields it is only as wide as the buttons, so Billable takes the line above them.
+     20px is a field's label: each line sits level with a row of fields. */
+  .time-entry-actions {
+    display: flex;
+    flex: 1 1 0;
+    flex-wrap: wrap;
+    gap: 30px 10px;
+    max-width: max-content;
+    margin-left: auto;
+    padding-top: 20px;
+  }
+  .time-entry-actions > * {
+    flex-wrap: nowrap !important;
+    margin-top: 0 !important;
+    white-space: nowrap;
+  }
+}
+@media (max-width: 640px) {
+  .time-entry-fields {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)) !important;
+  }
+  .time-entry-boxes > *,
+  .time-entry-actions > * {
+    min-width: 0;
+  }
+}
 .field label,
 .field .field-label {
   font-size: 12px;
@@ -5099,6 +5163,7 @@ input[data-refused]:focus {
   }
   .tt-day-head {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) auto !important;
+    column-gap: 10px;
   }
   /* The day's entries stack: who and when, then client/project, then the time, status and
      actions on their own line, so the row is never wider than the screen (#760). */
