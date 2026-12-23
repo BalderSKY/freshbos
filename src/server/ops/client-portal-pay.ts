@@ -441,6 +441,8 @@ export function recordPortalInvoicesPayment(
     currency: string;
     amountMinor: number;
     savedCard: SavedCardDetails | null;
+    /** The method the Checkout's PaymentIntent was paid with, when it wasn't a saved one (#1224). */
+    methodType?: string | null;
     /** Told about the saved method the new card replaced, to detach it in Stripe afterwards. */
     onReplaced?: (clientSourceId: string, card: SavedCardRow) => void;
   },
@@ -499,8 +501,8 @@ export function recordPortalInvoicesPayment(
       amountMinor,
       currency,
       date: today,
-      // A saved bank account names its method; a Checkout doesn't.
-      type: paymentTypeFor(stringOrNull(meta.payment_method_type)),
+      // A saved bank account names its method; a Checkout's comes from its PaymentIntent (#1224).
+      type: paymentTypeFor(stringOrNull(meta.payment_method_type) ?? args.methodType),
       gateway: "Stripe",
       transactionId: chargeRef,
       note: `Paid online with ${rows.length} invoice${rows.length === 1 ? "" : "s"} in the client portal (Stripe ${chargeRef})`,

@@ -235,8 +235,7 @@ function replayOf(state: ReturnType<typeof refundState>, requestId: string) {
 
 /**
  * What the refund goes back to: "bank" when the payment was a bank debit (recorded as ACH or Bank
- * Transfer, or Stripe gave a refund of it a `pyr_` id, #363), and null when Freshbos can't tell (a Checkout payment is recorded as Credit Card whatever the client
- * paid with).
+ * Transfer, or Stripe gave a refund of it a `pyr_` id, #363), and null when Freshbos can't tell.
  */
 export function refundMethodOf(
   payment: { type?: string | null },
