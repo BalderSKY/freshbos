@@ -9,8 +9,7 @@ pnpm install
 pnpm run dev       # cf dev: app + API + Durable Object in workerd on :5173
 ```
 
-You need Node.js 22.23+, 24.22+ or 26.12+ (what the `cf` CLI supports; see
-`.nvmrc`). Use pnpm: the repository has only a `pnpm-lock.yaml`, and
+You need Node.js 24.22+ or 26.12+ (see `.nvmrc`). Use pnpm: the repository has only a `pnpm-lock.yaml`, and
 `packageManager` in `package.json` pins the pnpm version. Your global pnpm must be 11.28.4 or newer to start the pinned
 version; older ones (10.x) fail with `ENOEXEC`. Run `pnpm self-update`, or as
 a one-off on macOS `sh ~/Library/pnpm/.tools/pnpm/12.29.0/bin/pnpm install`. The toolchain is
