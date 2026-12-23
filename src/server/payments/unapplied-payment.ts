@@ -84,6 +84,7 @@ export function recordGatewayInvoicePayment(
           tipMinor: Math.min(p.amountMinor, Math.max(0, p.tip.minor)),
           currency: p.currency,
           date: p.date,
+          type: p.type,
           gateway: p.gateway,
           transactionId: p.transactionId,
           onCreated: p.tip.onCreated,
@@ -260,6 +261,8 @@ export function recordTip(
     tipMinor: number;
     currency: string;
     date: string;
+    /** The payment's own method (ACH, Bank Transfer, Credit Card, PayPal). */
+    type: string;
     gateway: "Stripe" | "PayPal";
     transactionId: string;
     onCreated?: (sourceId: unknown) => void;
@@ -270,7 +273,7 @@ export function recordTip(
   try {
     const tip = recordSystemOtherIncome(db, {
       categoryName: TIPS_CATEGORY,
-      paymentType: input.gateway === "PayPal" ? "PayPal" : "Credit Card",
+      paymentType: input.type,
       sourceName:
         inv.organization || [inv.firstName, inv.lastName].filter(Boolean).join(" ") || "Client",
       date: input.date,
