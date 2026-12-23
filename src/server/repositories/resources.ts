@@ -222,6 +222,7 @@ import {
   timeInvoiceFormat,
   timerMinuteSeconds,
 } from "../../shared/time-entry-times";
+import { utf8ByteLength } from "../../shared/text-limits";
 import { timeInvoiceLines } from "../../shared/time-invoice-lines";
 import { formatBusinessDate } from "../../shared/field-date-format";
 
@@ -14129,6 +14130,7 @@ function generateInvoiceFromTime(
       currencyCode,
       // Dates in the line text in the business's date format (#692).
       (iso) => formatBusinessDate(iso, dayFormat.locale || "en-US", dayFormat.dateFormat),
+      utf8ByteLength(JSON.stringify([...lines, ...extraLines])),
     ).map(({ hours: _h, ...l }) => l),
   ];
 

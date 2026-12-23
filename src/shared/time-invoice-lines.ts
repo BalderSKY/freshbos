@@ -102,6 +102,8 @@ export function timeInvoiceLines(
   currency?: string | null,
   /** Writes a YYYY-MM-DD date in the line text: the business's date format (#692). */
   formatDay: (iso: string) => string = (iso) => iso,
+  /** UTF-8 bytes the invoice's other lines take: all its lines are saved in one row. */
+  otherLinesBytes = 0,
 ): TimeInvoiceLine[] {
   const d = moneyDecimals(currency);
   const unit = 10 ** d;
@@ -137,7 +139,8 @@ export function timeInvoiceLines(
     g.entries.push(te);
   }
 
-  return Array.from(groups.values(), (g) => {
+  const groupRows: string[][] = [];
+  const lines: TimeInvoiceLine[] = Array.from(groups.values(), (g) => {
     // Hours per rate (6 decimals per entry, as the detailed lines), in first-seen order.
     const byRate = new Map<number, { hours: number; source: string }>();
     let hours = 0;
@@ -177,34 +180,18 @@ export function timeInvoiceLines(
         ? Array.from(byRate, ([rate, r]) => `${fmtHours(r.hours)} h × ${fmtRate(rate)}`).join(", ")
         : "";
     const modernTimeEntries = g.entries.map((te) => te.sourceId);
+    if (format === "grouped")
+      groupRows.push([
+        ...g.entries.map((te) =>
+          [te.date ? formatDay(te.date) : "", `${fmtHours(te.hours)} h`, te.note]
+            .filter(Boolean)
+            .join(" · "),
+        ),
+        ...(rateBreakdown ? [`Rates: ${rateBreakdown}`] : []),
+      ]);
     const description =
       format === "grouped"
-        ? groupedDescription(
-            [
-              ...g.entries.map((te) =>
-                [te.date ? formatDay(te.date) : "", `${fmtHours(te.hours)} h`, te.note]
-                  .filter(Boolean)
-                  .join(" · "),
-              ),
-              ...(rateBreakdown ? [`Rates: ${rateBreakdown}`] : []),
-            ],
-            // Leave room for the rest of the line and the summary row in the lines row budget.
-            MAX_LINES_ROW_BYTES -
-              utf8ByteLength(
-                JSON.stringify({
-                  name: g.name,
-                  description: "",
-                  qty,
-                  unitCost,
-                  amount: amountMinor / unit,
-                  modernTimeEntries,
-                  projectSourceId: g.projectSourceId,
-                  rateSource,
-                  hours,
-                }),
-              ) -
-              100,
-          )
+        ? "" // Filled in below, once every group's size is known.
         : `${n} time ${n === 1 ? "entry" : "entries"}${
             from
               ? from === to
@@ -225,6 +212,25 @@ export function timeInvoiceLines(
       hours,
     };
   });
+  if (format === "grouped") {
+    // The descriptions share what the lines row has left after everything else on it, with 100
+    // bytes a line for its summary row. Smallest group first: what it doesn't need goes to the
+    // longer ones.
+    let budget =
+      MAX_LINES_ROW_BYTES -
+      otherLinesBytes -
+      utf8ByteLength(JSON.stringify(lines)) -
+      100 * lines.length;
+    groupRows
+      .map((rows, i) => ({ rows, i, bytes: utf8ByteLength(JSON.stringify(rows)) }))
+      .sort((a, b) => a.bytes - b.bytes)
+      .forEach(({ rows, i }, done) => {
+        const share = Math.floor(budget / (lines.length - done));
+        lines[i].description = groupedDescription(rows, share);
+        budget -= utf8ByteLength(JSON.stringify(lines[i].description));
+      });
+  }
+  return lines;
 }
 
 /**
